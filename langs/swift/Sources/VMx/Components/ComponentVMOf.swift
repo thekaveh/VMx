@@ -76,6 +76,8 @@ open class ComponentVMOf<Model>: ComponentVMBase {
     private let modeledHinter: (Model) -> String
     private let onModelChangedCb: ((Model) -> Void)?
     private var _modeledHint: String
+    /// The hint last published as `modeledHint`; a nested assignment publishes it once (ADR-0396).
+    private var publishedHint: String
     private let modelEquals: (Model, Model) -> Bool
     /// Counts model replacements, so an outer assignment can detect a nested one (CVM-013).
     private var modelGeneration: UInt64 = 0
@@ -98,6 +100,7 @@ open class ComponentVMOf<Model>: ComponentVMBase {
         self.modelEquals = modelEquals
         self.onModelChangedCb = onModelChanged
         self._modeledHint = modeledHinter(initialModel)
+        self.publishedHint = self._modeledHint
         super.init(
             name: name,
             hint: hint,
@@ -131,6 +134,7 @@ open class ComponentVMOf<Model>: ComponentVMBase {
         self.modelEquals = (==)
         self.onModelChangedCb = onModelChanged
         self._modeledHint = modeledHinter(initialModel)
+        self.publishedHint = self._modeledHint
         super.init(
             name: name,
             hint: hint,
@@ -166,7 +170,6 @@ open class ComponentVMOf<Model>: ComponentVMBase {
         // before the hint is known; then commit Model and ModeledHint together
         // (spec/05 §3, CVM-013).
         let newHint = modeledHinter(value)
-        let hintChanged = newHint != _modeledHint
         modelGeneration &+= 1
         let generation = modelGeneration
         _model = value
@@ -177,7 +180,8 @@ open class ComponentVMOf<Model>: ComponentVMBase {
         // A nested assignment from a "model" observer already published the newer
         // hint and callback, so this outer call stops here (CVM-013).
         guard generation == modelGeneration else { return }
-        if hintChanged {
+        if newHint != publishedHint {
+            publishedHint = newHint
             _notifyPropertyChanged("modeledHint")
         }
 

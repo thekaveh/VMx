@@ -1374,6 +1374,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
   order, the filter and sort rules and the public signatures are unchanged
   (ADR-0187, #1921).
 
+- A modeled leaf publishes `modeledHint` once when a nested assignment keeps the committed hint. The setter compares with the last hint published, not with the outer call's committed hint (ADR-0396, #2737).
+
 ## [3.31.0] — unreleased source version
 
 ### Changed
