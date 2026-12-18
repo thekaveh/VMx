@@ -89,6 +89,13 @@ model.
   in registration order, after a container's own children. For a dispose that
   is not foreign, this happens before the parent publishes `Disposed`
   (`LIFE-018`, spec 02 §7.1).
+- No hook runs before the dispose cascade (ADR-0417). Register a view-model
+  that must dispose first as a member. A teardown that must run before the
+  children and members belongs in a construct-scoped reaction (ADR-0237) once
+  the flavor ships it. Until then, an override of the public `dispose()` must
+  start with a repeat-dispose guard, as the C# notes showcase does. Do not
+  override a TypeScript `GroupVM.dispose()`: it can defer, and the override
+  then runs while the tree is alive.
 - A terminal cascade does not stop at a failing child or subclass hook. The
   teardown of every sibling still runs. The base teardown of the parent also
   runs. Flavors that throw or return results report the first failure only
