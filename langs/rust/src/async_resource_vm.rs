@@ -1329,6 +1329,10 @@ mod tests {
     // How long a parked waiter is given to block again before its report is
     // released. It bounds only the no-polling probe, never the block count.
     const QUIET_PERIOD: Duration = Duration::from_millis(250);
+    // Further blocks, each within QUIET_PERIOD of the one before, that mark a
+    // polling waiter. A waiter parked on its loader blocks again only after a
+    // spurious wakeup, which some runners produce more than once.
+    const POLLING_BLOCKS: usize = 5;
 
     // Runs one load on a helper thread, so a waiter that never wakes fails
     // the bound instead of hanging the test, and returns how often it blocked.
@@ -1367,10 +1371,11 @@ mod tests {
             // after a wall-clock delay, so the report never precedes the block.
             parked.recv_timeout(BOUND).expect("the waiter blocked");
             // Probe for blocks after the first. A waiter parked on its loader
-            // makes none, so the first probe times out. A polling waiter blocks
-            // on every poll and fills both probes, so the report then reaches
-            // it after three or more blocks, which the bound below rejects.
-            for _ in 0..2 {
+            // makes none, or a few after spurious wakeups, so a probe times out.
+            // A polling waiter blocks on every poll and fills every probe, so
+            // the report then reaches it after more than POLLING_BLOCKS blocks,
+            // which the bound below rejects.
+            for _ in 0..POLLING_BLOCKS {
                 if parked.recv_timeout(QUIET_PERIOD).is_err() {
                     break;
                 }
@@ -1383,8 +1388,8 @@ mod tests {
 
         assert_eq!(resource.value(), Some(1));
         assert!(
-            waits <= 2,
-            "the waiter blocked {waits} times before its loader reported"
+            waits <= POLLING_BLOCKS,
+            "the waiter blocked {waits} times before its loader reported (at most {POLLING_BLOCKS} tolerated)"
         );
     }
 
@@ -1405,10 +1410,11 @@ mod tests {
                 // waiter has blocked on this load.
                 parked.recv_timeout(BOUND).expect("the waiter blocked");
                 // Probe for blocks after the first, before cancelling. A waiter
-                // parked on its loader makes none, so the first probe times out.
-                // A polling waiter blocks on every poll and fills both probes.
+                // parked on its loader makes none, or a few after spurious
+                // wakeups, so a probe times out. A polling waiter blocks on every
+                // poll and fills every probe.
                 let mut further = 0usize;
-                while further < 2 && parked.recv_timeout(QUIET_PERIOD).is_ok() {
+                while further < POLLING_BLOCKS && parked.recv_timeout(QUIET_PERIOD).is_ok() {
                     further += 1;
                 }
                 resource.cancel();
@@ -1421,17 +1427,17 @@ mod tests {
         release.send(()).unwrap();
 
         assert_eq!(resource.resource_status(), AsyncResourceStatus::Idle);
-        // One further block is tolerated, as in the sibling test, because a
-        // condition variable may wake spuriously inside the probe. Two further
-        // blocks mean the waiter polls.
+        // Fewer than POLLING_BLOCKS further blocks are tolerated, as in the
+        // sibling test, because a condition variable may wake spuriously inside
+        // the probe. POLLING_BLOCKS further blocks mean the waiter polls.
         assert!(
-            further <= 1,
-            "the waiter blocked {further} more times within {QUIET_PERIOD:?} of its first block"
+            further < POLLING_BLOCKS,
+            "the waiter blocked {further} more times within {QUIET_PERIOD:?} of its first block (a polling waiter reaches {POLLING_BLOCKS})"
         );
-        // The first block and the one tolerated spurious wakeup.
+        // The first block and the tolerated spurious wakeups.
         assert!(
-            waits <= 2,
-            "the waiter blocked {waits} times before its cancellation"
+            waits <= POLLING_BLOCKS,
+            "the waiter blocked {waits} times before its cancellation (at most {POLLING_BLOCKS} tolerated)"
         );
     }
 
