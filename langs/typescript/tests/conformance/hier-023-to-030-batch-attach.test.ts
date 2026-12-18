@@ -206,6 +206,45 @@ describe("HIER-029", () => {
     expect(first.parent).toBeNull();
     expect(second.parent).toBeNull();
   });
+
+  it("rejects a resent parked item whose selector fails once", () => {
+    const root = new Node("root");
+    const parked = new Node("X", "P");
+    attach(root, [parked]);
+    expect(root.parkedAttachCount).toBe(1);
+
+    const result = root.attachMany([parked], {
+      keyOf: (node) => {
+        if (node === parked) throw new Error("bad key");
+        return node.model.key;
+      },
+      parentKeyOf: (node) => node.model.parentKey,
+      onMissingParent: MissingParentPolicy.Park,
+    });
+
+    expect(result.rejections.map((r) => r.item)).toEqual([parked]);
+    expect(result.rejections[0]?.reason).toBe(BatchAttachRejectionReason.SelectorFailed);
+    expect(root.parkedAttachCount).toBe(1);
+  });
+
+  it("rejects a resent parked item once when indexing the tree fails", () => {
+    const root = new Node("root");
+    const parked = new Node("X", "P");
+    attach(root, [parked]);
+
+    const result = root.attachMany([parked], {
+      keyOf: (node) => {
+        if (node === root) throw new Error("bad key");
+        return node.model.key;
+      },
+      parentKeyOf: (node) => node.model.parentKey,
+      onMissingParent: MissingParentPolicy.Park,
+    });
+
+    expect(result.rejections.map((r) => r.item)).toEqual([parked]);
+    expect(result.rejections[0]?.reason).toBe(BatchAttachRejectionReason.SelectorFailed);
+    expect(root.parkedAttachCount).toBe(1);
+  });
 });
 
 describe("HIER-030", () => {

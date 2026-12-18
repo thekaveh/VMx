@@ -498,7 +498,10 @@ export abstract class HierarchicalVM<
       }
     } catch (error) {
       root.#parkedAttachItems.push(...parked);
-      for (const item of [...parked, ...incoming]) {
+      // A resent parked instance is in both lists; it is rejected once, as
+      // parked (HIER-029).
+      const parkedItems = new Set<TVM>(parked);
+      for (const item of [...parked, ...incoming.filter((item) => !parkedItems.has(item))]) {
         rejections.push(this.#rejection(
           item,
           BatchAttachRejectionReason.SelectorFailed,
@@ -534,7 +537,12 @@ export abstract class HierarchicalVM<
       ...parked.map((item) => [item, true] as const),
       ...incoming.map((item) => [item, false] as const),
     ];
+    const seen = new Set<TVM>();
     for (const [item, wasParked] of activeItems) {
+      // A later copy of an instance this batch already classified gets no
+      // report; the first copy keeps its outcome (HIER-029, ADR-0281).
+      if (seen.has(item)) continue;
+      seen.add(item);
       let key: TKey;
       let parentKey: TKey | null;
       try {
