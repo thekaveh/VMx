@@ -79,8 +79,9 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   readonly #autoConstructOnAdd: boolean;
   readonly #destructOrder: ChildOrder;
   /**
-   * The ordered children. Write it only through the container's methods; a
-   * direct write skips the membership index (#2503).
+   * The ordered children. Subclasses read it and must not write it. A direct
+   * write changes iteration and `count`, but not `containsChild`, selection or
+   * the population join, which read the membership index (#2503).
    */
   protected _children: VM[] = [];
   /**
