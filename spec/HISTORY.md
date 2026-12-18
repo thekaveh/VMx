@@ -1298,3 +1298,5 @@ v3.30.0 also lets a caller post a notification from synchronous code: `Post` nee
 v3.30.0 also makes a fixed aggregate slot refuse a view-model that another view-model registered as its member; a failed population no longer disposes such a member (ADR-0407, #1961, `AGG-009`).
 
 v3.30.0 also amends ADR-0266 item 7: when the operation that ends a membership transaction fails, a failure of the batch `Reset` deferred behind it goes to the stream-fed route of chapter 03 §3.6 rule 4, so Python logs it and TypeScript reports it (ADR-0408, #2592). `COMP-066` and `GRP-019` are added.
+
+v3.30.0 also gives Swift a reporting route for a failed background construct or destruct hook: `ComponentVMBase.backgroundErrors` sends the hook error once after the foreground rollback, and the forwarding decorators return the wrapped VM's publisher (ADR-0409, #2593). Chapter 02 §2.5 and chapter 11 §2 and §4 replace the Swift limitation, and ADR-0109 records it as lifted. No conformance ID is added.

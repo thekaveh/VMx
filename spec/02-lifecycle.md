@@ -261,8 +261,8 @@ emission is marshalled onto `IDispatcher.Foreground` (`11-threading.md §4`). C#
 async callers receive the original exception through the returned `Task` after
 rollback; a caller that used the synchronous fire-and-forget entry point has no
 returned outcome surface. Non-C# flavors expose no async lifecycle waiter, and
-Swift's non-throwing scheduler closure cannot redeliver a background hook error
-to the already-returned caller (ADR-0053, ADR-0109). `OnDispose` is **not**
+Swift sends a background hook error on the VM's `backgroundErrors` publisher
+after rollback (ADR-0409). `OnDispose` is **not**
 subject to rollback — `dispose()` is terminal and idempotent.
 
 This behavior is verified by `LIFE-014`. Coordination between an admitted hook
