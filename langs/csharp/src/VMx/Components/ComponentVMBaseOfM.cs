@@ -15,6 +15,9 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
 {
     private M _model;
     private string _modeledHint;
+    // The hint last published as ModeledHint: a nested assignment that keeps the committed
+    // hint publishes it once (ADR-0396).
+    private string _publishedHint;
     private readonly Func<M, string> _modeledHinter;
     private readonly Func<M, M, bool> _modelEquals;
     private readonly Action<M>? _onModelChanged;
@@ -81,6 +84,7 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
         _modelEquals = modelEquals ?? EqualityComparer<M>.Default.Equals;
         _onModelChanged = onModelChanged;
         _modeledHint = modeledHinter(initialModel);
+        _publishedHint = _modeledHint;
     }
 
     /// <summary>
@@ -119,7 +123,7 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
     ///   <item><description>No-op if the model equality reports the new value equal to the current value.</description></item>
     ///   <item><description>Sets field, emits PropertyChangedMessage("Model").</description></item>
     ///   <item><description>Raises INotifyPropertyChanged.PropertyChanged.</description></item>
-    ///   <item><description>Recomputes ModeledHint; if changed, emits its message.</description></item>
+    ///   <item><description>Recomputes ModeledHint; if it differs from the last published hint, emits its message.</description></item>
     ///   <item><description>Invokes OnModelChanged callback if configured.</description></item>
     /// </list>
     /// </summary>
@@ -132,7 +136,6 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
         // Then commit Model and ModeledHint together, so every observer sees a
         // consistent pair (spec/05 §3, CVM-012).
         var newHint = _modeledHinter(value);
-        var hintChanged = !string.Equals(_modeledHint, newHint, StringComparison.Ordinal);
         var generation = ++_modelGeneration;
         _model = value;
         _modeledHint = newHint;
@@ -145,8 +148,11 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
         // outer call stops here (CVM-012).
         if (generation == _modelGeneration)
         {
-            if (hintChanged)
+            if (!string.Equals(_modeledHint, _publishedHint, StringComparison.Ordinal))
+            {
+                _publishedHint = _modeledHint;
                 FirstFailure.Capture(ref firstError, () => NotifyPropertyChanged(nameof(ModeledHint)));
+            }
             FirstFailure.Capture(ref firstError, () => _onModelChanged?.Invoke(value));
         }
         firstError?.Throw();

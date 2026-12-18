@@ -92,4 +92,38 @@ public sealed class CVM_013_ModeledSetterOrder_Tests
         callbacks.Should().ContainSingle().Which.Should().Be(2, because: "the remaining steps ran before the failure was raised");
         hints.Should().Equal("hint:2");
     }
+
+    private sealed class PairVM : ComponentVMBaseOfM<(string Title, string Body)>
+    {
+        public PairVM((string Title, string Body) model)
+            : base("pair", "pair", model, pair => pair.Title, null, new TestHub(), new TestDispatcher(), null, null)
+        {
+        }
+
+        public override ViewModelType Type => ViewModelType.Component;
+
+        public void Assign((string Title, string Body) value) => ModelValue = value;
+
+        public (string Title, string Body) Current => ModelValue;
+    }
+
+    [Fact, Trait("Conformance", "CVM-013")]
+    public void CVM_013_Nested_Assignment_That_Keeps_The_Hint_Publishes_It_Once()
+    {
+        var vm = new PairVM(("a", "x"));
+        var names = new List<string>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            names.Add(e.PropertyName!);
+            if (e.PropertyName == "Model" && vm.Current.Body.EndsWith(' '))
+                vm.Assign((vm.Current.Title, vm.Current.Body.TrimEnd()));
+        };
+
+        vm.Assign(("b", "y "));
+
+        vm.Current.Should().Be(("b", "y"));
+        vm.ModeledHint.Should().Be("b");
+        names.Should().HaveCount(3, because: "the nested assignment keeps the committed hint b, which was never published, so it publishes it once")
+            .And.ContainInOrder("Model", "Model", "ModeledHint");
+    }
 }
