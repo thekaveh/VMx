@@ -589,6 +589,39 @@ final class MessageHubConformanceTests: XCTestCase {
         lateSubscription?.cancel()
     }
 
+    /// HUB-016 — A keyed subscriber that a `messages` subscriber adds during a
+    /// delivery misses that message even when the router runs after that
+    /// `messages` subscriber (spec/03 §3.7 rule 4, #2785). Combine fixes no order
+    /// among the subscribers of one subject, so each pass attaches the router
+    /// after the `messages` subscriber.
+    func testHub016KeyedSubscriberAddedBeforeTheRouterRunsMissesTheCurrentMessage() {
+        for pass in 0..<64 {
+            let hub = MessageHub()
+            let alpha = NSObject()
+            let late = Recorder()
+            var lateSubscription: AnyCancellable?
+            let plain = hub.messages.sink { message in
+                guard let pc = message as? PropertyChangedMessage, pc.propertyName == "a1" else {
+                    return
+                }
+                lateSubscription = hub.messages(from: alpha).sink { message in
+                    guard let pc = message as? PropertyChangedMessage else { return }
+                    late.entries.append(pc.propertyName)
+                }
+            }
+            // A keyed subscription of another sender attaches the router after `plain`.
+            let decoy = hub.messages(from: NSObject()).sink { _ in }
+
+            hub.send(PropertyChangedMessage(sender: alpha, senderName: "alpha", propertyName: "a1"))
+            hub.send(PropertyChangedMessage(sender: alpha, senderName: "alpha", propertyName: "a2"))
+
+            XCTAssertEqual(late.entries, ["a2"], "pass \(pass)")
+            plain.cancel()
+            decoy.cancel()
+            lateSubscription?.cancel()
+        }
+    }
+
     /// HUB-016 — The null hub's sender-keyed stream emits nothing and completes.
     func testHub016NullHubSenderKeyedStreamEmitsNothing() {
         let sender = NSObject()

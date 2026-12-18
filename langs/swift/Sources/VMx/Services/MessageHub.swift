@@ -69,7 +69,9 @@ extension MessageHubOverflowError: LocalizedError {
 /// alive while the entry exists, so its `ObjectIdentifier` key cannot be reused.
 private final class SenderRoute {
     let identity: AnyObject
-    let subject = PassthroughSubject<any Message, Never>()
+    /// Each message with the number of the delivery that carries it, so a
+    /// keyed subscription skips the delivery it joined during (§3.7 rule 4).
+    let subject = PassthroughSubject<(UInt64, any Message), Never>()
     var subscriptions = 0
 
     init(identity: AnyObject) {
@@ -141,7 +143,8 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
         private static let defaultDevelopmentDiagnostics = false
     #endif
     private let subject = PassthroughSubject<any Message, Never>()
-    // Sender-keyed route (spec/03 §3.7). `routeLock` guards these four fields.
+    // Sender-keyed route (spec/03 §3.7). `routeLock` guards `routes`,
+    // `routeCancellable`, `routesEnded`, `routedDelivery` and `routerToken`.
     // No subscriber callback runs under it, and no removed entry is released
     // under it: a deinit may send on this hub. `subject` is subscribed under it
     // only while `routesEnded` is false, so `subject` is not completing then.
@@ -149,6 +152,12 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
     private var routes: [ObjectIdentifier: SenderRoute] = [:]
     private var routeCancellable: AnyCancellable?
     private var routesEnded = false
+    /// The number of the delivery in progress; a keyed subscription skips the
+    /// delivery it joined during (spec/03 §3.1, §3.7 rule 4).
+    private var routedDelivery: UInt64 = 0
+    /// The attached router's identity. A router whose token is no longer the
+    /// current one delivers nothing, so one message never reaches two routers.
+    private var routerToken: AnyObject?
     private let gate = NSCondition()
     private let diagnosticHandler: ((MessageHubOverflowError) -> Void)?
     /// Whether a drain applies the development drain bound (spec/03 §3.3).
@@ -402,6 +411,9 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
             if developmentDiagnostics {
                 messageTypes.insert(String(describing: type(of: message)))
             }
+            routeLock.lock()
+            routedDelivery &+= 1
+            routeLock.unlock()
             subject.send(message)
             guard developmentDiagnostics else { continue }
             delivered += 1
@@ -510,18 +522,25 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
         let route = routes[key] ?? SenderRoute(identity: identity)
         routes[key] = route
         route.subscriptions += 1
+        // A subscription made during a delivery skips that delivery.
+        let joinedAt = routedDelivery
         if routeCancellable == nil {
             // `routesEnded` is false, so `completeSubject` has not begun to
             // complete `subject`: the router receives no completion here.
+            let token = NSObject()
+            routerToken = token
             routeCancellable = subject.sink { [weak self] message in
-                self?.deliverToSenderRoute(message)
+                self?.deliverToSenderRoute(message, router: token)
             }
         }
         routeLock.unlock()
-        return route.subject.handleEvents(
-            receiveCompletion: { [weak self] _ in self?.leaveSenderRoute(key, lease) },
-            receiveCancel: { [weak self] in self?.leaveSenderRoute(key, lease) }
-        ).eraseToAnyPublisher()
+        return route.subject
+            .filter { $0.0 > joinedAt }
+            .map { $0.1 }
+            .handleEvents(
+                receiveCompletion: { [weak self] _ in self?.leaveSenderRoute(key, lease) },
+                receiveCancel: { [weak self] in self?.leaveSenderRoute(key, lease) }
+            ).eraseToAnyPublisher()
     }
 
     /// Releases one keyed subscription. Its sender's entry goes with the
@@ -541,6 +560,7 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
             if routes.isEmpty {
                 detached = routeCancellable
                 routeCancellable = nil
+                routerToken = nil
             }
         }
         routeLock.unlock()
@@ -550,12 +570,19 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
 
     /// Hands `message` to the keyed subscribers of its sender. It runs inside
     /// the delivery of `message` on `subject`; `routeLock` covers only the lookup.
-    private func deliverToSenderRoute(_ message: any Message) {
+    /// A router that is no longer the attached one delivers nothing, so a router
+    /// still being cancelled cannot deliver a message a second time.
+    private func deliverToSenderRoute(_ message: any Message, router: AnyObject) {
         let key = ObjectIdentifier(message.senderObject)
         routeLock.lock()
+        guard routerToken === router else {
+            routeLock.unlock()
+            return
+        }
         let route = routes[key]
+        let delivery = routedDelivery
         routeLock.unlock()
-        route?.subject.send(message)
+        route?.subject.send((delivery, message))
     }
 
     /// Ends the route before `subject` completes. Returns the entries whose
@@ -567,6 +594,7 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
         routes.removeAll()
         let detached = routeCancellable
         routeCancellable = nil
+        routerToken = nil
         routeLock.unlock()
         detached?.cancel()
         return ended

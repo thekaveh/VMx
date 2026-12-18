@@ -1238,4 +1238,69 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
         XCTAssertEqual(completedOn.value, [b.value], "h did not complete once, at B's outer exit")
         XCTAssertEqual(h.borrowedScopeDepthForTesting, 0)
     }
+
+    /// HUB-016 — A keyed subscriber receives each message once while other
+    /// threads attach and release the hub's router (#2785).
+    func testKeyedSubscriberReceivesEachMessageOnceWhileTheRouterReattaches() {
+        let hub = MessageHub()
+        let a = NSObject()
+        let b = NSObject()
+        let stop = RouterChurnState()
+        let group = DispatchGroup()
+        for _ in 0..<3 {
+            group.enter()
+            DispatchQueue.global().async {
+                while !stop.isStopped {
+                    hub.messages(from: a).sink { _ in }.cancel()
+                }
+                group.leave()
+            }
+        }
+        let deadline = Date().addingTimeInterval(4)
+        var duplicates = 0
+        while Date() < deadline {
+            let count = RouterChurnState()
+            let subscription = hub.messages(from: b).sink { _ in count.increment() }
+            hub.send(PropertyChangedMessage(sender: b, senderName: "b", propertyName: "p"))
+            subscription.cancel()
+            if count.value != 1 {
+                duplicates += 1
+                break
+            }
+        }
+        stop.stop()
+        XCTAssertEqual(group.wait(timeout: .now() + 10), .success, "the churn threads stop within the cap")
+        XCTAssertEqual(duplicates, 0, "a keyed subscriber received one message other than once")
+    }
+}
+
+/// A lock-protected stop flag and counter for the router re-attach test.
+private final class RouterChurnState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    private var count = 0
+
+    var isStopped: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopped
+    }
+
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+
+    func stop() {
+        lock.lock()
+        stopped = true
+        lock.unlock()
+    }
+
+    func increment() {
+        lock.lock()
+        count += 1
+        lock.unlock()
+    }
 }
