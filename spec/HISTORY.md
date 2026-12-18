@@ -1292,3 +1292,5 @@ v3.30.0 also makes member registration refuse a view-model that has a container 
 v3.30.0 also makes the Python `HierarchicalVMBuilder.build()` require `vm_factory`, as C#, TypeScript and Swift do (chapter 18 §2.1, ADR-0404, #1592, `HIER-015`). Before, it fell back to `HierarchicalVM`.
 
 v3.30.0 also makes the Python parameterized command take a parameter of type `T` with no default, as the spec states and the other flavors do (ADR-0405, #1594). No spec text changes.
+
+v3.30.0 also lets a caller post a notification from synchronous code: `Post` needs no running event loop or async runtime, and the notification is pending when the call returns. Python `post` returns `NotificationFuture`, which can be awaited on any running loop or read with `result(timeout)`, instead of `asyncio.Future` (ADR-0406, #1857). `NOTIF-027` covers the rule in every flavor.

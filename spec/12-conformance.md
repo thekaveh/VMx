@@ -2702,6 +2702,20 @@ and `RemainingTime` and `Opacity` are still 60 s and 1.0
 
 > Spec: `16-notifications.md` §6, ADR-0320.
 
+### NOTIF-027 — A post from synchronous code needs no event loop or async runtime — spec v3.30.0
+
+**Given** a `NotificationHub` with a `Pending` subscriber, and a calling thread
+with no running event loop or async runtime
+**When** a synchronous function posts a `Notification` `n`
+**Then** the call returns without raising
+**And** the latest `Pending` value contains `n`
+**And** a post of `n` to `NullNotificationHub` from the same function returns
+without raising
+
+Swift posts with `postWithoutWaiting(_:)`.
+
+> Spec: `16-notifications.md` §2.1 and §3, ADR-0406.
+
 ______________________________________________________________________
 
 ## 20. CompositeVM additions and SearchableState (`COMP-NNN`, `SRCH-NNN`)

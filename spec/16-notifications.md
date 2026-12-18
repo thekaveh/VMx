@@ -97,6 +97,11 @@ is already pending, or a call after dispose, does nothing (ADR-0300).
 - Returns an awaitable that completes when `Resolve(notification, …)` is
   called for this exact instance. The completed value is the
   `NotificationReaction` passed to `Resolve`.
+- A caller MAY post from synchronous code. `Post` needs no running event loop
+  or async runtime on the calling thread, and the notification is in the
+  pending list when the call returns. Swift meets this with
+  `postWithoutWaiting(_:)`; Python returns a `NotificationFuture` that can be
+  awaited or read with `result(timeout)` (ADR-0406).
 - Posting the same `notification` instance while it is still pending is
   implementation-defined; implementations SHOULD return the existing
   awaitable rather than silently dropping it. Callers wanting two
@@ -156,7 +161,8 @@ delivered later, in order (ADR-0280).
 Per the convention from ADR-0017, `NullNotificationHub` is the null-object
 variant:
 
-- `Post(notification)` returns a task that completes with `Approve` immediately.
+- `Post(notification)` works from any thread, with no running loop, and returns
+  a task that completes with `Approve` immediately.
 - `Resolve(notification, reaction)` is a no-op.
 - `Pending` is an observable that emits the empty list once and completes.
 
@@ -439,5 +445,6 @@ of each ID.
 | `NOTIF-024`                                        | §2 cross-thread delivery wait (ADR-0280)                         |
 | `NOTIF-025`                                        | §6 change stream and tick interval (ADR-0316)                    |
 | `NOTIF-026`                                        | §6 no-expiry factory (ADR-0320)                                  |
+| `NOTIF-027`                                        | §2.1 post from synchronous code (ADR-0406)                       |
 | `DISP-003`                                         | §2.4 hub disposal                                                |
 | `DISP-004`                                         | §6 and §7 repeated rendering-VM disposal                         |
