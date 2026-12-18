@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use vmx::{ChangeSet, ChangeSetDiff};
+use vmx::{ChangeSet, ChangeSetDiff, SelectionSet};
 
 fn empty<K>() -> ChangeSetDiff<K> {
     ChangeSetDiff {
@@ -151,4 +151,75 @@ fn col_092_disposal_clears_the_set_and_completes_pending() {
     assert_eq!(completions.load(Ordering::SeqCst), 1);
     assert_eq!(set.count(), 0);
     assert_eq!(set.take(), empty());
+}
+
+/// COL-098 — a failing ChangeSet or SelectionSet subscriber does not stop the others
+#[test]
+fn a_failing_change_set_or_selection_set_subscriber_does_not_stop_the_others() {
+    // Rust catches each subscriber's panic, so the mark and the add return
+    // normally (spec 03 §3.6 rule 5).
+    let changes = ChangeSet::<i32>::new();
+    let a = Arc::new(AtomicUsize::new(0));
+    let b = Arc::new(AtomicUsize::new(0));
+    let _subscription_a = changes.pending().subscribe({
+        let a = Arc::clone(&a);
+        move |()| {
+            if a.fetch_add(1, Ordering::SeqCst) == 0 {
+                panic!("A");
+            }
+        }
+    });
+    let _subscription_b = changes.pending().subscribe({
+        let b = Arc::clone(&b);
+        move |()| {
+            b.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+
+    changes.mark_added(1);
+    let _ = changes.take();
+    changes.mark_added(2);
+
+    assert_eq!(
+        a.load(Ordering::SeqCst),
+        2,
+        "the failing subscriber stays attached"
+    );
+    assert_eq!(
+        b.load(Ordering::SeqCst),
+        2,
+        "a failing subscriber does not stop a later one"
+    );
+
+    let selection = SelectionSet::<i32>::new();
+    let c = Arc::new(AtomicUsize::new(0));
+    let d = Arc::new(AtomicUsize::new(0));
+    let _subscription_c = selection.changed().subscribe({
+        let c = Arc::clone(&c);
+        move |_: Vec<i32>| {
+            if c.fetch_add(1, Ordering::SeqCst) == 0 {
+                panic!("C");
+            }
+        }
+    });
+    let _subscription_d = selection.changed().subscribe({
+        let d = Arc::clone(&d);
+        move |_: Vec<i32>| {
+            d.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+
+    selection.add(1);
+    selection.add(2);
+
+    assert_eq!(
+        c.load(Ordering::SeqCst),
+        2,
+        "the failing subscriber stays attached"
+    );
+    assert_eq!(
+        d.load(Ordering::SeqCst),
+        2,
+        "a failing subscriber does not stop a later one"
+    );
 }

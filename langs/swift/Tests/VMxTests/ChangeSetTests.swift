@@ -140,4 +140,32 @@ final class ChangeSetTests: XCTestCase {
         XCTAssertEqual(Set(diff.changed).count, 4000)
         XCTAssertTrue(set.isEmpty)
     }
+
+    /// COL-098 — a ChangeSet or SelectionSet subscriber does not stop the others. Swift
+    /// subscribers cannot fail, so every subscriber receives each signal and value.
+    func testCol098EverySubscriberReceivesEachSignalAndValue() {
+        let changes = ChangeSet<Int>()
+        var a = 0
+        var b = 0
+        let subscriptionA = changes.pending.sink { a += 1 }
+        let subscriptionB = changes.pending.sink { b += 1 }
+        changes.markAdded(1)
+        _ = changes.take()
+        changes.markAdded(2)
+        XCTAssertEqual(a, 2)
+        XCTAssertEqual(b, 2)
+
+        let selection = SelectionSet<Int>()
+        var c = 0
+        var d = 0
+        let subscriptionC = selection.changed.sink { _ in c += 1 }
+        let subscriptionD = selection.changed.sink { _ in d += 1 }
+        _ = selection.add(1)
+        _ = selection.add(2)
+        XCTAssertEqual(c, 2)
+        XCTAssertEqual(d, 2)
+        for subscription in [subscriptionA, subscriptionB, subscriptionC, subscriptionD] {
+            subscription.cancel()
+        }
+    }
 }

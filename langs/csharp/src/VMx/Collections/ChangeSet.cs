@@ -1,6 +1,7 @@
 using System.Reactive;
-using System.Reactive.Linq;
 using System.Reactive.Subjects;
+using System.Runtime.ExceptionServices;
+using VMx.Internal;
 
 namespace VMx.Collections;
 
@@ -39,8 +40,19 @@ public sealed class ChangeSet<TKey> : IDisposable where TKey : notnull
     // Never disposed: a mark that passed the gate may still emit after Dispose completes the
     // stream, and a disposed subject would throw on that emission instead of ignoring it.
     private readonly Subject<Unit> _pending = new();
+
+    // Isolates each Pending subscriber: a failing one does not stop the others and stays
+    // attached, and the mark or Dispose call rethrows the first failure (spec/03 §3.6, ADR-0398).
+    private readonly IsolatedObservable<Unit> _pendingView;
     private long _nextSeq;
     private bool _disposed;
+
+    /// <summary>Creates an empty change set.</summary>
+    public ChangeSet()
+    {
+        _pendingView = new IsolatedObservable<Unit>(
+            _pending, captureCompletionFailures: true, captureNextFailures: true);
+    }
 
     /// <summary>The number of keys with a pending change.</summary>
     public int Count
@@ -64,7 +76,12 @@ public sealed class ChangeSet<TKey> : IDisposable where TKey : notnull
     /// Emits once each time a mark makes an empty set non-empty, and at no other time. It has no
     /// replay, and it completes when the set is disposed.
     /// </summary>
-    public IObservable<Unit> Pending => _pending.AsObservable();
+    /// <remarks>
+    /// A subscriber that fails does not stop the others and stays attached. The mark or
+    /// <see cref="Dispose"/> call rethrows the first failure after every subscriber ran
+    /// (spec/03 §3.6, ADR-0398).
+    /// </remarks>
+    public IObservable<Unit> Pending => _pendingView;
 
     /// <summary>Marks <paramref name="key"/> as added since the last take.</summary>
     /// <param name="key">The key that was added.</param>
@@ -129,7 +146,11 @@ public sealed class ChangeSet<TKey> : IDisposable where TKey : notnull
             _entries.Clear();
         }
 
-        _pending.OnCompleted();
+        // Every subscriber completes; then the first failure is rethrown (call-fed, ADR-0398).
+        ExceptionDispatchInfo? first = null;
+        FirstFailure.Capture(ref first, _pending.OnCompleted);
+        first ??= _pendingView.TakeCompletionFailure();
+        first?.Throw();
     }
 
     private void Mark(TKey key, Kind mark)
@@ -152,7 +173,14 @@ public sealed class ChangeSet<TKey> : IDisposable where TKey : notnull
             _entries.Add(key, (mark, ++_nextSeq));
         }
 
-        if (wasEmpty) _pending.OnNext(Unit.Default);
+        if (!wasEmpty) return;
+        // Every subscriber runs; then the first failure is rethrown (call-fed, ADR-0398). Known
+        // limit: the view has one capture slot, so two threads whose marks fail at once can
+        // raise each other's failure, as with SelectionSet.
+        ExceptionDispatchInfo? first = null;
+        FirstFailure.Capture(ref first, () => _pending.OnNext(Unit.Default));
+        first ??= _pendingView.TakeNextFailure();
+        first?.Throw();
     }
 
     // spec/21 §10.1: the pending kind after `mark` when the key holds `pending`; null leaves the set.

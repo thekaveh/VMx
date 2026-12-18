@@ -237,6 +237,8 @@ These rules apply to the hub and to the library channels below (ADR-0191):
   its `PropertyChanged` handlers (chapter 21 §6.2, ADR-0239);
 - `NotificationHub.Pending` (chapter 16 §2.3, ADR-0274).
 - `TreeSelection.CurrentChanged` (chapter 18 §10.3, ADR-0277).
+- `ChangeSet.Pending` (chapter 21 §10.3, ADR-0398).
+- `SelectionSet.Changed` (chapter 21 §11.2, ADR-0398).
 
 Only these deliveries are *call-fed*:
 
@@ -246,6 +248,8 @@ Only these deliveries are *call-fed*:
 - a `TreeSelection` `Select` or `Clear` call;
 - a command disposal, with its final `CanExecuteChanged` (chapter 04 §5, §8.4);
 - a `NotificationHub` `Post`, `Resolve` or `Dispose` call (chapter 16 §2.3);
+- a `ChangeSet` mark or disposal, and a `SelectionSet` operation or disposal
+  (chapter 21 §10.3, §11.2, ADR-0398);
 - a token-paging load or refresh, with all of its notification steps (chapter
   21 §6.2).
 

@@ -10,6 +10,8 @@ import {
   ChangeSet,
   type ChangeSetDiff,
 } from "../../src/collections/changeSet.js";
+import { SelectionSet } from "../../src/collections/selectionSet.js";
+import { allowRxUnhandledErrors } from "../setup.js";
 
 describe("COL-088", () => {
   it("marks of one key coalesce by the spec 21 §10.1 table", () => {
@@ -218,5 +220,45 @@ describe("COL-092", () => {
     expect(completions).toBe(1);
     expect(set.count).toBe(0);
     expect(set.take()).toEqual({ added: [], changed: [], removed: [] });
+  });
+});
+
+describe("COL-098", () => {
+  it("a failing ChangeSet or SelectionSet subscriber does not stop the others", () => {
+    // rxjs reports a throwing subscriber on its own and keeps delivering, so the
+    // mark and the add return normally (spec 03 §3.6 rule 5).
+    allowRxUnhandledErrors();
+    const changes = new ChangeSet<number>();
+    let a = 0;
+    let b = 0;
+    changes.pending.subscribe(() => {
+      a += 1;
+      if (a === 1) throw new Error("A");
+    });
+    changes.pending.subscribe(() => {
+      b += 1;
+    });
+
+    expect(() => changes.markAdded(1)).not.toThrow();
+    changes.take();
+    changes.markAdded(2);
+
+    expect([a, b]).toEqual([2, 2]);
+
+    const selection = new SelectionSet<number>();
+    let c = 0;
+    let d = 0;
+    selection.changed.subscribe(() => {
+      c += 1;
+      if (c === 1) throw new Error("C");
+    });
+    selection.changed.subscribe(() => {
+      d += 1;
+    });
+
+    expect(() => selection.add(1)).not.toThrow();
+    selection.add(2);
+
+    expect([c, d]).toEqual([2, 2]);
   });
 });
