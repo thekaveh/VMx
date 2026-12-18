@@ -1670,7 +1670,7 @@ three times
 **When** the factory then returns a valid snapshot
 **Then** `walk(root)` yields `root`, `A`, `B` and the new children
 
-### UTIL-006 — `walk` yields a node once per path that reaches it
+### UTIL-005 — `walk` yields a node once per path that reaches it
 
 **Given** a tree `root` with child `n`, both materialized, a `CompositeVM` `favorites` that holds `n`, and a `CompositeVM` `app` with children `[root, favorites]`
 **When** `walk(app)` is materialized

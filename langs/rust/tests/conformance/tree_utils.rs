@@ -495,7 +495,7 @@ fn forwarding_composite_decorator_is_a_tree_node_whose_children_walk() {
     assert_eq!(nodes[2].id(), leaf.id());
 }
 
-/// UTIL-006 — walk yields a node once per path that reaches it. Rust refuses
+/// UTIL-005 — walk yields a node once per path that reaches it. Rust refuses
 /// to add a node that has a tree parent to a composite with
 /// `InconsistentParent` (ADR-0401, ADR-0009 §2.46), so `n` keeps its tree
 /// parent, has one path, and `walk` yields it once.

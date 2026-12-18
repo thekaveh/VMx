@@ -15,7 +15,7 @@ namespace VMx.Conformance.Tests;
 /// <summary>
 /// Conformance tests for <see cref="VMx.Composites.CompositeVMBase{VM}.BatchUpdate"/>
 /// (COMP-012, COMP-013, GRP-005, GRP-006) and the <c>VMx.Tree</c> utilities
-/// (UTIL-001..003, UTIL-006). See spec/06-composite-vm.md, spec/07-group-vm.md,
+/// (UTIL-001..003, UTIL-005). See spec/06-composite-vm.md, spec/07-group-vm.md,
 /// spec/13-tree-utilities.md, and spec/12-conformance.md.
 /// </summary>
 public class BatchUpdateAndTreeUtilitiesConformanceTests
@@ -375,7 +375,7 @@ public class BatchUpdateAndTreeUtilitiesConformanceTests
         visited.Should().ContainInOrder("root", "a", "b", "b1");
     }
 
-    // ── UTIL-006 — walk yields a node once per path that reaches it ──────────
+    // ── UTIL-005 — walk yields a node once per path that reaches it ──────────
 
     private sealed class WalkNode(string name, Func<WalkNode, IEnumerable<WalkNode>>? factory = null)
         : HierarchicalVM<string, WalkNode>(
@@ -389,11 +389,11 @@ public class BatchUpdateAndTreeUtilitiesConformanceTests
     }
 
     /// <summary>
-    /// UTIL-006: a tree node that a composite also holds is yielded once per
+    /// UTIL-005: a tree node that a composite also holds is yielded once per
     /// path, in pre-order, and Find returns the first match (spec/13 §2, ADR-0401).
     /// </summary>
-    [Fact, Trait("Conformance", "UTIL-006")]
-    public void UTIL_006_Walk_Yields_A_Node_Once_Per_Path_That_Reaches_It()
+    [Fact, Trait("Conformance", "UTIL-005")]
+    public void UTIL_005_Walk_Yields_A_Node_Once_Per_Path_That_Reaches_It()
     {
         var (hub, dispatcher) = MakeServices();
 

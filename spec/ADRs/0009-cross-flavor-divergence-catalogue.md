@@ -811,7 +811,7 @@ Rust give their containers none.
   `Err(VmxError::InconsistentParent)`, and the node keeps its tree parent. The
   parent transfer (`begin_parent_transfer` in `langs/rust/src/tree.rs`) refuses
   a child that has a parent id and no container handle. The Rust tests of
-  `HIER-052` and `UTIL-006` assert the refusal.
+  `HIER-052` and `UTIL-005` assert the refusal.
 - **Reason**: the owner chose to record the difference rather than change the
   Rust parent transfer first (ADR-0401, #1960). A later Rust issue can remove
   it.

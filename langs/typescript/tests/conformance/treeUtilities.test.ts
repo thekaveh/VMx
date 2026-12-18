@@ -284,10 +284,10 @@ describe("UTIL-004", () => {
 });
 
 // ---------------------------------------------------------------------------
-// UTIL-006
+// UTIL-005
 // ---------------------------------------------------------------------------
 
-describe("UTIL-006", () => {
+describe("UTIL-005", () => {
   it("walk yields a node once per path that reaches it", () => {
     const hub = makeHub();
     const disp = makeDispatcher();

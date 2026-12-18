@@ -1283,4 +1283,4 @@ v3.30.0 also adds `ChangeSet.Pending` and `SelectionSet.Changed` to the chapter 
 
 v3.30.0 also records that Rust getters of private change channels return subscribe-only handles: `MessageStream` for a hub and `ReadOnlyValueStream<T>` for a typed stream, so a caller can subscribe but cannot send or dispose. Triggers and derived-property sources accept either form; the `hub()` getters are unchanged (ADR-0399, #1846). No conformance ID is added.
 
-v3.30.0 also records that a tree node can also be one composite's child and its `Current`, with the tree link non-owning, and that `walk` yields a node once per path (ADR-0401, #1960, `HIER-052`, `UTIL-006`). No library behavior changes; Rust refuses the add.
+v3.30.0 also records that a tree node can also be one composite's child and its `Current`, with the tree link non-owning, and that `walk` yields a node once per path (ADR-0401, #1960, `HIER-052`, `UTIL-005`). No library behavior changes; Rust refuses the add.

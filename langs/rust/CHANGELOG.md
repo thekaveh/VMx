@@ -20,7 +20,7 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
 
-- `HIER-052` and `UTIL-006` conformance tests: a tree node can also be a composite's child and `Current` in the other flavors, and `walk` yields a node once per path. Rust keeps its refusal: `CompositeVm::add` of a node that has a tree parent returns `Err(VmxError::InconsistentParent)`, and the node keeps its tree parent (ADR-0401, ADR-0009 §2.46, #1960).
+- `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current` in the other flavors, and `walk` yields a node once per path. Rust keeps its refusal: `CompositeVm::add` of a node that has a tree parent returns `Err(VmxError::InconsistentParent)`, and the node keeps its tree parent (ADR-0401, ADR-0009 §2.46, #1960).
 
 - `CVM-017` tests the existing model equality.
 

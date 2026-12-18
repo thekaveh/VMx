@@ -1,5 +1,5 @@
 //
-// Tree-utilities conformance tests — UTIL-001..003 and UTIL-006
+// Tree-utilities conformance tests — UTIL-001..003 and UTIL-005
 // (spec/13-tree-utilities.md).
 // Ports langs/typescript/tests/conformance/treeUtilities.test.ts.
 //
@@ -120,7 +120,7 @@ final class TreeUtilitiesTests: XCTestCase {
         XCTAssertNil(missing)
     }
 
-    /// UTIL-006 — walk yields a node once per path that reaches it, in
+    /// UTIL-005 — walk yields a node once per path that reaches it, in
     /// pre-order, and find returns the first match (spec/13 §2, ADR-0401).
     func testUtil006WalkYieldsANodeOncePerPath() throws {
         let hub = MessageHub()

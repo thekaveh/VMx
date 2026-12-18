@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-17
-- **Spec version:** 3.30.0 (chapter 18 §10, chapter 13 §2; `HIER-052`, `UTIL-006`)
+- **Spec version:** 3.30.0 (chapter 18 §10, chapter 13 §2; `HIER-052`, `UTIL-005`)
 - **Clarifies:** [ADR-0164](0164-tree-selection-helper.md) §1. Related:
   [ADR-0009](0009-cross-flavor-divergence-catalogue.md),
   [ADR-0105](0105-atomic-hierarchy-attachment.md),
@@ -67,7 +67,7 @@ tree still composes `TreeSelection` on the root.
 that a composite also holds, is yielded once per path, in pre-order. `find`
 returns the first match in that order. All five flavors walk this way today.
 
-`UTIL-006` pins this rule.
+`UTIL-005` pins this rule.
 
 ### 2.3 Rust refuses the add
 
@@ -75,14 +75,14 @@ Rust keeps its refusal. `CompositeVm::add` of a node that has a tree parent
 returns `Err(VmxError::InconsistentParent)`, and the node keeps its tree
 parent. The owner chose to record the difference (#1960, 2026-12-13) rather
 than change the Rust parent transfer first. ADR-0009 §2.46 records it, and the
-Rust tests of `HIER-052` and `UTIL-006` assert the refusal. A later Rust issue
+Rust tests of `HIER-052` and `UTIL-005` assert the refusal. A later Rust issue
 can remove the difference.
 
 ## 3. Consequences
 
 - No library code changes. Chapter 18 §10, chapter 13 §2, the docs page and
   the four doc comments now describe the behavior that the flavors have.
-- Two conformance IDs: `HIER-052` (chapter 12 §25) and `UTIL-006`
+- Two conformance IDs: `HIER-052` (chapter 12 §25) and `UTIL-005`
   (chapter 12 §14). Each flavor has one passing test per ID.
 - ADR-0164 §1's premise that tree nodes never set the container
   back-reference holds only for a node that no container holds. ADR-0164's
