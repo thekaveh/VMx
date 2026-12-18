@@ -16,6 +16,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current`, and `walk` yields a node once per path (ADR-0401, #1960).
 
+- `UTIL-006` conformance test: `walk`, `find` and `walkExpanded` read the children of a view-model that is not a container from its `[Symbol.iterator]`, its tree-children hook, and a view-model without one is a leaf (spec/13 §2, ADR-0402, #1612).
+
 - `npm run check:size` and per-entry gzip size budgets (`size-budgets.json`), checked in CI (#1720).
 
 - `asCapability(obj, name)` and `CapabilityMap` give a typed check over the capability marker: it returns the interface of a capability that `obj` declared with `declareCapabilities`, or `undefined`, so a consumer needs no local shape or cast. `hasCapability` is unchanged (ADR-0345).
@@ -426,6 +428,7 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
   to `factory6` stay as `@deprecated` constructor overloads, which 4.0.0
   removes. The option types `ComponentVMOfInit`, `CompositeVMInit`,
   `CompositeVMOfInit`, `GroupVMInit` and `AggregateVMInit` are exported (#2559).
+- The tree walks' `components()` route for view-models that are not VMx aggregates: `walk`, `walkExpanded` and `find` still read a `components()` function from a view-model that has no `[Symbol.iterator]`. Use `[Symbol.iterator]` to list a view-model's children; `@thekaveh/vmx` 4.0 removes the route (ADR-0009 §2.47, ADR-0402, #1612, #2788).
 
 ### Fixed
 

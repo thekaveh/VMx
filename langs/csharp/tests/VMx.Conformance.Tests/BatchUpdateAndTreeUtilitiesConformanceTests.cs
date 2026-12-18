@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Specialized;
 using FluentAssertions;
 using VMx.Aggregates;
@@ -15,7 +16,7 @@ namespace VMx.Conformance.Tests;
 /// <summary>
 /// Conformance tests for <see cref="VMx.Composites.CompositeVMBase{VM}.BatchUpdate"/>
 /// (COMP-012, COMP-013, GRP-005, GRP-006) and the <c>VMx.Tree</c> utilities
-/// (UTIL-001..003, UTIL-005). See spec/06-composite-vm.md, spec/07-group-vm.md,
+/// (UTIL-001..003, UTIL-005, UTIL-006). See spec/06-composite-vm.md, spec/07-group-vm.md,
 /// spec/13-tree-utilities.md, and spec/12-conformance.md.
 /// </summary>
 public class BatchUpdateAndTreeUtilitiesConformanceTests
@@ -417,5 +418,41 @@ public class BatchUpdateAndTreeUtilitiesConformanceTests
 
         Walk(app).Select(vm => vm.Name).Should().Equal("app", "root", "n", "favorites", "n");
         Find(app, vm => ReferenceEquals(vm, n)).Should().BeSameAs(n);
+    }
+
+    // ── UTIL-006 — a view-model contributes children through its tree-children hook ──
+
+    // A view-model that is not a container and lists its children through
+    // IEnumerable<IComponentVM>, its tree-children hook (spec/13 §2, ADR-0402).
+    private sealed class Panel(string name, params IComponentVM[] kids)
+        : ComponentVMBase(name, new TestHub(), new TestDispatcher()), IEnumerable<IComponentVM>
+    {
+        public override ViewModelType Type => ViewModelType.Component;
+
+        public IEnumerator<IComponentVM> GetEnumerator() => ((IEnumerable<IComponentVM>)kids).GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    /// <summary>
+    /// UTIL-006: Walk, Find and WalkExpanded read a non-container view-model's
+    /// children from its IEnumerable&lt;IComponentVM&gt; hook, and a view-model
+    /// without one is a leaf (spec/13 §2, ADR-0402).
+    /// </summary>
+    [Fact, Trait("Conformance", "UTIL-006")]
+    public void UTIL_006_A_View_Model_Contributes_Children_Through_Its_Tree_Children_Hook()
+    {
+        var (hub, dispatcher) = MakeServices();
+
+        var b = MakeChild(hub, dispatcher, "B");
+        var c = MakeChild(hub, dispatcher, "C");
+        var a = new Panel("A", c);
+        var panel = new Panel("Panel", a, b);
+        var d = MakeChild(hub, dispatcher, "D");
+
+        Walk(panel).Select(vm => vm.Name).Should().Equal("Panel", "A", "C", "B");
+        Find(panel, vm => vm.Name == "C").Should().BeSameAs(c);
+        WalkExpanded(panel).Select(vm => vm.Name).Should().Equal("Panel", "A", "C", "B");
+        Walk(d).Select(vm => vm.Name).Should().Equal("D");
     }
 }

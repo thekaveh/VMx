@@ -24,6 +24,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current`, and `walk` yields a node once per path (ADR-0401, #1960).
 
+- `UTIL-006` conformance test: `walk`, `find` and `walk_expanded` read the children of a view-model that is not a container from its `__iter__`, its tree-children hook, and a view-model without one is a leaf (spec/13 §2, ADR-0402, #1612).
+
 - `vmx.testing`: `ManualDispatcher`, `create_test_services()`, and property and collection change recorders (ADR-0351, #367).
 
 - `messages_of(hub, message_type)` in `vmx.messages` and `vmx`: the hub messages of one class as a typed `Observable` (spec 03 §7.5, informative, ADR-0347, #1582).
@@ -251,6 +253,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 - `value_or(fallback)` on each async resource state class returns the carried value or the fallback (spec/23 §2, ADR-0362, `ARES-020`, #378).
 
 ### Changed
+
+- **BREAKING:** the tree walks read `components()` only from VMx aggregates; define `__iter__` to list a view-model's children (ADR-0402, #1612). Before, `walk`, `walk_expanded` and `find` also read a `components()` method from any view-model without `__iter__`; such a view-model that is not an aggregate is now a leaf (spec/13 §2).
 
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
 

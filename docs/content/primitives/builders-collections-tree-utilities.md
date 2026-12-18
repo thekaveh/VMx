@@ -671,6 +671,14 @@ Representative traversal contract:
 - `find(root, predicate)` returns the first match in walk order. In TypeScript,
   a type-guard predicate (`vm is T`) narrows the result to `T | null`.
 - `walk_expanded(root)` respects `IExpandable` boundaries
+- A view-model that is not a container or `HierarchicalVM` lists its children
+  through its flavor's tree-children hook: C# `IEnumerable<IComponentVM>`,
+  Python `__iter__`, TypeScript `[Symbol.iterator]`, Swift
+  `TreeChildrenProviding`, and Rust `TreeNode::try_children_nodes`. A
+  view-model without a hook is a leaf. `components()` is the aggregate slot
+  accessor, not a hook; TypeScript 3.x still reads it from any view-model, and
+  4.0 removes that route
+  ([spec/13 §2](../../../spec/13-tree-utilities.md#2-walk)).
 - `walk`, `walk_expanded`, and `find` report a children factory's invalid
   output as an error and leave the node retryable. Swift `walk`,
   `walkExpanded`, and `find` are `throws` functions, so each call needs `try`.
