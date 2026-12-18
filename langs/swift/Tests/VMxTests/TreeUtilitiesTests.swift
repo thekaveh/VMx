@@ -1,5 +1,5 @@
 //
-// Tree-utilities conformance tests — UTIL-001..003 and UTIL-005
+// Tree-utilities conformance tests — UTIL-001..003, UTIL-006 and UTIL-007
 // (spec/13-tree-utilities.md).
 // Ports langs/typescript/tests/conformance/treeUtilities.test.ts.
 //
@@ -11,6 +11,32 @@ import XCTest
 @testable import VMx
 
 private final class PathNode: HierarchicalVM<String, PathNode> {}
+
+/// A view-model that is not a container and lists its children through
+/// `TreeChildrenProviding` (spec/13 §2, ADR-0402).
+private final class Panel: ComponentVMBase, TreeChildrenProviding {
+    private let kids: [ComponentVMBase]
+
+    init(_ name: String, _ kids: [ComponentVMBase]) {
+        self.kids = kids
+        super.init(name: name, hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
+    }
+
+    var treeChildren: [ComponentVMBase] { kids }
+}
+
+private struct HookFailure: Error {}
+
+/// A `TreeChildrenProviding` view-model whose hook throws.
+private final class FailingPanel: ComponentVMBase, TreeChildrenProviding {
+    init() {
+        super.init(name: "failing", hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
+    }
+
+    var treeChildren: [ComponentVMBase] {
+        get throws { throw HookFailure() }
+    }
+}
 
 final class TreeUtilitiesTests: XCTestCase {
 
@@ -120,9 +146,9 @@ final class TreeUtilitiesTests: XCTestCase {
         XCTAssertNil(missing)
     }
 
-    /// UTIL-005 — walk yields a node once per path that reaches it, in
+    /// UTIL-006 — walk yields a node once per path that reaches it, in
     /// pre-order, and find returns the first match (spec/13 §2, ADR-0401).
-    func testUtil005WalkYieldsANodeOncePerPath() throws {
+    func testUtil006WalkYieldsANodeOncePerPath() throws {
         let hub = MessageHub()
         let dispatcher = ImmediateDispatcher.shared
         let n = PathNode(
@@ -141,5 +167,31 @@ final class TreeUtilitiesTests: XCTestCase {
         XCTAssertEqual(try walk(app).map(\.name), ["app", "root", "n", "favorites", "n"])
         let found = try find(app) { $0 === n }
         XCTAssertTrue(found === n)
+    }
+
+    /// UTIL-007 — A view-model contributes children through its tree-children hook
+    /// (`TreeChildrenProviding`), and a view-model without one is a leaf
+    /// (spec/13 §2, ADR-0402).
+    func testUtil007TreeChildrenHook() throws {
+        let b = makeLeaf("B")
+        let c = makeLeaf("C")
+        let a = Panel("A", [c])
+        let panel = Panel("Panel", [a, b])
+        let d = makeLeaf("D")
+
+        XCTAssertEqual(try walk(panel).map(\.name), ["Panel", "A", "C", "B"])
+        let found = try find(panel) { $0.name == "C" }
+        XCTAssertTrue(found === c)
+        XCTAssertEqual(try walkExpanded(panel).map(\.name), ["Panel", "A", "C", "B"])
+        XCTAssertEqual(try walk(d).map(\.name), ["D"])
+    }
+
+    /// An error thrown by a `TreeChildrenProviding` hook propagates from each walk
+    /// (spec/13 §2, ADR-0212).
+    func testTreeChildrenHookErrorPropagates() {
+        let root = FailingPanel()
+        XCTAssertThrowsError(try walk(root)) { XCTAssertTrue($0 is HookFailure) }
+        XCTAssertThrowsError(try walkExpanded(root)) { XCTAssertTrue($0 is HookFailure) }
+        XCTAssertThrowsError(try find(root) { _ in false }) { XCTAssertTrue($0 is HookFailure) }
     }
 }

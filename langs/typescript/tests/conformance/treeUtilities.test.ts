@@ -178,6 +178,8 @@ describe("UTIL-003", () => {
 // ---------------------------------------------------------------------------
 // VMX-023 — arity-independent aggregate traversal via the typed components()
 // accessor (no `component${i}` slot-name reflection bounded at 6).
+// The fixture is not a VMx aggregate, so it uses the deprecated 3.x route that
+// reads components() from any view-model (ADR-0009 §2.47, #2788).
 // ---------------------------------------------------------------------------
 
 class _Arity7Aggregate extends ComponentVMBase {
@@ -317,5 +319,52 @@ describe("UTIL-005", () => {
       "n",
     ]);
     expect(find(app, (node) => node === n)).toBe(n);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// UTIL-007
+// ---------------------------------------------------------------------------
+
+/** A view-model that is not a container and lists its children through
+ * `[Symbol.iterator]`, its tree-children hook (spec/13 §2, ADR-0402). */
+class Panel extends ComponentVMBase {
+  readonly #kids: readonly ComponentVMBase[];
+  constructor(
+    name: string,
+    hub: MessageHub,
+    dispatcher: IDispatcher,
+    kids: readonly ComponentVMBase[],
+  ) {
+    super({ name, hint: "", hub, dispatcher });
+    this.#kids = kids;
+  }
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+  *[Symbol.iterator](): Iterator<ComponentVMBase> {
+    yield* this.#kids;
+  }
+}
+
+describe("UTIL-007", () => {
+  it("a view-model contributes children through its tree-children hook", () => {
+    const hub = makeHub();
+    const disp = makeDispatcher();
+    const b = makeChild(hub, "B");
+    const c = makeChild(hub, "C");
+    const a = new Panel("A", hub, disp, [c]);
+    const panel = new Panel("Panel", hub, disp, [a, b]);
+    const d = makeChild(hub, "D");
+
+    expect([...walk(panel)].map((node) => node.name)).toEqual(["Panel", "A", "C", "B"]);
+    expect(find(panel, (node) => node.name === "C")).toBe(c);
+    expect([...walkExpanded(panel)].map((node) => node.name)).toEqual([
+      "Panel",
+      "A",
+      "C",
+      "B",
+    ]);
+    expect([...walk(d)].map((node) => node.name)).toEqual(["D"]);
   });
 });

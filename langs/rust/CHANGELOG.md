@@ -22,6 +22,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current` in the other flavors, and `walk` yields a node once per path. Rust keeps its refusal: `CompositeVm::add` of a node that has a tree parent returns `Err(VmxError::InconsistentParent)`, and the node keeps its tree parent (ADR-0401, ADR-0009 §2.46, #1960).
 
+- `UTIL-007` conformance test: `walk`, `find` and `walk_expanded` read the children of a view-model that is not a container from its `TreeNode::try_children_nodes`, its tree-children hook, and a view-model without one is a leaf (spec/13 §2, ADR-0402, #1612).
+
 - `CVM-017` tests the existing model equality.
 
 - `HierarchicalVm::materialized_subtree()` returns the node and its materialized descendants in pre-order, as a new list on each call. It calls no children factory, constructs no node and publishes no message, and a disposed descendant stays in the list. `is_children_materialized()` is unchanged apart from its doc comment, which now states that it reports whether a node holds a child cache. The `HIER-050` and `HIER-051` conformance tests cover both reads (spec/18 §4.1, ADR-0337).

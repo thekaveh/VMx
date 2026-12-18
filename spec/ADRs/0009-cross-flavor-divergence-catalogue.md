@@ -816,6 +816,21 @@ Rust give their containers none.
   Rust parent transfer first (ADR-0401, #1960). A later Rust issue can remove
   it.
 
+### 2.47 TypeScript components() tree route (deferred source break)
+
+Chapter 13 §2 names `[Symbol.iterator]` as the TypeScript tree-children hook,
+and `components()` is the aggregate slot accessor, not a hook (ADR-0402).
+
+- **TypeScript (3.x)**: `walk`, `walkExpanded` and `find` also read a
+  `components()` function from any view-model that has no `[Symbol.iterator]`,
+  and visit the view-models it returns as its children. The route is
+  deprecated; a view-model that is not an aggregate defines
+  `[Symbol.iterator]` instead.
+- **TypeScript (4.0)**: the walks read `components()` only from VMx
+  aggregates.
+- **Reason**: removing a released route is a source break, so it waits for the
+  TypeScript 4.0 major (#1612, #2788).
+
 ## 3. Rationale
 
 ADR-0006 already declares the principle; this ADR is its operational catalogue.

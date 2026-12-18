@@ -1680,6 +1680,18 @@ three times
 > Spec: `13-tree-utilities.md` §2, ADR-0401. Rust refuses to add `n` to
 > `favorites` with `InconsistentParent` (ADR-0009 §2.46), so `n` has one path.
 
+### UTIL-007 — A view-model contributes children through its tree-children hook
+
+**Given** a view-model `Panel` that is not a container, aggregate or `HierarchicalVM` and whose
+tree-children hook yields `A` then `B`, where `A`'s hook yields `C`, and a plain view-model `D`
+**When** `walk(Panel)`, `find(Panel, name == "C")`, `walk_expanded(Panel)` and `walk(D)` run
+**Then** `walk` yields `Panel, A, C, B`; `find` returns `C`; `walk_expanded` yields the same as `walk`;
+and `walk(D)` yields only `D`
+
+> Spec: `13-tree-utilities.md` §2 and §5, ADR-0402. The hook is C#
+> `IEnumerable<IComponentVM>`, Python `__iter__`, TypeScript `[Symbol.iterator]`,
+> Swift `TreeChildrenProviding` and Rust `TreeNode::try_children_nodes`.
+
 ______________________________________________________________________
 
 ## 15. Capability micro-interfaces (`CAP-NNN`) — spec v2.0 / v2.1
