@@ -100,6 +100,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
 
+- `ARES-021` conformance test: a `reset()` whose cleanup callback starts a load publishes one `state` change, the load's own (ADR-0410, #2747). No source change: TypeScript already published only while the reset was the latest change.
+
 - `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
 
 - `ForwardingVMBase` is exported from the root. It is the shared base of

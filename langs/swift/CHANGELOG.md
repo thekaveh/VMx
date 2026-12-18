@@ -142,6 +142,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `CMDD-020` conformance test: the composite runs its children in order; a Swift child cannot throw (ADR-0269).
 
+- `ARES-021` conformance test: a `reset()` whose cleanup callback starts a load publishes one `state` change, the load's own (ADR-0410, #2747).
+
 - `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
 
 - `HIER-045` conformance markers (ADR-0258, #1919).
@@ -1415,6 +1417,8 @@ A fixed aggregate slot refuses a view-model that another view-model registered w
 - `attachMany` rejects a resent parked item once when its key or parent-key selector fails, in the classify phase and in the index phase. Before, the parked copy and the incoming copy each got a `.selectorFailed` rejection (`HIER-029`, ADR-0281, #2739).
 
 - A keyed `messages(from:)` subscriber skips the delivery during which it subscribed, and receives each message once while the hub's router re-attaches. Each keyed delivery carries the number of its hub delivery, and a router that is no longer the attached one delivers nothing (spec 03 §3.1, §3.7 rules 1 and 4, `HUB-016`, #2785).
+
+- `AsyncResourceVM.reset()` publishes nothing further when its cleanup callback starts an operation or disposes the resource. Before, a load started from the callback was followed by a second `state` change, which read `Loading`, and three more `canExecuteChanged` sends (spec/23 §4, ADR-0410, `ARES-021`, #2747).
 
 ## [3.31.0] — unreleased source version
 

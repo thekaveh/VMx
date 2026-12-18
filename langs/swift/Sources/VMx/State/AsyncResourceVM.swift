@@ -230,7 +230,9 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
 
     /// Returns a loaded, failed or loading resource to `Idle` and releases its
     /// value through `cleanupValue`, once. Silent no-op from `Idle` and after
-    /// disposal; never calls the loader (ARES-016, ARES-017).
+    /// disposal; never calls the loader (ARES-016, ARES-017). If `cleanupValue`
+    /// starts an operation or disposes the resource, the reset publishes nothing
+    /// further (ADR-0410, ARES-021).
     public func reset() {
         resourceLock.lock()
         guard !resourceDisposed,
@@ -241,6 +243,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
             return
         }
         operationID &+= 1
+        let identity = operationID
         let active = operation
         operation = nil
         let accepted = stableState.value
@@ -252,7 +255,12 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         loadCommand.cancel()
         reloadCommand.cancel()
         accepted.map(cleanup)
-        notifyStateChanged()
+        // The cleanup may have started an operation or disposed the resource;
+        // that change publishes on its own, so the reset adds nothing (ADR-0410).
+        resourceLock.lock()
+        let shouldNotify = !resourceDisposed && operationID == identity
+        resourceLock.unlock()
+        if shouldNotify { notifyStateChanged() }
     }
 
     public override func _onDispose() {

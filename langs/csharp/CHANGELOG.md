@@ -97,6 +97,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
 
+- `ARES-021` conformance test: a `Reset()` whose cleanup callback starts a load publishes one `State` change, the load's own (ADR-0410, #2747).
+
 - `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
 
 - `HIER-045` conformance tests (ADR-0258, #1919). An eager `HierarchicalVM`
@@ -1275,6 +1277,8 @@ A fixed aggregate slot refuses a view-model that another view-model registered w
 - `NotificationHub.Pending` keeps a subscriber that throws attached, so it receives every later snapshot. `Pending` subscribes observers directly instead of through `Observable.Create`, whose auto-detach observer disposed a subscriber the first time it threw. A subscriber whose first snapshot throws is still refused and left out of the list (ADR-0274, #2782).
 
 - A new `NotificationHub.Pending` subscriber receives its replay before any snapshot that another thread delivers, as with the `BehaviorSubject` of 3.29. A delivery gate serializes the replay with deliveries; a replay handler that blocks until another thread's drainer runs can deadlock, as in 3.29 (#1876, #2776).
+
+- `AsyncResourceVM<T>.Reset()` publishes nothing further when its cleanup callback starts an operation or disposes the resource. Before, a load started from the callback was followed by a second `State` change, which read `Loading`, and three more `CanExecuteChanged` raises (spec/23 §4, ADR-0410, `ARES-021`, #2747).
 
 ## [VMx.Notifications 1.2.0] — unreleased source version
 
