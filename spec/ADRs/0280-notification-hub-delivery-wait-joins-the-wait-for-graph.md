@@ -1,6 +1,6 @@
 # ADR 0280 — The notification-hub delivery wait joins the wait-for graph
 
-- **Status:** Accepted
+- **Status:** Accepted (§2 item 3 amended by ADR-0411)
 - **Date:** 2026-12-06
 - **Spec version:** 3.30.0 (chapter 03 §4.1, chapter 16 §2; chapter 12 `NOTIF-024`)
 - **Extends:** [ADR-0172](0172-one-wait-for-graph-per-flavor.md). Related: #1877, #1876.

@@ -61,6 +61,10 @@ _PACKAGE_DEPENDENCY_IDS = {
         for framework, ids in _CORE_DEPENDENCY_IDS.items()
     },
 }
+# Companions that call VMx internals (ADR-0280) accept only the VMx major they
+# were built against (ADR-0411, #2779). The others keep the core version as a
+# minimum.
+_MAJOR_BOUNDED_COMPANIONS = {"VMx.Notifications"}
 
 
 def central_package_versions(props: Path = CENTRAL_PACKAGES) -> dict[str, str]:
@@ -606,7 +610,7 @@ def _validate_nuspec(
     data: bytes,
     package_id: str,
     version: str,
-    vmx_floor: str | None,
+    vmx_dependency: str | None,
     *,
     symbols: bool,
     dependencies_by_framework: dict[str, list[tuple[str, str]]],
@@ -647,7 +651,7 @@ def _validate_nuspec(
         ]
         framework = group.get("targetFramework", "")
         expected_dependencies = [
-            *([] if vmx_floor is None else [("VMx", vmx_floor)]),
+            *([] if vmx_dependency is None else [("VMx", vmx_dependency)]),
             *dependencies_by_framework.get(framework, []),
         ]
         if sorted(dependencies) != sorted(expected_dependencies):
@@ -662,15 +666,17 @@ def validate_package_pair(
     package_dir: Path,
     package_id: str,
     version: str,
-    vmx_floor: str | None,
+    vmx_dependency: str | None,
     *,
     repo_root: Path = REPO_ROOT,
     central_versions: dict[str, str] | None = None,
 ) -> list[str]:
     """Return contract errors for one main/symbol package pair.
 
-    Dependency versions come from central_versions, by default the pins in
-    langs/csharp/Directory.Packages.props.
+    vmx_dependency is the exact version string of the package's VMx dependency,
+    a minimum such as ``3.30.0`` or a range such as ``[3.30.0, 4.0.0)``, or None
+    for the core package. Other dependency versions come from central_versions,
+    by default the pins in langs/csharp/Directory.Packages.props.
     """
     errors: list[str] = []
     dependencies_by_framework = package_dependencies(package_id, central_versions)
@@ -718,7 +724,7 @@ def validate_package_pair(
                         package.read(nuspec),
                         package_id,
                         version,
-                        vmx_floor,
+                        vmx_dependency,
                         symbols=symbols,
                         dependencies_by_framework=dependencies_by_framework,
                     ):
@@ -728,8 +734,22 @@ def validate_package_pair(
     return errors
 
 
+def major_bounded_range(core_version: str) -> str:
+    """Return the range NuGet pack writes from core_version to the next major."""
+    major = int(core_version.split(".", maxsplit=1)[0])
+    return f"[{core_version}, {major + 1}.0.0)"
+
+
+def _vmx_dependency(package_id: str, core_version: str | None) -> str | None:
+    if package_id == "VMx" or core_version is None:
+        return None
+    if package_id in _MAJOR_BOUNDED_COMPANIONS:
+        return major_bounded_range(core_version)
+    return core_version
+
+
 def discover_expected(project_root: Path) -> dict[str, tuple[str, str | None]]:
-    """Read package IDs/versions from C# source projects."""
+    """Read package IDs/versions and each VMx dependency from C# source projects."""
     discovered: dict[str, str] = {}
     for project in sorted(project_root.glob("*/*.csproj")):
         root = ET.parse(project).getroot()
@@ -739,7 +759,7 @@ def discover_expected(project_root: Path) -> dict[str, tuple[str, str | None]]:
             discovered[package_id] = version
     core_version = discovered.get("VMx")
     return {
-        package_id: (version, None if package_id == "VMx" else core_version)
+        package_id: (version, _vmx_dependency(package_id, core_version))
         for package_id, version in discovered.items()
     }
 
@@ -771,12 +791,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     errors = [
         error
-        for package_id, (version, vmx_floor) in expected.items()
+        for package_id, (version, vmx_dependency) in expected.items()
         for error in validate_package_pair(
             args.package_dir,
             package_id,
             version,
-            vmx_floor,
+            vmx_dependency,
             repo_root=args.repo_root,
             central_versions=central_versions,
         )

@@ -57,8 +57,11 @@ di_tag="csharp-dependency-injection-v${di_version}"
 ```
 
 Publish core first, then Notifications, then DI after each preceding public
-artifact verifies. Both companions pack with the core dependency floor
-`VMx >= <core_version>` for net8.0 and netstandard2.0. DI is at
+artifact verifies. DI packs with the core dependency floor
+`VMx >= <core_version>` for net8.0 and netstandard2.0. Notifications calls
+`VMx` internals, so it packs with `[<core_version>, <next core major>.0.0)`,
+for example `[3.30.0, 4.0.0)`, and a VMx major release also needs a
+Notifications release built against it (ADR-0411). DI is at
 packaging-only patch 2.1.1 because, before package-specific tags, DI 2.1.0
 would have reused the immutable core tag `csharp-v2.1.0`. Never rewind the DI
 version or reuse that tag.
@@ -105,8 +108,8 @@ checks versions, tags, and release notes. CI also verifies main ancestry and
 exact tag/project selection, locked restore, the transitive vulnerability
 listing, Release format/build/tests, every public project pack, exact `.nupkg`
 and `.snupkg` allowlists, metadata, repository SHA, framework assets,
-dependency floors, and clean local net8.0 and netstandard2.0 consumers. Only
-the tag-selected main/symbol pairs enter the publish artifact.
+dependency floors and ranges, and clean local net8.0 and netstandard2.0
+consumers. Only the tag-selected main/symbol pairs enter the publish artifact.
 
 Each main package ships its own README from `langs/csharp/packaging/<package>/`,
 not the repository README, because a `.nupkg` carries none of the repository
