@@ -4644,20 +4644,22 @@ failure
 
 > Spec: `21-collections.md` §6.2 and §8, ADR-0261.
 
-### COL-094 — a failed fetch changes nothing and reaches the caller
+### COL-076 — each paging trigger publishes its property sequence in order
 
-**Given** a token pager with one loaded page and token `t1`
-**When** the next fetch fails, through the load command and through the refresh
-command
-**Then** `Items`, `CurrentToken` and `HasMore` are unchanged, and the pager
-publishes no message
-**And** the failure reaches the command's error route: C#, Python and
-TypeScript reject the awaited execute; Swift's throwing execute throws; Rust's
-`execute_async()` joins `Err`, `execute()` sends it once to `error_stream()`,
-and `refresh()` and `load_next()` return it
-**And** a later successful load commits normally
-
-> Spec: `21-collections.md` §6.2, ADR-0321.
+**Given** a `PagedComposition<TVM>` over a six-item source that it observes (Swift
+and Rust: a stored array updated by the §5.2 calls), with `PageSize` 2, and a
+recorder of its property-change names
+**When** the same `PageSize` is written and a previous-page move runs on the
+first page
+**Then** nothing is recorded
+**And** setting `PageSize` to 3 records `PageSize`, `IsPagingEnabled`,
+`PageCount`, `CurrentPageIndex`, `Items`
+**And** a next-page move records `CurrentPageIndex`, `Items`
+**And** a delivered source change that keeps the page count records
+`PageCount`, `Items`
+**And** a delivered source change that clamps the index records `PageCount`,
+`CurrentPageIndex`, `Items`
+**And** `Count` is never recorded; names follow the flavor idiom (chapter 21 §5.7)
 
 ### COL-077 — a token pager never disposes the items it holds or drops
 
@@ -4669,6 +4671,17 @@ loaded a page of two component VMs
 `Constructed`
 
 > Spec: `21-collections.md` §6.2 and §8, ADR-0273.
+
+### COL-078 — a token-paged load of an empty page publishes no Reset
+
+**Given** a token-paged composition with collection-changed and
+property-changed subscribers
+**When** a load returns a page with no items and a terminal token
+**Then** no collection event is emitted
+**And** the `Items`, `CurrentToken` and `HasMore` property notifications are
+emitted in that order, and `HasMore` is false
+
+> Spec: `21-collections.md` §6.2 and §8, ADR-0287.
 
 ### COL-079 — cleanupItem runs once for each displaced and each held item
 
@@ -4820,6 +4833,21 @@ stream, and appends `"b"` to the list
 
 > Spec: `21-collections.md` §3.7 and §8, ADR-0313.
 
+### COL-094 — a failed fetch changes nothing and reaches the caller
+
+**Given** a token pager with one loaded page and token `t1`
+**When** the next fetch fails, through the load command and through the refresh
+command
+**Then** `Items`, `CurrentToken` and `HasMore` are unchanged, and the pager
+publishes no message
+**And** the failure reaches the command's error route: C#, Python and
+TypeScript reject the awaited execute; Swift's throwing execute throws; Rust's
+`execute_async()` joins `Err`, `execute()` sends it once to `error_stream()`,
+and `refresh()` and `load_next()` return it
+**And** a later successful load commits normally
+
+> Spec: `21-collections.md` §6.2, ADR-0321.
+
 ### COL-095 — each selection-set operation emits once, and nothing when unchanged
 
 **Given** an empty `SelectionSet` with a `Changed` subscriber
@@ -4868,34 +4896,6 @@ each signal and value.
 > Spec: `03-messages.md` §3.6, `21-collections.md` §10.3 and §11.2, ADR-0398.
 
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
-
-### COL-078 — a token-paged load of an empty page publishes no Reset
-
-**Given** a token-paged composition with collection-changed and
-property-changed subscribers
-**When** a load returns a page with no items and a terminal token
-**Then** no collection event is emitted
-**And** the `Items`, `CurrentToken` and `HasMore` property notifications are
-emitted in that order, and `HasMore` is false
-
-> Spec: `21-collections.md` §6.2 and §8, ADR-0287.
-
-### COL-076 — each paging trigger publishes its property sequence in order
-
-**Given** a `PagedComposition<TVM>` over a six-item source that it observes (Swift
-and Rust: a stored array updated by the §5.2 calls), with `PageSize` 2, and a
-recorder of its property-change names
-**When** the same `PageSize` is written and a previous-page move runs on the
-first page
-**Then** nothing is recorded
-**And** setting `PageSize` to 3 records `PageSize`, `IsPagingEnabled`,
-`PageCount`, `CurrentPageIndex`, `Items`
-**And** a next-page move records `CurrentPageIndex`, `Items`
-**And** a delivered source change that keeps the page count records
-`PageCount`, `Items`
-**And** a delivered source change that clamps the index records `PageCount`,
-`CurrentPageIndex`, `Items`
-**And** `Count` is never recorded; names follow the flavor idiom (chapter 21 §5.7)
 
 ### HIER-001 — Recursive generic constraint compiles
 

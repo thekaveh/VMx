@@ -11,6 +11,10 @@ This check reads both and reports each break of the catalog rules:
 - a "Chapter 12 §N holds the `X` IDs" sentence whose section holds no `X` ID, or
   a range that names an ID absent from its section;
 - a `###` line from §3 onward that is not `### ` plus exactly one ID of a §1 prefix;
+- an ID heading under a `##` section whose heading names other prefixes only (a
+  section names its prefixes as `` `XXX-NNN` `` or as the word after its number);
+- an ID heading whose number is lower than an earlier ID of its prefix in the same
+  `##` section;
 - an entry without **Given**, without **Then**, or without a **When** clause. The
   setup-only marker `**When** (setup only)` counts as a **When** clause.
 
@@ -43,6 +47,8 @@ _FIRST_ENTRY_SECTION = 3
 SETUP_ONLY_WHEN = "**When** (setup only)"
 
 _SECTION_HEADING = re.compile(r"^## (\d+)\. ")
+_HEADING_PREFIX = re.compile(r"`([A-Z]{3,6})-NNN`")
+_HEADING_WORD = re.compile(r"^## \d+\. ([A-Z]{3,6})\b")
 _CONFORMANCE_HEADING = re.compile(r"^## \d+\. Conformance\s*$")
 _NUMBERED_HEADING = re.compile(r"^#{2,4} (\d+(?:\.\d+)*)\.? ")
 _PREFIX_ROW = re.compile(r"^\|\s*`([A-Z]{3,6})-NNN`")
@@ -309,14 +315,27 @@ def _check_entry(rel: str, number: int, catalog_id: str, body: list[str]) -> lis
     return problems
 
 
+def _section_heading_prefixes(text: str, known: frozenset[str]) -> set[str]:
+    """Return the ID prefixes a `## N.` heading names: `XXX-NNN` tokens or its first word."""
+    named = set(_HEADING_PREFIX.findall(text))
+    word = _HEADING_WORD.match(text)
+    if word is not None and word.group(1) in known:
+        named.add(word.group(1))
+    return named
+
+
 def _check_entries(rel: str, catalog: Catalog) -> list[Problem]:
     """Check each §3-and-later `###` line and the entry under it."""
     problems: list[Problem] = []
     section: int | None = None
+    section_prefixes: set[str] = set()
+    last_in_section: dict[str, tuple[int, str]] = {}
     for index, text in enumerate(catalog.lines):
         section_match = _SECTION_HEADING.match(text)
         if section_match:
             section = int(section_match.group(1))
+            section_prefixes = _section_heading_prefixes(text, catalog.prefixes)
+            last_in_section.clear()
             continue
         if section is None or section < _FIRST_ENTRY_SECTION or not text.startswith("###"):
             continue
@@ -338,6 +357,24 @@ def _check_entries(rel: str, catalog: Catalog) -> list[Problem]:
             problems.append(
                 Problem(rel, number, f"{catalog_id} prefix {prefix} is not in the §1 table")
             )
+        elif section_prefixes and prefix not in section_prefixes:
+            names = "/".join(sorted(section_prefixes))
+            problems.append(
+                Problem(rel, number, f"{catalog_id} is under §{section}, which holds {names} IDs")
+            )
+        id_number = int(matches[0].group(2))
+        previous = last_in_section.get(prefix)
+        if previous is not None and id_number < previous[0]:
+            problems.append(
+                Problem(
+                    rel,
+                    number,
+                    f"{catalog_id} comes after {previous[1]} in §{section}; "
+                    "keep the IDs of a prefix in ascending order",
+                )
+            )
+        elif previous is None or id_number > previous[0]:
+            last_in_section[prefix] = (id_number, catalog_id)
         problems.extend(_check_entry(rel, number, catalog_id, _entry_body(catalog.lines, index)))
     return problems
 
