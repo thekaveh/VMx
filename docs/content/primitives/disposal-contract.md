@@ -421,3 +421,28 @@ For async work, check the status after each await instead ([Checking For Disposa
 
 The owned-resource contract is covered by `DISP-007..013` and ADR-0090. Inert
 modeled assignment is covered by `DISP-014` and ADR-0091.
+
+### 6.8.6.1. Draining Async Work Before Dispose
+
+`dispose()` requests cancellation and returns; it does not wait. A cancelled
+run can still be in its cleanup when `dispose()` returns.
+
+An owner that must wait for its work keeps each awaitable that it starts. At
+shutdown it cancels the work, awaits those awaitables, then disposes. VMx has
+no drain member for this (ADR-0419).
+
+<!-- checked-snippet: langs/python/tests/unit/commands/test_drain_before_dispose_recipe.py#drain-before-dispose -->
+
+```python
+# The owner keeps each awaitable that it starts.
+run = asyncio.ensure_future(export_command.execute_async())
+await asyncio.sleep(0)
+
+# Shutdown: cancel, wait for the run to end, then dispose.
+export_command.cancel()
+await asyncio.gather(run, return_exceptions=True)
+export_command.dispose()
+```
+
+A disposed `AsyncResourceVM` ignores a late loader result (spec 23 §10), so a
+loader releases its own application resources in `finally`.
