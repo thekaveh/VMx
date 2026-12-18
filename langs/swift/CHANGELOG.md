@@ -445,6 +445,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
   aggregate child enumeration moved to the same areas as in the other flavors.
   No public API or behavior changes (#1945).
 
+- `CompositeVM` and `GroupVM` find an added child's index from the end of the list, and a population finds each child at its append position, so adding `n` children costs `O(n)` instead of `O(n²)`. Each child is still reported at its list index (#2503, #2743).
+
 ### Deprecated
 
 - `FormVMBuilder.withDefaultServices()` is deprecated; `build()` already defaults the hub to `NullMessageHub.INSTANCE` (ADR-0327, #1586). 5.0.0 removes it.

@@ -823,12 +823,15 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
         try
         {
             foreach (var candidate in candidates) ThrowHelper.ThrowIfNull(candidate, nameof(children));
-            if (candidates.Where((candidate, index) =>
-                    candidates.Take(index).Any(previous => ReferenceEquals(
-                        previous.GetOwnershipIdentity(), candidate.GetOwnershipIdentity()))).Any())
-                throw new InvalidOperationException(
-                    "Factory population contains a duplicate child identity " +
-                    "(duplicate canonical child identity).");
+            // One identity set keeps the duplicate check linear (#2743).
+            var seen = new HashSet<IComponentVM>(ChildReferenceComparer.Instance);
+            foreach (var candidate in candidates)
+            {
+                if (!seen.Add(candidate.GetOwnershipIdentity()))
+                    throw new InvalidOperationException(
+                        "Factory population contains a duplicate child identity " +
+                        "(duplicate canonical child identity).");
+            }
             BeginMembershipTransaction();
         }
         catch
