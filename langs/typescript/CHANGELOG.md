@@ -1044,6 +1044,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 - `attachMany` rejects a resent parked item once when its key or parent-key selector fails, in the classify phase and in the index phase. Before, the parked copy and the incoming copy each got a `SelectorFailed` rejection (`HIER-029`, ADR-0281, #2739).
 
+- `DecoratorCommand.blockedReason`, `ConfirmationDecoratorCommand.blockedReason` and `CompositeCommand.blockedReason` return `null` when a reason read disposes the wrapper. Before, they returned that reason (spec 04 §8.4, #2552, #2740).
+
 ### Documentation
 
 - The Vue recipe's `useVm` notifies watchers once per hub message. Before, a
