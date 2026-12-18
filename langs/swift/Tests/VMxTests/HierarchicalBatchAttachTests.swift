@@ -9,6 +9,9 @@ private struct BatchModel {
 
 private final class BatchNode: HierarchicalVM<BatchModel, BatchNode> {}
 
+/// The failure a test key selector throws.
+private struct BatchSelectorFailure: Error {}
+
 final class HierarchicalBatchAttachTests: XCTestCase {
     private func node(_ key: String, parent: String? = nil) -> BatchNode {
         BatchNode(
@@ -178,6 +181,51 @@ final class HierarchicalBatchAttachTests: XCTestCase {
         XCTAssertTrue(result.rejections.allSatisfy { $0.reason == .attachmentFailed })
         XCTAssertNil(first.parent)
         XCTAssertNil(second.parent)
+    }
+
+    /// HIER-029 — a resent parked item whose selector fails is rejected once.
+    func testHier029ResentParkedItemWhoseSelectorFailsIsRejectedOnce() {
+        let root = node("root")
+        let parked = node("X", parent: "P")
+        _ = attach(root, [parked])
+        XCTAssertEqual(root.parkedAttachCount, 1)
+
+        let result = root.attachMany(
+            [parked],
+            keyOf: { item in
+                if item === parked { throw BatchSelectorFailure() }
+                return item.model.key
+            },
+            parentKeyOf: { $0.model.parentKey },
+            onMissingParent: .park
+        )
+
+        XCTAssertEqual(result.rejections.count, 1)
+        XCTAssertTrue(result.rejections.first?.item === parked)
+        XCTAssertEqual(result.rejections.map(\.reason), [.selectorFailed])
+        XCTAssertEqual(root.parkedAttachCount, 1)
+    }
+
+    /// HIER-029 — an index-phase selector failure rejects a resent parked item once.
+    func testHier029IndexFailureRejectsResentParkedItemOnce() {
+        let root = node("root")
+        let parked = node("X", parent: "P")
+        _ = attach(root, [parked])
+
+        let result = root.attachMany(
+            [parked],
+            keyOf: { item in
+                if item === root { throw BatchSelectorFailure() }
+                return item.model.key
+            },
+            parentKeyOf: { $0.model.parentKey },
+            onMissingParent: .park
+        )
+
+        XCTAssertEqual(result.rejections.count, 1)
+        XCTAssertTrue(result.rejections.first?.item === parked)
+        XCTAssertEqual(result.rejections.map(\.reason), [.selectorFailed])
+        XCTAssertEqual(root.parkedAttachCount, 1)
     }
 
     /// HIER-030 — disposal clears root-owned parked state.
