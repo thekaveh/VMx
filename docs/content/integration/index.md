@@ -284,6 +284,9 @@ registry.
 
 Run `python3 tools/create-starter.py --channel <name>` with the name of the
 template directory. C# and Rust get starters after their packages publish.
+The generator needs a VMx checkout and `python3`. Without a checkout, install
+the package as [Installation](../installation.md) describes and follow the
+getting-started page of your flavor.
 
 ## 9.1.11. Views That Share One View-Model
 
