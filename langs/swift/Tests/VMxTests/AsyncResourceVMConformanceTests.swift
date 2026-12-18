@@ -1480,6 +1480,53 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
         withExtendedLifetime((subscription, errorSubscriptions)) {}
     }
 
+    /// ARES-021 — a reset whose cleanup callback starts a load publishes one state
+    /// change, the load's own, and the state reads Loading (ADR-0410).
+    func testAres021ResetWhoseCleanupStartsALoadPublishesOneStateChange() async {
+        let release = DeferredValue<Int>()
+        let queue = LoaderQueue<Int>([
+            { 1 },
+            { await release.get() },
+        ])
+        let owner = WeakAsyncResourceBox<Int>()
+        let stateChanges = LockedCount()
+        let started = LockedCount()
+        let loaded = XCTestExpectation(description: "the load started by the cleanup returned")
+        let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(
+            loader: queue.load,
+            cleanup: { value in
+                guard value == 1, started.value == 0 else { return }
+                started.increment()
+                Task.detached {
+                    await owner.value?.load()
+                    loaded.fulfill()
+                }
+                let deadline = Date().addingTimeInterval(hangGuard)
+                while stateChanges.value < 1 && Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.001)
+                }
+            }
+        )
+        owner.value = vm
+        await vm.load()
+        XCTAssertEqual(vm.state.status, .ready)
+        let subscription = vm.propertyChanged
+            .filter { $0 == "state" }
+            .sink { _ in stateChanges.increment() }
+
+        vm.reset()
+
+        XCTAssertEqual(stateChanges.value, 1)
+        XCTAssertEqual(vm.state.status, .loading)
+        XCTAssertEqual(started.value, 1)
+
+        release.resolve(2)
+        await fulfillment(of: [loaded], timeout: hangGuard)
+        XCTAssertEqual(vm.state.value, 2)
+        vm.dispose()
+        withExtendedLifetime(subscription) {}
+    }
+
     /// ARES-018 — a seeded VM starts in Ready without loading.
     func testAres018SeededVMStartsReadyWithoutLoading() async {
         let hub = MessageHub()

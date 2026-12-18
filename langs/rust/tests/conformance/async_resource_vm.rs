@@ -1,4 +1,4 @@
-use super::support::wait_until;
+use super::support::{eventually, wait_until};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -1903,6 +1903,82 @@ fn async_resource_ares_017_reset_makes_in_flight_reload_stale() {
     assert_eq!(hub_state_count(&recorder, &vm), 1);
     assert_eq!(command_errors.load(Ordering::SeqCst), 0);
     assert_command_predicates(&vm);
+}
+
+/// ARES-021 — A reset whose cleanup callback starts a load publishes one
+/// `state` change, the load's own, and the state reads `Loading`
+#[test]
+fn async_resource_ares_021_reset_whose_cleanup_starts_a_load_publishes_one_state_change() {
+    type StartedLoad = Arc<Mutex<Option<thread::JoinHandle<VmxResult<()>>>>>;
+    let (send1, receive1) = channel();
+    let (send2, receive2) = channel();
+    let queue = Arc::new(Mutex::new(VecDeque::from(vec![receive1, receive2])));
+    let starts = Arc::new(AtomicUsize::new(0));
+    let holder = Arc::new(Mutex::new(None::<AsyncResourceVm<i32>>));
+    let started: StartedLoad = Arc::new(Mutex::new(None));
+    let changes = Arc::new(AtomicUsize::new(0));
+    let loader_starts = starts.clone();
+    let cleanup_holder = holder.clone();
+    let cleanup_started = started.clone();
+    let cleanup_changes = changes.clone();
+    let vm = AsyncResourceVm::with_options(
+        "resource",
+        move |_token| {
+            let receiver = queue.lock().unwrap().pop_front().unwrap();
+            loader_starts.fetch_add(1, Ordering::SeqCst);
+            receiver
+                .recv()
+                .unwrap_or_else(|_| Err(VmxError::Other("loader channel closed".into())))
+        },
+        AsyncResourceRetention::DiscardPrevious,
+        Some(Arc::new(move |value| {
+            let mut started = cleanup_started.lock().unwrap();
+            if value != 1 || started.is_some() {
+                return;
+            }
+            let vm = cleanup_holder.lock().unwrap().clone().unwrap();
+            // The load runs on its own thread and publishes `Loading` there.
+            *started = Some(vm.load_async());
+            drop(started);
+            eventually(Duration::from_secs(5), || {
+                cleanup_changes.load(Ordering::SeqCst) == 1
+            });
+        }) as Arc<dyn Fn(i32) + Send + Sync>),
+    );
+    *holder.lock().unwrap() = Some(vm.clone());
+    let first = vm.load_async();
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
+    send1.send(Ok(1)).unwrap();
+    first.join().unwrap().unwrap();
+    assert_eq!(vm.state(), AsyncResourceState::Ready { value: 1 });
+    let observed = changes.clone();
+    let _subscription = vm.property_changed().subscribe(move |name| {
+        if name == "state" {
+            observed.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+
+    vm.reset();
+
+    assert_eq!(changes.load(Ordering::SeqCst), 1);
+    assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
+
+    let load = started
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the cleanup started a load");
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
+    send2.send(Ok(2)).unwrap();
+    load.join().unwrap().unwrap();
+    assert_eq!(vm.state(), AsyncResourceState::Ready { value: 2 });
+    // Break the cycle through the cleanup callback before disposal.
+    *holder.lock().unwrap() = None;
+    vm.dispose().unwrap();
 }
 
 /// Builds a VM seeded with `seed` on `hub` that loads through `receivers`, as

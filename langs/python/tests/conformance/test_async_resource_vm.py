@@ -1,8 +1,10 @@
-"""ARES-001..019 — AsyncResourceVM conformance (spec chapter 23)."""
+"""ARES-001..021 — AsyncResourceVM conformance (spec chapter 23)."""
 
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
 from collections.abc import Awaitable, Callable
 
 import pytest
@@ -1769,6 +1771,66 @@ async def test_ares_017_reset_during_retained_reload_releases_both_values_once()
         # Release the loader on failure too, so a failed test cannot hang event-loop teardown.
         if not gate.done():
             gate.set_result(None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.conformance("ARES-021")
+async def test_ares_021_reset_whose_cleanup_starts_a_load_publishes_one_state_change() -> None:
+    release = threading.Event()
+    counter_lock = threading.Lock()
+    calls = 0
+    state_changes = 0
+    load_thread: threading.Thread | None = None
+
+    async def loader() -> int:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return 1
+        while not release.is_set():
+            await asyncio.sleep(0.001)
+        return 2
+
+    def count(name: str) -> None:
+        nonlocal state_changes
+        if name == "state":
+            with counter_lock:
+                state_changes += 1
+
+    def changes() -> int:
+        with counter_lock:
+            return state_changes
+
+    def cleanup(value: int) -> None:
+        nonlocal load_thread
+        if value != 1 or load_thread is not None:
+            return
+        # The load runs on its own event loop in another thread, and publishes there.
+        load_thread = threading.Thread(target=lambda: asyncio.run(vm.load()))
+        load_thread.start()
+        deadline = time.monotonic() + HANG_GUARD
+        while changes() < 1 and time.monotonic() < deadline:
+            time.sleep(0.001)
+
+    vm = _vm(loader, cleanup=cleanup)
+    try:
+        await asyncio.wait_for(vm.load(), timeout=HANG_GUARD)
+        assert vm.state == AsyncResourceReady(1)
+        vm.property_changed.subscribe(count)
+
+        vm.reset()
+
+        assert changes() == 1
+        assert vm.state.status is AsyncResourceStatus.LOADING
+    finally:
+        # Release the loader on failure too, so a failed test cannot leave the thread running.
+        release.set()
+        if load_thread is not None:
+            load_thread.join(HANG_GUARD)
+    assert load_thread is not None
+    assert not load_thread.is_alive()
+    assert vm.state == AsyncResourceReady(2)
+    vm.dispose()
 
 
 def _seeded_vm(
