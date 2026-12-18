@@ -292,6 +292,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
   page. A `load_next()` or `refresh()` whose worker join is refused returns before
   its page is stored, and the worker's own commit may still store the page later.
 
+- **Breaking:** `CompositeVmBuilder`, `GroupVmBuilder` and `AggregateVm1Builder`-`AggregateVm6Builder` `services` accept any `Dispatcher` and return a builder of that dispatcher type, so a builder-populated container can use a real dispatcher. Existing `NullDispatcher` calls compile unchanged; code that names the builder type after `services` may need the new type parameter (#1602).
+
 ### Removed
 
 - `NotificationVm::advance_by_ms` and `ConfirmationVm::advance_by_ms`. Advance
