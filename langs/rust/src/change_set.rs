@@ -3,6 +3,7 @@
 //! Spec: `spec/21-collections.md` §10; ADR-0309. The set publishes nothing on a
 //! message hub, observes no source, and keeps no values or history.
 
+use crate::ReadOnlyValueStream;
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::{Arc, Mutex};
@@ -98,8 +99,8 @@ impl<K: Hash + Eq + Clone + Send + 'static> ChangeSet<K> {
 
     /// Returns the hot stream that emits when a mark makes the empty set
     /// non-empty. It does not replay, and it completes on [`dispose`](Self::dispose).
-    pub fn pending(&self) -> ValueStream<()> {
-        self.pending.clone()
+    pub fn pending(&self) -> ReadOnlyValueStream<()> {
+        self.pending.clone().into()
     }
 
     /// Records that `key` was added since the last take.

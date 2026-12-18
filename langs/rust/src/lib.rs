@@ -40,7 +40,7 @@ pub use async_value::{AsyncValue, AsyncValuePanic};
 pub use observe_property::{
     observe_property, observe_property_with, PropertyValueObservable, PropertyValueSubscription,
 };
-pub use value_stream::{ValueStream, ValueSubscription};
+pub use value_stream::{ReadOnlyValueStream, ValueStream, ValueSubscription};
 #[cfg(feature = "test-seams")]
 #[doc(hidden)]
 pub use wait_for_graph::{container_wait_registered_for_testing, wait_registered_for_testing};
@@ -172,7 +172,7 @@ pub(crate) use membership::{
 };
 pub use messages::{
     CollectionChangeAction, CollectionChangedMessage, ConstructionStatusChangedMessage,
-    FormRevertedMessage, Message, MessageHub, MessageRecorder, NullMessageHub,
+    FormRevertedMessage, Message, MessageHub, MessageRecorder, MessageStream, NullMessageHub,
     PropertyChangedMessage, PropertyChangedStream, PropertyChangedSubscription,
     SubscribeValueOptions, Subscription, TreeStructureChange, TreeStructureChangedMessage,
 };

@@ -7,6 +7,7 @@ use super::{
     DelayedTask, Notification, NotificationHub, NotificationReaction, RelayCommand, Scheduler,
     Subscription, SystemScheduler, ValueStream,
 };
+use crate::ReadOnlyValueStream;
 use std::time::Duration;
 
 /// Shared resolution, disposal and lifespan state of one rendered
@@ -479,8 +480,8 @@ impl NotificationVm {
     /// tick sends `"remaining_time_ms"` and then `"opacity"`. Disposal
     /// completes the stream. A subscriber receives only the names sent after
     /// it subscribes.
-    pub fn property_changes(&self) -> ValueStream<&'static str> {
-        self.state.shared.changes.clone()
+    pub fn property_changes(&self) -> ReadOnlyValueStream<&'static str> {
+        self.state.shared.changes.clone().into()
     }
 
     /// Sets the decay tick interval in milliseconds and returns the VM. The
@@ -676,7 +677,7 @@ impl ConfirmationVm {
 
     /// Returns a hot stream of the names of the properties that changed, as
     /// [`NotificationVm::property_changes`] does.
-    pub fn property_changes(&self) -> ValueStream<&'static str> {
+    pub fn property_changes(&self) -> ReadOnlyValueStream<&'static str> {
         self.notification_vm.property_changes()
     }
 

@@ -444,13 +444,13 @@ TreeSelection<TVM>:                     # constructed on a root node
     Dispose()      -> void
 ```
 
-| Flavor     | Type                         | Change stream                                                    | Rejection                      |
-| ---------- | ---------------------------- | ---------------------------------------------------------------- | ------------------------------ |
-| C#         | `TreeSelection<TModel, TVM>` | `IObservable<TVM?> CurrentChanged`                               | `InvalidOperationException`    |
-| Python     | `TreeSelection[TVM]`         | `current_changed: Observable[TVM \| None]`                       | `ValueError`                   |
-| TypeScript | `TreeSelection<TVM>`         | `currentChanged: Observable<TVM \| null>`                        | `Error`                        |
-| Swift      | `TreeSelection<TModel, TVM>` | `currentChanged: AnyPublisher<TVM?, Never>`                      | `TreeSelectionError.notInTree` |
-| Rust       | `TreeSelection<M, N = ()>`   | `current_changed() -> ValueStream<Option<HierarchicalVm<M, N>>>` | `VmxError::InvalidArgument`    |
+| Flavor     | Type                         | Change stream                                                            | Rejection                      |
+| ---------- | ---------------------------- | ------------------------------------------------------------------------ | ------------------------------ |
+| C#         | `TreeSelection<TModel, TVM>` | `IObservable<TVM?> CurrentChanged`                                       | `InvalidOperationException`    |
+| Python     | `TreeSelection[TVM]`         | `current_changed: Observable[TVM \| None]`                               | `ValueError`                   |
+| TypeScript | `TreeSelection<TVM>`         | `currentChanged: Observable<TVM \| null>`                                | `Error`                        |
+| Swift      | `TreeSelection<TModel, TVM>` | `currentChanged: AnyPublisher<TVM?, Never>`                              | `TreeSelectionError.notInTree` |
+| Rust       | `TreeSelection<M, N = ()>`   | `current_changed() -> ReadOnlyValueStream<Option<HierarchicalVm<M, N>>>` | `VmxError::InvalidArgument`    |
 
 Swift's `select(_:)` throws (ADR-0053), and Rust's `select` returns a
 `VmxResult<()>`.

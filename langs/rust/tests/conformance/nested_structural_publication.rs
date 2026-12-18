@@ -12,8 +12,8 @@ use std::thread;
 use std::time::Duration;
 
 use vmx::{
-    CollectionChangeAction, ComponentVm, CompositeVm, GroupVm, Message, MessageHub, NullDispatcher,
-    Subscription, VmNode, VmxError, VmxResult,
+    CollectionChangeAction, ComponentVm, CompositeVm, GroupVm, Message, MessageHub, MessageStream,
+    NullDispatcher, Subscription, VmNode, VmxError, VmxResult,
 };
 
 const BOUND: Duration = Duration::from_secs(5);
@@ -46,7 +46,7 @@ trait Container: Clone + Send + Sync + 'static {
     fn clear(&self) -> VmxResult<()>;
     fn move_item(&self, from: usize, to: usize) -> VmxResult<()>;
     fn batch_update(&self, action: impl FnOnce());
-    fn collection_changed(&self) -> MessageHub;
+    fn collection_changed(&self) -> MessageStream;
     fn construct(&self) -> VmxResult<()>;
 }
 
@@ -80,7 +80,7 @@ impl Container for GroupVm<Child> {
     fn batch_update(&self, action: impl FnOnce()) {
         GroupVm::batch_update(self, action);
     }
-    fn collection_changed(&self) -> MessageHub {
+    fn collection_changed(&self) -> MessageStream {
         GroupVm::collection_changed(self)
     }
     fn construct(&self) -> VmxResult<()> {
@@ -118,7 +118,7 @@ impl Container for CompositeVm<Child> {
     fn batch_update(&self, action: impl FnOnce()) {
         CompositeVm::batch_update(self, action);
     }
-    fn collection_changed(&self) -> MessageHub {
+    fn collection_changed(&self) -> MessageStream {
         CompositeVm::collection_changed(self)
     }
     fn construct(&self) -> VmxResult<()> {
@@ -127,7 +127,7 @@ impl Container for CompositeVm<Child> {
 }
 
 /// Records each change of `sender` that `stream` delivers, tagged `source`.
-fn watch(sender: usize, source: &'static str, stream: &MessageHub, log: &Log) -> Subscription {
+fn watch(sender: usize, source: &'static str, stream: &MessageStream, log: &Log) -> Subscription {
     let log = Arc::clone(log);
     stream.subscribe(move |message| {
         if let Message::CollectionChanged(change) = message {
@@ -182,7 +182,7 @@ fn nested_remove_is_refused<C: Container>(outer: Outer) {
         &container.collection_changed(),
         &log,
     );
-    let _hub = watch(container.id(), "hub", &hub, &log);
+    let _hub = watch(container.id(), "hub", &hub.clone().into(), &log);
     let refused: Arc<Mutex<Vec<VmxResult<()>>>> = Arc::default();
     let _nested = {
         let (container, w, refused) = (container.clone(), w.clone(), Arc::clone(&refused));
@@ -271,7 +271,7 @@ fn batch_reset_refuses_nested_remove<C: Container>() {
         &container.collection_changed(),
         &log,
     );
-    let _hub = watch(container.id(), "hub", &hub, &log);
+    let _hub = watch(container.id(), "hub", &hub.clone().into(), &log);
     let refused: Arc<Mutex<Vec<VmxResult<()>>>> = Arc::default();
     let _nested = {
         let (container, w, refused) = (container.clone(), w.clone(), Arc::clone(&refused));
@@ -322,7 +322,7 @@ fn add_waits_for_batch_reset<C: Container>() {
         &container.collection_changed(),
         &log,
     );
-    let _hub = watch(container.id(), "hub", &hub, &log);
+    let _hub = watch(container.id(), "hub", &hub.clone().into(), &log);
 
     // V's construct hook runs inside the add's transaction and before the add
     // publishes. The hook reports that it is running, and then waits until the

@@ -428,7 +428,7 @@ fn form_dispose_closes_commands_and_owned_channels() {
     let errors_changed = form.error_map_changes();
     let notifications = Arc::new(AtomicUsize::new(0));
     let mut subscriptions = Vec::new();
-    for hub in [approve_changed.clone(), deny_changed.clone()] {
+    for hub in [approve_changed, deny_changed] {
         let observed = Arc::clone(&notifications);
         subscriptions.push(hub.subscribe(move |_| {
             observed.fetch_add(1, Ordering::SeqCst);
@@ -451,17 +451,7 @@ fn form_dispose_closes_commands_and_owned_channels() {
     form.dispose();
     approve.raise_can_execute_changed();
     deny.raise_can_execute_changed();
-    for hub in [approve_changed, deny_changed] {
-        hub.send(Message::Custom {
-            sender_id: 0,
-            sender_name: "command".into(),
-            name: "late-command-change".to_string(),
-        });
-    }
-    errors_changed.send(BTreeMap::from([(
-        "late".to_string(),
-        "error-change".to_string(),
-    )]));
+    form.set_model(2);
 
     assert!(!approve.can_execute());
     assert!(!deny.can_execute());

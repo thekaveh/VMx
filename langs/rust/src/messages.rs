@@ -291,6 +291,94 @@ fn deliver_snapshot(
 
 type MessageHubCompletion = Arc<dyn Fn() + Send + Sync + 'static>;
 
+/// A subscribe-only view of a [`MessageHub`] that a type owns.
+///
+/// Getters of private change channels return this handle, so a caller can
+/// observe or record the channel but cannot send on it or dispose it (#1846,
+/// ADR-0399). A `hub()` getter is different: it returns the shared
+/// application hub as a [`MessageHub`]. A [`MessageHub`] converts into this
+/// handle with [`From`], so an input that takes `impl Into<MessageStream>`
+/// accepts either.
+///
+/// A returned handle has no `send`:
+///
+/// ```compile_fail
+/// use vmx::{Message, RelayCommand};
+///
+/// RelayCommand::new(|| {}).can_execute_changed().send(Message::Custom {
+///     sender_id: 0,
+///     sender_name: "caller".into(),
+///     name: "forged".into(),
+/// });
+/// ```
+///
+/// and no `dispose`:
+///
+/// ```compile_fail
+/// use vmx::RelayCommand;
+///
+/// RelayCommand::new(|| {}).can_execute_changed().dispose();
+/// ```
+///
+/// Another command's eligibility channel can still drive a trigger:
+///
+/// ```
+/// use std::sync::{Arc, Mutex};
+/// use vmx::RelayCommand;
+///
+/// let source = RelayCommand::new(|| {});
+/// let dependent = RelayCommand::builder()
+///     .action(|| {})
+///     .trigger(source.can_execute_changed())
+///     .build();
+/// let seen = Arc::new(Mutex::new(0));
+/// let sink = Arc::clone(&seen);
+/// let _subscription = dependent
+///     .can_execute_changed()
+///     .subscribe(move |_| *sink.lock().unwrap() += 1);
+///
+/// source.raise_can_execute_changed();
+/// assert_eq!(*seen.lock().unwrap(), 1);
+/// ```
+#[derive(Clone)]
+pub struct MessageStream {
+    hub: MessageHub,
+}
+
+impl MessageStream {
+    /// Subscribes to messages published after this call.
+    pub fn subscribe<F>(&self, handler: F) -> Subscription
+    where
+        F: Fn(&Message) + Send + Sync + 'static,
+    {
+        self.hub.subscribe(handler)
+    }
+
+    /// Subscribes and receives one callback when the owner disposes the channel.
+    pub fn subscribe_with_completion<F, C>(&self, handler: F, completion: C) -> Subscription
+    where
+        F: Fn(&Message) + Send + Sync + 'static,
+        C: Fn() + Send + Sync + 'static,
+    {
+        self.hub.subscribe_with_completion(handler, completion)
+    }
+
+    /// Attaches a bounded recorder to the channel (ADR-0141).
+    pub fn record(&self, capacity: usize) -> MessageRecorder {
+        self.hub.record(capacity)
+    }
+
+    pub(crate) fn hub(&self) -> &MessageHub {
+        &self.hub
+    }
+}
+
+impl From<MessageHub> for MessageStream {
+    fn from(hub: MessageHub) -> Self {
+        Self { hub }
+    }
+}
+
 #[derive(Clone, Default)]
 /// A hot synchronous message stream with FIFO, batching, and resilient delivery.
 ///

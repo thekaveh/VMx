@@ -9,6 +9,7 @@ use super::{
     ThreadId, ValueStream, VmxError, VmxResult, Weak,
 };
 use crate::commands::{can_execute_changed_message, CommandErrorStream};
+use crate::{MessageStream, ReadOnlyValueStream};
 
 type FormPersister<M> = Arc<dyn Fn(&M) -> VmxResult<()> + Send + Sync>;
 type FormSnapshotter<M> = Arc<dyn Fn(&M) -> M + Send + Sync>;
@@ -1631,8 +1632,8 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
 
     /// Returns the stream-like hub that publishes validation-map changes.
     #[deprecated(since = "0.37.0", note = "carries no map; use `error_map_changes()`")]
-    pub fn errors_changed(&self) -> MessageHub {
-        self.errors_changed.clone()
+    pub fn errors_changed(&self) -> MessageStream {
+        self.errors_changed.clone().into()
     }
 
     /// Returns the hub that receives failures from fire-and-forget approval.
@@ -1640,8 +1641,8 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         since = "0.37.0",
         note = "carries only the error text; use `approve_error_stream()`, which delivers the original `VmxError`"
     )]
-    pub fn approve_errors(&self) -> MessageHub {
-        self.approve_errors.clone()
+    pub fn approve_errors(&self) -> MessageStream {
+        self.approve_errors.clone().into()
     }
 
     /// Returns the typed stream of validation-map changes.
@@ -1653,8 +1654,8 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     ///
     /// This is the spec's `ErrorsChanged` stream. The spec's `Errors` map is
     /// [`error_map`](Self::error_map).
-    pub fn error_map_changes(&self) -> ValueStream<BTreeMap<String, String>> {
-        self.error_map_changes.clone()
+    pub fn error_map_changes(&self) -> ReadOnlyValueStream<BTreeMap<String, String>> {
+        self.error_map_changes.clone().into()
     }
 
     /// Returns the typed stream of approval persister failures.

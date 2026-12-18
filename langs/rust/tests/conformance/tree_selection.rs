@@ -2,8 +2,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use vmx::{
-    ConstructionStatus, HierarchicalVm, MessageHub, NullDispatcher, TreeSelection, ValueStream,
-    ValueSubscription, VmNode, VmxError,
+    ConstructionStatus, HierarchicalVm, MessageHub, NullDispatcher, ReadOnlyValueStream,
+    TreeSelection, ValueSubscription, VmNode, VmxError,
 };
 
 fn leaf(name: &str) -> HierarchicalVm<String> {
@@ -13,7 +13,9 @@ fn leaf(name: &str) -> HierarchicalVm<String> {
 type Seen = Arc<Mutex<Vec<Option<String>>>>;
 
 /// Records every emission of `stream` as the emitted node's model.
-fn record(stream: ValueStream<Option<HierarchicalVm<String>>>) -> (Seen, ValueSubscription) {
+fn record(
+    stream: ReadOnlyValueStream<Option<HierarchicalVm<String>>>,
+) -> (Seen, ValueSubscription) {
     let seen: Seen = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&seen);
     let subscription =

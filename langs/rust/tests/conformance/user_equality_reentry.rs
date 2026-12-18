@@ -1200,7 +1200,7 @@ fn hub_drops_a_handler_detached_by_a_later_handler_before_the_next_subscriber_ru
 }
 
 /// Records the action of every collection-changed message on `hub`.
-fn record_actions(hub: &MessageHub) -> (Arc<Mutex<Vec<String>>>, vmx::Subscription) {
+fn record_actions(hub: &vmx::MessageStream) -> (Arc<Mutex<Vec<String>>>, vmx::Subscription) {
     let actions = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&actions);
     let subscription = hub.subscribe(move |message| {
@@ -1278,7 +1278,7 @@ fn keyed_serviced_collection_remove_without_a_match_delivers_the_eq_change() {
 type RecordedChanges = Arc<Mutex<Vec<(String, Option<usize>)>>>;
 
 /// Records each collection change as `(action, new_index)`.
-fn recorded_changes(hub: &MessageHub) -> RecordedChanges {
+fn recorded_changes(hub: &vmx::MessageStream) -> RecordedChanges {
     let changes = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&changes);
     let subscription = hub.subscribe(move |message| {

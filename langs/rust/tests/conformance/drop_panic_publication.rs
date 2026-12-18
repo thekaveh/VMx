@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use vmx::{
-    KeyedServicedObservableCollection, Message, MessageHub, ObservableDictionary, ObservableList,
-    ObservableMultiDictionary, ServicedObservableCollection, Subscription,
+    KeyedServicedObservableCollection, Message, MessageHub, MessageStream, ObservableDictionary,
+    ObservableList, ObservableMultiDictionary, ServicedObservableCollection, Subscription,
 };
 
 /// An item whose `Drop` panics once after the test arms it.
@@ -47,7 +47,7 @@ impl Drop for PanicOnDrop {
 /// `"PropertyChanged:<name>"` for property changes.
 type Recorded = Arc<Mutex<Vec<String>>>;
 
-fn record(hub: &MessageHub) -> (Recorded, Subscription) {
+fn record(hub: &MessageStream) -> (Recorded, Subscription) {
     let recorded = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&recorded);
     let subscription = hub.subscribe(move |message| {
@@ -81,7 +81,7 @@ fn serviced_collection_clear_publishes_its_reset_before_a_drop_panic() {
     let collection = ServicedObservableCollection::with_hub(1, hub.clone());
     collection.push(PanicOnDrop::new(1, &armed));
     let (local, _local) = record(&collection.collection_changed());
-    let (external, _external) = record(&hub);
+    let (external, _external) = record(&hub.clone().into());
 
     assert_panics(&armed, || collection.clear());
 
@@ -100,7 +100,7 @@ fn keyed_collection_clear_publishes_its_reset_before_a_drop_panic() {
         });
     collection.push(PanicOnDrop::new(1, &armed)).unwrap();
     let (local, _local) = record(&collection.collection_changed());
-    let (external, _external) = record(&hub);
+    let (external, _external) = record(&hub.clone().into());
 
     assert_panics(&armed, || collection.clear());
 
@@ -115,7 +115,7 @@ fn observable_list_clear_publishes_its_reset_and_count_before_a_drop_panic() {
     let hub = MessageHub::new();
     let list = ObservableList::with_hub(1, hub.clone());
     list.push(PanicOnDrop::new(1, &armed));
-    let (external, _external) = record(&hub);
+    let (external, _external) = record(&hub.clone().into());
 
     assert_panics(&armed, || list.clear());
 
@@ -129,7 +129,7 @@ fn observable_dictionary_clear_publishes_its_reset_before_a_drop_panic() {
     let hub = MessageHub::new();
     let dictionary = ObservableDictionary::new(1, hub.clone());
     dictionary.insert("one", PanicOnDrop::new(1, &armed));
-    let (external, _external) = record(&hub);
+    let (external, _external) = record(&hub.clone().into());
 
     assert_panics(&armed, || dictionary.clear());
 
@@ -143,7 +143,7 @@ fn observable_multi_dictionary_clear_publishes_its_reset_before_a_drop_panic() {
     let hub = MessageHub::new();
     let dictionary = ObservableMultiDictionary::with_hub(1, hub.clone());
     dictionary.add("a", 1, PanicOnDrop::new(1, &armed)).unwrap();
-    let (external, _external) = record(&hub);
+    let (external, _external) = record(&hub.clone().into());
 
     assert_panics(&armed, || dictionary.clear());
 
@@ -160,7 +160,7 @@ fn serviced_collection_remove_publishes_its_remove_before_a_drop_panic() {
     collection.push(PanicOnDrop::new(1, &unarmed));
     collection.push(PanicOnDrop::new(2, &armed));
     let (local, _local) = record(&collection.collection_changed());
-    let (external, _external) = record(&hub);
+    let (external, _external) = record(&hub.clone().into());
 
     let target = PanicOnDrop::new(2, &unarmed);
     assert_panics(&armed, || {
@@ -180,7 +180,7 @@ fn observable_list_remove_publishes_its_remove_and_count_before_a_drop_panic() {
     let list = ObservableList::with_hub(1, hub.clone());
     list.push(PanicOnDrop::new(1, &unarmed));
     list.push(PanicOnDrop::new(2, &armed));
-    let (external, _external) = record(&hub);
+    let (external, _external) = record(&hub.clone().into());
 
     let target = PanicOnDrop::new(2, &unarmed);
     assert_panics(&armed, || {
@@ -199,7 +199,7 @@ fn observable_multi_dictionary_replace_publishes_its_replace_before_a_drop_panic
     let dictionary = ObservableMultiDictionary::with_hub(1, hub.clone());
     dictionary.insert("a", 1, PanicOnDrop::new(1, &armed));
     let (local, _local) = record(&dictionary.collection_changed());
-    let (external, _external) = record(&hub);
+    let (external, _external) = record(&hub.clone().into());
 
     assert_panics(&armed, || {
         dictionary.insert("a", 1, PanicOnDrop::new(2, &unarmed));
@@ -343,7 +343,7 @@ fn observable_list_remove_at_publishes_its_remove_before_a_drop_panic_with_a_rea
     list.push(SnapshotItem::new(1, &armed, &sequence));
     list.push(SnapshotItem::new(2, &unarmed, &sequence));
     list.push(SnapshotItem::new(3, &unarmed, &sequence));
-    let (external, _external) = record(&hub);
+    let (external, _external) = record(&hub.clone().into());
 
     sequence.set(1);
     let reader = spawn_snapshot_reader(&list, &sequence);
@@ -374,7 +374,7 @@ fn observable_list_replace_publishes_its_replace_before_a_drop_panic_with_a_read
     list.push(SnapshotItem::new(1, &armed, &sequence));
     list.push(SnapshotItem::new(2, &unarmed, &sequence));
     list.push(SnapshotItem::new(3, &unarmed, &sequence));
-    let (external, _external) = record(&hub);
+    let (external, _external) = record(&hub.clone().into());
 
     sequence.set(1);
     let reader = spawn_snapshot_reader(&list, &sequence);
@@ -427,7 +427,7 @@ fn assert_write_with_a_reader_snapshot_drops_no_stored_key(
         .unwrap();
     let dictionary = Arc::new(dictionary);
     let (local, _local) = record(&dictionary.collection_changed());
-    let (external, _external) = record(&hub);
+    let (external, _external) = record(&hub.clone().into());
 
     sequence.set(1);
     let reader = spawn_entries_reader(&dictionary, &sequence);

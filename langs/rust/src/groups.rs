@@ -13,6 +13,7 @@ use super::{
 use crate::collections::{into_item, MemberList};
 use crate::components::{BuilderLifecycleHook, ComponentCommands, LazyCommands};
 use crate::selection_inputs::membership_section;
+use crate::MessageStream;
 use crate::{TreeNode, TreeNodeRef};
 
 type ChildrenFactory<T> = Arc<dyn Fn() -> Vec<T> + Send + Sync>;
@@ -695,8 +696,8 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
     /// first, then the equivalent message to [`hub`](Self::hub) (spec/06 §4,
     /// ADR-0208). A hub batch never defers this stream. A list batch sends one
     /// `Reset` when it completes. After disposal the group sends nothing.
-    pub fn collection_changed(&self) -> MessageHub {
-        self.items.local_changes()
+    pub fn collection_changed(&self) -> MessageStream {
+        self.items.local_changes().into()
     }
 
     /// Rejects a membership or selection change after disposal, as `add`,
