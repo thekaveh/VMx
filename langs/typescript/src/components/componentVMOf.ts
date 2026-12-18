@@ -44,6 +44,8 @@ export class ComponentVMOf<M> extends ComponentVMBase {
   readonly #onModelChangedCb: ((m: M) => void) | null;
   readonly #modelEquals: (a: M, b: M) => boolean;
   #modeledHint: string;
+  /** The hint last published as `modeledHint`; a nested assignment publishes it once (ADR-0396). */
+  #publishedHint: string;
   /** Counts model replacements, so an outer assignment can detect a nested one (CVM-013). */
   #modelGeneration = 0;
   readonly #vmType: ViewModelType;
@@ -63,6 +65,7 @@ export class ComponentVMOf<M> extends ComponentVMBase {
     this.#onModelChangedCb = opts.onModelChanged ?? null;
     this.#modelEquals = opts.modelEquals ?? ((a, b) => a === b);
     this.#modeledHint = this.#modeledHinter(model);
+    this.#publishedHint = this.#modeledHint;
     this.#vmType = opts.vmType ?? ViewModelType.Component;
   }
 
@@ -95,7 +98,6 @@ export class ComponentVMOf<M> extends ComponentVMBase {
     // Then commit Model and ModeledHint together, so every observer sees a
     // consistent pair (spec/05 §3, CVM-013).
     const newHint = this.#modeledHinter(value);
-    const hintChanged = this.#modeledHint !== newHint;
     const generation = ++this.#modelGeneration;
     this.#model = value;
     this.#modeledHint = newHint;
@@ -105,7 +107,8 @@ export class ComponentVMOf<M> extends ComponentVMBase {
     // A nested assignment from a "model" observer already published the newer
     // hint and callback, so this outer call stops here (CVM-013).
     if (generation !== this.#modelGeneration) return;
-    if (hintChanged) {
+    if (this.#modeledHint !== this.#publishedHint) {
+      this.#publishedHint = this.#modeledHint;
       this._notifyPropertyChanged("modeledHint");
     }
 

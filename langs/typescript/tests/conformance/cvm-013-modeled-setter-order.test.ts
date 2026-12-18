@@ -102,4 +102,29 @@ describe("CVM-013", () => {
     expect(reports).toEqual([failure]);
     subscription.unsubscribe();
   });
+
+  it("a nested assignment that keeps the committed hint publishes that hint once", () => {
+    // The hint is the title. The nested assignment trims the body and keeps the
+    // committed hint "b", which was never published, so the nested call publishes it.
+    const vm = ComponentVMOf.builder<[string, string]>()
+      .name("pair")
+      .model(["a", "x"])
+      .modeledHinter((pair) => pair[0])
+      .services(makeHub(), makeDispatcher())
+      .build();
+    const trace: string[] = [];
+    const subscription = vm.propertyChanged.subscribe((name) => {
+      trace.push(name);
+      if (name === "model" && vm.model[1].endsWith(" ")) {
+        vm.model = [vm.model[0], vm.model[1].trimEnd()];
+      }
+    });
+
+    vm.model = ["b", "y "];
+
+    expect(vm.model).toEqual(["b", "y"]);
+    expect(vm.modeledHint).toBe("b");
+    expect(trace).toEqual(["model", "model", "modeledHint"]);
+    subscription.unsubscribe();
+  });
 });
