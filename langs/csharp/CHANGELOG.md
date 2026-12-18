@@ -1238,6 +1238,10 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 - `RelayCommand<T>` passes `null` to its delegates when `T` is a `Nullable<V>` type (ADR-0312, #1841).
 
+- `MessageHub` completes every subscriber when one completion handler throws. `Dispose()` no
+  longer stops at the first failure or lets it escape, and the failure is discarded (spec/03
+  §3.6, #2736).
+
 ## [VMx.Notifications 1.2.0] — unreleased source version
 
 First NuGet release of `VMx.Notifications`. No earlier version of this package

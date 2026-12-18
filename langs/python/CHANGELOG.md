@@ -1125,6 +1125,10 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
   finished transition, as C#, Swift and Rust do (spec/02 §6, ADR-0227 §5,
   #2293).
 
+- `MessageHub` completes every subscriber when one completion handler raises. `dispose()` no
+  longer stops at the first failure or lets it escape, and the failure is logged on the
+  `MessageHub.messages` channel (spec/03 §3.6, #2736).
+
 ## [3.29.0] — unreleased source version
 
 ### Added

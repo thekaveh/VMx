@@ -70,6 +70,18 @@ class _HubObserver(Protocol):
     def on_completed(self) -> None: ...
 
 
+def _complete_isolated(observer: _HubObserver) -> None:
+    """Complete one hub subscriber; log a failure so the others still complete (spec/03 §3.6)."""
+    try:
+        observer.on_completed()
+    except Exception:
+        log_stream_fed_failure(
+            _logger,
+            "MessageHub.messages",
+            "MessageHub subscriber raised on completion; isolating per spec/03 §3.6",
+        )
+
+
 class _IsolatedObserver:
     """One hub subscription: delivers to its observer and isolates its failures (HUB-007)."""
 
@@ -328,7 +340,7 @@ class MessageHub(Generic[_THubMessage]):
             self._sender_routes = {}
             self._router = None
         for entry in entries:
-            entry.observer.on_completed()
+            _complete_isolated(entry.observer)
 
     def _keyed_sender_count_for_testing(self) -> int:
         with self._gate:
@@ -541,7 +553,7 @@ class MessageHub(Generic[_THubMessage]):
             self._observers = ()
             self._terminated = True
         for entry in observers:
-            entry.observer.on_completed()
+            _complete_isolated(entry.observer)
 
     def dispose(self) -> None:
         """Complete the subscribers and release the subscriber list."""
