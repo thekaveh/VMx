@@ -10,6 +10,7 @@
  *
  * See spec/05-component-vm.md and spec/02-lifecycle.md.
  */
+import { memberOwnerOf, setMemberOwner } from "./memberOwners.js";
 import { Subject } from "rxjs";
 import type { Observable, SchedulerLike, Subscription } from "rxjs";
 import type { ViewModelType } from "./types.js";
@@ -1226,27 +1227,51 @@ export abstract class ComponentVMBase {
    *
    * A member registered while this VM is disposing or already disposed is
    * disposed at once, and a failure of that disposal is thrown from this
-   * call. Registering this VM itself throws an `Error`. Returns `member`, so
-   * a field can register it inline:
+   * call. Registering this VM itself, or an owner above it, throws an
+   * `Error`; so does registering a VM that has a container parent or that
+   * another VM registered (ADR-0403). A member records this VM as its owner
+   * until this VM takes its members for disposal, and registering it again
+   * keeps one registration. Returns `member`, so a field can register it
+   * inline:
    * `readonly chart = this.ownMember(new ChartVM(...))`.
    */
   protected ownMember<T extends ComponentVMBase>(member: T): T {
     // A forwarding decorator registers on the wrapped component (ADR-0151).
     const owner = this._ownershipIdentity;
     if (owner !== this) return owner.ownMember(member);
-    if (member._ownershipIdentity === owner) {
+    const identity = member._ownershipIdentity;
+    if (identity === owner) {
       throw new Error("A VM cannot register itself as its own member");
+    }
+    const visited = new Set<ComponentVMBase>();
+    let cursor: ComponentVMBase | null = owner;
+    while (cursor !== null && !visited.has(cursor)) {
+      visited.add(cursor);
+      const link: IOwningParentVM | null = cursor._parent;
+      cursor = link !== null ? link.owner._ownershipIdentity : memberOwnerOf(cursor);
+      if (cursor === identity) {
+        throw new Error("Member registration would create an ownership cycle");
+      }
+    }
+    const registeredBy = memberOwnerOf(identity);
+    if (registeredBy !== owner && (member._parent !== null || registeredBy !== null)) {
+      throw new Error(`Cannot register member '${member.name}': already owned`);
     }
     if (this.#disposeStarted || this.#status === ConstructionStatus.Disposed) {
       member.dispose();
     } else if (!this.#members.includes(member)) {
       this.#members.push(member);
+      setMemberOwner(identity, owner);
     }
     return member;
   }
 
   #disposeMembers(): void {
     const members = this.#members.splice(0);
+    for (const member of members) {
+      const identity = member._ownershipIdentity;
+      if (memberOwnerOf(identity) === this) setMemberOwner(identity, null);
+    }
     disposeBestEffort(members.map((member) => () => member.dispose()));
   }
 
