@@ -1290,3 +1290,5 @@ v3.30.0 also states one child rule for the tree walks: a view-model that is not 
 v3.30.0 also makes member registration refuse a view-model that has a container parent or another owner, and an owner above the registering view-model; a repeat keeps one registration (ADR-0403, #1961, `LIFE-025`).
 
 v3.30.0 also makes the Python `HierarchicalVMBuilder.build()` require `vm_factory`, as C#, TypeScript and Swift do (chapter 18 §2.1, ADR-0404, #1592, `HIER-015`). Before, it fell back to `HierarchicalVM`.
+
+v3.30.0 also makes the Python parameterized command take a parameter of type `T` with no default, as the spec states and the other flavors do (ADR-0405, #1594). No spec text changes.
