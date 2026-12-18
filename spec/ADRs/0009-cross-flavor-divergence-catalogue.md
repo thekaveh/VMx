@@ -831,6 +831,20 @@ and `components()` is the aggregate slot accessor, not a hook (ADR-0402).
 - **Reason**: removing a released route is a source break, so it waits for the
   TypeScript 4.0 major (#1612, #2788).
 
+### 2.48 TypeScript command parameter variance (deferred source break)
+
+Python declares its parameterized command protocol contravariant in `T`.
+TypeScript 3.x declares `ICommandOf<T>` and `RelayCommandOf<T>` without a
+variance annotation, and the published declarations check the parameter in
+both directions. C# cannot declare variance on a class.
+
+- **TypeScript (3.x)**: a command for a narrow parameter type can be assigned
+  where a wider one is expected.
+- **TypeScript (4.0)**: `ICommandOf<in T>` and `RelayCommandOf<in T>`.
+  `CommandDoubleOf<T>` and `RelayCommandOfBuilder<T>` keep an unannotated `T`.
+- **Reason**: the annotation breaks correct programs that widen a command, so
+  it waits for the TypeScript 4.0 major (ADR-0413, #1985).
+
 ## 3. Rationale
 
 ADR-0006 already declares the principle; this ADR is its operational catalogue.
