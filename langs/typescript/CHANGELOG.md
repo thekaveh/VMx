@@ -24,6 +24,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
 
+Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592).
+
 - `npm run check:size` and per-entry gzip size budgets (`size-budgets.json`), checked in CI (#1720).
 
 - `asCapability(obj, name)` and `CapabilityMap` give a typed check over the capability marker: it returns the interface of a capability that `obj` declared with `declareCapabilities`, or `undefined`, so a consumer needs no local shape or cast. `hasCapability` is unchanged (ADR-0345).
@@ -1062,6 +1064,8 @@ A fixed aggregate slot refuses a view-model that another view-model registered w
 - `attachMany` rejects a resent parked item once when its key or parent-key selector fails, in the classify phase and in the index phase. Before, the parked copy and the incoming copy each got a `SelectorFailed` rejection (`HIER-029`, ADR-0281, #2739).
 
 - `DecoratorCommand.blockedReason`, `ConfirmationDecoratorCommand.blockedReason` and `CompositeCommand.blockedReason` return `null` when a reason read disposes the wrapper. Before, they returned that reason (spec 04 §8.4, #2552, #2740).
+
+- A `CompositeVM` or `GroupVM` batch `Reset` that waited for a membership transaction, and whose publication failed after the operation that ended the transaction failed, is now reported through rxjs `config.onUnhandledError`. The operation's own error is still the one thrown. Before, the publication failure, such as a hub `send` that throws, was dropped (spec 06 §4.1, spec 07 §5, ADR-0408, `COMP-066`, `GRP-019`, #2592).
 
 ### Documentation
 

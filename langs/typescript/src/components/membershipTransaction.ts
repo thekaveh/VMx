@@ -16,6 +16,7 @@ import {
 } from "./parentTransfer.js";
 import { enterSelectionScope, leaveSelectionScope } from "./selectionInputScope.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
+import { reportUnhandled } from "../services/reportUnhandled.js";
 
 /** The error of a structural change inside an open membership transaction (spec/06 §4.3 rule 4). */
 export function transactionInProgress(): Error {
@@ -99,8 +100,10 @@ export class MembershipTransaction {
    * transaction. Then the scope closes, so a queued Select and Deselect
    * notification runs with no membership change in progress (ADR-0242). Then a
    * deferred disposal runs once the owner allows it. `propagateDisposeFailure`
-   * false drops the failure of a deferred publication or disposal on a failure
-   * path, where the caller already rethrows its own error.
+   * is false on a failure path, where the caller already rethrows its own
+   * error. There a deferred publication's failure takes the stream-fed route,
+   * rxjs `config.onUnhandledError` (spec/03 §3.6 rule 4, ADR-0408), and a
+   * deferred disposal's failure is dropped.
    */
   end(propagateDisposeFailure = true): void {
     let publicationFailure: { readonly error: unknown } | undefined;
@@ -110,7 +113,8 @@ export class MembershipTransaction {
       try {
         publish();
       } catch (error) {
-        publicationFailure = { error };
+        if (propagateDisposeFailure) publicationFailure = { error };
+        else reportUnhandled(error);
       }
     }
     this.#active = false;
@@ -121,9 +125,7 @@ export class MembershipTransaction {
         this.runDeferredDispose(propagateDisposeFailure);
       }
     }
-    if (publicationFailure !== undefined && propagateDisposeFailure) {
-      throw publicationFailure.error;
-    }
+    if (publicationFailure !== undefined) throw publicationFailure.error;
   }
 
   /**

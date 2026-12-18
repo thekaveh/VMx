@@ -105,6 +105,9 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
     - Coordinated construct / destruct / dispose for child hierarchy
     """
 
+    # The stable ``vmx_channel`` of a deferred Reset failure on a failure path (ADR-0408).
+    _collection_changed_channel: str = "CompositeVM.collection_changed"
+
     def __init__(
         self,
         *,

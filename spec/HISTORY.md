@@ -1296,3 +1296,5 @@ v3.30.0 also makes the Python parameterized command take a parameter of type `T`
 v3.30.0 also lets a caller post a notification from synchronous code: `Post` needs no running event loop or async runtime, and the notification is pending when the call returns. Python `post` returns `NotificationFuture`, which can be awaited on any running loop or read with `result(timeout)`, instead of `asyncio.Future` (ADR-0406, #1857). `NOTIF-027` covers the rule in every flavor.
 
 v3.30.0 also makes a fixed aggregate slot refuse a view-model that another view-model registered as its member; a failed population no longer disposes such a member (ADR-0407, #1961, `AGG-009`).
+
+v3.30.0 also amends ADR-0266 item 7: when the operation that ends a membership transaction fails, a failure of the batch `Reset` deferred behind it goes to the stream-fed route of chapter 03 §3.6 rule 4, so Python logs it and TypeScript reports it (ADR-0408, #2592). `COMP-066` and `GRP-019` are added.

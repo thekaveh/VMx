@@ -372,6 +372,93 @@ fn add_waits_for_batch_reset<C: Container>() {
     );
 }
 
+/// Adds a child V while a batch with one `Move` is open. V's construct hook
+/// completes the batch inside the add's transaction and then fails, so the add
+/// fails and its transaction ends on the failure path. The deferred `Reset`
+/// publication panics: a hub subscriber starts a publish cycle that the
+/// development drain bound stops with a panic. Rust re-raises that panic after
+/// the transaction window closes, so it reaches the add's caller instead of the
+/// add's error (ADR-0266, ADR-0408).
+fn failed_add_reraises_the_reset_publication_panic<C: Container>() {
+    let hub = MessageHub::with_development_diagnostics(true);
+    let container = C::create(&hub);
+    let (x, y) = (child("X", &hub), child("Y", &hub));
+    container.add(x.clone()).unwrap();
+    container.add(y.clone()).unwrap();
+    container.construct().unwrap();
+
+    let log: Log = Arc::default();
+    let _local = watch(
+        container.id(),
+        "local",
+        &container.collection_changed(),
+        &log,
+    );
+    // The container's hub Reset starts a publish cycle on the hub.
+    let sender = container.id();
+    let cycle = hub.clone();
+    let _cycle = hub.subscribe(move |message| match message {
+        Message::CollectionChanged(change)
+            if change.sender_id == sender && change.action == CollectionChangeAction::Reset =>
+        {
+            cycle.send(Message::Custom {
+                sender_id: sender,
+                sender_name: "cycle".into(),
+                name: "cycle".to_string(),
+            });
+        }
+        Message::Custom { name, .. } if name == "cycle" => cycle.send(message.clone()),
+        _ => {}
+    });
+
+    // V's construct hook runs inside the add's transaction. It reports that it
+    // is running, waits until the batch has completed, and then fails.
+    let v = child("V", &hub);
+    let (running_tx, running_rx) = mpsc::channel::<()>();
+    let (completed_tx, completed_rx) = mpsc::channel::<()>();
+    v.on_construct(move || {
+        let _ = running_tx.send(());
+        let _ = completed_rx.recv_timeout(BOUND);
+        Err(VmxError::Other("construct failed".to_string()))
+    });
+
+    let mut adder = None;
+    container.batch_update(|| {
+        container.move_item(0, 1).unwrap();
+        let (container, v) = (container.clone(), v.clone());
+        adder = Some(thread::spawn(move || container.add(v)));
+        running_rx
+            .recv_timeout(BOUND)
+            .expect("the construct hook runs inside the add's transaction");
+    });
+    assert!(
+        log.lock().unwrap().is_empty(),
+        "the Reset waits for the add's transaction"
+    );
+
+    completed_tx.send(()).unwrap();
+    let payload = adder
+        .take()
+        .unwrap()
+        .join()
+        .expect_err("the deferred Reset's panic reaches the failed add's caller");
+    let text = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .unwrap_or_default();
+    assert!(text.contains("publish cycle"), "the panic was: {text}");
+
+    let log = log.lock().unwrap().clone();
+    let reset: Change = (CollectionChangeAction::Reset, None, None);
+    assert_eq!(
+        log,
+        vec![("local", reset)],
+        "the failed add publishes nothing, and the deferred Reset is delivered once"
+    );
+    assert_eq!(ids(&container.items()), vec![y.id(), x.id()]);
+}
+
 /// GRP-018 — a nested structural call during remove publication is refused
 #[test]
 fn grp_018_nested_call_is_refused_during_remove_publication() {
@@ -424,4 +511,16 @@ fn comp_055_batch_reset_refuses_nested_remove() {
 #[test]
 fn comp_055_batch_reset_waits_for_add_transaction() {
     add_waits_for_batch_reset::<CompositeVm<Child>>();
+}
+
+/// GRP-019 — a failed add re-raises the panic of its deferred batch Reset publication
+#[test]
+fn grp_019_failed_add_reraises_the_reset_publication_panic() {
+    failed_add_reraises_the_reset_publication_panic::<GroupVm<Child>>();
+}
+
+/// COMP-066 — a failed add re-raises the panic of its deferred batch Reset publication
+#[test]
+fn comp_066_failed_add_reraises_the_reset_publication_panic() {
+    failed_add_reraises_the_reset_publication_panic::<CompositeVm<Child>>();
 }

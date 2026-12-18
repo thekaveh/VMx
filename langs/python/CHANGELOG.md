@@ -32,6 +32,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
 
+Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592).
+
 - `vmx.testing`: `ManualDispatcher`, `create_test_services()`, and property and collection change recorders (ADR-0351, #367).
 
 - `messages_of(hub, message_type)` in `vmx.messages` and `vmx`: the hub messages of one class as a typed `Observable` (spec 03 §7.5, informative, ADR-0347, #1582).
@@ -1168,6 +1170,8 @@ A fixed aggregate slot refuses a view-model that another view-model registered w
 - `DecoratorCommand.blocked_reason` and `ConfirmationDecoratorCommand.blocked_reason` return `None` when the inner reason read disposes the decorator. Before, they returned the inner reason (spec 04 §8.4, #2552, #2740).
 
 - `FilteredCompositeVM` delivers its `Reset` and then `on_changed` to every subscriber when one raises, and raises the first failure after both steps. Before, one raising `Reset` subscriber skipped the later ones and `on_changed`, also when a source mutation caused the recompute (spec/06 §9, #2784).
+
+- A `CompositeVM` or `GroupVM` batch `Reset` that waited for a membership transaction, and failed after the operation that ended the transaction failed, is now logged at level `ERROR` on the `CompositeVM.collection_changed` or `GroupVM.collection_changed` channel. The operation's own error is still the one raised. Before, the `Reset` failure was dropped (spec 06 §4.1, spec 07 §5, ADR-0408, `COMP-066`, `GRP-019`, #2592).
 
 ## [3.29.0] — unreleased source version
 

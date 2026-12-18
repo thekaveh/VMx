@@ -332,6 +332,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 ### Changed
 
+- Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). Swift subscribers cannot fail, and the tests check that the failed add delivers the `Reset` once; no source change.
+
 - Internal: a property change no longer copies the subscriber array of its local `propertyChanged` stream. `VMxConcurrentSubject.send(_:)` iterates a copy-on-write snapshot of the entries, so the notification allocates no array. No public member changes (#2501).
 
 - An overflow of an enabled development drain bound with no `diagnosticHandler` calls `preconditionFailure`, so it traps in every build, not only DEBUG (#2502). A default DEBUG hub traps as before; a release hub has the bound off by default.

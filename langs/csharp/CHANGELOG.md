@@ -259,6 +259,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 ### Changed
 
+- Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). C# already discards the `Reset` failure on that path, its stream-fed route; no source change.
+
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
 
 - Container membership checks use an identity index (#2503).

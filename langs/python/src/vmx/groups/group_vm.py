@@ -102,6 +102,9 @@ class GroupVM(Generic[VM], _ComponentVMBase):
     Type identifier: ``ViewModelType.GROUP``.
     """
 
+    # The stable ``vmx_channel`` of a deferred Reset failure on a failure path (ADR-0408).
+    _collection_changed_channel: str = "GroupVM.collection_changed"
+
     @overload
     def __init__(
         self,
