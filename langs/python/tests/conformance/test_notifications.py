@@ -9,7 +9,7 @@ import asyncio
 import logging
 import time
 from datetime import timedelta
-from threading import Barrier, Event, Thread
+from threading import Barrier, Event, Thread, get_ident
 from typing import Any
 
 import pytest
@@ -18,6 +18,7 @@ from reactivex.testing import TestScheduler
 from tests.conformance.test_hub import _make_msg
 from tests.liveness import HANG_GUARD, join_thread
 from vmx import MessageHub
+from vmx._wait_for_graph import WAITS
 from vmx.notifications import (
     ConfirmationVM,
     Notification,
@@ -833,6 +834,21 @@ async def test_notif021_on_expire_override_failure_reaches_the_scheduler() -> No
 # ---------------------------------------------------------------------------
 
 
+def _waits_in_graph(idents: list[int]) -> bool:
+    """Poll until the thread whose ident ``idents`` holds records a wait-for-graph wait.
+
+    The thread may record its ident after the poll starts, so each pass reads
+    ``idents`` again. Returns whether the wait was recorded before ``HANG_GUARD``
+    expired (#2749).
+    """
+    deadline = time.monotonic() + HANG_GUARD
+    while not (idents and WAITS.is_waiting_for_testing(idents[0])):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.001)
+    return True
+
+
 @pytest.mark.conformance("NOTIF-022")
 async def test_NOTIF_022_failing_pending_subscriber_drops_no_snapshot() -> None:
     hub = NotificationHub()
@@ -898,10 +914,11 @@ async def test_NOTIF_022_queued_post_does_not_raise_an_earlier_delivery_failure(
     assert entered.wait(HANG_GUARD), "thread A entered its delivery"
     thread_b = Thread(target=post_from_thread, args=("b", n2), daemon=True)
     thread_b.start()
-    time.sleep(0.1)  # let thread B queue behind thread A's delivery
+    b_queued = _waits_in_graph([thread_b.ident or 0])
     release.set()
     join_thread(thread_a, HANG_GUARD)
     join_thread(thread_b, HANG_GUARD)
+    assert b_queued, "thread B queues behind thread A's delivery"
     assert isinstance(errors.get("a"), RuntimeError), "thread A raises its own failure"
     assert "b" not in errors, "thread B does not raise thread A's failure"
     hub.dispose()
@@ -1005,14 +1022,18 @@ async def test_NOTIF_024_cross_thread_cycle_finishes_and_snapshots_stay_in_order
 
     subscription = hub.pending.subscribe(on_next=observe)
     batch_open = Event()
+    drainer_ident: list[int] = []
+    drainer_waited: list[bool] = []
 
     def owner() -> None:
         with messages.batch():
             batch_open.set()
-            time.sleep(0.3)
+            # The drainer's send waits on this batch before this resolve (#2749).
+            drainer_waited.append(_waits_in_graph(drainer_ident))
             hub.resolve(n2, NotificationReaction.APPROVE)
 
     def drainer() -> None:
+        drainer_ident.append(get_ident())
         batch_open.wait(HANG_GUARD)
         hub.resolve(n1, NotificationReaction.APPROVE)
 
@@ -1023,6 +1044,7 @@ async def test_NOTIF_024_cross_thread_cycle_finishes_and_snapshots_stay_in_order
         await asyncio.to_thread(join_thread, thread, 3)
 
     assert not any(thread.is_alive() for thread in threads), "both threads finish within the bound"
+    assert drainer_waited == [True], "the drainer waits on the batch"
     assert snapshots == [[n1, n2], [n2], []], "the snapshots arrive in order"
     subscription.dispose()
 
@@ -1037,12 +1059,15 @@ async def test_NOTIF_024_non_cyclic_cross_thread_wait_returns_after_its_snapshot
     hub.post(n2)
     first_delivering = Event()
     delivered: list[list[Notification]] = []
+    waiter_ident: list[int] = []
+    waiter_waited: list[bool] = []
 
     def observe(snapshot: list[Notification]) -> None:
         delivered.append(list(snapshot))
         if snapshot == [n2]:
             first_delivering.set()
-            time.sleep(0.2)
+            # The waiter's resolve queues behind this delivery (#2749).
+            waiter_waited.append(_waits_in_graph(waiter_ident))
 
     subscription = hub.pending.subscribe(on_next=observe)
     results: list[bool] = []
@@ -1051,6 +1076,7 @@ async def test_NOTIF_024_non_cyclic_cross_thread_wait_returns_after_its_snapshot
         hub.resolve(n1, NotificationReaction.APPROVE)
 
     def waiter() -> None:
+        waiter_ident.append(get_ident())
         first_delivering.wait(HANG_GUARD)
         hub.resolve(n2, NotificationReaction.APPROVE)
         results.append(bool(delivered) and delivered[-1] == [])
@@ -1062,6 +1088,7 @@ async def test_NOTIF_024_non_cyclic_cross_thread_wait_returns_after_its_snapshot
         await asyncio.to_thread(join_thread, thread, 3)
 
     assert not any(thread.is_alive() for thread in threads), "both threads finish within the bound"
+    assert waiter_waited == [True], "the waiter waits for the drainer"
     assert results == [True], "the wait returned only after its snapshot was delivered"
     subscription.dispose()
 
