@@ -7,8 +7,8 @@ use super::{
     ConstructionStatus, Message, MessageHub, Mutex, Ordering, RelayCommand, ValueStream, VmNode,
     VmxResult,
 };
-use crate::{MessageStream, ReadOnlyValueStream};
 use crate::lifecycle::invalid_transition;
+use crate::{MessageStream, ReadOnlyValueStream};
 
 /// Opt-in selection capability.
 pub trait Selectable {
