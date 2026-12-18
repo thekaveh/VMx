@@ -3386,6 +3386,26 @@ still the one named when the prompt opened.
 
 > Spec: `06-composite-vm.md` §9, ADR-0333.
 
+### COMP-066 — A deferred batch Reset failure after a failed operation takes the stream-fed route
+
+Per spec/06-composite-vm.md §4.1, spec/03-messages.md §3.6 rule 4, and ADR-0266 and ADR-0408.
+
+**Given** a `CompositeVM<VM>` `p` built with `AutoConstructOnAdd(true)`, with constructed
+children `X` and `Y`, and a batch scope on `p` with one `Move`
+**And** a publication of `p`'s `Reset` that fails: a local `Reset` subscriber that raises in
+C# and Python, a hub `Send` of the `Reset` message that throws in TypeScript, and a publish
+cycle that makes the hub panic in Rust
+**And** a child `V` whose construct hook disposes the batch and then fails
+**When** `p.Add(V)` is called
+**Then** the add fails with the construct hook's failure, and `V` is not a child of `p`
+**And** the deferred `Reset` is delivered once
+**And** the `Reset` failure takes the stream-fed route: C# discards it, Python logs one
+`ERROR` record whose `vmx_channel` is `CompositeVM.collection_changed`, TypeScript reports it
+through `config.onUnhandledError`, and Rust re-raises the panic after the transaction window
+closes
+**And** in Swift, where subscribers cannot fail, the failed add delivers the deferred `Reset`
+once
+
 ### SRCH-001 — source signal refreshes an unchanged search term
 
 **Given** a `SearchableState` over `["one"]` with an optional source-change
@@ -3642,6 +3662,22 @@ that calls `g.Remove(W)` and records the error
 **When** `g.Add(V)` is called
 **Then** the batch's `Reset` and its hub message wait until the add's transaction ends, and are
 published after the add's own `CollectionChanged` and hub message
+
+### GRP-019 — A deferred batch Reset failure after a failed operation takes the stream-fed route
+
+Per spec/07-group-vm.md §5, spec/03-messages.md §3.6 rule 4, and ADR-0266 and ADR-0408.
+
+**Given** a `GroupVM<VM>` `g` built with `AutoConstructOnAdd(true)`, with constructed children
+`X` and `Y`, and a batch scope on `g` with one `Move`
+**And** the failing `Reset` publication of `COMP-066`, on `g`
+**And** a child `V` whose construct hook disposes the batch and then fails
+**When** `g.Add(V)` is called
+**Then** the add fails with the construct hook's failure, and `V` is not a child of `g`
+**And** the deferred `Reset` is delivered once
+**And** the `Reset` failure takes the stream-fed route of `COMP-066`; the Python record's
+`vmx_channel` is `GroupVM.collection_changed`
+**And** in Swift, where subscribers cannot fail, the failed add delivers the deferred `Reset`
+once
 
 ______________________________________________________________________
 
