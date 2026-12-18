@@ -1466,18 +1466,19 @@ module vmx.notifications
     property reject_command [get] -> RelayCommand
   class INotificationHub(Protocol)
     property pending [get] -> Observable[list[Notification]]
-    def post(self, notification: 'Notification') -> 'asyncio.Future[NotificationReaction]'
+    def post(self, notification: 'Notification') -> 'NotificationFuture'
     def resolve(self, notification: 'Notification', reaction: 'NotificationReaction') -> 'None'
   NULL_NOTIFICATION_HUB: NullNotificationHub
   class Notification(object)
     def __init__(self, type: 'NotificationType', message: 'str') -> 'None'
     property message [get] -> str
     property type [get] -> NotificationType
+  class NotificationFuture(concurrent.futures._base.Future[vmx.notifications.notification_reaction.NotificationReaction])
   class NotificationHub(object)
     def __init__(self) -> 'None'
     def dispose(self) -> 'None'
     property pending [get] -> Observable[list[Notification]]
-    def post(self, notification: 'Notification') -> 'asyncio.Future[NotificationReaction]'
+    def post(self, notification: 'Notification') -> 'NotificationFuture'
     def resolve(self, notification: 'Notification', reaction: 'NotificationReaction') -> 'None'
   class NotificationReaction(Enum)
     member APPROVE = 2
@@ -1504,7 +1505,7 @@ module vmx.notifications
   class NullNotificationHub(object)
     def __init__(self) -> 'None'
     property pending [get] -> Observable[list[Notification]]
-    def post(self, notification: 'Notification') -> 'asyncio.Future[NotificationReaction]'
+    def post(self, notification: 'Notification') -> 'NotificationFuture'
     def resolve(self, notification: 'Notification', reaction: 'NotificationReaction') -> 'None'
   def make_confirm(hub: 'INotificationHub', prompt: 'str') -> 'Callable[[], Awaitable[bool]]'
 

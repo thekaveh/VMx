@@ -28,6 +28,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - `UTIL-006` conformance test: `walk`, `find` and `walk_expanded` read the children of a view-model that is not a container from its `__iter__`, its tree-children hook, and a view-model without one is a leaf (spec/13 §2, ADR-0402, #1612).
 
+Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
+
 - `vmx.testing`: `ManualDispatcher`, `create_test_services()`, and property and collection change recorders (ADR-0351, #367).
 
 - `messages_of(hub, message_type)` in `vmx.messages` and `vmx`: the hub messages of one class as a typed `Observable` (spec 03 §7.5, informative, ADR-0347, #1582).
@@ -370,6 +372,16 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 - Internal: `ForwardingComponentVM` and `ForwardingCompositeVM` share one set of component-surface forwarders in `_ForwardingMembership`, and the new `_is_disposed` forwarder reads the wrapped VM's state instead of raising `AttributeError` on a decorator. A test fails when a base member has neither a decorator override nor an allowlist entry (#1933).
 
 - Internal: the container ownership code and child walk moved from `components/base.py` into private modules, builder and view-model modules follow one import rule, and batch-named unit tests moved to their area folders. Public API and behavior are unchanged (#1942).
+
+- **BREAKING:** `NotificationHub.post`, `NullNotificationHub.post` and
+  `INotificationHub.post` return `NotificationFuture`, a thread-safe
+  `concurrent.futures.Future` that can be awaited on any running event loop,
+  instead of `asyncio.Future` (ADR-0406, spec/16 §2.1, `NOTIF-027`, #1857). `post`
+  no longer needs a running event loop. Migration: `await hub.post(n)` is
+  unchanged; `result()` on a pending future now blocks instead of raising
+  `InvalidStateError`, so pass a timeout or check `done()` first; replace
+  `asyncio.Future[NotificationReaction]` annotations with `NotificationFuture`;
+  `get_loop()` no longer exists.
 
 ### Deprecated
 
