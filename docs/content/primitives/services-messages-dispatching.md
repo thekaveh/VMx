@@ -29,6 +29,45 @@ The core message families are:
   (containers: one message per local change, and one `Reset` per batch that
   changes the collection, ADR-0142)
 
+### 6.6.2.1. Passing Services At A Composition Root
+
+Builders of root VMs require a hub and a dispatcher. VMx has no default
+dispatcher on them (ADR-0412), because the scheduler is the host's choice.
+
+Create the hub and the dispatcher once, at the composition root. Then apply
+them to each root builder with a helper:
+
+<!-- checked-snippet: langs/typescript/tests/unit/compositionRootServicesRecipe.test.ts#composition-root-services -->
+
+```ts
+interface AcceptsServices<B> {
+  services(hub: IMessageHub, dispatcher: IDispatcher): B;
+}
+
+// Created once at the composition root.
+function createAppServices(dispatcher: IDispatcher = RxDispatcher.immediate()) {
+  const hub = new MessageHub();
+  return {
+    hub,
+    dispatcher,
+    apply<B extends AcceptsServices<B>>(builder: B): B {
+      return builder.services(hub, dispatcher);
+    },
+  };
+}
+```
+
+The other flavors use the same pattern:
+
+- C#: call `builder.Services(hub, dispatcher)` inside a static helper, or call
+  `Services(IServiceProvider)` with dependency injection.
+- Python:
+  `def with_app_services(builder): return builder.services(hub, dispatcher)`.
+- Swift and Rust: a helper that calls `services(hub, dispatcher)`.
+
+Members registered with `member()` take the owner's dispatcher (ADR-0236;
+#669 implements it). The helper is only for VMs that the host builds itself.
+
 ## 6.6.3. Lifecycle And Messaging
 
 Important runtime rules from the spec:
