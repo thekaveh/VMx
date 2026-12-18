@@ -545,7 +545,6 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable, ISenderR
     // and the last entry detaches the router (rule 5).
     private void ReleaseRoute(object identity, SenderRoute route)
     {
-        IDisposable? routerSubscription = null;
         lock (_routeLock)
         {
             route.Subscribers--;
@@ -557,12 +556,13 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable, ISenderR
 
             if (_senderRoutes.Count == 0)
             {
-                routerSubscription = _routerSubscription;
+                // Disposed under the lock, so no new router attaches while the old one is still
+                // subscribed and one message reaches both (#2785). An Rx Subject unsubscribe runs
+                // no subscriber code, so no subscriber code runs under the lock.
+                _routerSubscription?.Dispose();
                 _routerSubscription = null;
             }
         }
-
-        routerSubscription?.Dispose();
     }
 
     // Hands a message to the subscribers keyed by its sender. A message from a
