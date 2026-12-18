@@ -190,7 +190,9 @@ The channel names are `MessageHub.messages`, `DerivedProperty.value_changed`,
 `AsyncRelayCommand.can_execute_changed`, `AsyncRelayCommand.execution_start`,
 `AsyncResourceVM.loading`, `FormVM.approve_admission`, `DelayedTask.action`,
 `NotificationVM.decay_tick`, `NotificationVM.auto_dismiss` and
-`ExpandableState.is_expanded_changed` (ADR-0279).
+`ExpandableState.is_expanded_changed` (ADR-0279). `CompositeVM.collection_changed`
+and `GroupVM.collection_changed` record a deferred batch `Reset` that failed after
+the operation that ended its membership transaction failed (ADR-0408).
 
 A filter on the `vmx` logger does not see records that a child logger, such as
 `vmx.services.message_hub`, emits. Attach the filter to a handler instead, because a
