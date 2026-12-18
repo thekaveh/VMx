@@ -51,22 +51,6 @@ public struct ReadonlyComponentVMOfBuilder<Model> {
         return copy
     }
 
-    public func modelEquals(
-        _ fn: @escaping (Model, Model) -> Bool
-    ) -> ReadonlyComponentVMOfBuilder<Model> {
-        var copy = self
-        copy.state.modelEquals = fn
-        return copy
-    }
-
-    public func onModelChanged(
-        _ cb: @escaping (Model) -> Void
-    ) -> ReadonlyComponentVMOfBuilder<Model> {
-        var copy = self
-        copy.state.onModelChanged = cb
-        return copy
-    }
-
     public func onConstruct(
         _ cb: @escaping () throws -> Void
     ) -> ReadonlyComponentVMOfBuilder<Model> {
@@ -105,7 +89,9 @@ public struct ReadonlyComponentVMOfBuilder<Model> {
             initialModel: resolved.model,
             modeledHinter: resolved.modeledHinter,
             modelEquals: resolved.modelEquals,
-            onModelChanged: resolved.onModelChanged,
+            // A read-only VM has no public model setter, so no consumer change
+            // could run a model-changed callback (spec/05 §4, #1598).
+            onModelChanged: nil,
             hub: resolved.hub,
             dispatcher: resolved.dispatcher,
             onConstruct: resolved.onConstruct,
@@ -116,15 +102,13 @@ public struct ReadonlyComponentVMOfBuilder<Model> {
 }
 
 extension ReadonlyComponentVMOfBuilder where Model: Equatable {
-    /// Equatable-aware `build()` — defaults `modelEquals` to `==` so
-    /// builder callers don't need to pass an explicit predicate. An
-    /// explicit `.modelEquals(_:)` still overrides. Constraint-overloaded
-    /// on the builder (not a static `builder()` variant) so call-site
-    /// resolution stays unambiguous.
+    /// Equatable-aware `build()` — uses `==` as the model equality, so an
+    /// equal internal assignment is suppressed. Constraint-overloaded on the
+    /// builder (not a static `builder()` variant) so call-site resolution
+    /// stays unambiguous.
     public func build() throws -> ReadonlyComponentVMOf<Model> {
-        if state.modelEquals == nil {
-            return try modelEquals(==)._buildCore()
-        }
-        return try _buildCore()
+        var copy = self
+        copy.state.modelEquals = (==)
+        return try copy._buildCore()
     }
 }
