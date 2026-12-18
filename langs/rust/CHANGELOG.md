@@ -570,6 +570,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 - A modeled leaf publishes `modeled_hint` once when a nested assignment keeps the committed hint. The setter compares with the last hint published, not with the outer call's committed hint (ADR-0396, #2737).
 
+- A hub handler that a later handler detaches during the same message drops before the next subscriber runs, so a subscription it owns is skipped for that message, as the #766 rule requires. Before, the handler lived until the message ended, and that subscription still received it (`hub_drops_a_handler_detached_by_a_later_handler_before_the_next_subscriber_runs`, #2499, #2738).
+
 ## [0.36.0] — unreleased source version
 
 0.36.0 implements spec 3.30.0.

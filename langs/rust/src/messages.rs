@@ -5,8 +5,8 @@
 use std::borrow::Cow;
 
 use super::{
-    catch_unwind, thread, Arc, AssertUnwindSafe, AtomicBool, BTreeMap, Condvar, HashMap, HashSet,
-    Mutex, MutexGuard, Ordering, ThreadId, VecDeque, Weak,
+    catch_unwind, thread, Arc, AssertUnwindSafe, AtomicBool, AtomicUsize, BTreeMap, Condvar,
+    HashMap, HashSet, Mutex, MutexGuard, Ordering, ThreadId, VecDeque, Weak,
 };
 use crate::lifecycle::ConstructionStatus;
 #[cfg(test)]
@@ -257,18 +257,31 @@ fn inert_subscriber() -> Subscriber {
 /// Delivers `message` to one snapshot of subscribers, in order, inside the
 /// delivery guard of the message's sender. A subscriber that raises stays
 /// attached, and the rest still run. A subscriber detached during its own turn
-/// is skipped by `deliver`, and its slot is replaced with an inert subscriber
-/// when the snapshot is not shared, so its handler drops after that turn (#766).
-/// A shared snapshot keeps the handler until the snapshot drops.
-fn deliver_snapshot(hub_id: usize, mut subscribers: Arc<[Subscriber]>, message: &Message) {
+/// is skipped by `deliver`. A turn that detaches any subscriber of the hub
+/// replaces the inactive slots up to and including its own with inert
+/// subscribers, when the snapshot is not shared. So a handler detached by its
+/// own turn or by a later one drops before the next subscriber runs, and a
+/// subscription it owns is skipped for that message (#766, #2738). A shared
+/// snapshot keeps the handler until the snapshot drops.
+fn deliver_snapshot(
+    hub_id: usize,
+    mut subscribers: Arc<[Subscriber]>,
+    message: &Message,
+    detached: &AtomicUsize,
+) {
     let sender_id = message.sender_id();
     let mut delivery = Some(MessageHubDeliveryGuard::enter(hub_id, sender_id));
     for index in 0..subscribers.len() {
+        let before = detached.load(Ordering::Acquire);
         let _ = catch_unwind(AssertUnwindSafe(|| subscribers[index].deliver(message)));
-        if !subscribers[index].is_active() {
+        if !subscribers[index].is_active() || detached.load(Ordering::Acquire) != before {
             drop(delivery.take());
             if let Some(slots) = Arc::get_mut(&mut subscribers) {
-                slots[index] = inert_subscriber();
+                for slot in &mut slots[..=index] {
+                    if !slot.is_active() {
+                        *slot = inert_subscriber();
+                    }
+                }
             }
             delivery = Some(MessageHubDeliveryGuard::enter(hub_id, sender_id));
         }
@@ -294,6 +307,9 @@ struct MessageHubShared {
     ready: Condvar,
     /// Whether a drain applies the development drain bound (spec/03 §3.3).
     development_diagnostics: bool,
+    /// Counts the subscribers detached so far. A delivery that sees it change
+    /// drops the handlers that its turn detached (#2738).
+    detached: AtomicUsize,
 }
 
 impl Default for MessageHubShared {
@@ -302,6 +318,7 @@ impl Default for MessageHubShared {
             state: Mutex::default(),
             ready: Condvar::default(),
             development_diagnostics: cfg!(debug_assertions),
+            detached: AtomicUsize::new(0),
         }
     }
 }
@@ -1083,10 +1100,10 @@ impl MessageHub {
             // between the two is not fixed (spec/03 §3.6, §3.7 rule 3).
             let hub_id = Arc::as_ptr(&self.inner) as usize;
             if let Some(subscribers) = subscribers {
-                deliver_snapshot(hub_id, subscribers, &message);
+                deliver_snapshot(hub_id, subscribers, &message, &self.inner.detached);
             }
             if let Some(keyed) = keyed {
-                deliver_snapshot(hub_id, keyed, &message);
+                deliver_snapshot(hub_id, keyed, &message, &self.inner.detached);
             }
 
             if bounded {
@@ -1329,6 +1346,7 @@ impl Subscription {
                 };
                 if let Some(subscriber) = &subscriber {
                     subscriber.deactivate();
+                    hub.detached.fetch_add(1, Ordering::Release);
                 }
                 (
                     subscriber,
