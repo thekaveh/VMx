@@ -509,6 +509,22 @@ describe("HUB-016", () => {
 
     expect(received).toEqual(["value"]);
   });
+
+  it("does not deliver the current message to a Messages subscriber that a keyed subscriber adds", () => {
+    const hub = new MessageHub();
+    const sender = {};
+    const late: IMessage[] = [];
+    let added = false;
+    hub.messagesFrom(sender).subscribe(() => {
+      if (added) return;
+      added = true;
+      hub.messages.subscribe((m) => late.push(m));
+    });
+
+    hub.send(PropertyChangedMessage.create(sender, "s", "a"));
+
+    expect(late).toEqual([]);
+  });
 });
 
 // ---------------------------------------------------------------------------
