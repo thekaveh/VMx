@@ -1413,7 +1413,12 @@ impl<
             let key = match key_of(&materialized) {
                 Ok(key) => key,
                 Err(error) => {
-                    for item in std::mem::take(&mut self.parked) {
+                    let parked = std::mem::take(&mut self.parked);
+                    // A resent parked instance is in both lists; it is rejected
+                    // once, as parked (HIER-029).
+                    let parked_ids: HashSet<usize> =
+                        parked.iter().map(HierarchicalVm::id).collect();
+                    for item in parked {
                         self.rejections.push(HierarchicalVm::selector_rejection(
                             &self.root,
                             item,
@@ -1422,12 +1427,16 @@ impl<
                         ));
                     }
                     let items = std::mem::take(&mut self.items);
-                    self.rejections
-                        .extend(items.into_iter().map(|item| BatchAttachRejection {
-                            item,
-                            reason: BatchAttachRejectionReason::SelectorFailed,
-                            detail: Some(error.to_string()),
-                        }));
+                    self.rejections.extend(
+                        items
+                            .into_iter()
+                            .filter(|item| !parked_ids.contains(&item.id()))
+                            .map(|item| BatchAttachRejection {
+                                item,
+                                reason: BatchAttachRejectionReason::SelectorFailed,
+                                detail: Some(error.to_string()),
+                            }),
+                    );
                     return false;
                 }
             };
@@ -1456,7 +1465,13 @@ impl<
             .into_iter()
             .map(|item| (item, true))
             .chain(items.into_iter().map(|item| (item, false)));
+        let mut seen = HashSet::<usize>::new();
         for (item, was_parked) in active {
+            // A later copy of an instance this batch already classified gets no
+            // report; the first copy keeps its outcome (HIER-029, ADR-0281).
+            if !seen.insert(item.id()) {
+                continue;
+            }
             let key = match key_of(&item) {
                 Ok(key) => key,
                 Err(error) => {
