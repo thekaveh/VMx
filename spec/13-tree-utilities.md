@@ -64,7 +64,8 @@ Rust walks any `TreeNode` root. `TreeNode::try_children_nodes` lists a node's
 children as type-erased `TreeNodeRef` handles, so a walk crosses containers
 whose children have different types. `CompositeVm`, `ModeledCompositeVm`, and
 `GroupVm` list their children, `AggregateVm1` to `AggregateVm6` list their
-present components in slot order, and `HierarchicalVm` lists its children.
+present components in slot order, `HierarchicalVm` lists its children, and
+`ForwardingCompositeVm` lists the children of the composite it wraps (ADR-0395).
 `TreeNodeRef::downcast` returns the concrete node (ADR-0207).
 
 `walk_expanded` (spec v2.0) shares the same return shape as `walk` per flavor.
