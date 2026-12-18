@@ -62,7 +62,8 @@ open class ComponentVMBase {
     private var walkTarget: ComponentVMBase?
 
     /// Guards the parent link: `_parent`, `_ownershipParent` and
-    /// `_forwardingOwner` (#1546). A container writes the link under its own
+    /// `_forwardingOwner` (#1546), and the member owner link `_memberOwner`
+    /// (ADR-0403). A container writes the link under its own
     /// locks, and this VM reads it under its lifecycle lock or under no lock,
     /// so only this lock orders the accesses. It is a leaf lock: no callback
     /// runs, no strong reference is released, and no other lock is taken
@@ -76,6 +77,9 @@ open class ComponentVMBase {
     private weak var parentStorage: ParentVM?
     private weak var ownershipParentStorage: OwnershipParentVM?
     private weak var forwardingOwnerStorage: ComponentVMBase?
+    /// The view-model that registered this one with `ownMember(_:)`, until
+    /// that view-model takes its members for disposal (spec/02 §7.1).
+    private weak var memberOwnerStorage: ComponentVMBase?
     /// The identities of the two links above. A check compares these, so it
     /// loads, and later releases, no strong reference under the lock.
     private var ownershipParentID: ObjectIdentifier?
@@ -91,6 +95,10 @@ open class ComponentVMBase {
     }
     var _forwardingOwner: ComponentVMBase? {
         parentLinkLock.withLock { forwardingOwnerStorage }
+    }
+    var _memberOwner: ComponentVMBase? { parentLinkLock.withLock { memberOwnerStorage } }
+    func _setMemberOwner(_ owner: ComponentVMBase?) {
+        parentLinkLock.withLock { memberOwnerStorage = owner }
     }
 
     /// Makes `parent` both the selection parent and the ownership parent, as
@@ -1186,6 +1194,9 @@ open class ComponentVMBase {
         // A container's children first, then the members (spec/02 §7.1).
         let members = ownedMembers
         ownedMembers.removeAll()
+        for member in members where member._ownershipIdentity._memberOwner === self {
+            member._ownershipIdentity._setMemberOwner(nil)
+        }
         let cascade: (() -> [ComponentVMBase])? =
             children == nil && members.isEmpty
             ? nil
@@ -1340,6 +1351,31 @@ open class ComponentVMBase {
         own { cancellable.cancel() }
     }
 
+    /// Why `ownMember(_:)` refuses `member`, or `nil` (spec/02 §7.1).
+    func ownMemberRefusal(_ member: ComponentVMBase) -> String? {
+        let owner = _ownershipIdentity
+        let identity = member._ownershipIdentity
+        if identity === owner {
+            return "ownMember: a view-model cannot register itself as its own member"
+        }
+        var visited = Set<ObjectIdentifier>()
+        var cursor: ComponentVMBase? = owner
+        while let current = cursor, visited.insert(ObjectIdentifier(current)).inserted {
+            cursor =
+                current._transferOwnershipParent?.ownershipOwner._ownershipIdentity
+                ?? current._memberOwner
+            if cursor === identity {
+                return "ownMember: member registration would create an ownership cycle"
+            }
+        }
+        let registeredBy = identity._memberOwner
+        if registeredBy === owner { return nil }
+        if member._transferOwnershipParent != nil || registeredBy != nil {
+            return "ownMember: '\(member.name)' already has an owner"
+        }
+        return nil
+    }
+
     /// Registers `member` for depth-first disposal and returns it
     /// (spec/02 §7.1, ADR-0162).
     ///
@@ -1365,29 +1401,30 @@ open class ComponentVMBase {
     /// selection, and registration does not construct it. Use
     /// ``_transitionChildren(_:construct:after:)`` in the lifecycle hooks to
     /// construct and destruct it. A member registered after this VM's
-    /// `dispose()` started is disposed at once. Registering a member twice
-    /// is harmless, because `dispose()` is idempotent. A forwarding decorator
-    /// registers the member on the component it wraps, as `own` does
-    /// (ADR-0151).
+    /// `dispose()` started is disposed at once. The member records this VM
+    /// as its owner until this VM takes its members for disposal, and
+    /// registering it again from this VM keeps one registration. A
+    /// forwarding decorator registers the member on the component it wraps,
+    /// as `own` does (ADR-0151).
     ///
-    /// Registering this VM itself (or a forwarding decorator of it) is a
-    /// programming error and traps, because the method does not throw
-    /// (ADR-0009).
+    /// Registering this VM itself (or a forwarding decorator of it), an
+    /// owner above this VM, a view-model that has a composite, group or
+    /// aggregate parent, or a view-model that another view-model registered
+    /// is a programming error and traps, because the method does not throw
+    /// (ADR-0009, ADR-0403).
     @discardableResult
     public func ownMember<T: ComponentVMBase>(_ member: T) -> T {
         let owner = _ownershipIdentity
-        precondition(
-            member._ownershipIdentity !== owner,
-            "ownMember: a view-model cannot register itself as its own member"
-        )
+        if let refusal = ownMemberRefusal(member) { preconditionFailure(refusal) }
         if owner !== self {
             owner.ownMember(member)
             return member
         }
         lifecycleLock.lock()
         let disposeNow = baseDisposeStarted || disposalRequested || _status == .disposed
-        if !disposeNow {
+        if !disposeNow && member._ownershipIdentity._memberOwner !== self {
             ownedMembers.append(member)
+            member._ownershipIdentity._setMemberOwner(self)
         }
         lifecycleLock.unlock()
         if disposeNow {

@@ -1183,11 +1183,15 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     /// # Errors
     ///
     /// [`VmxError::OwnershipCycle`] when `member` is this component (the same
-    /// identity); the error of disposing a late member.
+    /// identity) or an owner above it, reached through container parents and
+    /// member owners; [`VmxError::InconsistentParent`] when `member` has a
+    /// container parent or another view model registered it (ADR-0403); the
+    /// error of disposing a late member.
     pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
         let member = member.clone();
+        let has_parent = member.parent_handle().is_some();
         self.core
-            .own_member(member.id(), Box::new(move || member.dispose()))
+            .own_member(member.id(), has_parent, Box::new(move || member.dispose()))
     }
 
     /// Returns the hot error stream for fire-and-forget background lifecycle hooks.
