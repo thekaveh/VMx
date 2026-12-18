@@ -202,6 +202,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - `FilteredCompositeVm::visible()` returns the projection of the last recompute, so a predicate or score input change shows only after `refresh()` or `refresh_scores()`, and `visible()` and `current()` always agree, as `COMP-061` requires. A source membership change still shows at once. Before, `visible()` re-ran the predicate on every read (#1631, #2742).
 
+- **Breaking:** `Constructable::construct`, `Destructable::destruct` and `Reconstructable::reconstruct` return `VmxResult<()>`, so generic code sees a refused transition or a hook failure; a construct deferred behind a background destruct reports its error on the node's `background_errors` stream (ADR-0400, #1840). A custom implementation of these traits must return `Ok(())` or the error.
+
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
 
 - Container membership checks use an identity index (#2503).

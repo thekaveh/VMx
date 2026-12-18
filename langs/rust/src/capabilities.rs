@@ -5,8 +5,10 @@
 use super::{
     finish_with_first_failure, lock, retain_first_failure, Arc, AtomicBool, AtomicU64,
     ConstructionStatus, Message, MessageHub, Mutex, Ordering, RelayCommand, ValueStream, VmNode,
+    VmxResult,
 };
 use crate::{MessageStream, ReadOnlyValueStream};
+use crate::lifecycle::invalid_transition;
 
 /// Opt-in selection capability.
 pub trait Selectable {
@@ -154,41 +156,32 @@ pub trait CurrentUpdatable {
 pub trait Constructable {
     /// Reports whether construction is currently admitted.
     fn can_construct(&self) -> bool;
-    /// Constructs the receiver.
-    fn construct(&self);
+    /// Constructs the receiver and returns the transition's result.
+    fn construct(&self) -> VmxResult<()>;
 }
 
 /// Opt-in destruction capability.
 pub trait Destructable {
     /// Reports whether destruction is currently admitted.
     fn can_destruct(&self) -> bool;
-    /// Destructs the receiver.
-    fn destruct(&self);
+    /// Destructs the receiver and returns the transition's result.
+    fn destruct(&self) -> VmxResult<()>;
 }
 
 /// Opt-in reconstruction capability.
 pub trait Reconstructable {
     /// Reports whether reconstruction is currently admitted.
     fn can_reconstruct(&self) -> bool;
-    /// Reconstructs the receiver.
+    /// Reconstructs the receiver: a destruct, then a construct.
     ///
-    /// This method discards the result of each destruct and construct call
-    /// that it makes, also of the construct that a settle callback runs after
-    /// a background destruct settles. Thus it returns no admission error and
-    /// no synchronous hook error. When the destruct call fails, it returns
-    /// without a construct. A background hook failure still goes to the
-    /// `background_errors` stream of the node type, also when this method
-    /// started the transition.
-    ///
-    /// To receive these errors, call the inherent `reconstruct()` method of
-    /// the concrete type, for example
-    /// [`ComponentVm::reconstruct`](crate::ComponentVm::reconstruct),
-    /// [`CompositeVm::reconstruct`](crate::CompositeVm::reconstruct) or
-    /// [`GroupVm::reconstruct`](crate::GroupVm::reconstruct). The inherent
-    /// method returns a destruct error and a synchronous construct error. A
-    /// construct that waits for a background child sends its error to the
-    /// type's `background_errors` stream.
-    fn reconstruct(&self);
+    /// Returns [`VmxError::InvalidLifecycleTransition`](crate::VmxError::InvalidLifecycleTransition)
+    /// when [`can_reconstruct`](Self::can_reconstruct) is false, the destruct
+    /// error, and the construct error when the destruct settled at once. When
+    /// a background destruct settles later, it returns `Ok(())`; the construct
+    /// then runs in a settle callback, and its error goes to the node's
+    /// background failure stream (`background_errors` of the node type), as
+    /// the inherent `reconstruct()` methods do.
+    fn reconstruct(&self) -> VmxResult<()>;
 }
 
 /// A shared, thread-safe predicate stored by [`Filterable`].
@@ -599,8 +592,8 @@ impl<T: VmNode> Constructable for T {
             )
     }
 
-    fn construct(&self) {
-        let _ = VmNode::construct(self);
+    fn construct(&self) -> VmxResult<()> {
+        VmNode::construct(self)
     }
 }
 
@@ -613,8 +606,8 @@ impl<T: VmNode> Destructable for T {
             )
     }
 
-    fn destruct(&self) {
-        let _ = VmNode::destruct(self);
+    fn destruct(&self) -> VmxResult<()> {
+        VmNode::destruct(self)
     }
 }
 
@@ -623,29 +616,36 @@ impl<T: VmNode> Reconstructable for T {
         !self.lifecycle_publication_pending() && self.status() == ConstructionStatus::Constructed
     }
 
-    fn reconstruct(&self) {
+    fn reconstruct(&self) -> VmxResult<()> {
         // Mirror the lifecycle rule (spec/02, spec/14 §2.3): reconstruct only
-        // from Constructed. From any other status it does nothing.
+        // from Constructed.
         if !self.can_reconstruct() {
-            return;
+            return Err(invalid_transition(self.status(), "reconstruct"));
         }
-        if VmNode::destruct(self).is_err() {
-            return;
-        }
+        VmNode::destruct(self)?;
         // A background destruct settles later; construct again once it
-        // reaches Destructed, as the inherent `reconstruct` does (#748).
+        // reaches Destructed, as the inherent `reconstruct` does (#748). The
+        // caller has returned by then, so the error goes to the node's
+        // background failure stream (#1840).
         let node = self.clone();
-        let construct_when_destructed = move || {
+        let construct_later = move || {
             if node.status() == ConstructionStatus::Destructed {
-                let _ = VmNode::construct(&node);
+                if let Err(error) = VmNode::construct(&node) {
+                    if let Some(errors) = node.background_failure_stream() {
+                        let emission = errors.begin_emission();
+                        errors.send(error);
+                        drop(emission);
+                    }
+                }
             }
         };
         let deferred = self.status() != ConstructionStatus::Destructed
-            && self.when_lifecycle_settled(Box::new(construct_when_destructed.clone()));
-        if !deferred {
-            // The destruct settled at once, or meanwhile.
-            construct_when_destructed();
+            && self.when_lifecycle_settled(Box::new(construct_later));
+        if deferred || self.status() != ConstructionStatus::Destructed {
+            return Ok(());
         }
+        // The destruct settled at once, or meanwhile.
+        VmNode::construct(self)
     }
 }
 
