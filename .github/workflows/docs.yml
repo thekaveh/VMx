@@ -92,6 +92,7 @@ on:
       - "langs/typescript/tests/unit/tracedLoaderRecipe.test.ts"
       - "langs/typescript/tests/unit/focusRequestRecipe.test.ts"
       - "langs/typescript/tests/unit/compositionRootServicesRecipe.test.ts"
+      - "langs/typescript/tests/unit/discriminatorFramesRecipe.test.ts"
       - "langs/typescript/tests/unit/builderRecipe.test.ts"
       - "langs/typescript/tests/unit/derivedPropertyRecipe.test.ts"
       - "langs/typescript/tests/unit/coalescingHostRefreshRecipe.test.ts"

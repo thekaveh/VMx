@@ -350,7 +350,7 @@ const saveCommand = RelayCommand.builder()
 
 **Cost.** Several booleans can hold two true values, or none. The one-key
 semantics and the modal stack must then be copied by hand. Spec 22 §3 defines
-both, and the discriminator page names the same pitfall (docs §6.2.9.3.6). That
+both, and the discriminator page names the same pitfall (docs §6.2.9.3.8). That
 a hand-written copy drifts is an inference. A study found 4 classes in aws-tui that
 keep a mode this way. The count needs type information, so it is a
 study count, not a scanner count.
