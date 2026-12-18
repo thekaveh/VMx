@@ -1274,3 +1274,5 @@ v3.30.0 also records that VMx ships no replay facility; a test replays a reducer
 v3.30.0 also records that offline and sync presentation stays with the storage engine and the application; an app presents sync state with the connection-state pattern (ADR-0393, #412). No conformance ID is added.
 
 v3.30.0 also records that focus requests are an app-owned recipe, not a VMx intent type, and documents the recipe (ADR-0394, #413). No conformance ID is added.
+
+v3.30.0 also names Rust `ForwardingCompositeVm` in chapter 13 §4: it lists the children of the composite it wraps, so a tree walk crosses it (ADR-0395, #2390). The code shipped with #2312, and no conformance ID changes.
