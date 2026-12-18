@@ -1,6 +1,6 @@
 # ADR 0303 — `AsyncResourceVM` gains a `reset` intent that returns it to `Idle`, with no command
 
-- **Status:** Accepted
+- **Status:** Accepted (publication rule amended by ADR-0410)
 - **Date:** 2026-12-08
 - **Spec version:** 3.30.0 (chapter 23 §1, §4, §5, §6, §9 and §11; chapter 12 `ARES-016` and `ARES-017`)
 - **Extends:** [ADR-0100](0100-async-resource-vm.md). Related:

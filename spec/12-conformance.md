@@ -7217,6 +7217,16 @@ the fallback for the other shapes
 **And** a carried value that is the host's null value is returned, not the
 fallback
 
+### ARES-021 — A reset whose cleanup starts a load publishes one State change
+
+**Given** a `Ready(v1)` async resource VM and a counter of its `State` changes
+**And** a loader that does not complete until the test releases it
+**And** a cleanup callback that starts a load and waits until the counter sees
+that load's change
+**When** `Reset` is called
+**Then** the counter holds exactly one `State` change since the call
+**And** `State` is `Loading`
+
 ______________________________________________________________________
 
 ## 33. Delayed work (`DLY-NNN`) — spec v3.30

@@ -116,10 +116,13 @@ reads the status and admits its operation in one step, under the lock that
 cancels the current operation and both async commands, releases the accepted or
 retained value through `CleanupValue` (§9), installs `Idle` as both the visible
 and the stable state, and publishes one `State` property-change that also
-invalidates the three command predicates. Like `Cancel`, it does not throw. A
-reset from `Idle` and a reset after disposal are silent no-ops; a reset never
-calls the loader. `Reset` has no command. An awaited `Load` or `Reload` that a
-reset supersedes completes normally, as a stale completion (§6, §7).
+invalidates the three command predicates. Like `Cancel`, it does not throw. If
+the cleanup callback starts an operation or disposes the resource, the reset
+publishes nothing further; a started operation publishes its own `State` change,
+and a disposed resource publishes none (ADR-0410). A reset from `Idle` and a
+reset after disposal are silent no-ops; a reset never calls the loader. `Reset`
+has no command. An awaited `Load` or `Reload` that a reset supersedes completes
+normally, as a stale completion (§6, §7).
 
 The command predicates mirror intent eligibility. The existing per-command
 in-flight guard still applies, so the same async command instance cannot
@@ -295,3 +298,4 @@ this chapter, and chapter 12 states the behavior of each ID.
 | `ARES-016`, `ARES-017`             | §4 reset intent, §5 transitions, §6 latest-start-wins, §9 value ownership |
 | `ARES-018`, `ARES-019`             | §3 construction, §8 previous-value policy, §9 optional value ownership    |
 | `ARES-020`                         | §2 value-or accessor                                                      |
+| `ARES-021`                         | §4 reset intent, §6 latest-start-wins                                     |
