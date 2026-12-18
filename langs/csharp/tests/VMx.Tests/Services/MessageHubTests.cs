@@ -694,6 +694,36 @@ public class MessageHubTests
     }
 
     [Fact]
+    public void Failing_Raw_Completion_Still_Completes_Every_Later_Subscriber()
+    {
+        var hub = new MessageHub();
+        var completed = new List<string>();
+        hub.Messages.Subscribe(_ => { }, () => throw new InvalidOperationException("completion handler failed"));
+        hub.Messages.Subscribe(_ => { }, () => completed.Add("raw later"));
+        hub.MessagesFrom(new object()).Subscribe(_ => { }, () => completed.Add("keyed later"));
+
+        var act = () => hub.Dispose();
+
+        act.Should().NotThrow();
+        completed.Should().HaveCount(2).And.Contain("raw later").And.Contain("keyed later");
+    }
+
+    [Fact]
+    public void Failing_Keyed_Completion_Still_Completes_Every_Later_Subscriber()
+    {
+        var hub = new MessageHub();
+        var completed = new List<string>();
+        hub.MessagesFrom(new object()).Subscribe(_ => { }, () => throw new InvalidOperationException("completion handler failed"));
+        hub.MessagesFrom(new object()).Subscribe(_ => { }, () => completed.Add("keyed later"));
+        hub.Messages.Subscribe(_ => { }, () => completed.Add("raw later"));
+
+        var act = () => hub.Dispose();
+
+        act.Should().NotThrow();
+        completed.Should().HaveCount(2).And.Contain("keyed later").And.Contain("raw later");
+    }
+
+    [Fact]
     public void Enabled_Development_Diagnostics_Bound_A_Cycle_In_Any_Build()
     {
         using var hub = new MessageHub(developmentDiagnostics: true);

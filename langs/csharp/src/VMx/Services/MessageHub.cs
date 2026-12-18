@@ -685,6 +685,10 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable, ISenderR
 
         public void OnError(Exception error) => inner.OnError(error);
 
-        public void OnCompleted() => inner.OnCompleted();
+        public void OnCompleted()
+        {
+            try { inner.OnCompleted(); }
+            catch { /* stream-fed: discard the completion failure and keep completing the others (spec/03 §3.6) */ }
+        }
     }
 }
