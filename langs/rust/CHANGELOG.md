@@ -574,6 +574,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 - `attach_many` rejects a resent parked item once when its key or parent-key selector fails, in the classify phase and in the index phase. Before, the parked copy and the incoming copy each got a `SelectorFailed` rejection (`HIER-029`, ADR-0281, #2739).
 
+- `CompositeCommand::blocked_reason` stops at the child whose reason read disposes the composite and returns `None`, so no later child reason is read. Before, it read every child first (spec 04 §8.4, #2552, #2740).
+
 ## [0.36.0] — unreleased source version
 
 0.36.0 implements spec 3.30.0.

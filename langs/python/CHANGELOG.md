@@ -1133,6 +1133,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 - `attach_many` rejects a resent parked item once when its key or parent-key selector fails, in the classify phase and in the index phase. Before, the parked copy and the incoming copy each got a `SELECTOR_FAILED` rejection (`HIER-029`, ADR-0281, #2739).
 
+- `DecoratorCommand.blocked_reason` and `ConfirmationDecoratorCommand.blocked_reason` return `None` when the inner reason read disposes the decorator. Before, they returned the inner reason (spec 04 §8.4, #2552, #2740).
+
 ## [3.29.0] — unreleased source version
 
 ### Added

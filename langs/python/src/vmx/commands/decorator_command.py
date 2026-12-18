@@ -56,12 +56,14 @@ class DecoratorCommand:
     def blocked_reason(self, parameter: Any = None) -> str | None:
         """Return the inner command's reason (spec §8.2, ADR-0331).
 
-        ``None`` when the decorator is disposed, without reading the inner command.
+        ``None`` when the decorator is disposed, without reading the inner command,
+        and ``None`` when the inner reason read disposes it (spec §8.4).
         """
         if self._disposed:
             return None
         inner = self._inner
-        return inner.blocked_reason(parameter) if isinstance(inner, ReasonedCommand) else None
+        reason = inner.blocked_reason(parameter) if isinstance(inner, ReasonedCommand) else None
+        return None if self._disposed else reason
 
     def execute(self, parameter: Any = None) -> None:
         if not self.can_execute(parameter):

@@ -70,6 +70,22 @@ def test_CMDD_021_decorator_forwards_the_parameter_to_the_inner_reason(kind: str
     assert wrapper.blocked_reason("y") is None
 
 
+@pytest.mark.conformance("CMDD-021")
+@pytest.mark.parametrize("kind", ["decorator", "confirmation"])
+def test_CMDD_021_decorator_reports_none_when_the_inner_reason_read_disposes_it(kind: str) -> None:
+    wrappers: list[DecoratorCommand | ConfirmationDecoratorCommand] = []
+
+    def reason() -> str | None:
+        if wrappers:
+            wrappers[0].dispose()
+        return "locked"
+
+    inner = RelayCommand.builder().task(lambda: None).blocked_reason(reason).build()
+    wrappers.append(_wrap(kind, inner))
+
+    assert wrappers[0].blocked_reason() is None
+
+
 # ---------------------------------------------------------------------------
 # CMDD-022 — a composite reports a blocked reason only when every child is blocked
 # ---------------------------------------------------------------------------

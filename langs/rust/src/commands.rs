@@ -2043,16 +2043,18 @@ impl Command for CompositeCommand {
         if self.is_disposed() || self.can_execute() {
             return None;
         }
-        let reason = self
-            .commands
-            .iter()
-            .find_map(|command| reason_text(|| command.blocked_reason()));
-        // A disposal during a child's call leaves the composite inert, with no reason.
-        if self.is_disposed() {
-            None
-        } else {
-            reason
+        for command in &self.commands {
+            let reason = reason_text(|| command.blocked_reason());
+            // A child's reason read may dispose the composite: the read ends there,
+            // with no reason, and no later child is read (spec `04-commands.md` §8.4).
+            if self.is_disposed() {
+                return None;
+            }
+            if reason.is_some() {
+                return reason;
+            }
         }
+        None
     }
 
     fn execute(&self) {
