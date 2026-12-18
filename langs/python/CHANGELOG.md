@@ -1131,6 +1131,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 - A modeled leaf publishes `modeled_hint` once when a nested assignment keeps the committed hint. The setter compares with the last hint published, not with the outer call's committed hint (ADR-0396, #2737).
 
+- `attach_many` rejects a resent parked item once when its key or parent-key selector fails, in the classify phase and in the index phase. Before, the parked copy and the incoming copy each got a `SELECTOR_FAILED` rejection (`HIER-029`, ADR-0281, #2739).
+
 ## [3.29.0] — unreleased source version
 
 ### Added
