@@ -258,8 +258,7 @@ Use `HierarchicalVM` when the VM graph should actually be recursive:
 These concise examples show the canonical builder path per flavor. C#, Swift,
 and TypeScript use `TestNode`, a minimal `HierarchicalVM` subclass that each
 snippet assumes, as their concrete recursive node;
-Python can build plain `HierarchicalVM` directly and uses `vm_factory(...)` only
-when a subclass is required.
+Python passes `HierarchicalVM` itself to `vm_factory(...)` for plain nodes.
 
 === "C#"
 
@@ -282,6 +281,7 @@ when a subclass is required.
         .model("root")
         .children_factory(lambda _parent: [])
         .services(hub, dispatcher)
+        .vm_factory(HierarchicalVM)
         .build()
     )
     ```

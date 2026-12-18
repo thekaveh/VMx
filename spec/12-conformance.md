@@ -5041,6 +5041,12 @@ but no `Model`
 **When** `.Build()` is called
 **Then** the exception message identifies `ChildrenFactory`
 
+**Given** a builder configured with `Model(m)` + `ChildrenFactory(f)` +
+`Services(hub, dispatcher)` but no VM factory, in a flavor that has one (C#,
+Python, TypeScript, Swift)
+**When** `.Build()` is called
+**Then** the exception message identifies the VM factory
+
 ### HIER-016 — `HierarchicalVMBuilder<M, VM>` repeated identical Build calls
 
 **Given** a `HierarchicalVMBuilder<M, VM>` `b` fully configured with `Model(m0)`,

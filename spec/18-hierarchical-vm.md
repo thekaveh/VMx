@@ -83,9 +83,9 @@ graph TD
 
 `HierarchicalVMBuilder<M, VM>` follows the builder rules of chapter 10
 (ADR-0035). `Build()` requires `Model`, `ChildrenFactory`, and
-`Services(hub, dispatcher)`. C#, TypeScript, and Swift also require the VM
-factory (`VmFactory` / `vmFactory`). Python's `vm_factory` is optional and
-defaults to `HierarchicalVM`, and Rust has no VM factory.
+`Services(hub, dispatcher)`. C#, Python, TypeScript, and Swift also require the
+VM factory (`VmFactory` / `vm_factory` / `vmFactory`); Rust has no VM factory
+(ADR-0404).
 
 A missing required field raises `BuilderValidationException` (C#),
 `BuilderValidationError` (Python, TypeScript, Swift), or
