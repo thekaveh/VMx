@@ -17,7 +17,8 @@ use std::thread;
 use std::time::Duration;
 
 use vmx::{
-    ApprovalSubscription, FormVm, FormVmBuilder, MessageHub, Subscription, VmxError, VmxResult,
+    ApprovalSubscription, FormVm, FormVmBuilder, MessageHub, MessageStream, Subscription, VmxError,
+    VmxResult,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -140,7 +141,7 @@ fn settled(result: &Receiver<VmxResult<()>>) -> VmxResult<()> {
         .expect("the approval settled in time")
 }
 
-fn counter(hub: &MessageHub) -> (Arc<AtomicUsize>, Subscription) {
+fn counter(hub: &MessageStream) -> (Arc<AtomicUsize>, Subscription) {
     let count = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&count);
     let subscription = hub.subscribe(move |_| {

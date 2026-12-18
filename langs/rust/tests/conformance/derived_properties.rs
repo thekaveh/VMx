@@ -3,7 +3,7 @@ use std::sync::{mpsc, Arc, Barrier, Mutex};
 use super::bounded_wait::within_timeout;
 use serde::Deserialize;
 use serde_json::Value;
-use vmx::{DerivedProperty, ExpandableState, ValueStream};
+use vmx::{DerivedProperty, ExpandableState, ReadOnlyValueStream, ValueStream};
 
 /// The bound on every deadlock wait in this file.
 const BOUND: std::time::Duration = std::time::Duration::from_secs(5);
@@ -690,7 +690,7 @@ type Recorded = Arc<Mutex<Vec<i32>>>;
 
 /// Subscribes A (records, then panics) and B (records) to `stream`.
 fn record_failing_then_healthy(
-    stream: &ValueStream<i32>,
+    stream: &ReadOnlyValueStream<i32>,
 ) -> (Recorded, Recorded, [vmx::ValueSubscription; 2]) {
     let a_values = Arc::new(Mutex::new(Vec::new()));
     let b_values = Arc::new(Mutex::new(Vec::new()));

@@ -165,8 +165,8 @@ impl<VM: Clone + PartialEq + Send + 'static> ModeledCrudCommands<VM> {
         let update = Self::current_command(current.clone(), update_current);
         let delete = Self::current_command(current, delete_current);
         let subscription = current_changed.map(|trigger| {
-            let update_hub = update.can_execute_changed();
-            let delete_hub = delete.can_execute_changed();
+            let update_hub = update.can_execute_changed().hub().clone();
+            let delete_hub = delete.can_execute_changed().hub().clone();
             trigger.subscribe(move |_| {
                 update_hub.send(can_execute_changed_message(0, "ModeledCrudCommands"));
                 delete_hub.send(can_execute_changed_message(0, "ModeledCrudCommands"));

@@ -4,7 +4,7 @@ use std::sync::{mpsc, Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
 use vmx::{
     AsyncRelayCommand, CancellationToken, CommandOf, CompositeCommand, DecoratorCommand, Message,
-    MessageHub, RelayCommand, RelayCommandOf, VmxError, VmxResult, NO_PREDICATE,
+    MessageHub, MessageStream, RelayCommand, RelayCommandOf, VmxError, VmxResult, NO_PREDICATE,
 };
 
 use super::bounded_wait::within_timeout;
@@ -342,7 +342,7 @@ fn imperative_raise_after_disposal_is_noop() {
 
 /// Counts the notifications of `hub` and raises once from the first one.
 fn raise_once_from_first_notification(
-    hub: &MessageHub,
+    hub: &MessageStream,
     raise: impl Fn() + Send + Sync + 'static,
 ) -> (Arc<AtomicUsize>, vmx::Subscription) {
     let fired = Arc::new(AtomicUsize::new(0));
@@ -1776,7 +1776,7 @@ fn deferred_call_survives_disposal_of_the_outer_cloned_builder_command() {
 /// to each handler, and that a later trigger pulse adds nothing.
 fn assert_failing_handler_isolated(
     trigger: &MessageHub,
-    can_execute_changed: MessageHub,
+    can_execute_changed: MessageStream,
     raise: impl Fn(),
     dispose: Option<&dyn Fn()>,
 ) {

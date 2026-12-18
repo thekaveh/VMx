@@ -7,7 +7,7 @@ use std::time::Duration;
 use vmx::{
     make_confirm, Command, ConfirmationVm, Message, MessageHub, Notification, NotificationHub,
     NotificationHubApi, NotificationReaction, NotificationType, NotificationVm,
-    NullNotificationHub, Scheduler, SystemScheduler, ValueStream, ValueSubscription,
+    NullNotificationHub, ReadOnlyValueStream, Scheduler, SystemScheduler, ValueSubscription,
     VirtualTimeScheduler,
 };
 
@@ -1780,7 +1780,7 @@ type PropertyNames = std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>;
 
 /// Records the property names that `changes` sends from now on.
 fn record_property_names(
-    changes: &ValueStream<&'static str>,
+    changes: &ReadOnlyValueStream<&'static str>,
 ) -> (ValueSubscription, PropertyNames) {
     let names = PropertyNames::default();
     let recorded = names.clone();

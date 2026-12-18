@@ -129,6 +129,93 @@ struct ValueStreamState<T> {
     disposed: bool,
 }
 
+/// A subscribe-only view of a [`ValueStream`] that a type owns.
+///
+/// Getters of private change channels return this handle, so a caller can
+/// read the current value and subscribe but cannot send on the stream or
+/// dispose it (#1846, ADR-0399). A [`ValueStream`] converts into this handle
+/// with [`From`], so an input that takes `impl Into<ReadOnlyValueStream<T>>`
+/// accepts either.
+///
+/// A returned handle has no `send`:
+///
+/// ```compile_fail
+/// use vmx::{DerivedProperty, ValueStream};
+///
+/// DerivedProperty::from_one(ValueStream::new(1), |v| v)
+///     .value_changes()
+///     .send(2);
+/// ```
+///
+/// and no `dispose`:
+///
+/// ```compile_fail
+/// use vmx::{DerivedProperty, ValueStream};
+///
+/// DerivedProperty::from_one(ValueStream::new(1), |v| v)
+///     .value_changes()
+///     .dispose();
+/// ```
+///
+/// One derived property's changes can still feed another:
+///
+/// ```
+/// use vmx::{DerivedProperty, ValueStream};
+///
+/// let source = ValueStream::new(2);
+/// let first = DerivedProperty::from_one(source.clone(), |v| v * 2);
+/// let second = DerivedProperty::from_one(first.value_changes(), |v| v + 1);
+/// assert_eq!(second.value(), 5);
+///
+/// source.send(3);
+/// assert_eq!(first.value(), 6);
+/// assert_eq!(second.value(), 7);
+/// ```
+pub struct ReadOnlyValueStream<T: Clone + Send + 'static> {
+    stream: ValueStream<T>,
+}
+
+impl<T: Clone + Send + 'static> Clone for ReadOnlyValueStream<T> {
+    fn clone(&self) -> Self {
+        Self {
+            stream: self.stream.clone(),
+        }
+    }
+}
+
+impl<T: Clone + Send + 'static> ReadOnlyValueStream<T> {
+    /// Returns a snapshot of the most recently accepted value.
+    pub fn value(&self) -> T {
+        self.stream.value()
+    }
+
+    /// Subscribes to later values. A replaying stream first delivers its
+    /// current value; a hot stream does not.
+    pub fn subscribe<F>(&self, handler: F) -> ValueSubscription
+    where
+        F: Fn(T) + Send + Sync + 'static,
+    {
+        self.stream.subscribe(handler)
+    }
+
+    /// Subscribes to values and receives one callback when the owner disposes
+    /// the stream. A subscription made after disposal receives `completion` at
+    /// once.
+    pub fn subscribe_with_completion<F, C>(&self, handler: F, completion: C) -> ValueSubscription
+    where
+        F: Fn(T) + Send + Sync + 'static,
+        C: Fn() + Send + Sync + 'static,
+    {
+        self.stream.subscribe_with_completion(handler, completion)
+    }
+}
+
+impl<T: Clone + Send + 'static> From<ValueStream<T>> for ReadOnlyValueStream<T> {
+    fn from(stream: ValueStream<T>) -> Self {
+        Self { stream }
+    }
+}
+
 /// A typed, synchronous stream owned by VMx.
 ///
 /// A stream made with [`new`](Self::new) replays the current value to each new

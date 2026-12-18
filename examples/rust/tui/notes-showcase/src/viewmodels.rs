@@ -3,9 +3,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use vmx::{
     AggregateVm6, ComponentVm, CompositeVm, ConfirmationVm, DecoratorCommand, DiscriminatorVm,
     FilteredCompositeVm, FormVm, MessageHub, Notification, NotificationHub, NotificationReaction,
-    NotificationType, NotificationVm, NullDispatcher, PagedComposition, RelayCommand, Scheduler,
-    SystemScheduler, TokenPagedComposition, ValueStream, ValueSubscription, VmNode, VmxError,
-    VmxResult, NO_HOOK,
+    NotificationType, NotificationVm, NullDispatcher, PagedComposition, ReadOnlyValueStream,
+    RelayCommand, Scheduler, SystemScheduler, TokenPagedComposition, ValueSubscription, VmNode,
+    VmxError, VmxResult, NO_HOOK,
 };
 
 const PAGE_SIZE: usize = 2;
@@ -754,7 +754,7 @@ impl NotificationEntry {
     }
 
     /// The property names that the entry's VM sends as they change.
-    pub fn property_changes(&self) -> ValueStream<&'static str> {
+    pub fn property_changes(&self) -> ReadOnlyValueStream<&'static str> {
         match self {
             Self::Timed(vm) => vm.property_changes(),
             Self::Confirmation(vm) => vm.property_changes(),

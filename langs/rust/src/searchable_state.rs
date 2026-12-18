@@ -2,6 +2,7 @@
 //!
 //! Spec: `spec/06-composite-vm.md` §Search / filter; ADR-0014, ADR-0219.
 
+use crate::MessageStream;
 use std::time::Duration;
 
 use super::{
@@ -225,8 +226,8 @@ impl<T: Clone + Send + Sync + 'static> SearchableState<T> {
     }
 
     /// Returns the hub that announces filtered-projection changes.
-    pub fn filtered_changed(&self) -> MessageHub {
-        self.filtered_changed.clone()
+    pub fn filtered_changed(&self) -> MessageStream {
+        self.filtered_changed.clone().into()
     }
 
     /// Stops source observation, cancels a pending term delivery and

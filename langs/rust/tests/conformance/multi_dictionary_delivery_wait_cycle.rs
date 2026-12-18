@@ -13,7 +13,7 @@ use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use vmx::{
-    wait_registered_for_testing, CollectionChangeAction, Message, MessageHub,
+    wait_registered_for_testing, CollectionChangeAction, Message, MessageHub, MessageStream,
     ObservableMultiDictionary,
 };
 
@@ -23,7 +23,7 @@ type Change = (CollectionChangeAction, Option<usize>);
 /// The hang guard of every wait in this file.
 const BOUND: Duration = Duration::from_secs(5);
 
-fn changes(stream: &MessageHub) -> (Arc<Mutex<Vec<Change>>>, vmx::Subscription) {
+fn changes(stream: &MessageStream) -> (Arc<Mutex<Vec<Change>>>, vmx::Subscription) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&seen);
     let subscription = stream.subscribe(move |message| {
@@ -59,7 +59,7 @@ fn a_mutation_whose_delivery_wait_closes_a_cycle_queues_its_change() {
     let hub = MessageHub::new();
     let dictionary = Dictionary::with_hub(1, hub.clone());
     let (local, _local) = changes(&dictionary.collection_changed());
-    let (published, _hub) = changes(&hub);
+    let (published, _hub) = changes(&hub.clone().into());
     let deadline = Instant::now() + BOUND * 2;
 
     let a_thread = Slot::default();

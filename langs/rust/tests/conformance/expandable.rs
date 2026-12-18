@@ -141,16 +141,13 @@ fn expandable_state_dispose_is_idempotent_and_makes_changes_inert() {
     state.dispose();
     state.dispose();
     state.collapse();
-    changes.send(Message::Custom {
-        sender_id: 0,
-        sender_name: "test".into(),
-        name: "after_dispose".to_string(),
-    });
 
     assert!(state.is_expanded());
     assert!(recorder.messages().is_empty());
     assert!(typed.lock().unwrap().is_empty());
-    state.expansion_changes().send(false);
+    state.toggle_expansion();
+    assert!(state.is_expanded());
+    assert!(recorder.messages().is_empty());
     assert!(
         typed.lock().unwrap().is_empty(),
         "the disposed typed stream sends nothing"

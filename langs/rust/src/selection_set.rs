@@ -4,6 +4,7 @@
 //! publishes nothing on a message hub, and never changes a `Current` item or
 //! `IsCurrent`.
 
+use crate::ReadOnlyValueStream;
 use std::collections::HashSet;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -125,8 +126,8 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> SelectionSet<K> {
     /// selection order, once for each effective operation, and nothing when an
     /// operation changes nothing. It replays nothing to a new subscriber and
     /// completes on [`dispose`](Self::dispose).
-    pub fn changed(&self) -> ValueStream<Vec<K>> {
-        self.shared.changed.clone()
+    pub fn changed(&self) -> ReadOnlyValueStream<Vec<K>> {
+        self.shared.changed.clone().into()
     }
 
     /// Selects `key`, which goes last in the order, and returns `true`.

@@ -17,6 +17,7 @@ use crate::collections::{into_item, MemberList};
 use crate::components::{BuilderLifecycleHook, ComponentCommands, LazyCommands};
 use crate::selection_inputs::membership_section;
 use crate::{Message, Subscription, ValueStream};
+use crate::{MessageStream, ReadOnlyValueStream};
 use std::thread::{self, ThreadId};
 
 type CurrentChangedCallback<T> = Arc<dyn Fn(Option<T>) + Send + Sync>;
@@ -1496,8 +1497,8 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// first, then the equivalent message to [`hub`](Self::hub) (spec/06 §4,
     /// ADR-0208). A hub batch never defers this stream. A list batch sends one
     /// `Reset` when it completes. After disposal the composite sends nothing.
-    pub fn collection_changed(&self) -> MessageHub {
-        self.items.local_changes()
+    pub fn collection_changed(&self) -> MessageStream {
+        self.items.local_changes().into()
     }
 
     /// Rejects a membership or selection change after disposal, as `add`,
@@ -2011,8 +2012,8 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// before the source hub's `CollectionChanged`. A subscriber that mutates
     /// the source membership there gets
     /// [`VmxError::OwnershipTransactionInProgress`].
-    pub fn changed(&self) -> ValueStream<()> {
-        self.inner.changed.clone()
+    pub fn changed(&self) -> ReadOnlyValueStream<()> {
+        self.inner.changed.clone().into()
     }
 
     /// Returns the paging-source stream. It sends `()` once after each
@@ -2023,8 +2024,8 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// [`visible`](Self::visible) list. A pager made with
     /// [`PagedComposition::from_filtered`](crate::PagedComposition::from_filtered)
     /// subscribes here. [`dispose`](Self::dispose) completes the stream.
-    pub fn visible_changed(&self) -> ValueStream<()> {
-        self.inner.visible_changed.clone()
+    pub fn visible_changed(&self) -> ReadOnlyValueStream<()> {
+        self.inner.visible_changed.clone().into()
     }
 
     /// Returns a reader of the projection that holds the view weakly. The
@@ -2737,7 +2738,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
 
     /// Returns the local collection-change stream of the children (see
     /// [`CompositeVm::collection_changed`]).
-    pub fn collection_changed(&self) -> MessageHub {
+    pub fn collection_changed(&self) -> MessageStream {
         self.inner.collection_changed()
     }
 

@@ -11,14 +11,14 @@
 use std::sync::{Arc, Mutex};
 
 use vmx::{
-    CollectionChangeAction, Message, MessageHub, ObservableDictionary, ObservableMultiDictionary,
-    Subscription,
+    CollectionChangeAction, Message, MessageHub, MessageStream, ObservableDictionary,
+    ObservableMultiDictionary, Subscription,
 };
 
 /// Action, old index, and new index of one collection change.
 type Change = (CollectionChangeAction, Option<usize>, Option<usize>);
 
-fn record(hub: &MessageHub) -> (Arc<Mutex<Vec<Change>>>, Subscription) {
+fn record(hub: &MessageStream) -> (Arc<Mutex<Vec<Change>>>, Subscription) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&seen);
     let subscription = hub.subscribe(move |message| {
@@ -39,7 +39,7 @@ fn col_068_multi_dictionary_remove_and_replace_carry_the_entry_position() {
     dictionary.add("a", 1, "one").unwrap();
     dictionary.add("b", 2, "two").unwrap();
     dictionary.add("c", 3, "three").unwrap();
-    let (seen, _subscription) = record(&hub);
+    let (seen, _subscription) = record(&hub.clone().into());
 
     dictionary.insert("c", 3, "THREE");
     assert_eq!(dictionary.remove(&"b", &2), Some("two"));
@@ -66,7 +66,7 @@ fn col_068_multi_dictionary_replace_reports_the_position_at_send_time() {
     dictionary.add("b", 2, "two").unwrap();
     dictionary.add("c", 3, "three").unwrap();
     let (local, _local_subscription) = record(&dictionary.collection_changed());
-    let (seen, _subscription) = record(&hub);
+    let (seen, _subscription) = record(&hub.clone().into());
     // The first local Replace removes an earlier entry before the hub message.
     let _mover = {
         let dictionary = dictionary.clone();
@@ -111,7 +111,7 @@ fn single_key_dictionary_remove_and_replace_carry_the_entry_position() {
     dictionary.insert("a", 1);
     dictionary.insert("b", 2);
     dictionary.insert("c", 3);
-    let (seen, _subscription) = record(&hub);
+    let (seen, _subscription) = record(&hub.clone().into());
 
     dictionary.insert("c", 30);
     assert_eq!(dictionary.remove(&"b"), Some(2));

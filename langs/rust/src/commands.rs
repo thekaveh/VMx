@@ -9,6 +9,7 @@ use super::{
     ValueSubscription, VmxError, VmxResult, Weak,
 };
 use crate::wait_for_graph::{waits, Resource};
+use crate::MessageStream;
 
 /// A parameterless action with queryable execution eligibility.
 pub trait Command: Send + Sync {
@@ -17,8 +18,8 @@ pub trait Command: Send + Sync {
     /// Executes the command when its implementation admits the call.
     fn execute(&self);
     /// Returns the hub that announces eligibility changes.
-    fn can_execute_changed(&self) -> MessageHub {
-        NullMessageHub::hub()
+    fn can_execute_changed(&self) -> MessageStream {
+        NullMessageHub::hub().into()
     }
 
     /// Returns why execution is blocked, or `None` when no reason applies.
@@ -92,7 +93,7 @@ impl<T: Command + ?Sized> Command for Arc<T> {
         (**self).execute();
     }
 
-    fn can_execute_changed(&self) -> MessageHub {
+    fn can_execute_changed(&self) -> MessageStream {
         (**self).can_execute_changed()
     }
 
@@ -198,8 +199,8 @@ pub trait CommandOf<T>: Send + Sync {
     /// Executes the command with `parameter` when admitted.
     fn execute(&self, parameter: T);
     /// Returns the hub that announces eligibility changes.
-    fn can_execute_changed(&self) -> MessageHub {
-        NullMessageHub::hub()
+    fn can_execute_changed(&self) -> MessageStream {
+        NullMessageHub::hub().into()
     }
     /// Returns why execution is blocked for `parameter`, or `None` when no
     /// reason applies. The reason function receives the same parameter as the
@@ -723,8 +724,8 @@ impl RelayCommand {
     }
 
     /// Returns the eligibility-change hub.
-    pub fn can_execute_changed(&self) -> MessageHub {
-        self.core.hub()
+    pub fn can_execute_changed(&self) -> MessageStream {
+        self.core.hub().into()
     }
 
     /// Returns the stream of failed executions.
@@ -810,8 +811,8 @@ impl Command for RelayCommand {
         }
     }
 
-    fn can_execute_changed(&self) -> MessageHub {
-        self.core.hub()
+    fn can_execute_changed(&self) -> MessageStream {
+        self.core.hub().into()
     }
 
     fn blocked_reason(&self) -> Option<String> {
@@ -929,8 +930,8 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
     }
 
     /// Returns the eligibility-change hub.
-    pub fn can_execute_changed(&self) -> MessageHub {
-        self.core.hub()
+    pub fn can_execute_changed(&self) -> MessageStream {
+        self.core.hub().into()
     }
 
     /// Makes the command inert and disposes its eligibility-change hub.
@@ -992,8 +993,8 @@ impl<T: Clone + Send + 'static> CommandOf<T> for RelayCommandOf<T> {
         }
     }
 
-    fn can_execute_changed(&self) -> MessageHub {
-        self.core.hub()
+    fn can_execute_changed(&self) -> MessageStream {
+        self.core.hub().into()
     }
 
     fn blocked_reason(&self, parameter: &T) -> Option<String> {
@@ -1066,19 +1067,22 @@ impl<T: Clone + Send + 'static> RelayCommandOfBuilder<T> {
         self
     }
 
-    /// Adds a hub whose messages raise eligibility changes.
-    pub fn trigger(mut self, trigger: MessageHub) -> Self {
-        self.triggers.push((trigger, None));
+    /// Adds a hub, or another type's change stream, whose messages raise
+    /// eligibility changes.
+    pub fn trigger(mut self, trigger: impl Into<MessageStream>) -> Self {
+        self.triggers.push((trigger.into().hub().clone(), None));
         self
     }
 
-    /// Adds a hub whose messages raise eligibility changes when `filter`
-    /// admits them. A filter that panics admits nothing.
-    pub fn trigger_when<F>(mut self, trigger: MessageHub, filter: F) -> Self
+    /// Adds a hub, or another type's change stream, whose messages raise
+    /// eligibility changes when `filter` admits them. A filter that panics
+    /// admits nothing.
+    pub fn trigger_when<F>(mut self, trigger: impl Into<MessageStream>, filter: F) -> Self
     where
         F: Fn(&Message) -> bool + Send + Sync + 'static,
     {
-        self.triggers.push((trigger, Some(Arc::new(filter))));
+        self.triggers
+            .push((trigger.into().hub().clone(), Some(Arc::new(filter))));
         self
     }
 
@@ -1684,8 +1688,8 @@ impl AsyncRelayCommand {
     }
 
     /// Returns the eligibility-change hub.
-    pub fn can_execute_changed(&self) -> MessageHub {
-        self.can_execute_changed.clone()
+    pub fn can_execute_changed(&self) -> MessageStream {
+        self.can_execute_changed.clone().into()
     }
 
     /// Returns the fire-and-forget error hub.
@@ -1697,8 +1701,8 @@ impl AsyncRelayCommand {
         since = "0.31.0",
         note = "carries only an \"error\" marker; use `error_stream()`, which delivers the original `VmxError`"
     )]
-    pub fn errors(&self) -> MessageHub {
-        self.errors.clone()
+    pub fn errors(&self) -> MessageStream {
+        self.errors.clone().into()
     }
 
     /// Returns the typed stream of fire-and-forget failures.
@@ -1765,19 +1769,22 @@ impl AsyncRelayCommandBuilder {
         self
     }
 
-    /// Adds a hub whose messages raise eligibility changes.
-    pub fn trigger(mut self, trigger: MessageHub) -> Self {
-        self.triggers.push((trigger, None));
+    /// Adds a hub, or another type's change stream, whose messages raise
+    /// eligibility changes.
+    pub fn trigger(mut self, trigger: impl Into<MessageStream>) -> Self {
+        self.triggers.push((trigger.into().hub().clone(), None));
         self
     }
 
-    /// Adds a hub whose messages raise eligibility changes when `filter`
-    /// admits them. A filter that panics admits nothing.
-    pub fn trigger_when<F>(mut self, trigger: MessageHub, filter: F) -> Self
+    /// Adds a hub, or another type's change stream, whose messages raise
+    /// eligibility changes when `filter` admits them. A filter that panics
+    /// admits nothing.
+    pub fn trigger_when<F>(mut self, trigger: impl Into<MessageStream>, filter: F) -> Self
     where
         F: Fn(&Message) -> bool + Send + Sync + 'static,
     {
-        self.triggers.push((trigger, Some(Arc::new(filter))));
+        self.triggers
+            .push((trigger.into().hub().clone(), Some(Arc::new(filter))));
         self
     }
 
@@ -1860,19 +1867,22 @@ impl RelayCommandBuilder {
         self
     }
 
-    /// Adds a hub whose messages raise eligibility changes.
-    pub fn trigger(mut self, trigger: MessageHub) -> Self {
-        self.triggers.push((trigger, None));
+    /// Adds a hub, or another type's change stream, whose messages raise
+    /// eligibility changes.
+    pub fn trigger(mut self, trigger: impl Into<MessageStream>) -> Self {
+        self.triggers.push((trigger.into().hub().clone(), None));
         self
     }
 
-    /// Adds a hub whose messages raise eligibility changes when `filter`
-    /// admits them. A filter that panics admits nothing.
-    pub fn trigger_when<F>(mut self, trigger: MessageHub, filter: F) -> Self
+    /// Adds a hub, or another type's change stream, whose messages raise
+    /// eligibility changes when `filter` admits them. A filter that panics
+    /// admits nothing.
+    pub fn trigger_when<F>(mut self, trigger: impl Into<MessageStream>, filter: F) -> Self
     where
         F: Fn(&Message) -> bool + Send + Sync + 'static,
     {
-        self.triggers.push((trigger, Some(Arc::new(filter))));
+        self.triggers
+            .push((trigger.into().hub().clone(), Some(Arc::new(filter))));
         self
     }
 
@@ -1930,7 +1940,7 @@ impl Command for AsyncRelayCommand {
     }
 
     /// Returns the same eligibility hub as the inherent method.
-    fn can_execute_changed(&self) -> MessageHub {
+    fn can_execute_changed(&self) -> MessageStream {
         AsyncRelayCommand::can_execute_changed(self)
     }
 
@@ -2070,8 +2080,8 @@ impl Command for CompositeCommand {
         }
     }
 
-    fn can_execute_changed(&self) -> MessageHub {
-        self.can_execute_changed.clone()
+    fn can_execute_changed(&self) -> MessageStream {
+        self.can_execute_changed.clone().into()
     }
 }
 
@@ -2167,7 +2177,7 @@ impl<C: Command + Clone> DecoratorCommand<C> {
         FPred: Fn() -> bool + Send + Sync + 'static,
     {
         let can_execute_changed =
-            RelayedChangeHub::new(&inner.can_execute_changed(), "DecoratorCommand");
+            RelayedChangeHub::new(inner.can_execute_changed().hub(), "DecoratorCommand");
         Self {
             inner,
             predicate: predicate.map(|p| Arc::new(p) as Arc<dyn Fn() -> bool + Send + Sync>),
@@ -2255,8 +2265,8 @@ impl<C: Command + Clone> Command for DecoratorCommand<C> {
 
     /// Returns the decorator's own change hub. It relays the inner command's
     /// changes and adds one message at disposal (spec §8.4).
-    fn can_execute_changed(&self) -> MessageHub {
-        self.can_execute_changed.hub()
+    fn can_execute_changed(&self) -> MessageStream {
+        self.can_execute_changed.hub().into()
     }
 }
 
@@ -2371,8 +2381,10 @@ impl<C: Command + Clone + 'static> ConfirmationDecoratorCommand<C> {
     where
         F: Fn() -> AsyncValue<bool> + Send + Sync + 'static,
     {
-        let can_execute_changed =
-            RelayedChangeHub::new(&inner.can_execute_changed(), "ConfirmationDecoratorCommand");
+        let can_execute_changed = RelayedChangeHub::new(
+            inner.can_execute_changed().hub(),
+            "ConfirmationDecoratorCommand",
+        );
         Self {
             inner,
             confirm: Arc::new(confirm),
@@ -2392,8 +2404,8 @@ impl<C: Command + Clone + 'static> ConfirmationDecoratorCommand<C> {
         since = "0.31.0",
         note = "carries only an \"error\" marker; use `error_stream()`, which delivers a `VmxError`"
     )]
-    pub fn errors(&self) -> MessageHub {
-        self.errors.clone()
+    pub fn errors(&self) -> MessageStream {
+        self.errors.clone().into()
     }
 
     /// Returns the typed stream of isolated fire-and-forget failures.
@@ -2551,8 +2563,8 @@ impl<C: Command + Clone + 'static> Command for ConfirmationDecoratorCommand<C> {
 
     /// Returns the decorator's own change hub. It relays the inner command's
     /// changes and adds one message at disposal (spec §8.4).
-    fn can_execute_changed(&self) -> MessageHub {
-        self.can_execute_changed.hub()
+    fn can_execute_changed(&self) -> MessageStream {
+        self.can_execute_changed.hub().into()
     }
 
     /// Returns the awaitable entry point: each call runs the same flow as

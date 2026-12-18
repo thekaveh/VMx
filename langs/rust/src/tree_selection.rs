@@ -2,6 +2,7 @@
 //!
 //! Spec: `spec/18-hierarchical-vm.md` §10; ADR-0164.
 
+use crate::ReadOnlyValueStream;
 use crate::{
     finish_with_first_failure, lock, retain_first_failure, Arc, AtomicU64, AtomicUsize,
     ConstructionStatus, HashMap, HashSet, HierarchicalVm, MessageHub, Mutex, Ordering,
@@ -309,8 +310,8 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Tre
     /// selection.select(&root).unwrap();
     /// assert_eq!(*names.lock().unwrap(), vec!["selected_node".to_string()]);
     /// ```
-    pub fn current_changed(&self) -> ValueStream<Option<HierarchicalVm<M, N>>> {
-        self.shared.changed.clone()
+    pub fn current_changed(&self) -> ReadOnlyValueStream<Option<HierarchicalVm<M, N>>> {
+        self.shared.changed.clone().into()
     }
 
     /// Releases the hub subscriptions, clears the selection without emitting,
