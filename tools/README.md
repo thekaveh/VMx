@@ -105,6 +105,7 @@ Cross-cutting scripts that operate across `spec/` and `langs/`.
 - `check-react-package.py` — Checks the React adapter manifest name and peer dependencies, then fails on any missing or unexpected file in its npm payload (an exact allowlist).
 - `check-rust-api-baseline.py` — In a pull request, checks that the Rust API baseline revision declares the same `Cargo.toml` version as the base commit, so `cargo semver-checks` cannot accept a break against a stale baseline.
 - `check-rust-doc-snippets.py` — Compiles every Rust fence in the public Rust getting-started guide.
+- `check-type-doc-comments.py` — Reports public TypeScript or Swift types without an attached doc comment (`--flavor`).
 - `check-rust-package.py` — Verifies that the Rust crate package holds exactly the fixed top-level and generated files plus each file Git tracks under `langs/rust/src` and `langs/rust/tests`. A new tracked file needs no edit to the tool.
 - `check-spec-adr.py` — Enforces the spec-discipline ADR rule for one pull request: a spec text change needs a numbered ADR in `spec/ADRs/`, or the `no-adr-needed` label. It diffs from the merge base of the base and head commits, so a base that moved after the branch point adds no changes. Standard library only, because the workflow runs it on the runner's `python3`.
 - `check-swift-package-sync.py` — Verifies that the root and nested SwiftPM manifests stay equivalent.

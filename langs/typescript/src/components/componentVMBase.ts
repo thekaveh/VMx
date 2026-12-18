@@ -1,15 +1,3 @@
-/**
- * ComponentVMBase — abstract base for all ComponentVM variants.
- *
- * Manages:
- * - Status state machine (construct / destruct / reconstruct / dispose)
- * - Hub publishing (ConstructionStatusChangedMessage, PropertyChangedMessage)
- * - Built-in RelayCommands (select, deselect, selectNext, selectPrev, reconstruct)
- * - Selection predicates and delegation to parent
- * - propertyChanged Observable
- *
- * See spec/05-component-vm.md and spec/02-lifecycle.md.
- */
 import { memberOwnerOf, setMemberOwner } from "./memberOwners.js";
 import { Subject } from "rxjs";
 import type { Observable, SchedulerLike, Subscription } from "rxjs";
@@ -120,6 +108,18 @@ interface TransitionSpec extends PhaseSpec {
   readonly settled: ConstructionStatus;
 }
 
+/**
+ * ComponentVMBase — abstract base for all ComponentVM variants.
+ *
+ * Manages:
+ * - Status state machine (construct / destruct / reconstruct / dispose)
+ * - Hub publishing (ConstructionStatusChangedMessage, PropertyChangedMessage)
+ * - Built-in RelayCommands (select, deselect, selectNext, selectPrev, reconstruct)
+ * - Selection predicates and delegation to parent
+ * - propertyChanged Observable
+ *
+ * See spec/05-component-vm.md and spec/02-lifecycle.md.
+ */
 export abstract class ComponentVMBase {
   readonly #name: string;
   readonly #hint: string;

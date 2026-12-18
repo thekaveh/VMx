@@ -1,8 +1,3 @@
-/**
- * ComponentVM — non-modeled leaf viewmodel.
- *
- * See spec/05-component-vm.md §Variants.
- */
 import { ComponentVMBase } from "./componentVMBase.js";
 import { ViewModelType } from "./types.js";
 import type { IMessageHub } from "../services/messageHub.js";
@@ -38,6 +33,11 @@ export interface ComponentVMOptions {
   background?: boolean;
 }
 
+/**
+ * ComponentVM — non-modeled leaf viewmodel.
+ *
+ * See spec/05-component-vm.md §Variants.
+ */
 export class ComponentVM extends ComponentVMBase {
   get type(): ViewModelType {
     return ViewModelType.Component;
@@ -96,6 +96,7 @@ function componentVMBuilderDefaults(): ComponentVMBuilderState {
   };
 }
 
+/** Builds a {@link ComponentVM}. Its build() validates the required fields (spec/10-builders.md). */
 export class ComponentVMBuilder {
   #state: Readonly<ComponentVMBuilderState>;
 

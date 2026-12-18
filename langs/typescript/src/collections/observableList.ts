@@ -1,25 +1,3 @@
-/**
- * ObservableList<T> — granular per-mutation event observable list.
- *
- * Exposes four RxJS Subjects for strongly typed mutation streams:
- *   - itemAdded     — emits { item, index } on push/insert
- *   - itemRemoved   — emits { item, index } (index before removal) on remove
- *   - itemReplaced  — emits { newItem, oldItem, index } on replace
- *   - reset         — emits void on clear or batch completion
- *   - collectionChanged — emits one reset-action CollectionChangedEvent per
- *                     effective change, after the granular event and before
- *                     "Count" (spec/21-collections.md §3.2, ADR-0304)
- *
- * A propertyChanged Subject emits the property name ("Count") after every
- * mutation that changes Count (add and remove; not replace). This ordering
- * is normative per spec §3.3 and ADR-0026.
- *
- * withBatch(callback) invokes the callback, suppresses granular events, and
- * fires a single reset on completion (ref-counted for nested calls).
- *
- * See spec/21-collections.md §3 and ADR-0026.
- */
-
 import { Observable, Subject } from "rxjs";
 
 import { type CollectionChangedEvent, makeCollectionChangedEvent } from "./collectionChangedEvent.js";
@@ -46,6 +24,27 @@ export interface ItemReplacedEvent<T> {
 
 // ── ObservableList ────────────────────────────────────────────────────────────
 
+/**
+ * ObservableList<T> — granular per-mutation event observable list.
+ *
+ * Exposes four RxJS Subjects for strongly typed mutation streams:
+ *   - itemAdded     — emits { item, index } on push/insert
+ *   - itemRemoved   — emits { item, index } (index before removal) on remove
+ *   - itemReplaced  — emits { newItem, oldItem, index } on replace
+ *   - reset         — emits void on clear or batch completion
+ *   - collectionChanged — emits one reset-action CollectionChangedEvent per
+ *                     effective change, after the granular event and before
+ *                     "Count" (spec/21-collections.md §3.2, ADR-0304)
+ *
+ * A propertyChanged Subject emits the property name ("Count") after every
+ * mutation that changes Count (add and remove; not replace). This ordering
+ * is normative per spec §3.3 and ADR-0026.
+ *
+ * withBatch(callback) invokes the callback, suppresses granular events, and
+ * fires a single reset on completion (ref-counted for nested calls).
+ *
+ * See spec/21-collections.md §3 and ADR-0026.
+ */
 export class ObservableList<T> {
   #items: T[] = [];
   #batchDepth = 0;

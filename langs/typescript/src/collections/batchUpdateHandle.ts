@@ -1,14 +1,13 @@
-/**
- * BatchUpdateHandle — ref-counted disposable for batch collection mutations.
- *
- * See spec/06-composite-vm.md §4.1.
- */
-
 /** Internal interface implemented by containers that support batching. */
 export interface IBatchable {
   _exitBatch(): void;
 }
 
+/**
+ * BatchUpdateHandle — ref-counted disposable for batch collection mutations.
+ *
+ * See spec/06-composite-vm.md §4.1.
+ */
 export class BatchUpdateHandle {
   #owner: IBatchable;
   #disposed = false;

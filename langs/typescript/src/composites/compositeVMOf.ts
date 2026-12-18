@@ -1,9 +1,3 @@
-/**
- * CompositeVMOf<M, VM> — modeled composite viewmodel.
- *
- * Children come from a model factory: () => Iterable<M> plus a mapper M => VM.
- * See spec/06-composite-vm.md §Modeled variant.
- */
 import { CompositeVMBase } from "./compositeVMBase.js";
 import { ComponentVMBase } from "../components/componentVMBase.js";
 import { disposeUnownedCandidates } from "../components/unownedCandidates.js";
@@ -32,6 +26,12 @@ export interface CompositeVMOfInit<M, VM extends ComponentVMBase> {
   onCurrentChanged?: ((vm: VM | null) => void) | null;
 }
 
+/**
+ * CompositeVMOf<M, VM> — modeled composite viewmodel.
+ *
+ * Children come from a model factory: () => Iterable<M> plus a mapper M => VM.
+ * See spec/06-composite-vm.md §Modeled variant.
+ */
 export class CompositeVMOf<M, VM extends ComponentVMBase> extends CompositeVMBase<VM> {
   readonly #childrenModels: () => Iterable<M>;
   readonly #childModelToChildVM: (m: M) => VM;
@@ -127,6 +127,7 @@ function compositeVMOfBuilderDefaults<M, VM extends ComponentVMBase>(): Composit
   };
 }
 
+/** Builds a {@link CompositeVMOf}. Its build() validates the required fields (spec/10-builders.md). */
 export class CompositeVMOfBuilder<M, VM extends ComponentVMBase> {
   #state: Readonly<CompositeVMOfBuilderState<M, VM>>;
 

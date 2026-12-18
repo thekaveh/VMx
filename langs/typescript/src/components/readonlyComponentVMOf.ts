@@ -1,9 +1,3 @@
-/**
- * ReadonlyComponentVMOf<M> — readonly modeled leaf viewmodel.
- *
- * Model is fixed at build time; no setter is exposed.
- * See spec/05-component-vm.md §Readonly variant.
- */
 import { ComponentVMBase } from "./componentVMBase.js";
 import { ViewModelType } from "./types.js";
 import type { IMessageHub } from "../services/messageHub.js";
@@ -14,6 +8,12 @@ import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
 import { NOT_SET, patchState } from "../builders/builderState.js";
 
+/**
+ * ReadonlyComponentVMOf<M> — readonly modeled leaf viewmodel.
+ *
+ * Model is fixed at build time; no setter is exposed.
+ * See spec/05-component-vm.md §Readonly variant.
+ */
 export class ReadonlyComponentVMOf<M> extends ComponentVMBase {
   readonly #model: M;
   readonly #modeledHint: string;
@@ -93,6 +93,7 @@ function readonlyComponentVMOfBuilderDefaults<M>(): ReadonlyComponentVMOfBuilder
   };
 }
 
+/** Builds a {@link ReadonlyComponentVMOf}. Its build() validates the required fields (spec/10-builders.md). */
 export class ReadonlyComponentVMOfBuilder<M> {
   #state: Readonly<ReadonlyComponentVMOfBuilderState<M>>;
 

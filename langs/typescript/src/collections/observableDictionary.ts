@@ -1,25 +1,3 @@
-/**
- * ObservableDictionary<TKey1, TKey2, TValue> — two-key observable dictionary.
- *
- * Entries are stored in insertion order. Four RxJS Subjects surface mutations:
- *   - itemAdded     — emits { key1, key2, value } on insert
- *   - itemRemoved   — emits { key1, key2, value } on remove
- *   - itemReplaced  — emits { key1, key2, newValue, oldValue } on replace
- *   - reset         — emits void on clear
- *
- * keys1 and keys2 are live, read-only ReadOnlyObservableList<TKeyN> views of
- * the distinct Key1 / Key2 values currently present, in insertion order of
- * their first appearance. Only the dictionary changes them (ADR-0193).
- *
- * Null/undefined keys are not permitted; passing one throws Error.
- *
- * Hub messages carry the entry's position in enumeration order. Remove reports
- * the position before the removal. Add and Replace report the position when
- * the message is sent, or -1 when the entry is gone (spec/21 §4.7, ADR-0193).
- *
- * See spec/21-collections.md §4 and ADR-0025.
- */
-
 import { Observable, Subject } from "rxjs";
 import type { IMessageHub } from "../services/messageHub.js";
 import { CollectionChangedMessage } from "../messages/collectionChanged.js";
@@ -95,6 +73,27 @@ function release<Key>(counts: Map<Key, number>, key: Key): boolean {
 
 // ── ObservableDictionary ──────────────────────────────────────────────────────
 
+/**
+ * ObservableDictionary<TKey1, TKey2, TValue> — two-key observable dictionary.
+ *
+ * Entries are stored in insertion order. Four RxJS Subjects surface mutations:
+ *   - itemAdded     — emits { key1, key2, value } on insert
+ *   - itemRemoved   — emits { key1, key2, value } on remove
+ *   - itemReplaced  — emits { key1, key2, newValue, oldValue } on replace
+ *   - reset         — emits void on clear
+ *
+ * keys1 and keys2 are live, read-only ReadOnlyObservableList<TKeyN> views of
+ * the distinct Key1 / Key2 values currently present, in insertion order of
+ * their first appearance. Only the dictionary changes them (ADR-0193).
+ *
+ * Null/undefined keys are not permitted; passing one throws Error.
+ *
+ * Hub messages carry the entry's position in enumeration order. Remove reports
+ * the position before the removal. Add and Replace report the position when
+ * the message is sent, or -1 when the entry is gone (spec/21 §4.7, ADR-0193).
+ *
+ * See spec/21-collections.md §4 and ADR-0025.
+ */
 export class ObservableDictionary<TKey1, TKey2, TValue> {
   readonly #hub: IMessageHub | null;
 

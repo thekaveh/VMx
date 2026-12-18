@@ -1,8 +1,3 @@
-/**
- * DecoratorCommand — wraps a single inner command with pre/post + extra-predicate.
- *
- * See spec/04-commands.md §Decorators and ADR-0012.
- */
 import { Subject, type Observable } from "rxjs";
 import { withDisposalSignal } from "./disposalSignal.js";
 import type { ICommand } from "./types.js";
@@ -13,6 +8,11 @@ export interface DecoratorCommandOptions {
   extraPredicate?: () => boolean;
 }
 
+/**
+ * DecoratorCommand — wraps a single inner command with pre/post + extra-predicate.
+ *
+ * See spec/04-commands.md §Decorators and ADR-0012.
+ */
 export class DecoratorCommand implements ICommand {
   readonly #inner: ICommand;
   readonly #pre: (() => void) | null;

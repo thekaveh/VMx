@@ -1,8 +1,3 @@
-/**
- * NotificationHub — async notification / confirmation hub.
- *
- * See spec/16-notifications.md and ADR-0013.
- */
 import { Observable, Subject } from "rxjs";
 import {
   Notification,
@@ -29,6 +24,11 @@ type PendingDelivery =
   | { readonly type: "snapshot"; readonly snapshot: PendingSnapshot }
   | { readonly type: "complete" };
 
+/**
+ * NotificationHub — async notification / confirmation hub.
+ *
+ * See spec/16-notifications.md and ADR-0013.
+ */
 export class NotificationHub implements INotificationHub {
   readonly #pending: Notification[] = [];
   readonly #waiters = new Map<Notification, Waiter>();

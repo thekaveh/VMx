@@ -415,6 +415,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - `MessageHub.messages` returns one cached `Observable` instead of building a new one on every read, and a subscription no longer adds a second rxjs subscriber layer. Delivery order and subscriber isolation are unchanged (#2499).
 
+- Every exported class has a doc comment, so editors show a description on hover (#1683).
+
 ### Deprecated
 
 - The owning-parent members of `CompositeVMBase` (`owner`, `ownerParent`,

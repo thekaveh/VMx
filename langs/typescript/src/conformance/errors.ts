@@ -5,6 +5,11 @@ export interface ConsumerConformanceValidationIssue {
   readonly schemaPath: string;
 }
 
+/**
+ * Thrown when a consumer conformance suite fails validation against its schema
+ * or repeats a case ID. `issues` lists each problem with its instance path.
+ * See docs/content/specification-conformance.md §10.5 and ADR-0102.
+ */
 export class ConsumerConformanceValidationError extends Error {
   readonly issues: readonly ConsumerConformanceValidationIssue[];
 
@@ -26,6 +31,12 @@ export interface ConsumerConformanceExecutionErrorOptions {
   readonly cause: unknown;
 }
 
+/**
+ * Thrown when a consumer conformance case fails while it runs. It names the
+ * suite, the case and the failing instance path, and keeps the cause. When the
+ * adapter teardown also fails, that cause is kept as `teardownCause`.
+ * See docs/content/specification-conformance.md §10.5 and ADR-0102.
+ */
 export class ConsumerConformanceExecutionError extends Error {
   readonly suiteId: string;
   readonly caseId: string;

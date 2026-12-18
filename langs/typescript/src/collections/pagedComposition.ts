@@ -1,28 +1,3 @@
-/**
- * PagedComposition<TVM> — paged-view decorator for any source array or factory.
- *
- * Decorates any source (array, ObservableList, or lazy factory) with
- * paged-view semantics.  Implements IPageable (CAP-022, ADR-0023).
- *
- * The source is never mutated; this class computes a read-only slice on
- * demand.  If the source is an ObservableList or composite-style collection,
- * mutations are observed automatically so pageCount and items stay in sync.
- *
- * Arrays, other repeatable iterables, and factories stay live: every read
- * enumerates them again.  A source that is itself a one-shot iterator (a
- * generator object, for example) is materialized once at construction, as in
- * Python; pass a factory returning a fresh generator to keep it live.  Every
- * source must be finite, because pageCount needs its total length.
- *
- * pageSize = 0 disables paging: all source items appear on a single page
- * (pageCount = 1, isPagingEnabled = false).
- *
- * Empty source with pageSize > 0: pageCount = 0, currentPageIndex = 0,
- * items = [].  (Spec §5.4.)
- *
- * See spec/21-collections.md §5 and ADR-0023.
- */
-
 import { Observable, Subject, Subscription, filter } from "rxjs";
 import type { IPageable } from "../capabilities/pageable.js";
 import { declareCapabilities } from "../capabilities/registry.js";
@@ -55,6 +30,30 @@ function requireFiniteInteger(value: number, name: string): number {
   return value;
 }
 
+/**
+ * PagedComposition<TVM> — paged-view decorator for any source array or factory.
+ *
+ * Decorates any source (array, ObservableList, or lazy factory) with
+ * paged-view semantics.  Implements IPageable (CAP-022, ADR-0023).
+ *
+ * The source is never mutated; this class computes a read-only slice on
+ * demand.  If the source is an ObservableList or composite-style collection,
+ * mutations are observed automatically so pageCount and items stay in sync.
+ *
+ * Arrays, other repeatable iterables, and factories stay live: every read
+ * enumerates them again.  A source that is itself a one-shot iterator (a
+ * generator object, for example) is materialized once at construction, as in
+ * Python; pass a factory returning a fresh generator to keep it live.  Every
+ * source must be finite, because pageCount needs its total length.
+ *
+ * pageSize = 0 disables paging: all source items appear on a single page
+ * (pageCount = 1, isPagingEnabled = false).
+ *
+ * Empty source with pageSize > 0: pageCount = 0, currentPageIndex = 0,
+ * items = [].  (Spec §5.4.)
+ *
+ * See spec/21-collections.md §5 and ADR-0023.
+ */
 export class PagedComposition<TVM> implements IPageable {
   readonly #rawSource: PagedCompositionSource<TVM>;
   readonly #factory: () => Iterable<TVM>;

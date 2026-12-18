@@ -1,8 +1,3 @@
-/**
- * ComponentVMOf<M> — modeled leaf viewmodel with settable model.
- *
- * See spec/05-component-vm.md §Modeled variant.
- */
 import { ComponentVMBase } from "./componentVMBase.js";
 import { ViewModelType } from "./types.js";
 import type { IMessageHub } from "../services/messageHub.js";
@@ -38,6 +33,11 @@ export interface ComponentVMOfInit<M> {
   vmType?: ViewModelType;
 }
 
+/**
+ * ComponentVMOf<M> — modeled leaf viewmodel with settable model.
+ *
+ * See spec/05-component-vm.md §Modeled variant.
+ */
 export class ComponentVMOf<M> extends ComponentVMBase {
   #model: M;
   readonly #modeledHinter: (m: M) => string;
@@ -221,6 +221,7 @@ function componentVMOfBuilderDefaults<M>(): ComponentVMOfBuilderState<M> {
   };
 }
 
+/** Builds a {@link ComponentVMOf}. Its build() validates the required fields (spec/10-builders.md). */
 export class ComponentVMOfBuilder<M> {
   #state: Readonly<ComponentVMOfBuilderState<M>>;
 

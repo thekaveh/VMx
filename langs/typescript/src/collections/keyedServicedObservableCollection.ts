@@ -1,11 +1,3 @@
-/**
- * Ordered serviced collection with expected O(1) captured-key lookup.
- *
- * Items remain caller-owned. Every mutation settles the ordered items,
- * captured keys, and key-to-index map before local and optional hub delivery.
- *
- * See spec/21-collections.md §§2.8–2.14 and ADR-0097.
- */
 import { Observable, Subject } from "rxjs";
 import type { Subscription } from "rxjs";
 import type { IMessageHub } from "../services/messageHub.js";
@@ -19,6 +11,14 @@ export interface KeyedServicedObservableCollectionOptions<TKey, TItem> {
   readonly hub?: IMessageHub | null;
 }
 
+/**
+ * Ordered serviced collection with expected O(1) captured-key lookup.
+ *
+ * Items remain caller-owned. Every mutation settles the ordered items,
+ * captured keys, and key-to-index map before local and optional hub delivery.
+ *
+ * See spec/21-collections.md §§2.8–2.14 and ADR-0097.
+ */
 export class KeyedServicedObservableCollection<TKey, TItem>
   implements ObservableMembershipSource<TItem>
 {

@@ -1,6 +1,3 @@
-/**
- * ScoredFilteredCompositeVM — score-ranked visible projection.
- */
 import { ComponentVMBase } from "../components/componentVMBase.js";
 import type { CompositeVMBase } from "./compositeVMBase.js";
 import {
@@ -13,6 +10,9 @@ export interface ScoredFilteredCompositeOptions<VM extends ComponentVMBase>
   readonly scorer: (vm: VM) => number | null;
 }
 
+/**
+ * ScoredFilteredCompositeVM — score-ranked visible projection.
+ */
 export class ScoredFilteredCompositeVM<VM extends ComponentVMBase> extends FilteredCompositeVM<VM> {
   readonly #scorer: (vm: VM) => number | null;
 
