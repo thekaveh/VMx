@@ -750,7 +750,8 @@ final class AsyncRelayCommandTests: XCTestCase {
         XCTAssertTrue(
             cmd.canExecute(),
             "canExecute must be true again after the body has ended")
-        XCTAssertEqual(probe.flags, [true, false], "one notification at start and one at completion")
+        XCTAssertEqual(
+            probe.flags, [true, false], "one notification at start and one at completion")
         subscription.cancel()
         cmd.dispose()
     }
