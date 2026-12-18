@@ -299,7 +299,7 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - `isPropertyChanged`, `isCollectionChanged` and `isConstructionStatusChanged` also match a message from a second copy of the package by its exact own fields; `whenPropertyChanged`, `propertyValueChangedMessagesFor`, the testing recorders and the DevTools classifier classify through them (ADR-0342, #1666).
 
-- Container membership checks use an identity index (#2503).
+- Container membership checks use an identity index (#2503). `containsChild`, `selectChild`, the `current` setter and the population join read the index, not the protected `_children` array. A subclass that assigns or mutates `_children` changes iteration but not these checks. Change children only through the container's methods.
 
 - `clear()` on an empty `ObservableDictionary`, `CompositeVM` or `GroupVM` no longer raises a local `Reset`, publishes a hub `Reset` or dirties a batch (ADR-0292, #1781).
 
