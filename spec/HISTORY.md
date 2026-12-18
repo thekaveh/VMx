@@ -1311,7 +1311,4 @@ v3.30.0 also records that TypeScript 4.0 declares `ICommandOf<in T>` and `RelayC
 
 v3.30.0 also records that `DerivedProperty` keeps a push-only contract, with no pull recompute and no `model` alias; a refresh source covers inputs that are not streams (ADR-0414, #142). No conformance ID is added.
 
-v3.30.0 also records that the `DiscriminatorVM` modal stack stays key-only; a consumer keeps per-modal data in its own frame array (ADR-0416, #143). No conformance ID is added.
-=======
 v3.30.0 also records that the `DiscriminatorVM` modal stack stays key-only; a consumer keeps per-modal data in its own frame array (ADR-0415, #143). No conformance ID is added.
->>>>>>> 642af49 (docs(spec): number the ADR 0415, the next free number (#143))
