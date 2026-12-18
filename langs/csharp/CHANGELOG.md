@@ -21,6 +21,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
+
 Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
 
 Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
@@ -423,6 +425,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 ### Fixed
 
 - `ChangeSet.Pending` reaches every subscriber when one throws, and a failing subscriber stays attached. The mark or `Dispose` call rethrows the first failure after every subscriber ran, as `SelectionSet` already did. Before, the first failure stopped the later subscribers, detached the failing one, and left a host's flush unscheduled (spec/03 §3.6, ADR-0398, `COL-098`, #2783).
+
+`OwnMember` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, and an owner above the registering view-model, with `InvalidOperationException`; a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 
 `DerivedProperty` keeps its last value and stays subscribed when its transform or source fails; the failure is reported on the stream-fed route (spec 15 §4.2, ADR-0358, #374). No version bump: no public API changes.
 

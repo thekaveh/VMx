@@ -17,6 +17,14 @@ internal static class ComponentVMExtensions
     internal static IComponentVM GetOwnershipIdentity(this IComponentVM vm)
         => (vm as IComponentVMInternals)?.OwnershipIdentity ?? vm;
 
+    internal static IComponentVM? GetMemberOwner(this IComponentVM vm)
+        => (vm.GetOwnershipIdentity() as IComponentVMInternals)?.MemberOwner;
+
+    internal static void SetMemberOwner(this IComponentVM vm, IComponentVM? owner)
+    {
+        if (vm.GetOwnershipIdentity() is IComponentVMInternals internals) internals.MemberOwner = owner;
+    }
+
     internal static bool CommitIsCurrent(this IComponentVM vm, bool value)
         => (vm as IComponentVMInternals)?.CommitIsCurrent(value) ?? false;
 

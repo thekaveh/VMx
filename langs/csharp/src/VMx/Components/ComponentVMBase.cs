@@ -38,6 +38,9 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
     // that disposal publishes Disposed, any further Dispose() on any thread
     // returns at once and does nothing (spec/02 §7.1).
     private bool _memberCascadeRunning;
+    // The VM that registered this one with OwnMember, until that VM takes its
+    // members for disposal (spec/02 §7.1, ADR-0403).
+    private volatile IComponentVM? _memberOwner;
 
     /// <summary>
     /// The dispatcher supplied at construction. <c>private protected</c> so
@@ -700,6 +703,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
     // ── IComponentVMInternals explicit implementation ─────────────────────────
     IParentCompositeVM? IComponentVMInternals.Parent => Parent;
     IComponentVM IComponentVMInternals.OwnershipIdentity => this;
+    IComponentVM? IComponentVMInternals.MemberOwner { get => _memberOwner; set => _memberOwner = value; }
     void IComponentVMInternals.SetParent(IParentCompositeVM? parent) => Parent = parent;
     bool IComponentVMInternals.CommitIsCurrent(bool value) => CommitIsCurrent(value);
     void IComponentVMInternals.PublishIsCurrent() => PublishIsCurrentFlag();
@@ -1604,6 +1608,8 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
         if (_members.Count == 0) return cascade;
         IComponentVM[] members = [.. _members];
         _members.Clear();
+        foreach (var member in members)
+            if (ReferenceEquals(member.GetMemberOwner(), this)) member.SetMemberOwner(null);
         // Set before the first child or member is disposed. It is never
         // cleared: once this disposal publishes Disposed, every later call
         // returns at the terminal check anyway.
@@ -2282,27 +2288,48 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
     /// A member is not a container child: registration sets no parent link and
     /// does not construct it. Use
     /// <see cref="TransitionChildrenAsync(IEnumerable{IComponentVM}, bool, Action?)"/>
-    /// to construct and destruct members.
+    /// to construct and destruct members. The member records this VM as its
+    /// owner until this VM takes its members for disposal, and registering it
+    /// again from this VM keeps one registration (ADR-0403).
     /// </summary>
     /// <typeparam name="T">The member's type.</typeparam>
     /// <param name="member">The member view-model.</param>
     /// <returns><paramref name="member"/>.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="member"/> is null.</exception>
     /// <exception cref="InvalidOperationException">
-    /// <paramref name="member"/> is this VM or a forwarding decorator of it.
+    /// <paramref name="member"/> is this VM or a forwarding decorator of it, or an
+    /// owner above this VM; or <paramref name="member"/> has a composite, group
+    /// or aggregate parent, or another VM registered it. Nothing is registered.
     /// </exception>
     protected T OwnMember<T>(T member) where T : IComponentVM
     {
         ThrowHelper.ThrowIfNull(member, nameof(member));
         if (ReferenceEquals(member.GetOwnershipIdentity(), this))
             throw new InvalidOperationException($"View-model '{Name}' cannot own itself as a member.");
+        var identity = member.GetOwnershipIdentity();
+        var visited = new HashSet<IComponentVM>(ChildReferenceComparer.Instance);
+        for (IComponentVM? cursor = this; cursor is not null && visited.Add(cursor);)
+        {
+            var parent = cursor.GetParent();
+            cursor = parent is not null ? parent.Owner?.GetOwnershipIdentity() : cursor.GetMemberOwner();
+            if (ReferenceEquals(cursor, identity))
+                throw new InvalidOperationException(
+                    $"View-model '{Name}' cannot own '{member.Name}' as a member: ownership cycle.");
+        }
+        var registeredBy = member.GetMemberOwner();
+        if (ReferenceEquals(registeredBy, this)) return member;
+        if (member.GetParent() is not null || registeredBy is not null)
+            throw new InvalidOperationException($"Cannot own '{member.Name}' as a member: it already has an owner.");
 
         bool disposeNow;
         lock (_gate)
         {
             disposeNow = _membersTaken;
             if (!disposeNow)
+            {
                 _members.Add(member);
+                member.SetMemberOwner(this);
+            }
         }
         if (disposeNow)
             member.Dispose();
