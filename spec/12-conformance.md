@@ -1097,7 +1097,13 @@ have run, and `OnModelChanged` ran with `2`
 TypeScript reports a local-handler failure through rxjs and does not raise it. Swift
 and Rust are unaffected.
 
-> Spec: `05-component-vm.md` §3, `05-component-vm.md` §3.2, ADR-0282.
+**Given** a modeled leaf whose model is a pair `(title, body)` and whose hinter returns
+the title, and a `"Model"` observer that trims the body
+**When** `Model` is assigned `("b", "y ")` from `("a", "x")`
+**Then** `Model` is `("b", "y")`, `ModeledHint` is `"b"`, and `"ModeledHint"` was
+published exactly once
+
+> Spec: `05-component-vm.md` §3, `05-component-vm.md` §3.2, ADR-0282, ADR-0396.
 
 ### CVM-014 — A typed property stream emits the current value during subscribe
 
