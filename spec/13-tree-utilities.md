@@ -35,6 +35,9 @@ Properties:
   `AggregateVMN`, slots are visited in `Component1, Component2, …` order;
   empty slots (`null` / `None`) are skipped.
 - A leaf `ComponentVM` yields exactly itself.
+- `walk` keeps no visited set. A node that two paths reach, such as a tree
+  node that a composite also holds (chapter 18 §10), is yielded once per path,
+  in pre-order; `find` returns the first match in that order (ADR-0401).
 
 `walk` does NOT trigger any lifecycle transition; it is a pure read.
 
@@ -162,10 +165,10 @@ Chapter 12 §14 holds the `UTIL` IDs, and §22 holds the `EXP` IDs. The table
 maps each ID to the rules of this chapter, and chapter 12 states the behavior
 of each ID.
 
-| IDs                    | Rules                                              |
-| ---------------------- | -------------------------------------------------- |
-| `UTIL-001`, `UTIL-002` | §2 `walk`                                          |
-| `UTIL-003`             | §3 `find`                                          |
-| `UTIL-004`             | §6.1 invalid factory output                        |
-| `EXP-005`              | §5 expand-aware traversal                          |
-| `EXP-001`..`EXP-004`   | chapter 05 §8 `ExpandableState`, which §5 composes |
+| IDs                                | Rules                                              |
+| ---------------------------------- | -------------------------------------------------- |
+| `UTIL-001`, `UTIL-002`, `UTIL-006` | §2 `walk`                                          |
+| `UTIL-003`                         | §3 `find`                                          |
+| `UTIL-004`                         | §6.1 invalid factory output                        |
+| `EXP-005`                          | §5 expand-aware traversal                          |
+| `EXP-001`..`EXP-004`               | chapter 05 §8 `ExpandableState`, which §5 composes |

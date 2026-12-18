@@ -1,4 +1,4 @@
-"""Conformance tests: UTIL-001..004 (spec v1.1 — Tree utilities)."""
+"""Conformance tests: UTIL-001..004 and UTIL-006 (spec v1.1 — Tree utilities)."""
 
 from __future__ import annotations
 
@@ -322,3 +322,23 @@ def test_walk_propagates_type_error_from_iter_instead_of_reading_components() ->
         list(walk_expanded(node))
     with pytest.raises(TypeError, match="iter rejected"):
         find(node, lambda _: False)
+
+
+@pytest.mark.conformance("UTIL-006")
+def test_UTIL_006_walk_yields_a_node_once_per_path_that_reaches_it() -> None:
+    """UTIL-006: a tree node that a composite also holds is yielded once per
+    path, in pre-order, and find returns the first match (spec/13 §2, ADR-0401)."""
+    h = _hub()
+    d = _dispatcher()
+    n = _leaf_node("n")
+    root = _WalkNode("root", lambda _: [n])
+    _ = root.children
+    _ = n.children
+    favorites: CompositeVM[_WalkNode] = CompositeVM(name="favorites", hub=h, dispatcher=d)
+    favorites.add(n)
+    app: CompositeVM[_ComponentVMBase] = CompositeVM(name="app", hub=h, dispatcher=d)
+    app.add(root)
+    app.add(favorites)
+
+    assert [vm.name for vm in walk(app)] == ["app", "root", "n", "favorites", "n"]
+    assert find(app, lambda vm: vm is n) is n

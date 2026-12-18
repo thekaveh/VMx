@@ -12,9 +12,9 @@ import type { HierarchicalVM } from "./hierarchicalVM.js";
 
 /**
  * Tracks one current node of the tree below a {@link HierarchicalVM} root
- * (spec/18 §10). A tree node cannot be the `current` item of a container, so
- * a consumer that needs one current node per tree composes this helper on the
- * root instead.
+ * (spec/18 §10). A node that only a tree holds has no container that can make
+ * it `current`, so a consumer that needs one current node per tree composes
+ * this helper on the root instead.
  *
  * A node is selectable when walking its `parent` links reaches the root (the
  * root itself qualifies) and no node on that path is `Disposed`. The checks

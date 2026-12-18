@@ -282,3 +282,40 @@ describe("UTIL-004", () => {
     expect([...walk(root)].map((node) => node.name)).toEqual(["root", "a", "b", "c", "d"]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// UTIL-006
+// ---------------------------------------------------------------------------
+
+describe("UTIL-006", () => {
+  it("walk yields a node once per path that reaches it", () => {
+    const hub = makeHub();
+    const disp = makeDispatcher();
+    const n = new WalkNode("n");
+    const root = new WalkNode("root", () => [n]);
+    void root.children;
+    void n.children;
+    const favorites = CompositeVM.builder<WalkNode>()
+      .name("favorites")
+      .services(hub, disp)
+      .children(() => [])
+      .build();
+    favorites.add(n);
+    const app = CompositeVM.builder<ComponentVMBase>()
+      .name("app")
+      .services(hub, disp)
+      .children(() => [])
+      .build();
+    app.add(root);
+    app.add(favorites);
+
+    expect([...walk(app)].map((node) => node.name)).toEqual([
+      "app",
+      "root",
+      "n",
+      "favorites",
+      "n",
+    ]);
+    expect(find(app, (node) => node === n)).toBe(n);
+  });
+});

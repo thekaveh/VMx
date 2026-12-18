@@ -1,4 +1,4 @@
-"""HIER-033..040 — TreeSelection over a HierarchicalVM tree (spec/18 §10)."""
+"""HIER-033..040, HIER-052 — TreeSelection over a HierarchicalVM tree (spec/18 §10)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from vmx.composites.composite_vm import CompositeVM
 from vmx.hierarchical import HierarchicalVM, TreeSelection
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.services.dispatcher import RxDispatcher
@@ -278,3 +279,38 @@ def test_HIER_040_disposed_selection_is_inert() -> None:
     selection.dispose()
     assert seen == []
     assert completed == [True]
+
+
+@pytest.mark.conformance("HIER-052")
+def test_HIER_052_tree_node_can_be_a_composite_child_and_its_current() -> None:
+    """HIER-052: a composite owns and selects a tree node, and removing the
+    node or disposing the composite keeps its tree link (spec/18 §10, ADR-0401)."""
+    tree = Tree()
+    favorites = CompositeVM[Node](
+        name="favorites", hub=tree.hub, dispatcher=RxDispatcher.immediate()
+    )
+    favorites.construct()
+    assert not tree.a.can_select()
+
+    favorites.add(tree.a)
+    tree.a.construct()
+    tree.a.select()
+
+    assert favorites.current is tree.a
+    assert tree.a.is_current
+    assert tree.a.parent is tree.root
+
+    favorites.remove(tree.a)
+
+    assert favorites.current is None
+    assert not tree.a.is_current
+    assert tree.a.status is not ConstructionStatus.DISPOSED
+    assert tree.a in tree.root.children
+    assert tree.a.parent is tree.root
+
+    favorites.add(tree.a)
+    favorites.dispose()
+
+    assert tree.a.status is ConstructionStatus.DISPOSED
+    assert tree.a in tree.root.children
+    assert tree.a.parent is tree.root

@@ -189,9 +189,11 @@ forest roots, alias parent IDs, and creation of registered domain nodes.
 
 ## 6.2.7.6. Tracking A Current Node
 
-A tree node cannot be the `Current` item of a container, so its inherited
-`select()` does nothing. Compose a `TreeSelection` on the tree's root instead
-(spec 18 §10, ADR-0164). It holds one current node:
+A node that only a tree holds has no container, so its inherited `select()`
+does nothing; a node that a composite also holds can be that composite's
+`Current` (spec 18 §10). To track one current node per tree, compose a
+`TreeSelection` on the tree's root (spec 18 §10, ADR-0164). It holds one
+current node:
 
 - Only a node that reaches the root through its parent links can be selected.
   No node on that path may be disposed. The check reads parent links only, so
@@ -332,8 +334,8 @@ not simply because the UI displays indentation.
   cycles.
 - Using a mutable or call-dependent batch key selector. Parked nodes are retried
   with the next call's selectors, so key semantics must stay stable.
-- Calling a node's inherited `select()` to make it current. A tree node has no
-  container; use `TreeSelection` (§6.2.7.6).
+- Calling the inherited `select()` of a node that no container holds. It does
+  nothing; use `TreeSelection` (§6.2.7.6).
 - Treating `park` as a general retry queue. Only missing-parent items park;
   duplicates, cycles, and invalid links are terminal results.
 

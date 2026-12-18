@@ -801,6 +801,21 @@ Rust give their containers none.
   `dispose()` and on drop. A panic during delivery is caught, and the subscription
   stays attached (rule 7).
 
+### 2.46 Tree node as a container child (Rust)
+
+- **C#, Python, TypeScript and Swift**: a `CompositeVM` accepts a
+  `HierarchicalVM` node that has a tree parent. The composite becomes the
+  node's only owner, the node can be its `Current`, and the tree link stays
+  non-owning (chapter 18 §10, `HIER-052`).
+- **Rust**: `CompositeVm::add` refuses a node that has a tree parent with
+  `Err(VmxError::InconsistentParent)`, and the node keeps its tree parent. The
+  parent transfer (`begin_parent_transfer` in `langs/rust/src/tree.rs`) refuses
+  a child that has a parent id and no container handle. The Rust tests of
+  `HIER-052` and `UTIL-006` assert the refusal.
+- **Reason**: the owner chose to record the difference rather than change the
+  Rust parent transfer first (ADR-0401, #1960). A later Rust issue can remove
+  it.
+
 ## 3. Rationale
 
 ADR-0006 already declares the principle; this ADR is its operational catalogue.

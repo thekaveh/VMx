@@ -494,3 +494,33 @@ fn forwarding_composite_decorator_is_a_tree_node_whose_children_walk() {
     assert_eq!(decorator.id(), wrapped.id());
     assert_eq!(nodes[2].id(), leaf.id());
 }
+
+/// UTIL-006 — walk yields a node once per path that reaches it. Rust refuses
+/// to add a node that has a tree parent to a composite with
+/// `InconsistentParent` (ADR-0401, ADR-0009 §2.46), so `n` keeps its tree
+/// parent, has one path, and `walk` yields it once.
+#[test]
+fn walk_yields_a_node_once_per_path_and_a_composite_refuses_a_tree_node() {
+    let mut names = Names::default();
+    let root = names.hierarchy("root");
+    let n = names.hierarchy("n");
+    root.add_child(n.clone()).unwrap();
+    let favorites = names.composite("favorites");
+    let app = names.composite("app");
+
+    assert!(matches!(
+        favorites.add(Node::Hierarchy(n.clone())),
+        Err(VmxError::InconsistentParent)
+    ));
+    assert_eq!(n.parent().map(|parent| parent.id()), Some(root.id()));
+
+    app.add(Node::Hierarchy(root.clone())).unwrap();
+    app.add(Node::Composite(favorites)).unwrap();
+
+    assert_eq!(
+        names.of(&walk(&app).unwrap()),
+        vec!["app", "root", "n", "favorites"]
+    );
+    let found = find(&app, |node| node.id() == n.id()).unwrap().unwrap();
+    assert_eq!(found.id(), n.id());
+}

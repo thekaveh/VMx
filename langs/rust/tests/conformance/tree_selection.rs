@@ -2,8 +2,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use vmx::{
-    ConstructionStatus, HierarchicalVm, MessageHub, NullDispatcher, ReadOnlyValueStream,
-    TreeSelection, ValueSubscription, VmNode, VmxError,
+    CompositeVm, ConstructionStatus, HierarchicalVm, MessageHub, NullDispatcher,
+    ReadOnlyValueStream, TreeSelection, ValueSubscription, VmNode, VmxError,
 };
 
 fn leaf(name: &str) -> HierarchicalVm<String> {
@@ -395,4 +395,29 @@ fn panicking_current_changed_subscriber_reaches_every_subscriber() {
     let expected = vec![some("a"), None, some("aa"), None];
     assert_eq!(*failing.lock().unwrap(), expected);
     assert_eq!(*seen.lock().unwrap(), expected);
+}
+
+/// HIER-052 — a tree node can also be a composite child in the other flavors.
+/// Rust refuses the add of a node that has a tree parent with
+/// `InconsistentParent`, and the node keeps its tree parent and stays
+/// unselectable (ADR-0401, ADR-0009 §2.46).
+#[test]
+fn a_composite_refuses_a_tree_node_that_has_a_tree_parent() {
+    let [root, a, _, _] = tree();
+    let favorites = CompositeVm::new("favorites");
+    favorites.construct().unwrap();
+    assert!(!a.can_select());
+
+    assert!(matches!(
+        favorites.add(a.clone()),
+        Err(VmxError::InconsistentParent)
+    ));
+
+    assert!(favorites.is_empty());
+    assert!(favorites.current().is_none());
+    assert!(!a.can_select());
+    a.select();
+    assert!(!a.is_current());
+    assert_eq!(a.parent().map(|parent| parent.id()), Some(root.id()));
+    assert!(root.children().iter().any(|child| child.id() == a.id()));
 }

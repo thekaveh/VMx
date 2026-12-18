@@ -14,9 +14,9 @@ type HubSubscriptions = HashMap<usize, Subscription>;
 
 /// One current node for the tree under a root [`HierarchicalVm`].
 ///
-/// A tree node cannot be the current item of a container, so a consumer that
-/// needs one current node per tree composes this helper on a tree node, its
-/// *root* (spec/18 §10, ADR-0164). The helper adds no member to
+/// A node that only a tree holds has no container that can make it current, so
+/// a consumer that needs one current node per tree composes this helper on a
+/// tree node, its *root* (spec/18 §10, ADR-0164). The helper adds no member to
 /// [`HierarchicalVm`] and implements no capability on the nodes.
 /// `TreeSelection<M, N>` follows the node type `HierarchicalVm<M, N>`, so the
 /// current node keeps its node data `N` (ADR-0202). `N` defaults to `()`.
