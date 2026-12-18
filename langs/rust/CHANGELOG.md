@@ -568,6 +568,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
   failure of a background component still reaches `background_errors()`, as
   before.
 
+- A modeled leaf publishes `modeled_hint` once when a nested assignment keeps the committed hint. The setter compares with the last hint published, not with the outer call's committed hint (ADR-0396, #2737).
+
 ## [0.36.0] — unreleased source version
 
 0.36.0 implements spec 3.30.0.
