@@ -1670,6 +1670,16 @@ three times
 **When** the factory then returns a valid snapshot
 **Then** `walk(root)` yields `root`, `A`, `B` and the new children
 
+### UTIL-005 — `walk` yields a node once per path that reaches it
+
+**Given** a tree `root` with child `n`, both materialized, a `CompositeVM` `favorites` that holds `n`, and a `CompositeVM` `app` with children `[root, favorites]`
+**When** `walk(app)` is materialized
+**Then** the sequence is `[app, root, n, favorites, n]`
+**And** `find(app, x => x is n)` returns `n`
+
+> Spec: `13-tree-utilities.md` §2, ADR-0401. Rust refuses to add `n` to
+> `favorites` with `InconsistentParent` (ADR-0009 §2.46), so `n` has one path.
+
 ______________________________________________________________________
 
 ## 15. Capability micro-interfaces (`CAP-NNN`) — spec v2.0 / v2.1
@@ -5414,6 +5424,20 @@ and no message is published
 ones included, and neither read throws
 
 > Spec: `18-hierarchical-vm.md` §4.1 and §9, ADR-0337.
+
+### HIER-052 — A tree node can also be a composite child and its `Current`
+
+**Given** a tree `root` with child `a`, both materialized, and a constructed `CompositeVM` `favorites`
+**And** `a.CanSelect()` is `false` while only the tree holds `a`
+**When** `favorites.Add(a)`, `a.Construct()` and `a.Select()` run
+**Then** `favorites.Current` is `a`, `a.IsCurrent` is `true`, and `a`'s tree parent is `root`
+**When** `favorites.Remove(a)` runs
+**Then** `favorites.Current` is null, `a.IsCurrent` is `false`, `a` is not `Disposed`, and `root.Children` still contains `a` with tree parent `root`
+**When** `favorites.Add(a)` and `favorites.Dispose()` run
+**Then** `a` is `Disposed`, and `root.Children` still contains `a` with tree parent `root`
+
+> Spec: `18-hierarchical-vm.md` §10, ADR-0401. Rust refuses `favorites.Add(a)`
+> with `InconsistentParent`, and `a` keeps its tree parent (ADR-0009 §2.46).
 
 ## 26. DIA — IDialogService (chapter 19) — spec v2.1
 

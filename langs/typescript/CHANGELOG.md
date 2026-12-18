@@ -14,6 +14,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
 
+- `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current`, and `walk` yields a node once per path (ADR-0401, #1960).
+
 - `npm run check:size` and per-entry gzip size budgets (`size-budgets.json`), checked in CI (#1720).
 
 - `asCapability(obj, name)` and `CapabilityMap` give a typed check over the capability marker: it returns the interface of a capability that `obj` declared with `declareCapabilities`, or `undefined`, so a consumer needs no local shape or cast. `hasCapability` is unchanged (ADR-0345).

@@ -1,5 +1,6 @@
 //
-// Tree-utilities conformance tests — UTIL-001..003 (spec/13-tree-utilities.md).
+// Tree-utilities conformance tests — UTIL-001..003 and UTIL-005
+// (spec/13-tree-utilities.md).
 // Ports langs/typescript/tests/conformance/treeUtilities.test.ts.
 //
 // NOTE: `swift test` cannot run on a CommandLineTools-only host (no XCTest
@@ -8,6 +9,8 @@
 import XCTest
 
 @testable import VMx
+
+private final class PathNode: HierarchicalVM<String, PathNode> {}
 
 final class TreeUtilitiesTests: XCTestCase {
 
@@ -115,5 +118,28 @@ final class TreeUtilitiesTests: XCTestCase {
         // When nothing matches, nil is returned and all nodes are visited.
         let missing = try find(root) { $0.name == "ghost" }
         XCTAssertNil(missing)
+    }
+
+    /// UTIL-005 — walk yields a node once per path that reaches it, in
+    /// pre-order, and find returns the first match (spec/13 §2, ADR-0401).
+    func testUtil005WalkYieldsANodeOncePerPath() throws {
+        let hub = MessageHub()
+        let dispatcher = ImmediateDispatcher.shared
+        let n = PathNode(
+            model: "n", childrenFactory: { _ in [] }, hub: hub, dispatcher: dispatcher, name: "n")
+        let root = PathNode(
+            model: "root", childrenFactory: { _ in [n] }, hub: hub, dispatcher: dispatcher,
+            name: "root")
+        _ = root.children
+        _ = n.children
+        let favorites = CompositeVM<PathNode>(name: "favorites", hub: hub, dispatcher: dispatcher)
+        favorites.add(n)
+        let app = CompositeVM<ComponentVMBase>(name: "app", hub: hub, dispatcher: dispatcher)
+        app.add(root)
+        app.add(favorites)
+
+        XCTAssertEqual(try walk(app).map(\.name), ["app", "root", "n", "favorites", "n"])
+        let found = try find(app) { $0 === n }
+        XCTAssertTrue(found === n)
     }
 }

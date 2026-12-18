@@ -20,6 +20,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
 
+- `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current` in the other flavors, and `walk` yields a node once per path. Rust keeps its refusal: `CompositeVm::add` of a node that has a tree parent returns `Err(VmxError::InconsistentParent)`, and the node keeps its tree parent (ADR-0401, ADR-0009 §2.46, #1960).
+
 - `CVM-017` tests the existing model equality.
 
 - `HierarchicalVm::materialized_subtree()` returns the node and its materialized descendants in pre-order, as a new list on each call. It calls no children factory, constructs no node and publishes no message, and a disposed descendant stays in the list. `is_children_materialized()` is unchanged apart from its doc comment, which now states that it reports whether a node holds a child cache. The `HIER-050` and `HIER-051` conformance tests cover both reads (spec/18 §4.1, ADR-0337).

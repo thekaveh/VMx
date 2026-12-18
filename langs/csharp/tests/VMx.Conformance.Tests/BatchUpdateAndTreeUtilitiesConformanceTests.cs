@@ -4,6 +4,7 @@ using VMx.Aggregates;
 using VMx.Components;
 using VMx.Composites;
 using VMx.Groups;
+using VMx.Hierarchical;
 using VMx.Lifecycle;
 using VMx.Tests.Helpers;
 using static VMx.Tree.Tree;
@@ -14,7 +15,7 @@ namespace VMx.Conformance.Tests;
 /// <summary>
 /// Conformance tests for <see cref="VMx.Composites.CompositeVMBase{VM}.BatchUpdate"/>
 /// (COMP-012, COMP-013, GRP-005, GRP-006) and the <c>VMx.Tree</c> utilities
-/// (UTIL-001..003). See spec/06-composite-vm.md, spec/07-group-vm.md,
+/// (UTIL-001..003, UTIL-005). See spec/06-composite-vm.md, spec/07-group-vm.md,
 /// spec/13-tree-utilities.md, and spec/12-conformance.md.
 /// </summary>
 public class BatchUpdateAndTreeUtilitiesConformanceTests
@@ -372,5 +373,49 @@ public class BatchUpdateAndTreeUtilitiesConformanceTests
         visited.Should().NotContain("b2",
             "the predicate must not be invoked for nodes after the first match");
         visited.Should().ContainInOrder("root", "a", "b", "b1");
+    }
+
+    // ── UTIL-005 — walk yields a node once per path that reaches it ──────────
+
+    private sealed class WalkNode(string name, Func<WalkNode, IEnumerable<WalkNode>>? factory = null)
+        : HierarchicalVM<string, WalkNode>(
+            name,
+            factory ?? (_ => []),
+            new TestHub(),
+            new TestDispatcher(),
+            name)
+    {
+        public override ViewModelType Type => ViewModelType.Component;
+    }
+
+    /// <summary>
+    /// UTIL-005: a tree node that a composite also holds is yielded once per
+    /// path, in pre-order, and Find returns the first match (spec/13 §2, ADR-0401).
+    /// </summary>
+    [Fact, Trait("Conformance", "UTIL-005")]
+    public void UTIL_005_Walk_Yields_A_Node_Once_Per_Path_That_Reaches_It()
+    {
+        var (hub, dispatcher) = MakeServices();
+
+        var n = new WalkNode("n");
+        var root = new WalkNode("root", _ => [n]);
+        _ = root.Children;
+        _ = n.Children;
+
+        var favorites = CompositeVM<WalkNode>.Builder()
+            .Name("favorites").Services(hub, dispatcher)
+            .Children(() => [])
+            .Build();
+        favorites.Add(n);
+
+        var app = CompositeVM<IComponentVM>.Builder()
+            .Name("app").Services(hub, dispatcher)
+            .Children(() => [])
+            .Build();
+        app.Add(root);
+        app.Add(favorites);
+
+        Walk(app).Select(vm => vm.Name).Should().Equal("app", "root", "n", "favorites", "n");
+        Find(app, vm => ReferenceEquals(vm, n)).Should().BeSameAs(n);
     }
 }

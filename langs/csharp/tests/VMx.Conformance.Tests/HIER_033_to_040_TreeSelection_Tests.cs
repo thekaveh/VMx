@@ -1,5 +1,6 @@
 using FluentAssertions;
 using VMx.Components;
+using VMx.Composites;
 using VMx.Hierarchical;
 using VMx.Lifecycle;
 using VMx.Messages;
@@ -10,7 +11,8 @@ namespace VMx.Conformance.Tests;
 
 /// <summary>
 /// HIER-033..HIER-040 — the opt-in <see cref="TreeSelection{TModel,TVM}"/>
-/// helper (spec/18 §10, ADR-0164).
+/// helper (spec/18 §10, ADR-0164). HIER-052 — a tree node can also be a
+/// composite child and its <c>Current</c> (ADR-0401).
 /// </summary>
 public class HIER_033_to_040_TreeSelectionTests
 {
@@ -324,5 +326,41 @@ public class HIER_033_to_040_TreeSelectionTests
 
         laterCompleted.Should().BeTrue();
         selection.Current.Should().BeNull();
+    }
+
+    [Fact, Trait("Conformance", "HIER-052")]
+    public void HIER_052_A_Tree_Node_Can_Be_A_Composite_Child_And_Its_Current()
+    {
+        var tree = new Tree();
+        using var favorites = CompositeVM<Node>.Builder()
+            .Name("favorites")
+            .Services(tree.Hub, new TestDispatcher())
+            .Children(() => [])
+            .Build();
+        favorites.Construct();
+        tree.A.CanSelect().Should().BeFalse();
+
+        favorites.Add(tree.A);
+        tree.A.Construct();
+        tree.A.Select();
+
+        favorites.Current.Should().BeSameAs(tree.A);
+        tree.A.IsCurrent.Should().BeTrue();
+        tree.A.HierarchicalParent.Should().BeSameAs(tree.Root);
+
+        favorites.Remove(tree.A);
+
+        favorites.Current.Should().BeNull();
+        tree.A.IsCurrent.Should().BeFalse();
+        tree.A.Status.Should().NotBe(ConstructionStatus.Disposed);
+        tree.Root.Children.Should().Contain(tree.A);
+        tree.A.HierarchicalParent.Should().BeSameAs(tree.Root);
+
+        favorites.Add(tree.A);
+        favorites.Dispose();
+
+        tree.A.Status.Should().Be(ConstructionStatus.Disposed);
+        tree.Root.Children.Should().Contain(tree.A);
+        tree.A.HierarchicalParent.Should().BeSameAs(tree.Root);
     }
 }
