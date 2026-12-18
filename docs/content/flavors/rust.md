@@ -180,7 +180,7 @@ reconstruction invokes the factories again and disposes replaced children.
 ## 7.6.5. Serviced Collections
 
 Rust's `ServicedObservableCollection<T>` is distinct from `ObservableList<T>`.
-It owns an always-present local `MessageHub` stream and may also forward to an
+It owns an always-present local `MessageStream` and may also forward to an
 external hub:
 
 ```rust
@@ -205,7 +205,7 @@ Rust messages carry the action, optional old and new positions, sender ID, and
 property name. They carry no legacy `index` and no typed item payload. Use
 `ObservableList<T>` for granular streams, batching, and `Count` notifications.
 `ObservableList::new(owner_id)` has no hub, and `with_hub(owner_id, hub)` also
-publishes to a hub. Its `collection_changed()` returns a `MessageHub` that fires
+publishes to a hub. Its `collection_changed()` returns a `MessageStream` that fires
 once for each effective change, after the granular event and before `Count`.
 Its `item_added()`, `item_removed()`, and `item_replaced()`
 streams carry typed payloads, `reset()` carries no payload, and

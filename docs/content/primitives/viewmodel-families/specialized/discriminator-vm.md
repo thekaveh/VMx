@@ -47,9 +47,9 @@ The behavior is straightforward and important:
 | Open modal    | `ModalOpen(...)` | `modal_open(...)` | `modalOpen(...)` | `modalOpen(...)` | `modal_open(...)`      |
 | Clear history | `ClearModals()`  | `clear_modals()`  | `clearModals()`  | `clearModals()`  | `clear_modals()`       |
 
-Rust's `active_key_changes()` is a `ValueStream<K>` that carries each new key.
-Its `active_changed()` hub still signals each change, but its messages carry no
-key.
+Rust's `active_key_changes()` is a `ReadOnlyValueStream<K>` that carries each
+new key. Its `active_changed()` hub still signals each change, but its messages
+carry no key.
 
 ## 6.2.9.3.5. Example
 

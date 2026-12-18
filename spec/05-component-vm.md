@@ -481,7 +481,7 @@ ExpandableState : IExpandable, ICollapsible, IExpansionTogglable:
 1. `IsExpanded` stays read-only; `SetExpanded` is a method, not a property setter.
 
 Rust exposes `IsExpandedChanged` as `expansion_changes()`, a hot
-`ValueStream<bool>` that sends the new value once per effective change and does
+`ReadOnlyValueStream<bool>` that sends the new value once per effective change and does
 not replay the current value to a new subscriber. Under concurrent changes, an
 older value is skipped when a newer change commits before it publishes, so the
 stream always ends on the current value (ADR-0206). Rust also keeps the

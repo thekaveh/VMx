@@ -34,9 +34,9 @@ DiscriminatorVM<TKey>:
 Per-flavor names follow ADR-0006 (`active_key` / `activeKey`,
 `set_active_key` / `setActiveKey`, etc.).
 
-In Rust, `active_changed()` returns a `MessageHub` whose messages carry no
+In Rust, `active_changed()` returns a `MessageStream` whose messages carry no
 key. Rust consumers that need the new key subscribe to `active_key_changes()`,
-a typed `ValueStream<K>`.
+a typed `ReadOnlyValueStream<K>`.
 
 ## 3. Semantics
 

@@ -224,7 +224,7 @@ ADR-0190, `COMP-049`).
 
 Rust `CompositeVm`, `GroupVm`, and `ModeledCompositeVm` expose the local
 stream as `collection_changed()`, the name that `ServicedObservableCollection`
-uses. It returns a `MessageHub` that receives each `CollectionChangedMessage`
+uses. It returns a `MessageStream` that receives each `CollectionChangedMessage`
 before the container's hub. A hub batch never defers it (ADR-0208).
 
 ### 4.1 Batch updates (spec v1.1)
