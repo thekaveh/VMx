@@ -455,7 +455,7 @@ A fixed aggregate slot refuses a view-model that another view-model registered w
 
 - Batch attachment: a structural root that gains a parent hands its parked items to the new structural root, and a resent parked instance is reported once (ADR-0281, `HIER-047`, `HIER-048`, #1880).
 
-- A cross-thread notification-hub `Post`, `Resolve` or `Dispose` wait joins the wait-for graph. A cyclic wait is refused and returns at once; its snapshot is delivered later, in order (ADR-0280, `NOTIF-024`, #1877). The `WaitForGraph` members that `VMx.Notifications` calls stay internal and frozen until the next VMx major.
+- A cross-thread notification-hub `Post`, `Resolve` or `Dispose` wait joins the wait-for graph. A cyclic wait is refused and returns at once; its snapshot is delivered later, in order (ADR-0280, `NOTIF-024`, #1877). The `WaitForGraph` members that `VMx.Notifications` calls stay internal and keep their signatures within the VMx major; `VMx.Notifications` accepts only the VMx major it was built against (ADR-0411, #2779).
 
 - `ConfirmationVM` and `NotificationVM` raise their resolution changes even when the hub's `Resolve` throws, as `Dismiss` does (ADR-0278, `NOTIF-023`, #1847).
 
@@ -1343,9 +1343,11 @@ was published. Its earlier changes are recorded inside the `VMx` sections of
   its dependency on `VMx` (#351).
 
 - Changed: the independently versioned notification package is prepared for
-  its first public NuGet artifact, including symbols. It depends on
-  `VMx >= 3.30.0`, the version of the `VMx` package built from the same
-  source. The public API does not change.
+  its first public NuGet artifact, including symbols. It depends on `VMx`
+  `[3.30.0, 4.0.0)`, from the version of the `VMx` package built from the same
+  source up to, but not including, the next VMx major. The package calls `VMx`
+  internals, so each VMx major needs a `VMx.Notifications` release built against
+  it (ADR-0411, #2779). The public API does not change.
 
 - The `netstandard2.0` dependency floors move to the 10.0.14 servicing releases
   of `System.Text.Json`, `System.Collections.Immutable`, and
