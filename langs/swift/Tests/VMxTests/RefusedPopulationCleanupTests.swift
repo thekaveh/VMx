@@ -56,6 +56,24 @@ final class RefusedPopulationCleanupTests: XCTestCase {
         XCTAssertNil(aggregate.component2)
     }
 
+    /// AGG-009 — a refused population keeps a registered member at its status
+    /// and still disposes the fresh candidate.
+    func testAgg009RefusedConstructKeepsARegisteredMember() throws {
+        let holder = leaf("holder")
+        let member = holder.ownMember(leaf("member"))
+        let fresh = leaf("fresh")
+        let aggregate = try AggregateVM2<ComponentVM, ComponentVM>.builder()
+            .name("aggregate").withNullServices()
+            .component1 { member }.component2 { fresh }.build()
+
+        assertInconsistentParent { try aggregate.construct() }
+
+        XCTAssertEqual(member.status, .destructed)
+        XCTAssertEqual(fresh.status, .disposed)
+        holder.dispose()
+        XCTAssertEqual(member.status, .disposed)
+    }
+
     /// AGG-008 — a refused `reconstruct()` keeps the old slots and parent
     /// links and disposes the fresh replacement candidate.
     func testAgg008RefusedReconstructDisposesTheFreshCandidatesAndKeepsTheOldSlots() throws {

@@ -58,6 +58,9 @@ func validateAggregateSlots(
         if child._transferOwnershipParent != nil {
             throw ContainerOwnershipError.inconsistentParent
         }
+        if identity._memberOwner != nil {
+            throw ContainerOwnershipError.inconsistentParent
+        }
         var cursor: OwnershipParentVM? = parent
         while let current = cursor {
             guard current.ownershipOwner._ownershipIdentity !== identity else {
@@ -69,10 +72,10 @@ func validateAggregateSlots(
 }
 
 /// Disposes the candidates of a population that its preflight refused before
-/// the commit (#1324). A candidate that has a parent, that another ownership
-/// transaction holds, or that is an owner on the ancestor chain of `parent`,
-/// belongs to someone else and is skipped. Each canonical identity is
-/// disposed once.
+/// the commit (#1324). A candidate that has a parent, that another view-model
+/// registered as its member (ADR-0407), that another ownership transaction
+/// holds, or that is an owner on the ancestor chain of `parent`, belongs to
+/// someone else and is skipped. Each canonical identity is disposed once.
 ///
 /// The cleanup is best-effort. The parent check takes no lock, so another
 /// thread that starts to attach a candidate after the checks can still lose
@@ -86,6 +89,7 @@ func disposeUnownedCandidates(parent: OwnershipParentVM, _ candidates: [Componen
         let identity = candidate._ownershipIdentity
         guard seen.insert(ObjectIdentifier(identity)).inserted else { continue }
         if candidate._transferOwnershipParent != nil { continue }
+        if identity._memberOwner != nil { continue }
         if isOwnershipTransactionInProgress(candidate) { continue }
         var ownsOnChain = false
         var cursor: OwnershipParentVM? = parent
