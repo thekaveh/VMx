@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
+
 Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
 
 Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
@@ -389,6 +391,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 - View-model constructors take the builder's option names: `model`, `children`, `current`, `child_model_to_child_view_model` and `component_1` to `component_6` (ADR-0325, #1593). The old keywords `initial_model`, `children_factory`, `current_selector`, `child_model_to_child_vm` and `factory1` to `factory6` still work and raise `DeprecationWarning`; the major release after the one that ships this warning removes them.
 
 ### Fixed
+
+A fixed aggregate slot refuses a view-model that another view-model registered with `_own_member`, with the `ValueError` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
 
 `_own_member` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, with `ValueError`, and an owner above the registering view-model with `RuntimeError`; a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 
