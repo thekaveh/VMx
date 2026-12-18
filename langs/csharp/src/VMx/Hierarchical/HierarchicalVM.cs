@@ -449,7 +449,9 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
             catch (Exception exception)
             {
                 _root._parkedAttachItems.AddRange(_parked);
-                _rejections.AddRange(_parked.Concat(_incoming).Select(item => new BatchAttachRejection<TVM>(
+                // A resent parked instance is in both lists; it is rejected once, as parked (HIER-029).
+                var parkedItems = new HashSet<IComponentVM>(_parked, ChildReferenceComparer.Instance);
+                _rejections.AddRange(_parked.Concat(_incoming.Where(item => !parkedItems.Contains(item))).Select(item => new BatchAttachRejection<TVM>(
                     item,
                     BatchAttachRejectionReason.SelectorFailed,
                     exception.Message)));
@@ -461,9 +463,13 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         // of an accepted candidate's materialized subtree (ADR-0212).
         public void Classify()
         {
+            var seen = new HashSet<IComponentVM>(ChildReferenceComparer.Instance);
             foreach (var entry in _parked.Select(item => (Item: item, WasParked: true))
                          .Concat(_incoming.Select(item => (Item: item, WasParked: false))))
             {
+                // A later copy of an instance this batch already classified gets no report;
+                // the first copy keeps its outcome (HIER-029, ADR-0281).
+                if (!seen.Add(entry.Item)) continue;
                 TKey key;
                 BatchParentKey<TKey> parentKey;
                 try
