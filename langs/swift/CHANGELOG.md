@@ -441,6 +441,12 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
   3.24.0). `Equatable` models still use `==` to suppress equal assignments.
   Remove the calls. (#1598)
 
+- **BREAKING:** `TokenPagedComposition.loadMoreCommand` and `refreshCommand`
+  are now `public private(set) var` (#2316). Assigning either command from
+  outside the pager no longer compiles. An assigned command was never
+  disposed by the pager. Migration: remove the assignment, and build the
+  pager with the fetch and options you need.
+
 - `CMD-021` disposal step and `NOTIF-023` conformance tests (#1847).
 
 - `DISP-015` conformance tests (#1839).

@@ -27,8 +27,8 @@ public final class TokenPagedComposition<TVM, TToken> {
     private let propertyChangedSubject = PassthroughSubject<String, Never>()
     private let commandChangedSubject = PassthroughSubject<Void, Never>()
 
-    public var loadMoreCommand: AsyncRelayCommand
-    public var refreshCommand: AsyncRelayCommand
+    public private(set) var loadMoreCommand: AsyncRelayCommand
+    public private(set) var refreshCommand: AsyncRelayCommand
 
     /// Creates a composition. `cleanupItem` releases each item the composition displaces,
     /// drops uncommitted, or holds at disposal; pass `nil` for no callback (ADR-0301).
