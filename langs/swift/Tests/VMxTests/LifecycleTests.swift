@@ -2,7 +2,7 @@ import Combine
 //
 // Lifecycle conformance tests.
 //
-// Claimed IDs: LIFE-001..024 (LIFE-005/006 now
+// Claimed IDs: LIFE-001..025 (LIFE-005/006 now
 // assert a *catchable throw* — v3 converges Swift to the throwing contract per
 // ADR-0053, superseding ADR-0037 §2.5). LIFE-008 (concurrent re-invocation
 // raises) is claimed in `LifecycleRaceTests`. LIFE-011 asserts the
@@ -10,7 +10,8 @@ import Combine
 // LIFE-016..020 (child-transition helper, member disposal) are claimed in
 // `ChildTransitionHelperConformanceTests`, which imports VMx without @testable.
 // LIFE-021 (the inline dispose cascade) is claimed in
-// `InlineDisposeCascadeConformanceTests`.
+// `InlineDisposeCascadeConformanceTests`. LIFE-025 (member registration
+// refusals) is claimed in `MemberRegistrationRefusalTests`.
 //
 // NOTE: `swift test` cannot run on a CommandLineTools-only host (no XCTest
 // module); this target is CI-verified only (`swift.yml` on macos-15).

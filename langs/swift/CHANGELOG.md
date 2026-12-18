@@ -18,6 +18,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
+
 Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
 
 Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
@@ -462,6 +464,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 - `INSTANCE` on `NullMessageHub`, `NullDispatcher`, `ImmediateDispatcher`, `NullDialogService`, `NullLocalizer` and `NullNotificationHub`: use `shared` (ADR-0348, #1948).
 
 ### Fixed
+
+`ownMember(_:)` traps on a view-model that has a composite, group or aggregate parent, or that another view-model registered, and on an owner above the registering view-model (ADR-0009); a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal. The internal `ownMemberRefusal(_:)` reports each refusal for tests (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).
 

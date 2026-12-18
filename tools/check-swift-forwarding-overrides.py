@@ -61,6 +61,9 @@ _HOOK = "lifecycle hook; only the base lifecycle methods call it, and the decora
 _PARENT_LINK = (
     "the decorator's own parent link; ownership routes through _ownershipIdentity (ADR-0151)"
 )
+_MEMBER_OWNER = (
+    "member owner link; ownMember reads and writes it only on _ownershipIdentity (ADR-0403)"
+)
 _NOT_REVIEWED = (
     "container or walk machinery; not reviewed for decorators when this check was added (#1933)"
 )
@@ -84,6 +87,9 @@ _BASE_RESERVED: dict[str, str] = {
     "_unlinkParent": _PARENT_LINK,
     "_updateForwardingOwner": _PARENT_LINK,
     "ownMember": _PARENT_LINK,
+    "ownMemberRefusal": _MEMBER_OWNER,
+    "_memberOwner": _MEMBER_OWNER,
+    "_setMemberOwner": _MEMBER_OWNER,
     "_abandonChildTransition": _NOT_REVIEWED,
     "_commitUnlessDisposalRequested": _NOT_REVIEWED,
     "_flipConstructedForSeal": _NOT_REVIEWED,
