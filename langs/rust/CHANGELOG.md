@@ -572,6 +572,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 - A hub handler that a later handler detaches during the same message drops before the next subscriber runs, so a subscription it owns is skipped for that message, as the #766 rule requires. Before, the handler lived until the message ended, and that subscription still received it (`hub_drops_a_handler_detached_by_a_later_handler_before_the_next_subscriber_runs`, #2499, #2738).
 
+- `attach_many` rejects a resent parked item once when its key or parent-key selector fails, in the classify phase and in the index phase. Before, the parked copy and the incoming copy each got a `SelectorFailed` rejection (`HIER-029`, ADR-0281, #2739).
+
 ## [0.36.0] — unreleased source version
 
 0.36.0 implements spec 3.30.0.

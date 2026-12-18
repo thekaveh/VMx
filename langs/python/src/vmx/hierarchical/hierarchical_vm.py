@@ -547,7 +547,10 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
                 existing.setdefault(key, node)
         except Exception as exc:  # selectors are consumer code; contain them
             root._parked_attach_items.extend(parked)
-            for item in [*parked, *incoming]:
+            # A resent parked instance is in both lists; it is rejected once, as
+            # parked (HIER-029).
+            parked_ids = {id(item) for item in parked}
+            for item in [*parked, *(item for item in incoming if id(item) not in parked_ids)]:
                 rejections.append(
                     BatchAttachRejection(
                         item,
@@ -566,10 +569,16 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         candidate_keys, candidate_items = state.candidate_keys, state.candidate_items
         descendant_claims, rejections = state.descendant_claims, state.rejections
         duplicates = state.duplicates
+        seen: set[int] = set()
         for item, was_parked in [
             *((item, True) for item in parked),
             *((item, False) for item in incoming),
         ]:
+            # A later copy of an instance this batch already classified gets no
+            # report; the first copy keeps its outcome (HIER-029, ADR-0281).
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
             try:
                 key = key_of(item)
                 self._validate_batch_key(key)

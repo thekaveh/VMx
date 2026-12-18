@@ -631,8 +631,12 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
                 }
             } catch {
                 root.parkedAttachItems.append(contentsOf: parked)
+                // A resent parked instance is in both lists; it is rejected
+                // once, as parked (HIER-029).
+                let parkedItems = Set(parked.map { ObjectIdentifier($0) })
+                let resentFree = items.filter { !parkedItems.contains(ObjectIdentifier($0)) }
                 rejections.append(
-                    contentsOf: (parked + items).map {
+                    contentsOf: (parked + resentFree).map {
                         BatchAttachRejection(
                             item: $0,
                             reason: .selectorFailed,
@@ -651,7 +655,12 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
             parentKeyOf: (TVM) throws -> Key?
         ) {
             let active = parked.map { ($0, true) } + items.map { ($0, false) }
+            var seen = Set<ObjectIdentifier>()
             for (item, wasParked) in active {
+                // A later copy of an instance this batch already classified
+                // gets no report; the first copy keeps its outcome (HIER-029,
+                // ADR-0281).
+                guard seen.insert(ObjectIdentifier(item)).inserted else { continue }
                 let key: Key
                 let parentKey: Key?
                 do {

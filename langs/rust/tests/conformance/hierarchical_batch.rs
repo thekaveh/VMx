@@ -262,6 +262,67 @@ fn attachment_failure_is_reported_without_aborting_the_batch() {
     assert!(second.parent().is_none());
 }
 
+/// HIER-029 — a resent parked item whose selector fails is rejected once.
+#[test]
+fn a_resent_parked_item_whose_selector_fails_is_rejected_once() {
+    let root = node("root", None);
+    let parked = node("X", Some("P"));
+    let _ = attach(&root, vec![parked.clone()], MissingParentPolicy::Park);
+    assert_eq!(root.parked_attach_count(), 1);
+
+    let failing = parked.clone();
+    let result = root.attach_many(
+        vec![parked.clone()],
+        move |item| {
+            if *item == failing {
+                Err(VmxError::Other("bad key".to_string()))
+            } else {
+                Ok(item.model().key)
+            }
+        },
+        |item| Ok(item.model().parent_key),
+        MissingParentPolicy::Park,
+    );
+
+    assert_eq!(result.rejections.len(), 1);
+    assert!(result.rejections[0].item == parked);
+    assert_eq!(
+        result.rejections[0].reason,
+        BatchAttachRejectionReason::SelectorFailed
+    );
+    assert_eq!(root.parked_attach_count(), 1);
+}
+
+/// HIER-029 — an index-phase selector failure rejects a resent parked item once.
+#[test]
+fn an_index_failure_rejects_a_resent_parked_item_once() {
+    let root = node("root", None);
+    let parked = node("X", Some("P"));
+    let _ = attach(&root, vec![parked.clone()], MissingParentPolicy::Park);
+
+    let failing = root.clone();
+    let result = root.attach_many(
+        vec![parked.clone()],
+        move |item| {
+            if *item == failing {
+                Err(VmxError::Other("bad key".to_string()))
+            } else {
+                Ok(item.model().key)
+            }
+        },
+        |item| Ok(item.model().parent_key),
+        MissingParentPolicy::Park,
+    );
+
+    assert_eq!(result.rejections.len(), 1);
+    assert!(result.rejections[0].item == parked);
+    assert_eq!(
+        result.rejections[0].reason,
+        BatchAttachRejectionReason::SelectorFailed
+    );
+    assert_eq!(root.parked_attach_count(), 1);
+}
+
 /// HIER-030 — disposal clears root-owned parked state.
 #[test]
 fn disposal_clears_parked_items() -> VmxResult<()> {
