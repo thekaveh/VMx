@@ -791,3 +791,49 @@ fn comp_065_a_move_fires_changed_once_per_effective_change() {
     );
     assert!(!filtered.wrap(), "a disposed view still stores wrap");
 }
+
+/// `with_order` on a disposed view changes nothing.
+#[test]
+fn with_order_on_a_disposed_view_changes_nothing() {
+    let source = source_with(&[1, 2, 3]);
+    let view = FilteredCompositeVm::new(source, |_| true);
+    let third = view.visible()[2].clone();
+    view.set_current(Some(third)).unwrap();
+    view.dispose();
+
+    let _ = view
+        .clone()
+        .with_order(|left, right| right.model().cmp(&left.model()));
+
+    assert_eq!(view.current().map(|vm| vm.model()), Some(3));
+    assert_eq!(visible_models(&view), [1, 2, 3]);
+}
+
+/// `with_order` on a live view is a projection recompute: it sends
+/// `visible_changed` and `changed`, and a `from_filtered` pager follows it.
+#[test]
+fn with_order_on_a_live_view_notifies_the_reorder() {
+    let source = source_with(&[1, 2, 3]);
+    let view = FilteredCompositeVm::with_cursor_policy(
+        source,
+        |_: &ComponentVm<i32>| true,
+        FilteredCursorPolicy::PreserveIfVisible,
+    );
+    let pager = vmx::PagedComposition::from_filtered(&view, 10);
+    let (seen, _, _changes) = record_changes(&view);
+    let resets = Arc::new(Mutex::new(0usize));
+    let _resets = view.visible_changed().subscribe({
+        let resets = Arc::clone(&resets);
+        move |()| *resets.lock().unwrap() += 1
+    });
+
+    let _ = view
+        .clone()
+        .with_order(|left, right| right.model().cmp(&left.model()));
+
+    assert_eq!(visible_models(&view), [3, 2, 1]);
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert_eq!(*resets.lock().unwrap(), 1);
+    let page: Vec<i32> = pager.current_page().iter().map(|vm| vm.model()).collect();
+    assert_eq!(page, [3, 2, 1]);
+}

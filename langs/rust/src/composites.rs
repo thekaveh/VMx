@@ -1924,13 +1924,23 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// The start state matches a view built with an order: under
     /// [`SnapToFirst`](FilteredCursorPolicy::SnapToFirst) the first item of the
     /// ordered projection is current.
+    ///
+    /// Clones share one state, so this call can reach a view in use. There it is
+    /// a projection recompute: it resets the current item to the start state
+    /// and sends [`visible_changed`](Self::visible_changed) and then
+    /// [`changed`](Self::changed). To keep a visible current item, call
+    /// [`set_order`](Self::set_order) instead. A disposed view ignores the call
+    /// (spec/06 §9).
     pub fn with_order<F>(self, compare: F) -> Self
     where
         F: Fn(&T, &T) -> std::cmp::Ordering + Send + Sync + 'static,
     {
+        if *lock(&self.inner.disposed) {
+            return self;
+        }
         replace_locked(&self.inner.order, Some(Arc::new(compare)));
         replace_locked(&self.inner.current, None);
-        self.reconcile_current();
+        self.recompute();
         self
     }
 
