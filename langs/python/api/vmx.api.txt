@@ -1011,9 +1011,9 @@ module vmx
     def refresh(self) -> 'None'
     property source [get] -> Iterable[TVM] | Callable[[], Iterable[TVM]]
   class ParameterizedCommand(typing.Protocol[-T])
-    def can_execute(self, parameter: 'T | None' = None) -> 'bool'
+    def can_execute(self, parameter: 'T') -> 'bool'
     property can_execute_changed [get] -> rx.Observable[None]
-    def execute(self, parameter: 'T | None' = None) -> 'None'
+    def execute(self, parameter: 'T') -> 'None'
   class PropertyChangedMessage(typing.Generic[~TSender])
     def __init__(self, sender: 'TSender', sender_name: 'str', property_name: 'str') -> None
     classmethod def create(cls, sender: 'TSender', sender_name: 'str', property_name: 'str') -> 'PropertyChangedMessage[TSender]'
@@ -1075,20 +1075,20 @@ module vmx
     def task(self, callable_: 'Callable[[], None]') -> 'RelayCommandBuilder'
     def triggers(self, observable: 'rx.Observable[object]') -> 'RelayCommandBuilder'
   class RelayCommandOf(typing.Generic[~T])
-    def __init__(self, task: 'Callable[[T | None], None] | None', predicate: 'Callable[[T | None], bool] | None', triggers: 'list[rx.Observable[object]]', blocked_reason: 'Callable[[T | None], str | None] | None' = None) -> 'None'
-    def blocked_reason(self, parameter: 'T | None' = None) -> 'str | None'
+    def __init__(self, task: 'Callable[[T], None] | None', predicate: 'Callable[[T], bool] | None', triggers: 'list[rx.Observable[object]]', blocked_reason: 'Callable[[T], str | None] | None' = None) -> 'None'
+    def blocked_reason(self, parameter: 'T') -> 'str | None'
     static def builder() -> 'RelayCommandOfBuilder[T]'
-    def can_execute(self, parameter: 'T | None' = None) -> 'bool'
+    def can_execute(self, parameter: 'T') -> 'bool'
     property can_execute_changed [get] -> rx.Observable[None]
     def dispose(self) -> 'None'
-    def execute(self, parameter: 'T | None' = None) -> 'None'
+    def execute(self, parameter: 'T') -> 'None'
     def raise_can_execute_changed(self) -> 'None'
   class RelayCommandOfBuilder(typing.Generic[~T])
-    def __init__(self, _task: 'Callable[[T | None], None] | None' = None, _predicate: 'Callable[[T | None], bool] | None' = None, _triggers: 'tuple[rx.Observable[object], ...]' = <factory>, _blocked_reason: 'Callable[[T | None], str | None] | None' = None) -> None
-    def blocked_reason(self, callable_: 'Callable[[T | None], str | None]') -> 'RelayCommandOfBuilder[T]'
+    def __init__(self, _task: 'Callable[[T], None] | None' = None, _predicate: 'Callable[[T], bool] | None' = None, _triggers: 'tuple[rx.Observable[object], ...]' = <factory>, _blocked_reason: 'Callable[[T], str | None] | None' = None) -> None
+    def blocked_reason(self, callable_: 'Callable[[T], str | None]') -> 'RelayCommandOfBuilder[T]'
     def build(self) -> 'RelayCommandOf[T]'
-    def predicate(self, callable_: 'Callable[[T | None], bool]') -> 'RelayCommandOfBuilder[T]'
-    def task(self, callable_: 'Callable[[T | None], None]') -> 'RelayCommandOfBuilder[T]'
+    def predicate(self, callable_: 'Callable[[T], bool]') -> 'RelayCommandOfBuilder[T]'
+    def task(self, callable_: 'Callable[[T], None]') -> 'RelayCommandOfBuilder[T]'
     def triggers(self, observable: 'rx.Observable[object]') -> 'RelayCommandOfBuilder[T]'
   class RxDispatcher(object)
     def __init__(self, foreground: 'SchedulerBase', background: 'SchedulerBase') -> 'None'

@@ -260,6 +260,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - **BREAKING:** `HierarchicalVMBuilder.build()` requires `vm_factory`, as C#, TypeScript and Swift do (ADR-0404, #1592). Before, it fell back to `HierarchicalVM` and returned that object typed as the builder's node type, so a subclass builder without a factory returned the wrong class. Migration: add `.vm_factory(HierarchicalVM)` for plain nodes.
 
+- **BREAKING:** `RelayCommandOf[T]`, its builder and `ParameterizedCommand[T]` type the parameter as `T`, and `execute`, `can_execute` and `blocked_reason` require an argument (ADR-0405, #1594). Migration: declare `RelayCommandOf[T | None]` when `None` is valid, and pass the argument. A parameterized command no longer matches the `Command` protocol statically, so wrapping one in a command wrapper takes a cast.
+
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
 
 - The package publishes no extras. The maintainer dependencies `test`, `typing`, `lint`, `tools` and `dev` are now dependency groups (PEP 735), which are not part of the wheel or sdist metadata (#1869). `pip install "vmx[tools]"` and the other four forms now install `vmx` alone, with a pip warning. From a source checkout or sdist, install them with `uv sync --all-groups` or `uv sync --group <name>`, or with `pip install --group <name>` (pip 25.1+).
