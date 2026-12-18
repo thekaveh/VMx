@@ -59,6 +59,8 @@ export class MessageHub implements ITransactionalMessageHub {
   #disposed = false;
   #draining = false;
   #batchDepth = 0;
+  /** Counts deliveries; a keyed subscription skips the delivery it joined during. */
+  #deliverySeq = 0;
 
   constructor(options: MessageHubOptions = {}) {
     this.#developmentDiagnostics =
@@ -88,10 +90,13 @@ export class MessageHub implements ITransactionalMessageHub {
         this.#route.set(identity, entry);
       }
       const routed = entry;
+      const joinedAt = this.#deliverySeq;
       // The keyed subject is the rxjs boundary, so a throwing subscriber is
       // isolated exactly as it is on the `messages` stream (HUB-007).
       const subscription = routed.subscribe({
-        next: (message) => subscriber.next(message),
+        next: (message) => {
+          if (this.#deliverySeq !== joinedAt) subscriber.next(message);
+        },
         complete: () => subscriber.complete(),
       });
       return () => {
@@ -137,14 +142,17 @@ export class MessageHub implements ITransactionalMessageHub {
   }
 
   /**
-   * Delivers one message to the keyed route, then to the `messages` stream.
-   * Keyed subscribers go first: a subscriber that `messages` adds during this
-   * delivery is not in the keyed snapshot, so it cannot receive the message
-   * (spec/03-messages.md §3.7 rule 4). The order between the two is not fixed (§3.6).
+   * Delivers one message to the `messages` stream, then to the keyed route.
+   * `messages` subscribers run first, so a `messages` subscriber that a keyed
+   * subscriber adds during this delivery is not in the rxjs snapshot. A keyed
+   * subscription made during this delivery, by either kind of subscriber,
+   * skips it because of the delivery stamp (spec/03-messages.md §3.1, §3.7
+   * rule 4). The order between the two is not fixed (§3.7 rule 3).
    */
   #deliver(message: IMessage): void {
-    if (this.#route.size > 0) this.#route.get(message.sender)?.next(message);
+    this.#deliverySeq++;
     this.#subject.next(message);
+    if (this.#route.size > 0) this.#route.get(message.sender)?.next(message);
   }
 
   #drain(): void {

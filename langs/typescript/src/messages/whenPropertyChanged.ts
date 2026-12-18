@@ -30,7 +30,8 @@ import { senderMessages } from "./senderMessages.js";
  * Pass an array to watch several properties of one sender (spec/03 §7.2,
  * ADR-0160): `whenPropertyChanged(hub, chart, ["plot", "range"])`. A message
  * matches when its `propertyName` equals any of the names. Each subscription
- * makes one subscription to `hub.messages`, and each matching message is
+ * makes one subscription to the hub's sender-keyed route (`messagesFrom`),
+ * or to `hub.messages` when the hub has no route, and each matching message is
  * emitted once, in hub order, even when its name appears more than once in the
  * array. The names are copied when the function is called, so a later change
  * to the array has no effect. A single string behaves as before.
