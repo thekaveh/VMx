@@ -204,7 +204,6 @@ import { c as ITypedMessage, I as IMessage, a as IMessageHub } from './messageHu
 import { SchedulerLike, Observable } from 'rxjs';
 import { R as RelayCommand } from './relayCommand.js';
 
-
 declare class PropertyChangedMessage<TSender> implements ITypedMessage<TSender> {
     readonly sender: TSender;
     readonly senderName: string;
@@ -241,7 +240,6 @@ declare function makeCollectionChangedEvent(action: CollectionChangedAction, opt
     oldIndex?: number;
 }): CollectionChangedEvent;
 
-
 type CollectionMutationAction = "add" | "remove" | "replace" | "move" | "reset";
 interface ICollectionChangedMessage<T> extends IMessage {
     readonly action: CollectionMutationAction;
@@ -267,7 +265,6 @@ declare class CollectionChangedMessage<T> implements ICollectionChangedMessage<T
     static forMove<T>(sender: object, item: T, oldIndex: number, newIndex: number, senderName?: string): CollectionChangedMessage<T>;
     static forReset<T>(sender: object, senderName?: string): CollectionChangedMessage<T>;
 }
-
 
 interface ItemAddedEvent<T> {
     readonly item: T;
@@ -304,7 +301,6 @@ declare class ObservableList<T> {
     clear(): void;
     withBatch(callback: () => void): void;
 }
-
 
 declare class ReadOnlyObservableList<T> implements Iterable<T> {
     #private;
@@ -401,7 +397,6 @@ declare enum ConstructionStatus {
     Constructing = 3,
     Constructed = 4
 }
-
 
 declare class StatusTransitionError extends Error {
     readonly currentStatus: ConstructionStatus;
@@ -556,7 +551,6 @@ interface AggregateVMInit {
     dispatcher: IDispatcher;
 }
 
-
 declare const optionHub$3: unique symbol;
 declare const optionDispatcher$3: unique symbol;
 interface ComponentVMOfInit<M> {
@@ -683,7 +677,6 @@ declare class AggregateChangeStream<T extends object> {
     static forComponents<TComponent extends ComponentVMBase>(source: ObservableMembershipSource<TComponent>): AggregateChangeStream<TComponent>;
 }
 
-
 declare class ServicedObservableCollection<T> implements ObservableMembershipSource<T> {
     #private;
     constructor(hub?: IMessageHub | null);
@@ -705,7 +698,6 @@ declare class ServicedObservableCollection<T> implements ObservableMembershipSou
     move(fromIndex: number, toIndex: number): void;
     clear(): void;
 }
-
 
 interface KeyedServicedObservableCollectionOptions<TKey, TItem> {
     readonly keyOf: (item: TItem) => TKey;
@@ -771,7 +763,6 @@ declare class SelectionSet<TKey> {
     dispose(): void;
 }
 
-
 interface DictionaryEntry<TKey1, TKey2, TValue> {
     readonly key1: TKey1;
     readonly key2: TKey2;
@@ -826,7 +817,6 @@ interface IPageable {
     moveToNextPage(): void;
     moveToLastPage(): void;
 }
-
 
 type PagedCompositionSource<T> = readonly T[] | T[] | Iterable<T> | (() => Iterable<T>);
 declare class PagedComposition<TVM> implements IPageable {
@@ -961,7 +951,6 @@ declare abstract class CompositeVMBase<VM extends ComponentVMBase> extends Compo
     protected _setCurrent(value: VM | null, asyncSel: boolean, requireConstructed?: boolean, silent?: boolean): void;
 }
 
-
 declare const optionHub$2: unique symbol;
 declare const optionDispatcher$2: unique symbol;
 interface CompositeVMInit<VM extends ComponentVMBase> {
@@ -1025,7 +1014,6 @@ declare class CompositeVMBuilder<VM extends ComponentVMBase> {
     onCurrentChanged(callback: (vm: VM | null) => void): CompositeVMBuilder<VM>;
     build(): CompositeVM<VM>;
 }
-
 
 interface CompositeVMOfInit<M, VM extends ComponentVMBase> {
     name: string;
@@ -1161,7 +1149,6 @@ interface SubscribeValueOptions<TValue> {
 }
 declare function subscribeValue<TSource extends IComponentVM, TValue>(source: TSource, selector: (source: TSource) => TValue, callback: (current: TValue, previous: TValue) => void, options?: SubscribeValueOptions<TValue>): Subscription;
 
-
 declare class ConstructionStatusChangedMessage implements IMessage {
     readonly sender: object;
     readonly senderName: string;
@@ -1223,7 +1210,6 @@ declare class DelayedTask {
     dispose(): void;
 }
 
-
 declare class NullMessageHub implements ITransactionalMessageHub {
     static readonly INSTANCE: NullMessageHub;
     private constructor();
@@ -1233,14 +1219,12 @@ declare class NullMessageHub implements ITransactionalMessageHub {
     batch(transaction: () => void): void;
 }
 
-
 declare class NullDispatcher implements IDispatcher {
     static readonly INSTANCE: NullDispatcher;
     private constructor();
     readonly foreground: SchedulerLike;
     readonly background: SchedulerLike;
 }
-
 
 declare class DiscriminatorVM<TKey> {
     #private;
@@ -1255,7 +1239,6 @@ declare class DiscriminatorVM<TKey> {
     clearModals(): void;
     dispose(): void;
 }
-
 
 declare enum AsyncResourceStatus {
     Idle = "Idle",
@@ -1308,7 +1291,6 @@ declare class AsyncResourceVM<T> extends ComponentVMBase {
     protected _onDispose(): void;
 }
 
-
 declare class CompositeCommand implements ICommand {
     #private;
     readonly canExecuteChanged: Observable<void>;
@@ -1318,7 +1300,6 @@ declare class CompositeCommand implements ICommand {
     execute(): void;
     dispose(): void;
 }
-
 
 interface DecoratorCommandOptions {
     preExecute?: () => void;
@@ -1347,7 +1328,6 @@ declare class ConfirmationDecoratorCommand implements ICommand {
     executeAsync(): Promise<void>;
     dispose(): void;
 }
-
 
 interface ModeledCrudCommandsOptions<M, VM> {
     current: () => VM | null | undefined;
@@ -1404,7 +1384,6 @@ declare function succeedWith(command: ICommand, other: ICommand): CompositeComma
 declare function wrapWith(command: ICommand, predicate?: (() => boolean) | null, pre?: (() => void) | null, post?: (() => void) | null): DecoratorCommand;
 declare function withParameter<T>(command: ICommandOf<T>, parameter: () => T): RelayCommand;
 
-
 declare const optionHub: unique symbol;
 declare const optionDispatcher: unique symbol;
 interface ComponentVMOptions {
@@ -1435,7 +1414,6 @@ declare class ComponentVMBuilder {
     withNullServices(): ComponentVMBuilder;
     build(): ComponentVM;
 }
-
 
 declare class ReadonlyComponentVMOf<M> extends ComponentVMBase {
     #private;
@@ -1514,7 +1492,6 @@ declare class FilteredCompositeVM<VM extends ComponentVMBase> {
     dispose(): void;
 }
 
-
 interface ScoredFilteredCompositeOptions<VM extends ComponentVMBase> extends Omit<FilteredCompositeOptions<VM>, "predicate" | "comparer"> {
     readonly scorer: (vm: VM) => number | null;
 }
@@ -1524,7 +1501,6 @@ declare class ScoredFilteredCompositeVM<VM extends ComponentVMBase> extends Filt
     protected orderedVisible(): VM[];
     refreshScores(): void;
 }
-
 
 declare class AggregateVM1<VM1 extends ComponentVMBase> extends ComponentVMBase {
     #private;
@@ -1551,7 +1527,6 @@ declare class AggregateVM1Builder<VM1 extends ComponentVMBase> {
     component1(f: () => VM1): AggregateVM1Builder<VM1>;
     build(): AggregateVM1<VM1>;
 }
-
 
 declare class AggregateVM2<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase> extends ComponentVMBase {
     #private;
@@ -1582,7 +1557,6 @@ declare class AggregateVM2Builder<VM1 extends ComponentVMBase, VM2 extends Compo
     component2(f: () => VM2): AggregateVM2Builder<VM1, VM2>;
     build(): AggregateVM2<VM1, VM2>;
 }
-
 
 declare class AggregateVM3<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase> extends ComponentVMBase {
     #private;
@@ -1617,7 +1591,6 @@ declare class AggregateVM3Builder<VM1 extends ComponentVMBase, VM2 extends Compo
     component3(f: () => VM3): AggregateVM3Builder<VM1, VM2, VM3>;
     build(): AggregateVM3<VM1, VM2, VM3>;
 }
-
 
 declare class AggregateVM4<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase, VM4 extends ComponentVMBase> extends ComponentVMBase {
     #private;
@@ -1656,7 +1629,6 @@ declare class AggregateVM4Builder<VM1 extends ComponentVMBase, VM2 extends Compo
     component4(f: () => VM4): AggregateVM4Builder<VM1, VM2, VM3, VM4>;
     build(): AggregateVM4<VM1, VM2, VM3, VM4>;
 }
-
 
 declare class AggregateVM5<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase, VM4 extends ComponentVMBase, VM5 extends ComponentVMBase> extends ComponentVMBase {
     #private;
@@ -1699,7 +1671,6 @@ declare class AggregateVM5Builder<VM1 extends ComponentVMBase, VM2 extends Compo
     component5(f: () => VM5): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5>;
     build(): AggregateVM5<VM1, VM2, VM3, VM4, VM5>;
 }
-
 
 declare class AggregateVM6<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase, VM4 extends ComponentVMBase, VM5 extends ComponentVMBase, VM6 extends ComponentVMBase> extends ComponentVMBase {
     #private;
@@ -1747,7 +1718,6 @@ declare class AggregateVM6Builder<VM1 extends ComponentVMBase, VM2 extends Compo
     build(): AggregateVM6<VM1, VM2, VM3, VM4, VM5, VM6>;
 }
 
-
 declare abstract class ForwardingVMBase extends ComponentVMBase {
     protected abstract readonly _wrapped: IComponentVM;
     canConstruct(): boolean;
@@ -1762,7 +1732,6 @@ declare abstract class ForwardingVMBase extends ComponentVMBase {
     canDeselect(): boolean;
     deselect(): void;
 }
-
 
 declare class ForwardingComponentVM<M> extends ForwardingVMBase implements IComponentVMOf<M> {
     protected readonly _wrapped: IComponentVMOf<M>;
@@ -1794,7 +1763,6 @@ declare class ForwardingComponentVM<M> extends ForwardingVMBase implements IComp
     _commitIsCurrent(value: boolean): boolean;
     _publishIsCurrent(): void;
 }
-
 
 declare class ForwardingCompositeVM<VM extends ComponentVMBase> extends ForwardingVMBase {
     protected readonly _wrapped: CompositeVMBase<VM>;
@@ -1947,7 +1915,6 @@ declare class TreeSelection<TVM extends HierarchicalVM<unknown, TVM>> {
     dispose(): void;
 }
 
-
 declare class NullDialogService implements IModalDialogService {
     static readonly INSTANCE: NullDialogService;
     private constructor();
@@ -1957,7 +1924,6 @@ declare class NullDialogService implements IModalDialogService {
     notify(_message: string, _title?: string | null, _severity?: NotificationSeverity): Promise<void>;
     present<T>(modalVm: ModalVM<T>): Promise<T>;
 }
-
 
 declare class FormRevertedMessage implements IMessage {
     readonly sender: object;
@@ -1978,7 +1944,6 @@ interface IExpansionTogglable {
     canToggleExpansion(): boolean;
     toggleExpansion(): void;
 }
-
 
 declare class ExpandableState implements IExpandable, ICollapsible, IExpansionTogglable {
     #private;
@@ -2004,7 +1969,6 @@ interface ISearchable {
     search(): void;
 }
 
-
 interface SearchableStateOptions<T> {
     items: () => Iterable<T>;
     predicate: (item: T, term: string) => boolean;
@@ -2022,7 +1986,6 @@ declare class SearchableState<T> implements ISearchable {
     search(): void;
     dispose(): void;
 }
-
 
 declare class DerivedProperty<TValue> {
     #private;
@@ -2048,7 +2011,6 @@ declare const fromMany: typeof fromSources;
 interface ILocalizer {
     localize(key: string, args?: readonly unknown[]): string;
 }
-
 
 declare class NullLocalizer implements ILocalizer {
     static readonly INSTANCE: NullLocalizer;
@@ -2174,7 +2136,6 @@ interface ITypedMessage<TSender> extends IMessage {
     readonly sender: TSender;
 }
 
-
 interface IMessageHub {
     readonly messages: Observable<IMessage>;
     messagesFrom?(sender: object): Observable<IMessage>;
@@ -2218,7 +2179,6 @@ declare class Notification {
     constructor(type: NotificationType, message: string);
 }
 
-
 interface INotificationHub {
     readonly pending: Observable<readonly Notification[]>;
     post(notification: Notification): Promise<NotificationReaction>;
@@ -2231,7 +2191,6 @@ declare class NotificationHub implements INotificationHub {
     resolve(notification: Notification, reaction: NotificationReaction): void;
     dispose(): void;
 }
-
 
 declare class NullNotificationHub implements INotificationHub {
     static readonly INSTANCE: NullNotificationHub;
