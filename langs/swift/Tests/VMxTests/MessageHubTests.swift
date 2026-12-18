@@ -1269,7 +1269,8 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
             }
         }
         stop.stop()
-        XCTAssertEqual(group.wait(timeout: .now() + 10), .success, "the churn threads stop within the cap")
+        XCTAssertEqual(
+            group.wait(timeout: .now() + 10), .success, "the churn threads stop within the cap")
         XCTAssertEqual(duplicates, 0, "a keyed subscriber received one message other than once")
     }
 }
