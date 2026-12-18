@@ -1248,6 +1248,10 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 - `AttachMany` rejects a resent parked item once when its key or parent-key selector fails, in the classify phase and in the index phase. Before, the parked copy and the incoming copy each got a `SelectorFailed` rejection (`HIER-029`, ADR-0281, #2739).
 
+- `NotificationHub.Pending` keeps a subscriber that throws attached, so it receives every later snapshot. `Pending` subscribes observers directly instead of through `Observable.Create`, whose auto-detach observer disposed a subscriber the first time it threw. A subscriber whose first snapshot throws is still refused and left out of the list (ADR-0274, #2782).
+
+- A new `NotificationHub.Pending` subscriber receives its replay before any snapshot that another thread delivers, as with the `BehaviorSubject` of 3.29. A delivery gate serializes the replay with deliveries; a replay handler that blocks until another thread's drainer runs can deadlock, as in 3.29 (#1876, #2776).
+
 ## [VMx.Notifications 1.2.0] — unreleased source version
 
 First NuGet release of `VMx.Notifications`. No earlier version of this package
