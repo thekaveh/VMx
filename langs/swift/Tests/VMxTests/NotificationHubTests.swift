@@ -369,7 +369,8 @@ final class NotificationHubTests: XCTestCase {
 
     // MARK: postWithoutWaiting (ADR-0300)
 
-    func testPostWithoutWaitingEnqueuesBeforeReturn() {
+    /// NOTIF-027 — a post from synchronous code needs no async context
+    func testNotif027PostWithoutWaitingEnqueuesBeforeReturn() {
         let hub = NotificationHub()
         let n = Notif(type: .notification, message: "info")
         let recorder = SnapshotRecorder()
@@ -380,6 +381,7 @@ final class NotificationHubTests: XCTestCase {
         XCTAssertTrue(
             recorder.snapshots.last?.contains(where: { $0 === n }) ?? false,
             "postWithoutWaiting: n is pending before the call returns")
+        NullNotificationHub().postWithoutWaiting(n)
 
         hub.resolve(n, .approve)
         XCTAssertEqual(

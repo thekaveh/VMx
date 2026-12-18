@@ -7,7 +7,7 @@ using static VMx.Tests.Helpers.Liveness;
 namespace VMx.Conformance.Tests;
 
 /// <summary>
-/// Conformance tests for the notifications sub-package, NOTIF-001..017 and NOTIF-020.
+/// Conformance tests for the notifications sub-package, NOTIF-001..017, NOTIF-020 and NOTIF-027.
 /// See spec/16-notifications.md, ADR-0013, ADR-0031.
 /// </summary>
 public class NotificationsConformanceTests
@@ -262,6 +262,28 @@ public class NotificationsConformanceTests
         var onNextOnly = () => hub.Pending.Subscribe(_ => values++).Dispose();
         onNextOnly.Should().NotThrow();
         values.Should().Be(0);
+    }
+
+    // ── NOTIF-027 ───────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// NOTIF-027: a post from synchronous code needs no event loop or async
+    /// runtime. See spec/16-notifications.md §2.1 and ADR-0406.
+    /// </summary>
+    [Fact, Trait("Conformance", "NOTIF-027")]
+    public void NOTIF_027_Post_From_Synchronous_Code_Needs_No_Event_Loop()
+    {
+        using var hub = new NotificationHub();
+        IReadOnlyList<Notification>? last = null;
+        using var sub = hub.Pending.Subscribe(s => last = s);
+        var n = new Notification(NotificationType.Notification, "info");
+
+        _ = hub.Post(n);
+
+        last.Should().NotBeNull();
+        last!.Should().Contain(n, "the notification is pending when Post returns");
+        var nullResult = NullNotificationHub.Instance.Post(n);
+        nullResult.IsCompletedSuccessfully.Should().BeTrue();
     }
 
     [Fact]

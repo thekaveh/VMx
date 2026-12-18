@@ -29,8 +29,8 @@ from vmx.notifications import (
     make_confirm,
 )
 
-# Most tests below are async (the hub returns asyncio futures); the two
-# enum-shape checks (NOTIF-004, NOTIF-005) are sync and carry no asyncio mark.
+# Most tests below are async and await the hub's futures; the two enum-shape
+# checks (NOTIF-004, NOTIF-005) and the loop-less post (NOTIF-027) are sync.
 
 
 # ---------------------------------------------------------------------------
@@ -1191,4 +1191,33 @@ async def test_NOTIF_026_no_expiry_vm_stays_pending_at_full_opacity() -> None:
     disposed_scheduler.advance_by(120)
     assert disposed.remaining_time == timedelta(seconds=60)
     assert disposed.opacity == pytest.approx(1.0)
+    hub.dispose()
+
+
+# ---------------------------------------------------------------------------
+# NOTIF-027 — A post from synchronous code needs no event loop or async runtime
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("NOTIF-027")
+def test_NOTIF_027_post_from_synchronous_code_needs_no_event_loop() -> None:
+    """A plain ``def`` test runs with no event loop; both hubs post without raising."""
+    with pytest.raises(RuntimeError):
+        asyncio.get_running_loop()
+    hub = NotificationHub()
+    last: list[Notification] = []
+
+    def _on_next(snapshot: list[Notification]) -> None:
+        last.clear()
+        last.extend(snapshot)
+
+    hub.pending.subscribe(on_next=_on_next)
+    n = Notification(NotificationType.NOTIFICATION, "info")
+
+    hub.post(n)
+
+    assert n in last, "the notification is pending when post returns"
+    null_result = NullNotificationHub().post(n)
+    assert null_result.done()
+    assert null_result.result() is NotificationReaction.APPROVE
     hub.dispose()
