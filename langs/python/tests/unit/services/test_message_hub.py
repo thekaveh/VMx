@@ -366,3 +366,42 @@ def test_python_dev_mode_enables_the_bound_for_a_default_hub() -> None:
 
     assert result.returncode != 0
     assert "possible publish cycle involving: PropertyChangedMessage" in result.stderr
+
+
+# ---------------------------------------------------------------------------
+# A failing completion handler does not stop the others (spec/03 §3.6, #2736)
+# ---------------------------------------------------------------------------
+
+
+def _failing_completion() -> None:
+    raise RuntimeError("completion handler failed")
+
+
+def test_a_failing_raw_completion_still_completes_every_later_subscriber(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    hub = MessageHub()
+    completed: list[str] = []
+    hub.messages.subscribe(on_completed=_failing_completion)
+    hub.messages.subscribe(on_completed=lambda: completed.append("raw later"))
+    hub.messages_from(object()).subscribe(on_completed=lambda: completed.append("keyed later"))
+
+    hub.dispose()
+
+    assert sorted(completed) == ["keyed later", "raw later"]
+    assert any(getattr(r, "vmx_channel", None) == "MessageHub.messages" for r in caplog.records)
+
+
+def test_a_failing_keyed_completion_still_completes_every_later_subscriber(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    hub = MessageHub()
+    completed: list[str] = []
+    hub.messages_from(object()).subscribe(on_completed=_failing_completion)
+    hub.messages_from(object()).subscribe(on_completed=lambda: completed.append("keyed later"))
+    hub.messages.subscribe(on_completed=lambda: completed.append("raw later"))
+
+    hub.dispose()
+
+    assert sorted(completed) == ["keyed later", "raw later"]
+    assert any(getattr(r, "vmx_channel", None) == "MessageHub.messages" for r in caplog.records)
