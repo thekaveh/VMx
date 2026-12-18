@@ -389,6 +389,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
   `asyncio.Future[NotificationReaction]` annotations with `NotificationFuture`;
   `get_loop()` no longer exists.
 
+- `AsyncRelayCommand` documents that it ignores a passed parameter (ADR-0416, #1595).
+
 ### Deprecated
 
 - `from_many` is deprecated; use `from_sources` (ADR-0327, #1586). It warns with `DeprecationWarning` and is removed in the major release after the one that ships this marker.

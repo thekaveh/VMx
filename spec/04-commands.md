@@ -626,6 +626,16 @@ The task receives a **cancellation channel** appropriate to the flavor (chapter
 cancellation token supplied to `ExecuteAsync` where the flavor has an explicit
 caller-supplied token.
 
+`AsyncRelayCommand` has no typed-parameter variant. Its task receives only the
+cancellation channel, and a parameter passed to `Execute`, `ExecuteAsync` or
+`BlockedReason` (§5.1) is ignored, as `RelayCommand` ignores it (§3). C# and
+Python keep the parameter on these entry points for the host command interface
+and so that wrappers such as `ConfirmationDecoratorCommand` (§8.3) can forward
+it; TypeScript, Swift and Rust omit it. An async action that needs an argument
+reads it from view-model state, or each item view-model owns its own
+`AsyncRelayCommand`, which also gives each item its own in-flight gate
+(ADR-0416).
+
 ### 10.2 In-flight state and `CanExecute`
 
 - While an execution is in flight, `CanExecute` returns `false`. The command

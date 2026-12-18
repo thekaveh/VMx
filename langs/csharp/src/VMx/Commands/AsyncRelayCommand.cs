@@ -129,6 +129,8 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
         }
     }
 
+    /// <summary>Returns <see cref="BlockedReason()"/>.</summary>
+    /// <param name="parameter">Ignored; the reason function takes no argument (spec 04 §10.1).</param>
     string? IReasonedCommand.BlockedReason(object? parameter) => BlockedReason();
 
     // The predicate gates first. The reason function runs only once the predicate holds, and a
@@ -141,6 +143,7 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     /// immediately. A faulting task is routed to <see cref="Errors"/> (cancellation is
     /// already swallowed by the non-throwing default).
     /// </summary>
+    /// <param name="parameter">Ignored; the task receives only the cancellation token (spec 04 §10.1).</param>
     public void Execute(object? parameter) =>
         _ = ExecuteAsync(parameter).ContinueWith(
             t => EmitError(t.Exception!.GetBaseException()),
@@ -174,6 +177,8 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     }
 
     /// <inheritdoc/>
+    /// <param name="parameter">Ignored; the task receives only the cancellation token (spec 04 §10.1).</param>
+    /// <param name="cancellationToken">A caller token linked to the task's token (spec 04 §10.1).</param>
     public async Task ExecuteAsync(object? parameter = null, CancellationToken cancellationToken = default)
     {
         if (_task is null) return;
