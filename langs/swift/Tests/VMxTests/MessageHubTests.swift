@@ -1239,8 +1239,8 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
         XCTAssertEqual(h.borrowedScopeDepthForTesting, 0)
     }
 
-    /// HUB-016 — A keyed subscriber receives each message once while other
-    /// threads attach and release the hub's router (#2785).
+    /// A keyed subscriber receives each message once while other threads
+    /// attach and release the hub's router (spec/03 §3.7 rule 1, #2785).
     func testKeyedSubscriberReceivesEachMessageOnceWhileTheRouterReattaches() {
         let hub = MessageHub()
         let a = NSObject()
