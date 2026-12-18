@@ -185,7 +185,7 @@ pub(crate) use sync_support::{
     HIERARCHY_TOPOLOGY_GATE,
 };
 pub(crate) use tree::{
-    begin_ownership_claim, begin_parent_transfer, ownership_claim_active,
+    begin_ownership_claim, begin_parent_transfer, has_member_owner, ownership_claim_active,
     retain_parent_transfer_commit, OwnershipClaim, ParentRegistration, ParentTransfer,
 };
 pub use tree::{ParentHandle, TreeNode, TreeNodeRef, VmNode};

@@ -662,9 +662,10 @@ Identical to `CompositeVM<VM>` except the children come from a model factory:
 - When the projector throws, the composite disposes the children it already
   projected for that population and keeps no children. It applies the
   candidate-cleanup rule of chapter 08 §2 (ADR-0224): it skips a child that has
-  a parent, that another ownership transaction holds, or that is an owner on
-  the composite's ancestor chain, and it disposes each canonical ownership
-  identity once. The projector's failure propagates. Swift projectors
+  a parent, that another view-model registered as its member, that another
+  ownership transaction holds, or that is an owner on the composite's ancestor
+  chain, and it disposes each canonical ownership identity once. The
+  projector's failure propagates. Swift projectors
   return plain values and cannot fail. A Rust projector fails by panicking: the
   composite applies the same cleanup, and the panic then resumes (ADR-0288).
 - When the attach step refuses the projected population before any child's

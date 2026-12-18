@@ -17,8 +17,9 @@ def dispose_unowned_candidates(
 
     A population fails when a later factory or projector raises, or when its
     preflight refuses it before the commit. A candidate that has a parent, that
-    another ownership transaction holds, or that is an owner on the ancestor
-    chain of *parent*, belongs to someone else and is skipped. Each canonical
+    another view-model registered as its member (ADR-0407), that another
+    ownership transaction holds, or that is an owner on the ancestor chain of
+    *parent*, belongs to someone else and is skipped. Each canonical
     identity is disposed once. The disposal is best-effort: the population's
     own failure is the one that propagates.
 
@@ -34,7 +35,11 @@ def dispose_unowned_candidates(
         identity: object = candidate
         if isinstance(candidate, _ComponentVMBase):
             identity = candidate._ownership_identity
-            if candidate._ownership_parent is not None or identity._ownership_in_progress:
+            if (
+                candidate._ownership_parent is not None
+                or identity._ownership_in_progress
+                or identity._member_owner is not None
+            ):
                 seen.add(id(identity))
                 continue
         if id(identity) in seen:

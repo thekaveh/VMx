@@ -133,6 +133,8 @@ class _AggregateVMBase(_ComponentVMBase):
                 ownership_parent = child._ownership_parent
                 if ownership_parent is not None:
                     raise ValueError(f"component {child.name!r} already has a parent")
+                if child._ownership_identity._member_owner is not None:
+                    raise ValueError(f"component {child.name!r} already has an owner")
             cursor: _ParentCompositeVM | None = self._aggregate_parent
             while cursor is not None:
                 if cursor.owner._ownership_identity is identity:
