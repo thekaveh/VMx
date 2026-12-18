@@ -1308,3 +1308,5 @@ v3.30.0 also amends ADR-0280 §2 item 3: the C# `VMx.Notifications` package, whi
 v3.30.0 also records that root view-model builders keep an explicit dispatcher; a host applies its hub and dispatcher with a composition-root helper (ADR-0412, #144). No conformance ID is added.
 
 v3.30.0 also records that TypeScript 4.0 declares `ICommandOf<in T>` and `RelayCommandOf<in T>`, and that 3.x keeps its declarations (ADR-0413, #1985). No behavior changes in this release on account of it.
+
+v3.30.0 also records that `DerivedProperty` keeps a push-only contract, with no pull recompute and no `model` alias; a refresh source covers inputs that are not streams (ADR-0415, #142). No conformance ID is added.

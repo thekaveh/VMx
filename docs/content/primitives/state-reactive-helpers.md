@@ -1257,6 +1257,38 @@ const replay = (count: number): NoteState =>
 
 This recipe runs as `langs/typescript/tests/unit/reducerRecipe.test.ts`.
 
+### 6.5.5.7. Recomputing When An Input Is Not A Stream
+
+A `DerivedProperty` recomputes only when a source emits; it has no recompute
+method (ADR-0415). When an input is a plain value, add a refresh source and
+push to it after the value changes:
+
+<!-- checked-snippet: langs/typescript/tests/unit/propertyMessageRecipes.test.ts#derived-refresh -->
+
+```typescript
+// `taxRate` lives in a plain object, not in a stream.
+const settings = { taxRate: 0.1 };
+const net$ = new BehaviorSubject(100);
+// A refresh source: push to it to recompute with current inputs.
+const refresh$ = new BehaviorSubject<void>(undefined);
+const gross = fromTwo(net$, refresh$, (net) => net * (1 + settings.taxRate));
+
+settings.taxRate = 0.2;
+refresh$.next(); // gross.value is now 120
+```
+
+- **Equal results are skipped** as usual. A refresh that gives the same value
+  emits nothing on `valueChanged`.
+- **Disposal.** `dispose()` releases the refresh source.
+- **Rust.** Use `ValueStream::new(())` as the refresh source with
+  `DerivedProperty::from_two`, and call `send(())` on it.
+- **C#, Python and Swift.** Use a `BehaviorSubject` (C# `System.Reactive`,
+  Python `reactivex`) or a `CurrentValueSubject<Void, Never>` (Swift) the same
+  way.
+
+For state registered with a view-model, use the registered computed
+`invalidate()` of ADR-0234 instead; it lands with chapter 24.
+
 ## 6.5.6. Cross-Language Surface
 
 | Helper                    | Key surface                                                            |

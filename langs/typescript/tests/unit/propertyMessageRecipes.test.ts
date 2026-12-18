@@ -213,6 +213,32 @@ describe("derived value recipe", () => {
   });
 });
 
+describe("derived refresh recipe", () => {
+  it("recomputes on demand, skips equal results, and releases the refresh source", () => {
+    // docs-snippet:start derived-refresh
+    // `taxRate` lives in a plain object, not in a stream.
+    const settings = { taxRate: 0.1 };
+    const net$ = new BehaviorSubject(100);
+    // A refresh source: push to it to recompute with current inputs.
+    const refresh$ = new BehaviorSubject<void>(undefined);
+    const gross = fromTwo(net$, refresh$, (net) => net * (1 + settings.taxRate));
+
+    settings.taxRate = 0.2;
+    refresh$.next(); // gross.value is now 120
+    // docs-snippet:end derived-refresh
+    const seen: number[] = [];
+    gross.valueChanged.subscribe((v) => seen.push(v));
+    expect(gross.value).toBeCloseTo(120);
+    refresh$.next(); // same result: no emission
+    expect(seen).toEqual([]);
+    settings.taxRate = 0.5;
+    refresh$.next();
+    expect(seen).toEqual([150]);
+    gross.dispose();
+    expect(refresh$.observed).toBe(false);
+  });
+});
+
 describe("several properties of one source", () => {
   it("refreshes for each watched name and ignores the others", () => {
     const { hub, dispatcher } = makeServices();
