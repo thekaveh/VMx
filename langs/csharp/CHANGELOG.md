@@ -49,7 +49,7 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - `SelectionSet<TKey>` holds a keyed multi-selection in selection order, beside `Current` (spec/21 §11, ADR-0324, #1643). `Add`, `Remove` and `Toggle` report whether the set changed or the key's new state, `AddRange` selects each key, `Replace` makes the keys the whole selection, and `Retain(keep)` and `Clear()` deselect. `Changed` is a hot stream that emits the new `Items` once per operation that changes the set, never when nothing changed, and delivers a change made during delivery in order to every subscriber. `Dispose()` empties the set without emitting and completes `Changed`. `COL-095` to `COL-097` conformance tests cover them.
 
-- `MessagesFrom(this IMessageHub hub, object sender)` returns the messages of one sender through a sender-keyed route that `MessageHub` provides (spec 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`, #1635). `WhenPropertyChanged`, `PropertyValueChangedMessagesFor` and `SubscribeValue` subscribe through the route, so a `Send` no longer runs one filter per sender-scoped subscription. A custom `IMessageHub` keeps the filter over `Messages`. The messages and their order do not change.
+- `MessagesFrom(this IMessageHub hub, object sender)` returns the messages of one sender through a sender-keyed route that `MessageHub` provides (spec 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`, #1635). `WhenPropertyChanged`, `PropertyValueChangedMessagesFor` and `SubscribeValue` subscribe through the route, so a `Send` no longer runs one filter per sender-scoped subscription. A custom `IMessageHub` keeps the filter over `Messages`. The content and order of `Messages` do not change. Within one delivery, the helpers now run together at the position of the hub's router, not in subscription order among `Messages` subscribers (spec 03 §3.7 rule 3).
 
 - `COL-094` conformance tests cover a failed token-page fetch: a failed load or refresh fails through its command, leaves Items, CurrentToken and HasMore unchanged, and publishes nothing (spec 21 §6.2, #1894).
 
@@ -1249,6 +1249,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 - `MessageHub` completes every subscriber when one completion handler throws. `Dispose()` no
   longer stops at the first failure or lets it escape, and the failure is discarded (spec/03
   §3.6, #2736).
+
+- A keyed `MessagesFrom` subscriber receives each message once while the hub's router re-attaches. The hub disposes the old router under its route lock, so a new router can no longer attach while the old one is still subscribed (spec 03 §3.7 rule 1, #2785).
 
 - A modeled leaf publishes `ModeledHint` once when a nested assignment keeps the committed hint. The setter compares with the last hint published, not with the outer call's committed hint (ADR-0396, #2737).
 
