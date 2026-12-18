@@ -406,6 +406,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 - Internal: `ComponentVMBase` keeps its five test-only lifecycle probes in one lazily created holder, null until a test sets one, instead of five fields on every instance. The test-only members keep their names and behavior (#1934).
 
+- Factory population checks duplicate child identities with one identity set, so the check is linear instead of comparing each candidate with every earlier one. The exception and its message are unchanged (#2503, #2743).
+
 ### Deprecated
 
 - `DerivedProperty.FromMany`: use `FromSources` (ADR-0327, #1586).
