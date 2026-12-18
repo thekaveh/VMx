@@ -4813,6 +4813,22 @@ returned false, and `Items` is empty and `Count` is 0
 
 > Spec: `21-collections.md` §11.4 and §8, ADR-0324.
 
+### COL-098 — a failing ChangeSet or SelectionSet subscriber does not stop the others
+
+**Given** a `ChangeSet` with two `Pending` subscribers A then B, where A fails on its
+first signal, and a `SelectionSet` with two `Changed` subscribers C then D, where C
+fails on its first value
+**When** key 1 is marked added, the set is taken, and key 2 is marked added
+**And** key 1 is added to the selection set, then key 2
+**Then** A and B each received two signals, and C and D each received two values
+**And** C# and Python raised the first failure from the first mark and the first add,
+after both subscribers ran, while TypeScript and Rust returned normally
+
+A flavor whose subscribers cannot fail (Swift) asserts that every subscriber receives
+each signal and value.
+
+> Spec: `03-messages.md` §3.6, `21-collections.md` §10.3 and §11.2, ADR-0398.
+
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
 
 ### COL-078 — a token-paged load of an empty page publishes no Reset
