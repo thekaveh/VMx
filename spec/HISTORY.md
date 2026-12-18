@@ -1304,3 +1304,5 @@ v3.30.0 also gives Swift a reporting route for a failed background construct or 
 v3.30.0 also amends ADR-0303 §2 item 2: a `Reset` whose cleanup callback starts an operation or disposes the resource publishes nothing further, so observers get one `State` change per state change (chapter 23 §4, ADR-0410, #2747). C# and Swift gain the guard that Python, TypeScript and Rust already had. The new ID is `ARES-021`.
 
 v3.30.0 also amends ADR-0280 §2 item 3: the C# `VMx.Notifications` package, which calls `VMx` internals, packs its `VMx` dependency as `[3.30.0, 4.0.0)`, a range that ends before the next VMx major, and each VMx major needs a `VMx.Notifications` release built against it (ADR-0411, #2779). No conformance ID is added.
+
+v3.30.0 also records that root view-model builders keep an explicit dispatcher; a host applies its hub and dispatcher with a composition-root helper (ADR-0412, #144). No conformance ID is added.
