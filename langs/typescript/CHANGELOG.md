@@ -1040,6 +1040,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
   transaction too, and waits for an open transaction to end (ADR-0264, ADR-0266,
   #1915, `GRP-018`, `COMP-055`).
 
+- A modeled leaf publishes `modeledHint` once when a nested assignment keeps the committed hint. The setter compares with the last hint published, not with the outer call's committed hint (ADR-0396, #2737).
+
 ### Documentation
 
 - The Vue recipe's `useVm` notifies watchers once per hub message. Before, a

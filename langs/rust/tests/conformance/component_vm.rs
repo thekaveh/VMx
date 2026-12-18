@@ -1156,6 +1156,40 @@ fn nested_assignment_from_a_model_observer_supersedes_the_outer_call() {
     );
 }
 
+/// CVM-013 — A nested assignment that keeps the committed hint publishes it once
+#[test]
+fn nested_assignment_that_keeps_the_hint_publishes_it_once() {
+    // The hint is the title. The nested assignment trims the body and keeps the
+    // committed hint "b", which was never published, so the nested call publishes it.
+    let vm = ComponentVm::<(String, String)>::builder()
+        .name("pair")
+        .model(("a".to_string(), "x".to_string()))
+        .model_hint(|pair| pair.0.clone())
+        .services(MessageHub::new(), NullDispatcher::new())
+        .build()
+        .unwrap();
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    let observer = vm.clone();
+    let observer_trace = trace.clone();
+    let _subscription = vm.property_changed().subscribe(move |name| {
+        observer_trace.lock().unwrap().push(name.to_string());
+        if name == "model" && observer.model().1.ends_with(' ') {
+            let (title, body) = observer.model();
+            observer.set_model((title, body.trim_end().to_string()));
+        }
+    });
+
+    vm.set_model(("b".to_string(), "y ".to_string()));
+
+    assert_eq!(vm.model(), ("b".to_string(), "y".to_string()));
+    assert_eq!(vm.modeled_hint(), "b");
+    assert_eq!(
+        *trace.lock().unwrap(),
+        vec!["model", "model", "modeled_hint"],
+        "the nested call publishes the committed hint b, which the outer call never published"
+    );
+}
+
 /// CVM-013 — A failing local model observer does not stop the remaining steps
 #[test]
 fn failing_local_model_observer_does_not_stop_the_remaining_steps() {

@@ -195,6 +195,9 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
             model_equals if model_equals is not None else operator.eq
         )
         self._modeled_hint: str = self._modeled_hinter(resolved)
+        # The hint last published as modeled_hint: a nested assignment that keeps the
+        # committed hint publishes it once (ADR-0396).
+        self._published_hint: str = self._modeled_hint
         # Counts accepted assignments; a nested assignment makes an outer one stale (CVM-013).
         self._model_generation: int = 0
         self._vm_type: ViewModelType = vm_type
@@ -234,7 +237,6 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
         # Then commit Model and modeled_hint together, so every observer sees a
         # consistent pair (spec/05 §3, CVM-013).
         new_hint = self._modeled_hinter(value)
-        hint_changed = self._modeled_hint != new_hint
         self._model_generation += 1
         generation = self._model_generation
         self._model = value
@@ -256,7 +258,8 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
         # A nested assignment already published the newer hint and callback, so this
         # outer call stops here (CVM-013).
         if generation == self._model_generation:
-            if hint_changed:
+            if self._modeled_hint != self._published_hint:
+                self._published_hint = self._modeled_hint
                 hold(lambda: self._notify_property_changed("modeled_hint"))
             if self._on_model_changed_cb is not None:
                 callback = self._on_model_changed_cb

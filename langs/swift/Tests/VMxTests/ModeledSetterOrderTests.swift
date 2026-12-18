@@ -3,6 +3,12 @@ import XCTest
 
 @testable import VMx
 
+/// A two-field model for CVM-013: the hint reads the title, and the body changes alone.
+private struct CvmPair: Equatable {
+    let title: String
+    let body: String
+}
+
 // A modeled leaf prepares the hint, commits Model and ModeledHint together, then
 // notifies. A nested assignment makes the outer call's remaining steps stale
 // (spec/05 §3). The Swift hinter and the local sink both cannot throw, so the
@@ -83,5 +89,31 @@ final class ModeledSetterOrderTests: XCTestCase {
             trace, ["model", "model", "modeledHint"],
             "the outer call publishes no modeledHint after the nested assignment"
         )
+    }
+
+    /// CVM-013 — A nested assignment that keeps the committed hint publishes it once.
+    func testCvm013NestedAssignmentThatKeepsTheHintPublishesItOnce() throws {
+        // The hint is the title. The nested assignment trims the body and keeps the
+        // committed hint "b", which was never published, so the nested call publishes it.
+        let vm = try ComponentVMOf<CvmPair>.builder()
+            .name("pair")
+            .model(CvmPair(title: "a", body: "x"))
+            .modeledHinter { $0.title }
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
+            .build()
+        var trace: [String] = []
+        let cancel = vm.propertyChanged.sink { name in
+            trace.append(name)
+            if name == "model" && vm.model.body.hasSuffix(" ") {
+                vm.model = CvmPair(title: vm.model.title, body: String(vm.model.body.dropLast()))
+            }
+        }
+        defer { cancel.cancel() }
+
+        vm.model = CvmPair(title: "b", body: "y ")
+
+        XCTAssertEqual(vm.model, CvmPair(title: "b", body: "y"))
+        XCTAssertEqual(vm.modeledHint, "b")
+        XCTAssertEqual(trace, ["model", "model", "modeledHint"])
     }
 }

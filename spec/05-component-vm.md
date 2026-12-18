@@ -212,8 +212,8 @@ The setter for `Model`:
 1. Otherwise, the hinter runs on the new value first; a hinter failure propagates
    and changes nothing. Then the field and `ModeledHint` (see below) are committed
    together, `PropertyChangedMessage("Model")` is emitted, and
-   `PropertyChangedMessage("ModeledHint")` is emitted only when the new hint differs
-   from the previous hint. Then `OnModelChanged` runs (§3.2). A nested assignment that
+   `PropertyChangedMessage("ModeledHint")` is emitted only when the committed hint
+   differs from the last hint published (ADR-0396). Then `OnModelChanged` runs (§3.2). A nested assignment that
    runs during the `"Model"` emission makes the outer call skip its `"ModeledHint"`
    emission and its `OnModelChanged` call. A local-handler failure is held until those
    steps have run, and then the first failure is raised (ADR-0282).

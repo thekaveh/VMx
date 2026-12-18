@@ -1129,6 +1129,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
   longer stops at the first failure or lets it escape, and the failure is logged on the
   `MessageHub.messages` channel (spec/03 §3.6, #2736).
 
+- A modeled leaf publishes `modeled_hint` once when a nested assignment keeps the committed hint. The setter compares with the last hint published, not with the outer call's committed hint (ADR-0396, #2737).
+
 ## [3.29.0] — unreleased source version
 
 ### Added

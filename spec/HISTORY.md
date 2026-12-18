@@ -1276,3 +1276,5 @@ v3.30.0 also records that offline and sync presentation stays with the storage e
 v3.30.0 also records that focus requests are an app-owned recipe, not a VMx intent type, and documents the recipe (ADR-0394, #413). No conformance ID is added.
 
 v3.30.0 also names Rust `ForwardingCompositeVm` in chapter 13 §4: it lists the children of the composite it wraps, so a tree walk crosses it (ADR-0395, #2390). The code shipped with #2312, and no conformance ID changes.
+
+v3.30.0 also amends ADR-0282 rule 4: a modeled setter publishes `ModeledHint` when the committed hint differs from the last hint published, so a nested assignment that keeps the hint publishes it once (ADR-0396, #2737). CVM-013 gains a case; no conformance ID is added.

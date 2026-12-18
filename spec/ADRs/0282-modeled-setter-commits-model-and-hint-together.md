@@ -1,6 +1,6 @@
 # ADR 0282 — A modeled setter commits Model and ModeledHint together, then notifies
 
-- **Status:** Accepted
+- **Status:** Accepted (rule 4 amended by ADR-0396)
 - **Date:** 2026-12-06
 - **Spec version:** 3.30.0 (chapter 05 §3, §3.2; chapter 12 `CVM-013`)
 - **Related:** [ADR-0144](0144-formvm-failure-atomic-model-updates.md) (the prepare-then-commit precedent in `FormVM`), #1879.

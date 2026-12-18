@@ -103,3 +103,31 @@ def test_CVM_013_local_handler_failure_is_raised_after_the_remaining_steps() -> 
     assert callbacks == [2], "the remaining steps ran before the failure was raised"
     assert hints == ["hint:2"]
     vm.dispose()
+
+
+@pytest.mark.conformance("CVM-013")
+def test_CVM_013_nested_assignment_that_keeps_the_hint_publishes_it_once() -> None:
+    # The hint is the title, so a nested assignment that only trims the body keeps the
+    # committed hint "b". That hint was never published, so the nested call publishes it.
+    vm = ComponentVMOf(
+        name="pair",
+        model=("a", "x"),
+        modeled_hinter=lambda pair: pair[0],
+        hub=MessageHub(),
+        dispatcher=RxDispatcher.immediate(),
+    )
+    names: list[str] = []
+
+    def trim_body(name: str) -> None:
+        names.append(name)
+        if name == "model" and vm.model[1].endswith(" "):
+            vm.model = (vm.model[0], vm.model[1].rstrip())
+
+    vm.property_changed.subscribe(on_next=trim_body)
+
+    vm.model = ("b", "y ")
+
+    assert vm.model == ("b", "y")
+    assert vm.modeled_hint == "b"
+    assert names == ["model", "model", "modeled_hint"]
+    vm.dispose()
