@@ -193,6 +193,16 @@ def test_recorded_floors_cover_rust_and_swift_library_sources() -> None:
         assert entry["include"] and entry["exclude"]
 
 
+def test_per_file_baselines_name_existing_library_files() -> None:
+    floors = json.loads((REPO_ROOT / "tools/coverage-floors.json").read_text(encoding="utf-8"))
+    for flavor, entry in floors.items():
+        root = REPO_ROOT / entry["include"].strip("/")
+        stale = sorted(
+            key for key in entry["baseline"]["uncovered_lines"] if not (root / key).is_file()
+        )
+        assert not stale, f"{flavor}: the per-file baseline names removed files {stale}"
+
+
 def test_files_left_out_of_the_denominator_are_reported_separately(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
