@@ -576,6 +576,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 - `CompositeCommand::blocked_reason` stops at the child whose reason read disposes the composite and returns `None`, so no later child reason is read. Before, it read every child first (spec 04 §8.4, #2552, #2740).
 
+- `FilteredCompositeVm::with_order` ignores a call on a disposed view, and on a live view runs a projection recompute: it resets the current item to the start state and sends `visible_changed` and `changed`, so a `from_filtered` pager shows the new order. Before, it changed a disposed view's frozen current item, and a live reorder sent no notification (spec/06 §9, #2564, #2741).
+
 ## [0.36.0] — unreleased source version
 
 0.36.0 implements spec 3.30.0.
