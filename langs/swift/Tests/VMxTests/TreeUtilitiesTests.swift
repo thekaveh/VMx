@@ -122,7 +122,7 @@ final class TreeUtilitiesTests: XCTestCase {
 
     /// UTIL-005 — walk yields a node once per path that reaches it, in
     /// pre-order, and find returns the first match (spec/13 §2, ADR-0401).
-    func testUtil006WalkYieldsANodeOncePerPath() throws {
+    func testUtil005WalkYieldsANodeOncePerPath() throws {
         let hub = MessageHub()
         let dispatcher = ImmediateDispatcher.shared
         let n = PathNode(
