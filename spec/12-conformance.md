@@ -392,6 +392,22 @@ usage error, with `g` and `leaf` both `Destructed`
 
 > Normatively defined in `02-lifecycle.md §6.1`. See ADR-0255.
 
+### LIFE-025 — Member registration refuses a view-model that has an owner
+
+**Given** a constructed composite `container` with a child `child`, and leaf VMs
+`leaf`, `other` and `shared`, where `other` registered `shared` twice
+**When** `leaf` registers `child`, `leaf` registers `shared`, and `child`
+registers `container`
+**Then** the first two raise the owned-member error and the third the
+self-registration error (Swift: the refusal check reports each); none registers
+**And** after `leaf.dispose()`, `child` is `Constructed` in `container` and
+`shared` keeps its status; `child.dispose()` leaves `container` `Constructed`
+**And** `other.dispose()` disposes `shared`
+**And** in Rust, dropping a child and its container after the refused cycle
+frees both
+
+> Normatively defined in `02-lifecycle.md §7.1`. See ADR-0403.
+
 ______________________________________________________________________
 
 ## 4. Message hub (`HUB-NNN`)
