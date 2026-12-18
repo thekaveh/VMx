@@ -621,6 +621,50 @@ def test_orphan_id_stays_informational_in_report_only_mode(tmp_path: Path) -> No
     assert ccc.main(["--repo-root", str(tmp_path)]) == 0
 
 
+def test_swift_ignores_block_commented_test(tmp_path: Path) -> None:
+    """A marker inside a block-commented Swift test must not count as coverage."""
+    test_file = tmp_path / "LifecycleTests.swift"
+    test_file.write_text(
+        textwrap.dedent(
+            """\
+            /*
+            /// LIFE-001 — disabled
+            func testLife001Disabled() {}
+            */
+
+            /// LIFE-002 — live
+            func testLife002Live() {}
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    found = ccc.scrape_swift_conformance_ids(tmp_path)
+
+    assert found == {"LIFE-002"}
+
+
+def test_swift_name_check_ignores_block_commented_test(tmp_path: Path) -> None:
+    """A block-commented Swift test is not a test, so its name is not checked."""
+    test_file = tmp_path / "LifecycleTests.swift"
+    test_file.write_text(
+        textwrap.dedent(
+            """\
+            /*
+            /// LIFE-001 — disabled
+            func testDisabled() {}
+            */
+
+            /// LIFE-002 — live
+            func testLife002Live() {}
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    assert ccc.find_swift_name_mismatches(tmp_path) == []
+
+
 # ─── Rust conformance scraper ────────────────────────────────────────────────
 
 

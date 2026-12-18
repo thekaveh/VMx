@@ -46,6 +46,7 @@ from conformance_markers import (
     csharp_marker_ids,
     find_duplicate_catalog_ids,
     mask_rust_non_code,
+    mask_swift_block_comments,
     parse_catalog_ids,
     python_marker_ids,
     rust_marker_attaches_to_test,
@@ -95,11 +96,12 @@ def scrape_swift_conformance_ids(directory: Path) -> set[str]:
     a real code annotation is used), comment-form markers are intentionally valid.
     To avoid counting file-summary comments as coverage, the marker must attach
     to a Swift test function: only comment/attribute lines may appear between the
-    marker and a following ``func test...`` declaration.
+    marker and a following ``func test...`` declaration. A marker inside a block
+    comment does not count; Swift block comments nest.
     """
     ids: set[str] = set()
     for path in directory.rglob("*.swift"):
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = mask_swift_block_comments(path.read_text(encoding="utf-8")).splitlines()
         for index, line in enumerate(lines):
             match = SWIFT_COMMENT_MARKER_PATTERN.match(line)
             if match is None or not swift_marker_attaches_to_test(lines, index):
@@ -114,11 +116,12 @@ def scrape_swift_conformance_ids(directory: Path) -> set[str]:
 def find_swift_name_mismatches(directory: Path) -> list[tuple[str, str, str]]:
     """Return (file, ID, test name) for each marked Swift test whose name omits the ID.
 
-    The name must hold the ID in title case (`LIFE-015` -> `Life015`).
+    The name must hold the ID in title case (`LIFE-015` -> `Life015`). A marker
+    inside a block comment is not checked; Swift block comments nest.
     """
     mismatches: list[tuple[str, str, str]] = []
     for path in directory.rglob("*.swift"):
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = mask_swift_block_comments(path.read_text(encoding="utf-8")).splitlines()
         for index, line in enumerate(lines):
             match = SWIFT_COMMENT_MARKER_PATTERN.match(line)
             if match is None:
