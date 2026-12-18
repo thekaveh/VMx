@@ -1244,6 +1244,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - `RelayCommand<T>` passes `null` to its delegates when `T` is a `Nullable<V>` type (ADR-0312, #1841).
 
+- `FilteredCompositeVM` raises its `Reset` and then `Changed` to every handler when one throws, and rethrows the first failure after both steps; `SetCurrent` raises `Changed` the same way. Before, one throwing `CollectionChanged` handler skipped the later handlers and `Changed`, also when a source mutation caused the recompute (spec/06 §9, #2784).
+
 - `MessageHub` completes every subscriber when one completion handler throws. `Dispose()` no
   longer stops at the first failure or lets it escape, and the failure is discarded (spec/03
   §3.6, #2736).

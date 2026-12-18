@@ -11,6 +11,7 @@ from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
+from vmx._subscriber_failures import FanOutSubject
 from vmx.collections.collection_changed import CollectionChangedEvent
 from vmx.components.base import _ComponentVMBase
 from vmx.composites.composite_vm import CompositeVM
@@ -54,8 +55,9 @@ class FilteredCompositeVM(Generic[VM]):
         self._wrap = False
         self._visible: list[VM] = []
         self._current: VM | None = None
-        self._changed: Subject[None] = Subject()
-        self._collection_changed: Subject[CollectionChangedEvent] = Subject()
+        # Every subscriber gets each notification, even after one raises (spec/03 §3.6).
+        self._changed: Subject[None] = FanOutSubject()
+        self._collection_changed: Subject[CollectionChangedEvent] = FanOutSubject()
         self._disposed = False
         self._subscription = source.on_collection_changed.subscribe(lambda _: self._recompute())
         try:
@@ -218,8 +220,18 @@ class FilteredCompositeVM(Generic[VM]):
                 self._current = None
             else:
                 self._current = self._visible[0] if self._visible else None
-        self._collection_changed.on_next(CollectionChangedEvent(action="reset"))
-        self._changed.on_next(None)
+        # Both steps run even when a subscriber of the first raises; the first failure is
+        # re-raised after the second (spec/06 §9, #2784).
+        _run_disposal_steps(self._publish_reset, self._publish_changed)
+
+    def _publish_reset(self) -> None:
+        # A subscriber can dispose the view, so each step checks it.
+        if not self._disposed:
+            self._collection_changed.on_next(CollectionChangedEvent(action="reset"))
+
+    def _publish_changed(self) -> None:
+        if not self._disposed:
+            self._changed.on_next(None)
 
     def _visible_index(self, item: VM) -> int:
         return next(

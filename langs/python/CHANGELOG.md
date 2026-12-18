@@ -1137,6 +1137,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - `DecoratorCommand.blocked_reason` and `ConfirmationDecoratorCommand.blocked_reason` return `None` when the inner reason read disposes the decorator. Before, they returned the inner reason (spec 04 §8.4, #2552, #2740).
 
+- `FilteredCompositeVM` delivers its `Reset` and then `on_changed` to every subscriber when one raises, and raises the first failure after both steps. Before, one raising `Reset` subscriber skipped the later ones and `on_changed`, also when a source mutation caused the recompute (spec/06 §9, #2784).
+
 ## [3.29.0] — unreleased source version
 
 ### Added
