@@ -1836,6 +1836,10 @@ struct FilteredInner<T: VmNode, D: Dispatcher> {
     wrap: Mutex<bool>,
     disposed: Mutex<bool>,
     frozen: Mutex<Vec<T>>,
+    /// The projection of the last recompute. [`FilteredCompositeVm::visible`]
+    /// returns it, so a predicate or score input change shows only after
+    /// `refresh()` or `refresh_scores()` (COMP-061).
+    visible: Mutex<Vec<T>>,
     /// Source membership seen at the last reconciliation.
     source_ids: Mutex<Vec<usize>>,
     changed: ValueStream<()>,
@@ -1961,6 +1965,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
                 wrap: Mutex::new(false),
                 disposed: Mutex::new(false),
                 frozen: Mutex::new(Vec::new()),
+                visible: Mutex::new(Vec::new()),
                 source_ids: Mutex::new(Vec::new()),
                 changed: ValueStream::hot(()),
                 visible_changed: ValueStream::hot(()),
@@ -2030,14 +2035,26 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
         move || state.upgrade().map(|inner| Self { inner }.visible())
     }
 
-    /// Returns the current visible projection or the frozen disposed snapshot.
+    /// Returns the visible projection of the last recompute, or the frozen
+    /// disposed snapshot.
     ///
     /// The items that pass the predicate are ordered by descending score on a
     /// scored view, then by the comparer when one is set, then by source order.
+    /// A source membership change shows at once. A predicate or score input
+    /// change shows only after [`refresh`](Self::refresh) or
+    /// [`refresh_scores`](Self::refresh_scores), so `visible()` and
+    /// [`current`](Self::current) always agree (COMP-061).
     pub fn visible(&self) -> Vec<T> {
         if *lock(&self.inner.disposed) {
             return lock(&self.inner.frozen).clone();
         }
+        self.reconcile_if_source_changed();
+        lock(&self.inner.visible).clone()
+    }
+
+    /// Computes the projection from the source and the current predicate,
+    /// scorer and comparer. Only a recompute stores it.
+    fn compute_visible(&self) -> Vec<T> {
         let predicate = lock(&self.inner.predicate).clone();
         let scorer = lock(&self.inner.scorer).clone();
         let order = lock(&self.inner.order).clone();
@@ -2177,13 +2194,15 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     }
 
     /// Re-evaluates visibility, reconciles current selection, and sends one
-    /// [`changed`](Self::changed) notification.
+    /// [`changed`](Self::changed) notification. A predicate input change shows
+    /// in [`visible`](Self::visible) only after this call (COMP-061).
     pub fn refresh(&self) {
         self.recompute();
     }
 
     /// Re-evaluates scores, reconciles current selection, and sends one
-    /// [`changed`](Self::changed) notification.
+    /// [`changed`](Self::changed) notification. A score input change shows in
+    /// [`visible`](Self::visible) only after this call.
     pub fn refresh_scores(&self) {
         self.recompute();
     }
@@ -2315,18 +2334,12 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
             return;
         }
         // Apply a source change no reconciliation has seen yet, so the frozen
-        // `current` is a member of the frozen `visible`.
+        // `current` is a member of the frozen `visible`. A predicate input
+        // change needs no reconciliation: `current` is always in the cached
+        // projection, which only a recompute replaces.
         self.reconcile_if_source_changed();
-        let visible = self.visible();
-        let current_is_visible = lock(&self.inner.current)
-            .as_ref()
-            .is_none_or(|current| visible.iter().any(|item| same_node(item, current)));
-        if !current_is_visible {
-            // A predicate input changed without a source change; apply the
-            // cursor policy so the frozen current item is still visible.
-            self.reconcile_current();
-        }
-        replace_locked(&self.inner.frozen, self.visible());
+        let visible = lock(&self.inner.visible).clone();
+        replace_locked(&self.inner.frozen, visible);
         *lock(&self.inner.disposed) = true;
         let subscription = lock(&self.inner.source_subscription).take();
         drop(subscription);
@@ -2359,9 +2372,13 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
         self.inner.changed.send(());
     }
 
+    /// Computes the projection once, stores it as the cached `visible`, and
+    /// reconciles `current` against it. Every recompute, the constructor,
+    /// `with_order` and an unseen source change reach this method.
     fn reconcile_current(&self) {
         replace_locked(&self.inner.source_ids, self.source_member_ids());
-        let visible = self.visible();
+        let visible = self.compute_visible();
+        replace_locked(&self.inner.visible, visible.clone());
         let current_is_visible = lock(&self.inner.current)
             .clone()
             .is_some_and(|current| visible.iter().any(|item| same_node(item, &current)));

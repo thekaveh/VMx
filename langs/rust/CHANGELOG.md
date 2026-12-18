@@ -198,6 +198,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 ### Changed
 
+- `FilteredCompositeVm::visible()` returns the projection of the last recompute, so a predicate or score input change shows only after `refresh()` or `refresh_scores()`, and `visible()` and `current()` always agree, as `COMP-061` requires. A source membership change still shows at once. Before, `visible()` re-ran the predicate on every read (#1631, #2742).
+
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
 
 - Container membership checks use an identity index (#2503).
