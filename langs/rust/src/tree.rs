@@ -2,13 +2,13 @@
 //!
 //! Spec: `spec/06-composite-vm.md` §4 and `spec/13-tree-utilities.md`.
 
-use super::{catch_unwind, Arc, AssertUnwindSafe, HashSet, Mutex, OnceLock, Weak};
+use super::{catch_unwind, Arc, AssertUnwindSafe, HashMap, HashSet, Mutex, OnceLock, Weak};
 use crate::errors::{retain_first_error, VmxError, VmxResult};
 use crate::lifecycle::{ConstructionStatus, LifecycleSettleCallback};
 use crate::services::LifecycleErrorStream;
 use crate::sync_support::lock;
 
-type ParentLookup = Arc<dyn Fn() -> Option<ParentHandle> + Send + Sync>;
+pub(crate) type ParentLookup = Arc<dyn Fn() -> Option<ParentHandle> + Send + Sync>;
 type ParentContains = Arc<dyn Fn(usize) -> bool + Send + Sync>;
 type ParentDetach = Arc<dyn Fn(usize, ParentHandle) -> VmxResult<ParentTransfer> + Send + Sync>;
 type ParentSelectionPredicate = Arc<dyn Fn(usize) -> bool + Send + Sync>;
@@ -242,6 +242,28 @@ impl Drop for ParentTransfer {
             let _ = rollback();
         }
     }
+}
+
+/// Owner of a member registered with `own_member`; weak parent lookup (#750).
+pub(crate) struct MemberOwner {
+    pub(crate) owner_id: usize,
+    pub(crate) owner_parent: ParentLookup,
+}
+
+/// The owner of each member id, from registration until the owner takes its
+/// members for disposal (spec/02 §7.1, ADR-0403).
+pub(crate) fn member_owners() -> &'static Mutex<HashMap<usize, MemberOwner>> {
+    static OWNERS: OnceLock<Mutex<HashMap<usize, MemberOwner>>> = OnceLock::new();
+    OWNERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Whether another component registered `member_id` with `own_member`.
+#[allow(
+    dead_code,
+    reason = "the aggregate slot preflight of #2588 reads the owner link"
+)]
+pub(crate) fn has_member_owner(member_id: usize) -> bool {
+    lock(member_owners()).contains_key(&member_id)
 }
 
 fn active_ownership_claims() -> &'static Mutex<HashSet<usize>> {
