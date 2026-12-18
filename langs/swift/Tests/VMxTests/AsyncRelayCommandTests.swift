@@ -711,6 +711,7 @@ final class AsyncRelayCommandTests: XCTestCase {
             }
             .build()
 
+        let subscription = cmd.canExecuteChanged.sink { probe.recordFlag(cmd.isExecuting) }
         let run = Task<Void, Error> {
             try await cmd.executeAsync()
         }
@@ -749,6 +750,8 @@ final class AsyncRelayCommandTests: XCTestCase {
         XCTAssertTrue(
             cmd.canExecute(),
             "canExecute must be true again after the body has ended")
+        XCTAssertEqual(probe.flags, [true, false], "one notification at start and one at completion")
+        subscription.cancel()
         cmd.dispose()
     }
 
@@ -835,11 +838,24 @@ private final class InFlightProbe: @unchecked Sendable {
     private let lock = NSLock()
     private var _runs = 0
     private var _released = false
+    private var _flags: [Bool] = []
 
     func recordRun() {
         lock.lock()
         _runs += 1
         lock.unlock()
+    }
+
+    func recordFlag(_ value: Bool) {
+        lock.lock()
+        _flags.append(value)
+        lock.unlock()
+    }
+
+    var flags: [Bool] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _flags
     }
 
     func release() {
