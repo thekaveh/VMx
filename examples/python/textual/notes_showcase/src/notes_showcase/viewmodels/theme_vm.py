@@ -213,12 +213,11 @@ class ThemeVM(ComponentVMOf[ThemeModel]):
         return self._follow_system_command
 
     # ── Command implementations ─────────────────────────────────────────────
-    def _set_theme(self, name: str | None) -> None:
-        # Defensive: the predicate already rejects ``None`` / empty, but the
-        # type narrows here too for mypy. Idempotency note: when the requested
-        # preset is already active *and* ``follows_system`` is already False,
-        # no message is emitted (handled by ``_apply_model`` equality guard).
-        if name is None or not name:
+    def _set_theme(self, name: str) -> None:
+        # Idempotency note: when the requested preset is already active *and*
+        # ``follows_system`` is already False, no message is emitted (handled by
+        # ``_apply_model`` equality guard).
+        if not name:
             return
         if name not in PRESETS:
             raise ValueError(f"Unknown theme preset: {name!r}. Known presets: {sorted(PRESETS)!r}.")
