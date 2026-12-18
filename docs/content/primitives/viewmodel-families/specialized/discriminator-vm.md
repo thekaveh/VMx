@@ -154,7 +154,7 @@ records why.
 
 The modal stack holds keys only. Keep per-modal data in your own frame array
 that follows `ModalDepth`. The
-[payloads decision](../../../../../spec/ADRs/0416-discriminator-modal-payloads-not-adopted.md)
+[payloads decision](../../../../../spec/ADRs/0415-discriminator-modal-payloads-not-adopted.md)
 records why.
 
 <!-- checked-snippet: langs/typescript/tests/unit/discriminatorFramesRecipe.test.ts#modal-frames -->

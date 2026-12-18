@@ -1279,7 +1279,6 @@ v3.30.0 also names Rust `ForwardingCompositeVm` in chapter 13 §4: it lists the 
 
 v3.30.0 also amends ADR-0282 rule 4: a modeled setter publishes `ModeledHint` when the committed hint differs from the last hint published, so a nested assignment that keeps the hint publishes it once (ADR-0396, #2737). CVM-013 gains a case; no conformance ID is added.
 
-<<<<<<< HEAD
 v3.30.0 also adds `ChangeSet.Pending` and `SelectionSet.Changed` to the chapter 03 §3.6 channel list, and makes a `ChangeSet` mark or disposal and a `SelectionSet` operation or disposal call-fed, so one failing subscriber no longer stops the others (ADR-0398, `COL-098`, #2783).
 
 v3.30.0 also records that Rust getters of private change channels return subscribe-only handles: `MessageStream` for a hub and `ReadOnlyValueStream<T>` for a typed stream, so a caller can subscribe but cannot send or dispose. Triggers and derived-property sources accept either form; the `hub()` getters are unchanged (ADR-0399, #1846). No conformance ID is added.
@@ -1311,6 +1310,8 @@ v3.30.0 also records that root view-model builders keep an explicit dispatcher; 
 v3.30.0 also records that TypeScript 4.0 declares `ICommandOf<in T>` and `RelayCommandOf<in T>`, and that 3.x keeps its declarations (ADR-0413, #1985). No behavior changes in this release on account of it.
 
 v3.30.0 also records that `DerivedProperty` keeps a push-only contract, with no pull recompute and no `model` alias; a refresh source covers inputs that are not streams (ADR-0414, #142). No conformance ID is added.
-=======
+
 v3.30.0 also records that the `DiscriminatorVM` modal stack stays key-only; a consumer keeps per-modal data in its own frame array (ADR-0416, #143). No conformance ID is added.
->>>>>>> 4483d330 (docs(state): keep the DiscriminatorVM modal stack key-only; add a frame recipe)
+=======
+v3.30.0 also records that the `DiscriminatorVM` modal stack stays key-only; a consumer keeps per-modal data in its own frame array (ADR-0415, #143). No conformance ID is added.
+>>>>>>> 642af49 (docs(spec): number the ADR 0415, the next free number (#143))

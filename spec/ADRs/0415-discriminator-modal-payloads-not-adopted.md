@@ -1,4 +1,4 @@
-# ADR 0416 — DiscriminatorVM modal payloads not adopted
+# ADR 0415 — DiscriminatorVM modal payloads not adopted
 
 - **Status:** Accepted
 - **Date:** 2026-12-18
