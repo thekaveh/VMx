@@ -1449,6 +1449,21 @@ its status and parent
 
 (Added in spec 3.30.0 per ADR-0224 and ADR-0226.)
 
+### AGG-009 — An aggregate refuses a registered member, and no failed population disposes it
+
+**Given** a leaf VM `holder` that registered a leaf VM `member` with the
+member-disposal helper, and a fresh leaf VM `fresh`
+**When** an `AggregateVM2` whose factories return `member` and `fresh` is
+constructed
+**Then** the ownership preflight refuses the population with the error for an
+owned component, `member` keeps its status, and `fresh` is `Disposed`
+**And** in C#, Python, TypeScript and Rust, when the first factory returns
+`member` and the second fails (a throw, or a panic in Rust), the failure
+propagates and `member` keeps its status
+**And** `holder.dispose()` disposes `member`
+
+(Added in spec 3.30.0 per ADR-0407.)
+
 ______________________________________________________________________
 
 ## 11. Forwarding (`FWD-NNN`)

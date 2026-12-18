@@ -70,13 +70,16 @@ Previously populated slots and their parent links are restored when a later
 slot fails. Consumers must explicitly remove a component from a mutable parent
 before supplying it to an aggregate; a component cannot be transferred out of
 an existing aggregate because doing so would leave an invalid empty slot.
+A factory that returns a view-model that another view-model registered as its
+member (chapter 02 §7.1) fails the same way, with the same error.
 
 A population fails before its commit when a slot factory throws or when the
 reservation or ownership preflight refuses it. The failed population disposes
 each candidate that it built and that nobody owns (ADR-0224). It skips a
-candidate that has a parent, a candidate that another ownership transaction
-holds, and a candidate that is an owner on the aggregate's ancestor chain. It
-disposes each canonical ownership identity once. The cleanup is best-effort:
+candidate that has a parent, a candidate that another view-model registered
+as its member, a candidate that another ownership transaction holds, and a
+candidate that is an owner on the aggregate's ancestor chain. It disposes each
+canonical ownership identity once. The cleanup is best-effort:
 a disposal failure does not replace the population's failure, which
 propagates. Swift factories cannot throw, so Swift applies the rule to a
 refused preflight only. A Rust factory fails by panicking: Rust applies the rule to a refused preflight
@@ -163,6 +166,7 @@ of each ID.
 | `AGG-006`            | §2 construction, §3 destruction (ADR-0034)                                |
 | `AGG-007`            | §4 reconstruction transactions (ADR-0125)                                 |
 | `AGG-008`            | §2 construction, §4 reconstruction candidate cleanup (ADR-0224, ADR-0226) |
+| `AGG-009`            | §2 construction: a registered member (ADR-0407)                           |
 | `DISP-001`           | §5 repeated aggregate disposal                                            |
 
 Focused aggregate regression tests in all five flavors cover factory
