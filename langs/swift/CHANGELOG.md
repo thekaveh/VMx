@@ -1382,6 +1382,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - `attachMany` rejects a resent parked item once when its key or parent-key selector fails, in the classify phase and in the index phase. Before, the parked copy and the incoming copy each got a `.selectorFailed` rejection (`HIER-029`, ADR-0281, #2739).
 
+- A keyed `messages(from:)` subscriber skips the delivery during which it subscribed, and receives each message once while the hub's router re-attaches. Each keyed delivery carries the number of its hub delivery, and a router that is no longer the attached one delivers nothing (spec 03 §3.1, §3.7 rules 1 and 4, `HUB-016`, #2785).
+
 ## [3.31.0] — unreleased source version
 
 ### Changed
