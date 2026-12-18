@@ -424,6 +424,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - Factory population checks duplicate child identities with one identity set, so the check is linear instead of comparing each candidate with every earlier one. The exception and its message are unchanged (#2503, #2743).
 
+- `AsyncRelayCommand` documents that it ignores a passed parameter (ADR-0416, #1595).
+
 ### Deprecated
 
 - `DerivedProperty.FromMany`: use `FromSources` (ADR-0327, #1586).
