@@ -35,6 +35,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
 
+Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). C# already discards the `Reset` failure on that path, its stream-fed route; no source change.
+
 - `ExpandableState.SetExpanded(bool expanded)` sets the expansion from a Boolean: true has the effect of `Expand()` and false of `Collapse()` (spec/05 §8, ADR-0339, EXP-010). A call with the current value emits nothing on `IsExpandedChanged` and re-evaluates no command, and a call after `Dispose()` does nothing. `IsExpanded` stays read-only.
 
 - The writable modeled `ComponentVM<M>` takes an optional model equality: `ComponentVMOptions<M>.ModelEquals`, the `ComponentVMBuilder<M>.ModelEquals(...)` step and a protected constructor overload (spec/05 §3.4, ADR-0338, CVM-017). It is called as `equals(current, candidate)` before each assignment; true makes the assignment silent, and a throwing equality reaches the caller with the model unchanged. Without it the default `EqualityComparer<M>.Default` applies. Construction, `RepublishModel` and the read-only variants do not call it.
