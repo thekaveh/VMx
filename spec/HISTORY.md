@@ -1282,3 +1282,5 @@ v3.30.0 also amends ADR-0282 rule 4: a modeled setter publishes `ModeledHint` wh
 v3.30.0 also adds `ChangeSet.Pending` and `SelectionSet.Changed` to the chapter 03 §3.6 channel list, and makes a `ChangeSet` mark or disposal and a `SelectionSet` operation or disposal call-fed, so one failing subscriber no longer stops the others (ADR-0398, `COL-098`, #2783).
 
 v3.30.0 also records that Rust getters of private change channels return subscribe-only handles: `MessageStream` for a hub and `ReadOnlyValueStream<T>` for a typed stream, so a caller can subscribe but cannot send or dispose. Triggers and derived-property sources accept either form; the `hub()` getters are unchanged (ADR-0399, #1846). No conformance ID is added.
+
+v3.30.0 also makes the Rust `Constructable`, `Destructable` and `Reconstructable` traits return `VmxResult<()>` (ADR-0400, #1840). The blanket implementations return the transition error; a construct deferred behind a background destruct reports its error on the node's background failure stream. The other four flavors already raise, and no conformance ID is added.

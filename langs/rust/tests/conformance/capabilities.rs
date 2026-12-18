@@ -6,7 +6,7 @@ use vmx::{
     CurrentDeletable, CurrentUpdatable, Deletable, Deselectable, Destructable, Expandable,
     ExpansionTogglable, FilterPredicate, Filterable, Managable, NewCreatable, Pageable,
     PagedComposition, Reconstructable, Savable, Searchable, SearchableState, Selectable,
-    SelectionTogglable, Updatable,
+    SelectionTogglable, Updatable, VmxResult,
 };
 
 #[derive(Default)]
@@ -178,21 +178,27 @@ impl Constructable for Fixture {
     fn can_construct(&self) -> bool {
         true
     }
-    fn construct(&self) {}
+    fn construct(&self) -> VmxResult<()> {
+        Ok(())
+    }
 }
 
 impl Destructable for Fixture {
     fn can_destruct(&self) -> bool {
         true
     }
-    fn destruct(&self) {}
+    fn destruct(&self) -> VmxResult<()> {
+        Ok(())
+    }
 }
 
 impl Reconstructable for Fixture {
     fn can_reconstruct(&self) -> bool {
         true
     }
-    fn reconstruct(&self) {}
+    fn reconstruct(&self) -> VmxResult<()> {
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -563,4 +569,35 @@ fn pageable_contract() {
     assert_eq!(Pageable::page_count(&pages), 1);
     assert_eq!(Pageable::current_page_index(&pages), 0);
     assert!(!Pageable::is_paging_enabled(&pages));
+}
+
+/// CAP-018 — the lifecycle capabilities return the transition result (#1840).
+#[test]
+fn lifecycle_capabilities_return_the_transition_result() {
+    let vm = ComponentVm::builder()
+        .name("leaf")
+        .model(1)
+        .services(vmx::MessageHub::new(), vmx::NullDispatcher::new())
+        .build()
+        .unwrap();
+    vm.on_construct(|| Err(vmx::VmxError::Other("hook failed".into())));
+
+    assert!(matches!(
+        Constructable::construct(&vm),
+        Err(vmx::VmxError::Other(_))
+    ));
+    assert_eq!(vm.status(), vmx::ConstructionStatus::Destructed);
+
+    vmx::VmNode::dispose(&vm).unwrap();
+    assert!(matches!(
+        Constructable::construct(&vm),
+        Err(vmx::VmxError::InvalidLifecycleTransition {
+            from: vmx::ConstructionStatus::Disposed,
+            operation: "construct"
+        })
+    ));
+    assert!(matches!(
+        Destructable::destruct(&vm),
+        Err(vmx::VmxError::InvalidLifecycleTransition { .. })
+    ));
 }

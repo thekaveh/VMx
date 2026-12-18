@@ -718,7 +718,7 @@ fn reconstruct_during_a_transition_names_the_transient_status() {
 
 /// The Reconstructable trait reconstructs only from Constructed
 #[test]
-fn reconstructable_trait_does_nothing_outside_constructed() {
+fn reconstructable_trait_refuses_outside_constructed() {
     use vmx::Reconstructable;
     let hub = MessageHub::new();
     let child = ComponentVm::builder()
@@ -728,8 +728,15 @@ fn reconstructable_trait_does_nothing_outside_constructed() {
         .build()
         .unwrap();
 
-    Reconstructable::reconstruct(&child);
+    let result = Reconstructable::reconstruct(&child);
 
+    assert!(matches!(
+        result,
+        Err(vmx::VmxError::InvalidLifecycleTransition {
+            from: ConstructionStatus::Destructed,
+            operation: "reconstruct"
+        })
+    ));
     assert_eq!(child.status(), ConstructionStatus::Destructed);
 }
 
@@ -1082,7 +1089,7 @@ fn reconstruct_through_the_trait<N: VmNode>(node: &N, dispatcher: &ManualDispatc
     dispatcher.drain();
     assert_eq!(node.status(), ConstructionStatus::Constructed);
 
-    Reconstructable::reconstruct(node);
+    Reconstructable::reconstruct(node).unwrap();
     dispatcher.drain();
 
     assert_eq!(node.status(), ConstructionStatus::Constructed);
@@ -1146,7 +1153,7 @@ fn reconstructable_trait_rebuilds_a_synchronous_component() {
         .unwrap();
     child.construct().unwrap();
 
-    Reconstructable::reconstruct(&child);
+    Reconstructable::reconstruct(&child).unwrap();
 
     assert_eq!(child.status(), ConstructionStatus::Constructed);
 }

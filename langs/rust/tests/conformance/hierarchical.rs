@@ -1029,7 +1029,7 @@ fn eager_construction_skips_a_disposed_child() {
 
     // construct() and reconstruct() must not fail: the walk skips the disposed child.
     root.construct().unwrap();
-    Reconstructable::reconstruct(&root);
+    Reconstructable::reconstruct(&root).unwrap();
 
     assert_eq!(root.status(), ConstructionStatus::Constructed);
     assert_eq!(b.status(), ConstructionStatus::Constructed);
