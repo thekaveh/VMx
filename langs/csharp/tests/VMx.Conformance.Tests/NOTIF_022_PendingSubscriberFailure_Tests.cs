@@ -94,4 +94,22 @@ public class NOTIF_022_PendingSubscriberFailure_Tests
         postAError.Should().BeOfType<InvalidOperationException>("thread A raises its own failure");
         postB.IsFaulted.Should().BeFalse("thread B does not raise thread A's failure");
     }
+
+    /// <summary>NOTIF-022: a subscriber that throws stays attached and receives later snapshots.</summary>
+    [Fact, Trait("Conformance", "NOTIF-022")]
+    public void NOTIF_022_Failing_Pending_Subscriber_Stays_Attached()
+    {
+        using var hub = new NotificationHub();
+        var seen = new List<int>();
+        var armed = true;
+        using var sub = hub.Pending.Subscribe(list =>
+        {
+            seen.Add(list.Count);
+            if (armed && list.Count == 1) { armed = false; throw new InvalidOperationException("boom"); }
+        });
+        Action post1 = () => _ = hub.Post(new Notification(NotificationType.Notification, "n1"));
+        post1.Should().Throw<InvalidOperationException>();
+        _ = hub.Post(new Notification(NotificationType.Notification, "n2"));
+        string.Join(",", seen).Should().Be("0,1,2");
+    }
 }

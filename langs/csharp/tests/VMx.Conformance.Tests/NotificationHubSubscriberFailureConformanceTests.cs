@@ -69,4 +69,49 @@ public sealed class NotificationHubSubscriberFailureTests
         post.Should().Throw<InvalidOperationException>();
         completed.Should().Be(1, "the reentrant Dispose still completes Pending");
     }
+
+    [Fact]
+    public void A_Subscriber_Whose_First_Snapshot_Throws_Is_Not_Left_Attached()
+    {
+        using var hub = new NotificationHub();
+        var calls = 0;
+        Action subscribe = () => hub.Pending.Subscribe(_ =>
+        {
+            calls++;
+            if (calls == 1) throw new InvalidOperationException("replay failed");
+        }).Dispose();
+
+        subscribe.Should().Throw<InvalidOperationException>();
+        Action post = () => _ = hub.Post(new Notification(NotificationType.Notification, "n1"));
+
+        post.Should().NotThrow("the observer whose replay threw is no longer in the list");
+        calls.Should().Be(1, "the observer whose replay threw gets no later snapshot");
+    }
+
+    [Fact]
+    public void A_Snapshot_Delivered_During_A_Replay_Arrives_After_The_Replay()
+    {
+        using var hub = new NotificationHub();
+        var recorded = new List<int>();
+        using var inReplay = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var first = true;
+        IDisposable? subscription = null;
+        var subscriber = new Thread(() => subscription = hub.Pending.Subscribe(list =>
+        {
+            if (first) { first = false; inReplay.Set(); release.Wait(TimeSpan.FromSeconds(5)); }
+            lock (recorded) recorded.Add(list.Count);
+        }));
+        subscriber.Start();
+        inReplay.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        var poster = new Thread(() => _ = hub.Post(new Notification(NotificationType.Notification, "n2")));
+        poster.Start();
+        poster.Join(TimeSpan.FromMilliseconds(300)); // let the post reach its delivery
+        release.Set();
+        subscriber.Join(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        poster.Join(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        recorded.Should().HaveCount(2, "the replay comes first and the newer snapshot last")
+            .And.ContainInOrder(0, 1);
+        subscription?.Dispose();
+    }
 }

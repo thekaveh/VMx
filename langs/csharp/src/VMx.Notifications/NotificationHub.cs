@@ -1,5 +1,4 @@
 using System.Reactive.Disposables;
-using System.Reactive.Linq;
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
 
@@ -22,6 +21,24 @@ public sealed class NotificationHub : INotificationHub, IDisposable
         public bool Waited { get; set; }
     }
 
+    // Subscribes the observer directly, not through Observable.Create: Rx's
+    // auto-detach observer would dispose a subscriber the first time it threw
+    // (spec/03 §3.6 rule 2, ADR-0274).
+    private sealed class PendingStream(NotificationHub hub) : IObservable<IReadOnlyList<Notification>>
+    {
+        public IDisposable Subscribe(IObserver<IReadOnlyList<Notification>> observer)
+        {
+            ThrowHelper.ThrowIfNull(observer, nameof(observer));
+            return hub.SubscribePending(observer);
+        }
+    }
+
+    // Serializes a new subscriber's replay with the deliveries, so a newer snapshot
+    // reaches that subscriber only after its replay (#2776). Lock order: take
+    // _deliveryGate first and _lock second; never take _deliveryGate while holding
+    // _lock. Known limit, as in 3.29: a replay handler that blocks until another
+    // thread's drainer runs can deadlock, because that drainer waits on this gate.
+    private readonly object _deliveryGate = new();
     private readonly object _lock = new();
     private readonly List<Notification> _pending = new();
     private readonly Dictionary<Notification, TaskCompletionSource<NotificationReaction>> _waiters = new();
@@ -36,20 +53,46 @@ public sealed class NotificationHub : INotificationHub, IDisposable
     /// <remarks>
     /// A subscription made after <see cref="Dispose"/> returns receives
     /// completion only: no value and no error (ADR-0197, NOTIF-020).
+    /// A subscriber that throws stays attached and receives later snapshots (ADR-0274).
     /// </remarks>
-    public IObservable<IReadOnlyList<Notification>> Pending =>
-        Observable.Create<IReadOnlyList<Notification>>(SubscribePending);
+    public IObservable<IReadOnlyList<Notification>> Pending => new PendingStream(this);
 
     private IDisposable SubscribePending(IObserver<IReadOnlyList<Notification>> observer)
     {
-        IReadOnlyList<Notification> current;
         bool completionOnly;
-        lock (_lock)
+        // The replay runs under the delivery gate, so a snapshot that another thread
+        // delivers reaches this observer only after its replay (#2776).
+        lock (_deliveryGate)
         {
-            completionOnly = _disposed || _completed;
-            current = _current;
+            IReadOnlyList<Notification> current;
+            lock (_lock)
+            {
+                completionOnly = _disposed || _completed;
+                current = _current;
+                if (!completionOnly)
+                    _observers = _observers.Append(observer).ToArray();
+            }
             if (!completionOnly)
-                _observers = _observers.Append(observer).ToArray();
+            {
+                // A Post from inside the replay is a nested call: it does not wait for a
+                // drainer that may be blocked on this gate (ADR-0280).
+                s_deliveryDepth++;
+                try
+                {
+                    observer.OnNext(current);
+                }
+                catch
+                {
+                    // A failing replay leaves Subscribe with no subscription handle, so the
+                    // observer must not stay in the list (#2782).
+                    Unsubscribe(observer);
+                    throw;
+                }
+                finally
+                {
+                    s_deliveryDepth--;
+                }
+            }
         }
         // A subscription after Dispose receives completion only (ADR-0197, NOTIF-020).
         if (completionOnly)
@@ -57,7 +100,6 @@ public sealed class NotificationHub : INotificationHub, IDisposable
             observer.OnCompleted();
             return Disposable.Empty;
         }
-        observer.OnNext(current);
         return Disposable.Create(() => Unsubscribe(observer));
     }
 
@@ -189,10 +231,14 @@ public sealed class NotificationHub : INotificationHub, IDisposable
     private void DeliverSnapshot(IReadOnlyList<Notification> snapshot)
     {
         IObserver<IReadOnlyList<Notification>>[] observers;
-        lock (_lock)
+        // The gate waits for a replay in progress; the observer calls run outside both locks.
+        lock (_deliveryGate)
         {
-            _current = snapshot;
-            observers = _observers;
+            lock (_lock)
+            {
+                _current = snapshot;
+                observers = _observers;
+            }
         }
         Exception? first = null;
         foreach (var observer in observers)
@@ -213,11 +259,15 @@ public sealed class NotificationHub : INotificationHub, IDisposable
     private void DeliverCompletion()
     {
         IObserver<IReadOnlyList<Notification>>[] observers;
-        lock (_lock)
+        // The gate waits for a replay in progress; the observer calls run outside both locks.
+        lock (_deliveryGate)
         {
-            _completed = true;
-            observers = _observers;
-            _observers = Array.Empty<IObserver<IReadOnlyList<Notification>>>();
+            lock (_lock)
+            {
+                _completed = true;
+                observers = _observers;
+                _observers = Array.Empty<IObserver<IReadOnlyList<Notification>>>();
+            }
         }
         Exception? first = null;
         foreach (var observer in observers)
