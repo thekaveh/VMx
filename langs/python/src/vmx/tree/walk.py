@@ -1,6 +1,6 @@
 """Depth-first walk / find over a VMx hierarchy.
 
-See spec/13-tree-utilities.md (UTIL-001..004, UTIL-006 and UTIL-007).
+See spec/13-tree-utilities.md (UTIL-001..004, UTIL-005 and UTIL-006).
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Conformance tests: UTIL-001..004, UTIL-006 and UTIL-007 (spec v1.1 — Tree utilities)."""
+"""Conformance tests: UTIL-001..004, UTIL-005 and UTIL-006 (spec v1.1 — Tree utilities)."""
 
 from __future__ import annotations
 
@@ -325,9 +325,9 @@ def test_walk_propagates_type_error_from_iter_instead_of_reading_components() ->
         find(node, lambda _: False)
 
 
-@pytest.mark.conformance("UTIL-006")
-def test_UTIL_006_walk_yields_a_node_once_per_path_that_reaches_it() -> None:
-    """UTIL-006: a tree node that a composite also holds is yielded once per
+@pytest.mark.conformance("UTIL-005")
+def test_UTIL_005_walk_yields_a_node_once_per_path_that_reaches_it() -> None:
+    """UTIL-005: a tree node that a composite also holds is yielded once per
     path, in pre-order, and find returns the first match (spec/13 §2, ADR-0401)."""
     h = _hub()
     d = _dispatcher()
@@ -359,9 +359,9 @@ class _Panel(ComponentVM):
         return iter(self._kids)
 
 
-@pytest.mark.conformance("UTIL-007")
-def test_UTIL_007_a_view_model_contributes_children_through_its_tree_children_hook() -> None:
-    """UTIL-007: walk, find and walk_expanded read a non-container view-model's
+@pytest.mark.conformance("UTIL-006")
+def test_UTIL_006_a_view_model_contributes_children_through_its_tree_children_hook() -> None:
+    """UTIL-006: walk, find and walk_expanded read a non-container view-model's
     children from ``__iter__``, and a view-model without one is a leaf
     (spec/13 §2, ADR-0402)."""
     h = _hub()

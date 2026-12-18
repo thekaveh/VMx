@@ -169,8 +169,8 @@ of each ID.
 
 | IDs                                | Rules                                              |
 | ---------------------------------- | -------------------------------------------------- |
-| `UTIL-001`, `UTIL-002`, `UTIL-006` | §2 `walk`                                          |
-| `UTIL-007`                         | §2 tree-children hook                              |
+| `UTIL-001`, `UTIL-002`, `UTIL-005` | §2 `walk`                                          |
+| `UTIL-006`                         | §2 tree-children hook                              |
 | `UTIL-003`                         | §3 `find`                                          |
 | `UTIL-004`                         | §6.1 invalid factory output                        |
 | `EXP-005`                          | §5 expand-aware traversal                          |

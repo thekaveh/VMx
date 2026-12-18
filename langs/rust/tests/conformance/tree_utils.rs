@@ -556,7 +556,7 @@ impl Names {
     }
 }
 
-/// UTIL-007 — A view-model contributes children through its tree-children hook
+/// UTIL-006 — A view-model contributes children through its tree-children hook
 #[test]
 fn a_view_model_contributes_children_through_its_tree_children_hook() {
     let mut names = Names::default();

@@ -6,7 +6,7 @@
 // UTIL-001 walk(_:)  — DFS pre-order traversal returning every reachable node.
 // UTIL-002            — empty/nil aggregate slots are skipped during traversal.
 // UTIL-003 find(_:where:) — returns first matching node, short-circuits on match.
-// UTIL-007 TreeChildrenProviding — a view-model that is not a container lists
+// UTIL-006 TreeChildrenProviding — a view-model that is not a container lists
 //                      the children the walks visit (ADR-0402).
 //
 // All three throw `HierarchyError.invalidFactoryOutput` when they reach a
@@ -79,7 +79,7 @@ extension HierarchicalVM: _TreeContainer {
 /// `walk(_:)`, `walkExpanded(_:)` and `find(_:where:)` read `treeChildren` from a
 /// conforming view-model that is not a `CompositeVM`, `GroupVM`, `AggregateVM1`
 /// to `AggregateVM6` or `HierarchicalVM`. A view-model that is neither a
-/// container nor conforming is a leaf (ADR-0402, UTIL-007).
+/// container nor conforming is a leaf (ADR-0402, UTIL-006).
 public protocol TreeChildrenProviding: AnyObject {
     /// The children, in walk order. A thrown error propagates from the walk.
     var treeChildren: [ComponentVMBase] { get throws }

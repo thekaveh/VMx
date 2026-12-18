@@ -1680,7 +1680,7 @@ three times
 > Spec: `13-tree-utilities.md` §2, ADR-0401. Rust refuses to add `n` to
 > `favorites` with `InconsistentParent` (ADR-0009 §2.46), so `n` has one path.
 
-### UTIL-007 — A view-model contributes children through its tree-children hook
+### UTIL-006 — A view-model contributes children through its tree-children hook
 
 **Given** a view-model `Panel` that is not a container, aggregate or `HierarchicalVM` and whose
 tree-children hook yields `A` then `B`, where `A`'s hook yields `C`, and a plain view-model `D`

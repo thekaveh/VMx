@@ -1,5 +1,5 @@
 //
-// Tree-utilities conformance tests — UTIL-001..003, UTIL-006 and UTIL-007
+// Tree-utilities conformance tests — UTIL-001..003, UTIL-005 and UTIL-006
 // (spec/13-tree-utilities.md).
 // Ports langs/typescript/tests/conformance/treeUtilities.test.ts.
 //
@@ -146,9 +146,9 @@ final class TreeUtilitiesTests: XCTestCase {
         XCTAssertNil(missing)
     }
 
-    /// UTIL-006 — walk yields a node once per path that reaches it, in
+    /// UTIL-005 — walk yields a node once per path that reaches it, in
     /// pre-order, and find returns the first match (spec/13 §2, ADR-0401).
-    func testUtil006WalkYieldsANodeOncePerPath() throws {
+    func testUtil005WalkYieldsANodeOncePerPath() throws {
         let hub = MessageHub()
         let dispatcher = ImmediateDispatcher.shared
         let n = PathNode(
@@ -169,10 +169,10 @@ final class TreeUtilitiesTests: XCTestCase {
         XCTAssertTrue(found === n)
     }
 
-    /// UTIL-007 — A view-model contributes children through its tree-children hook
+    /// UTIL-006 — A view-model contributes children through its tree-children hook
     /// (`TreeChildrenProviding`), and a view-model without one is a leaf
     /// (spec/13 §2, ADR-0402).
-    func testUtil007TreeChildrenHook() throws {
+    func testUtil006TreeChildrenHook() throws {
         let b = makeLeaf("B")
         let c = makeLeaf("C")
         let a = Panel("A", [c])

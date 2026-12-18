@@ -24,7 +24,7 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current`, and `walk` yields a node once per path (ADR-0401, #1960).
 
-- `UTIL-007` conformance test: `walk`, `find` and `walk_expanded` read the children of a view-model that is not a container from its `__iter__`, its tree-children hook, and a view-model without one is a leaf (spec/13 §2, ADR-0402, #1612).
+- `UTIL-006` conformance test: `walk`, `find` and `walk_expanded` read the children of a view-model that is not a container from its `__iter__`, its tree-children hook, and a view-model without one is a leaf (spec/13 §2, ADR-0402, #1612).
 
 - `vmx.testing`: `ManualDispatcher`, `create_test_services()`, and property and collection change recorders (ADR-0351, #367).
 

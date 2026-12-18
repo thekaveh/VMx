@@ -323,7 +323,7 @@ describe("UTIL-005", () => {
 });
 
 // ---------------------------------------------------------------------------
-// UTIL-007
+// UTIL-006
 // ---------------------------------------------------------------------------
 
 /** A view-model that is not a container and lists its children through
@@ -347,7 +347,7 @@ class Panel extends ComponentVMBase {
   }
 }
 
-describe("UTIL-007", () => {
+describe("UTIL-006", () => {
   it("a view-model contributes children through its tree-children hook", () => {
     const hub = makeHub();
     const disp = makeDispatcher();

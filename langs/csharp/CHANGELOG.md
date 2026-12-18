@@ -27,7 +27,7 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current`, and `walk` yields a node once per path (ADR-0401, #1960).
 
-- `UTIL-007` conformance test: `Walk`, `Find` and `WalkExpanded` read the children of a view-model that is not a container from its `IEnumerable<IComponentVM>` implementation, its tree-children hook, and a view-model without one is a leaf (spec/13 §2, ADR-0402, #1612).
+- `UTIL-006` conformance test: `Walk`, `Find` and `WalkExpanded` read the children of a view-model that is not a container from its `IEnumerable<IComponentVM>` implementation, its tree-children hook, and a view-model without one is a leaf (spec/13 §2, ADR-0402, #1612).
 
 - `ExpandableState.SetExpanded(bool expanded)` sets the expansion from a Boolean: true has the effect of `Expand()` and false of `Collapse()` (spec/05 §8, ADR-0339, EXP-010). A call with the current value emits nothing on `IsExpandedChanged` and re-evaluates no command, and a call after `Dispose()` does nothing. `IsExpanded` stays read-only.
 

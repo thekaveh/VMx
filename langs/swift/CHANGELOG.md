@@ -26,7 +26,7 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - `TreeChildrenProviding` lets a view-model list the children that `walk`, `find` and `walkExpanded` visit. A view-model that is not a VMx container conforms with a `treeChildren` property, and an error that it throws propagates from the walk; a view-model that neither is a container nor conforms stays a leaf (spec/13 §2, ADR-0402, #1612).
 
-- `UTIL-007` conformance test: `walk`, `find` and `walkExpanded` read the children of a view-model that is not a container from `TreeChildrenProviding`, its tree-children hook, and a view-model without one is a leaf (ADR-0402, #1612).
+- `UTIL-006` conformance test: `walk`, `find` and `walkExpanded` read the children of a view-model that is not a container from `TreeChildrenProviding`, its tree-children hook, and a view-model without one is a leaf (ADR-0402, #1612).
 
 - `ManualDispatcher` reports `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCount`, as the Rust `ManualDispatcher` does (#1670).
 

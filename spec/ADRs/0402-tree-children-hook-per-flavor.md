@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-18
-- **Spec version:** 3.30.0 (chapter 13 §2, §5 and §7; `UTIL-007`)
+- **Spec version:** 3.30.0 (chapter 13 §2, §5 and §7; `UTIL-006`)
 - **Related:** [ADR-0058](0058-v3-hold-explicit-aggregate-arity-surface.md),
   [ADR-0207](0207-rust-filtered-views-and-heterogeneous-tree-walks.md),
   [ADR-0212](0212-batch-attachment-indexes-attached-subtrees.md),
@@ -67,7 +67,7 @@ Chapter 13 §2 states this as one `children` rule that `walk`, `find` and
 `walk_expanded` share: `HierarchicalVM` children, then `CompositeVM` or
 `GroupVM` children, then the non-null aggregate slots, then the hook, and
 otherwise none. §5 reads children with the same rule, gated only by the
-`IExpandable` check. `UTIL-007` pins the rule in all five flavors.
+`IExpandable` check. `UTIL-006` pins the rule in all five flavors.
 
 ### 2.2 `components()` is not a hook
 
@@ -124,7 +124,7 @@ land takes the next free `UTIL` ID and merges the §2 pseudocode.
 - Chapter 13 §2 has one child rule, and §5 reuses it. The introduction names
   three helpers, §5 drops the history sentence, and the Swift and Rust return
   shapes are stated only in §4.
-- `UTIL-007` joins chapter 12 §14, with one passing test in each flavor.
+- `UTIL-006` joins chapter 12 §14, with one passing test in each flavor.
 - Swift adds `TreeChildrenProviding`, an additive public API change.
 - Python `walk`, `walk_expanded` and `find` read `components()` only from
   `_AggregateVMBase` subclasses. A Python view-model that listed its children
@@ -133,7 +133,7 @@ land takes the next free `UTIL` ID and merges the §2 pseudocode.
 - TypeScript deprecates the `components()` route for view-models that are not
   aggregates and removes it in 4.0 (ADR-0009 §2.47, #2788).
 - C# and Rust code does not change.
-- Walk order, `UTIL-001` to `UTIL-006`, `HierarchicalVM` descent (chapter 13
+- Walk order, `UTIL-001` to `UTIL-005`, `HierarchicalVM` descent (chapter 13
   §6) and the ADR-0212 error rule do not change.
 
 ## 5. Rejected alternatives
