@@ -44,6 +44,7 @@ on:
       - "examples/python/tk/note_recipe/**"
       - "examples/python/textual/notes_showcase/tests/views/data_table_recipe.py"
       - "examples/python/textual/notes_showcase/tests/views/textual_recipe.py"
+      - "examples/swift/notes-showcase/Sources/NotesShowcaseCore/ViewModels/ForegroundExecution.swift"
       - "examples/typescript/integration-recipes/**"
       - "examples/typescript/react/notes-showcase/tests/recipes/**"
       - "packages/react/tests/migration.test.tsx"
