@@ -27,7 +27,10 @@ The spec covers these areas. [`README.md`](README.md) lists every chapter, and
   layer is the host application's responsibility.
 - Virtualization. See ADR-0005.
 - Navigation routing, persistence, serialization. These are application concerns, not
-  framework concerns.
+  framework concerns. Persistence here means storage, wire formats and a
+  general capture and restore contract on view-models (ADR-0426). A view-model
+  can still expose its state through ordinary members that the host reads,
+  stores and sets.
 - A unified, locked-step version across language flavors. Each flavor versions
   independently; the spec version is the shared anchor (see ADR-0006 for the
   idiomatic-per-language stance).
