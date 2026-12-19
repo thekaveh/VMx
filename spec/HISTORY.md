@@ -1316,3 +1316,5 @@ v3.30.0 also records that the `DiscriminatorVM` modal stack stays key-only; a co
 v3.30.0 also records in chapter 04 §10.1 that `AsyncRelayCommand` has no typed-parameter variant and ignores a passed parameter, as `RelayCommand` does; an async action with an argument uses a per-item view-model's own command (ADR-0416, #1595). No conformance ID is added.
 
 v3.30.0 also records that VMx adds no hook before the dispose cascade; construct-scoped reaction teardowns (ADR-0237) and members cover that need (ADR-0417, #1613). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no disposed predicate; an async method compares the public status with `Disposed` after each await, and the lifecycle docs show the check in five flavors (ADR-0418, #1614). No conformance ID is added.

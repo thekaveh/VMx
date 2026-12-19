@@ -433,8 +433,8 @@ a no-op (spec 02 §4), and the teardown section says not to add a consumer-side
 disposed flag to serialize teardown paths (docs §6.8.6). All four VMx starters
 keep such a flag, a count from a text search at this revision.
 
-**Replacement.** Read the base `Status`. Until #1614 decides a disposed predicate,
-the `Status` check is the replacement.
+**Replacement.** Read the base `Status`. VMx adds no disposed predicate
+(ADR-0418), so the `Status` check is the replacement.
 
 | Flavor     | Spelling                                   |
 | ---------- | ------------------------------------------ |

@@ -417,6 +417,7 @@ test cleanup ┘
 Do not add a second consumer-side disposed flag merely to serialize those
 paths. Keep ownership explicit: dispose the root and any independently owned
 services, but do not dispose caller-owned objects through non-owning wrappers.
+For async work, check the status after each await instead ([Checking For Disposal After An Await](../architecture/lifecycle-messaging.md#544-checking-for-disposal-after-an-await)).
 
 The owned-resource contract is covered by `DISP-007..013` and ADR-0090. Inert
 modeled assignment is covered by `DISP-014` and ADR-0091.
