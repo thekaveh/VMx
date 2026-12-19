@@ -1326,3 +1326,5 @@ v3.30.0 also records that VMx adds no foreground-hop helper; the services page s
 v3.30.0 also records the rejection of an `ObservableList` range append and capacity bound, with recipes in the docs (ADR-0421, #1633). No conformance ID is added.
 
 v3.30.0 also records that VMx adds no `NotificationListVM` and writes seven rules for an application-owned notification list into the chapter 16 §8.1 recipe, with no conformance ID (ADR-0422, #1639).
+
+v3.30.0 also records that VMx ships no key-binding table package; key bindings stay in the host application, next to its action ids (ADR-0423, #1646). No conformance ID is added.
