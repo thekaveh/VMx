@@ -83,6 +83,13 @@ returns an empty list; a caller subscribes to `pending_stream()` instead
 `post_notification`, `resolve`, `pending` and `pending_stream`, and
 `NotificationHub` and `NullNotificationHub` both implement it.
 
+Swift `post(_:)` is `async` and returns the reaction. Swift also declares
+`postWithoutWaiting(_:)` on `NotificationHubProtocol`. It adds the notification
+to the pending list and enqueues the new `Pending` snapshot before it returns,
+and the caller gets no reaction. A later `resolve` removes it, and an `async`
+`post` of the same instance joins it as a waiter. A call for a notification that
+is already pending, or a call after dispose, does nothing (ADR-0300).
+
 ### 2.1 `Post` semantics
 
 - Adds `notification` to the pending list.
@@ -90,6 +97,11 @@ returns an empty list; a caller subscribes to `pending_stream()` instead
 - Returns an awaitable that completes when `Resolve(notification, …)` is
   called for this exact instance. The completed value is the
   `NotificationReaction` passed to `Resolve`.
+- A caller MAY post from synchronous code. `Post` needs no running event loop
+  or async runtime on the calling thread, and the notification is in the
+  pending list when the call returns. Swift meets this with
+  `postWithoutWaiting(_:)`; Python returns a `NotificationFuture` that can be
+  awaited or read with `result(timeout)` (ADR-0406).
 - Posting the same `notification` instance while it is still pending is
   implementation-defined; implementations SHOULD return the existing
   awaitable rather than silently dropping it. Callers wanting two
@@ -119,6 +131,14 @@ returns an empty list; a caller subscribes to `pending_stream()` instead
   subscription that races a dispose on another thread MAY first receive the
   current snapshot (ADR-0197). Rust applies both rules to `pending_stream()`.
   Rust dispose also sends no `pending` message on `pending_changed()`.
+- A failing `Pending` subscriber follows chapter 03 §3.6: every subscriber
+  receives each snapshot, and the hub still delivers every queued snapshot in
+  order. A caller that waits for the drainer raises only the failure of its own
+  snapshot (ADR-0274).
+- `Post`, `Resolve` and `Dispose` are call-fed (chapter 03 §3.6, ADR-0278): C#
+  and Python rethrow the first `Pending` subscriber failure after the hub has
+  committed the change and completed its waiters.
+- Swift `postWithoutWaiting(_:)` does nothing.
 
 ### 2.4 Hub disposal
 
@@ -132,12 +152,17 @@ Every flavor follows these rules (ADR-0037, ADR-0197):
   enqueues nothing, and a `Resolve` call is a no-op.
 - A second dispose has no effect.
 
+A call on another thread that waits for the drainer joins the wait-for graph (chapter
+03 §4.1). When the wait is refused, the call returns at once and its snapshot is
+delivered later, in order (ADR-0280).
+
 ## 3. Null variant — `NullNotificationHub`
 
 Per the convention from ADR-0017, `NullNotificationHub` is the null-object
 variant:
 
-- `Post(notification)` returns a task that completes with `Approve` immediately.
+- `Post(notification)` works from any thread, with no running loop, and returns
+  a task that completes with `Approve` immediately.
 - `Resolve(notification, reaction)` is a no-op.
 - `Pending` is an observable that emits the empty list once and completes.
 
@@ -188,18 +213,30 @@ state with a timed auto-dismiss lifecycle.
 
 ```
 NotificationVM:
-    Notification    : Notification     # the consumed data object
-    Lifespan        : TimeSpan         # default 60 s; injected at construction
-    RemainingTime   : TimeSpan         # decays toward 0 via injected scheduler; within [0, Lifespan]
-    Opacity         : double           # derived: RemainingTime / Lifespan; clamped [0.0, 1.0]
-    IsResolved      : bool             # true once the hub notification is resolved
-    DismissCommand  : ICommand         # resolves hub with Approve; cancels timer
+    Notification    : Notification       # the consumed data object
+    Lifespan        : TimeSpan           # default 60 s; injected at construction
+    RemainingTime   : TimeSpan           # decays toward 0 via injected scheduler; within [0, Lifespan]
+    Opacity         : double             # derived: RemainingTime / Lifespan; clamped [0.0, 1.0]
+    IsResolved      : bool               # true once the hub notification is resolved
+    DismissCommand  : ICommand           # resolves hub with Approve; cancels timer
+    PropertyChanged : observable<string> # changed property names; completes at Dispose (C#: event)
+    TickInterval    : TimeSpan           # optional, at construction; default none (no ticks)
 ```
 
 Auto-dismiss: when `RemainingTime` reaches zero, the VM resolves the hub
 notification with `NotificationReaction.Approve`. Manual `DismissCommand`
 invocation cancels the lifespan timer so the auto-fire path cannot
 double-resolve.
+
+A `NotificationVM` built with the no-expiry factory arms no lifespan timer and no
+decay tick, and never auto-dismisses. The factory takes the notification, the
+hub and the scheduler. Its `Lifespan` is the 60 s default, its `RemainingTime`
+equals `Lifespan`, and its `Opacity` is 1.0 at every read, before and after
+resolution or disposal. Its `DismissCommand` resolves the notification with
+`Approve`, and an observed hub resolution or disposal leaves both values
+unchanged. The factory is `NotificationVM.WithoutExpiry` in C#,
+`NotificationVM.without_expiry` in Python, `NotificationVM.withoutExpiry` in
+TypeScript and Swift, and `NotificationVm::without_expiry` in Rust (ADR-0320).
 
 `RemainingTime` stays within `[0, Lifespan]`. A clock that reads before the
 start instant counts as the start instant, so `RemainingTime` is then
@@ -253,8 +290,22 @@ reschedules while `RemainingTime` is positive, even after a handler failed.
 `ResolveWith`, which the `ConfirmationVM` approve and reject commands call (§7),
 keeps its order.
 
+`PropertyChanged` carries the flavor name of each changed property: C#
+`IsResolved`, `RemainingTime` and `Opacity`; Python `is_resolved`,
+`remaining_time` and `opacity`; TypeScript `isResolved`, `remainingMs` and
+`opacity`; Swift `isResolved`, `remaining` and `opacity`; Rust `is_resolved`,
+`remaining_time_ms` and `opacity` (`property_changes()`). With a positive
+`TickInterval`, each tick raises `RemainingTime`, then `Opacity`, while
+`RemainingTime` is positive and the VM is neither resolved nor disposed. With no
+tick interval, the VM raises no change before its resolution. The stream
+completes at `Dispose` in every flavor but C#, whose event has no completion
+(ADR-0316).
+
 A `NotificationVM` built over a disposed hub constructs normally. Its pending
-subscription completes at once, and the hub ignores its resolve call.
+subscription completes at once, and the hub ignores its resolve call. A VM built
+while its notification is pending, or before `Post`, follows the rules above. For
+a VM built after the hub resolved its notification, `IsResolved` is not specified
+(ADR-0009 §2.9).
 
 ### 6.1 Lifespan timeline
 
@@ -365,6 +416,29 @@ flavors (ADR-0178). Call it when the entry leaves the list. Dropping the entry
 does not make a kept command inert: a kept command still resolves the hub until
 its VM is disposed.
 
+Rules for an application-owned list:
+
+1. Keep one entry per pending notification, keyed by the notification's
+   identity (reference identity where the flavor has it).
+1. When an add makes the list longer than the application's cap, remove the
+   oldest entry, resolve its notification in the hub, and dispose the entry. A
+   notification that is hidden but still pending is rebuilt by the next
+   delivery.
+1. Remember each evicted notification until it leaves `Pending`, and
+   never rebuild an entry for it.
+1. Resolve evicted notifications after the list and the remembered set are
+   updated. A resolve publishes `Pending` again, and the delivery re-enters the
+   list update.
+1. When a notification leaves `Pending`, remove its entry and call `Dispose()`
+   on it exactly once. Dropping the entry is not enough (§8.1 above, ADR-0178).
+1. If `Pending` can deliver on more than one thread, serialize the list update
+   with one lock, and ignore deliveries after the owner closes.
+1. When the owner is disposed, end the `Pending` subscription first, then
+   dispose every entry.
+
+Each rule comes from a defect in a showcase copy; ADR-0422 records why VMx ships
+no list type.
+
 This pattern generalises to any service whose state is an observable collection
 of items. It is a documented composition recipe, not a normative spec addition —
 no new spec primitive is introduced.
@@ -375,19 +449,25 @@ Chapter 12 §19 holds the `NOTIF` IDs, and §30 holds the `DISP` IDs. The table
 maps each ID to the rules of this chapter, and chapter 12 states the behavior
 of each ID.
 
-| IDs                                                | Rules                                                   |
-| -------------------------------------------------- | ------------------------------------------------------- |
-| `NOTIF-001`..`NOTIF-003`                           | §2.1 `Post`, §2.2 `Resolve`, §2.3 `Pending`             |
-| `NOTIF-004`, `NOTIF-005`                           | §1 primitives                                           |
-| `NOTIF-006`..`NOTIF-008`                           | §2.2 `Resolve` semantics                                |
-| `NOTIF-009`                                        | §3 `NullNotificationHub`                                |
-| `NOTIF-010`                                        | §4 bridging command decorators                          |
-| `NOTIF-011`, `NOTIF-012`, `NOTIF-014`..`NOTIF-016` | §6 `NotificationVM`, §6.1 lifespan timeline (ADR-0031)  |
-| `NOTIF-013`                                        | §7 `ConfirmationVM` (ADR-0031)                          |
-| `NOTIF-017`                                        | §2.4 hub disposal (ADR-0037, ADR-0197)                  |
-| `NOTIF-018`                                        | §6.2 commands during disposal (ADR-0196)                |
-| `NOTIF-019`                                        | §6 render state after resolution or disposal (ADR-0197) |
-| `NOTIF-020`                                        | §2.3 a `Pending` subscription after dispose (ADR-0197)  |
-| `NOTIF-021`                                        | §6 timer and decay-tick failures (ADR-0257)             |
-| `DISP-003`                                         | §2.4 hub disposal                                       |
-| `DISP-004`                                         | §6 and §7 repeated rendering-VM disposal                |
+| IDs                                                | Rules                                                            |
+| -------------------------------------------------- | ---------------------------------------------------------------- |
+| `NOTIF-001`..`NOTIF-003`                           | §2.1 `Post`, §2.2 `Resolve`, §2.3 `Pending`                      |
+| `NOTIF-004`, `NOTIF-005`                           | §1 primitives                                                    |
+| `NOTIF-006`..`NOTIF-008`                           | §2.2 `Resolve` semantics                                         |
+| `NOTIF-009`                                        | §3 `NullNotificationHub`                                         |
+| `NOTIF-010`                                        | §4 bridging command decorators                                   |
+| `NOTIF-011`, `NOTIF-012`, `NOTIF-014`..`NOTIF-016` | §6 `NotificationVM`, §6.1 lifespan timeline (ADR-0031)           |
+| `NOTIF-013`                                        | §7 `ConfirmationVM` (ADR-0031)                                   |
+| `NOTIF-017`                                        | §2.4 hub disposal (ADR-0037, ADR-0197)                           |
+| `NOTIF-018`                                        | §6.2 commands during disposal (ADR-0196)                         |
+| `NOTIF-019`                                        | §6 render state after resolution or disposal (ADR-0197)          |
+| `NOTIF-020`                                        | §2.3 a `Pending` subscription after dispose (ADR-0197)           |
+| `NOTIF-021`                                        | §6 timer and decay-tick failures (ADR-0257)                      |
+| `NOTIF-022`                                        | §2.3 a failing `Pending` subscriber drops no snapshot (ADR-0274) |
+| `NOTIF-023`                                        | §2.3 `Post`/`Resolve`/`Dispose` call-fed (ADR-0278)              |
+| `NOTIF-024`                                        | §2 cross-thread delivery wait (ADR-0280)                         |
+| `NOTIF-025`                                        | §6 change stream and tick interval (ADR-0316)                    |
+| `NOTIF-026`                                        | §6 no-expiry factory (ADR-0320)                                  |
+| `NOTIF-027`                                        | §2.1 post from synchronous code (ADR-0406)                       |
+| `DISP-003`                                         | §2.4 hub disposal                                                |
+| `DISP-004`                                         | §6 and §7 repeated rendering-VM disposal                         |

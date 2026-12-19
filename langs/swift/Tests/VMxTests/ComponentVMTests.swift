@@ -1,3 +1,4 @@
+import Combine
 //
 // ComponentVM conformance tests.
 //
@@ -6,7 +7,7 @@
 // readonly builder and internal update path).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 private struct Tab: Equatable {
@@ -90,7 +91,7 @@ final class ComponentVMTests: XCTestCase {
         let hub = MessageHub()
         let vm = try ComponentVM.builder()
             .name("c")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()
         var seen: [ConstructionStatus] = []
         let cancel = hub.messages
@@ -114,7 +115,7 @@ final class ComponentVMTests: XCTestCase {
             .name("tab")
             .model(Tab(title: "home"))
             .modelEquals(==)
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()
         var seen: [String] = []
         let cancel = hub.messages
@@ -142,7 +143,7 @@ final class ComponentVMTests: XCTestCase {
         XCTAssertEqual(vm.type, .readOnlyComponent)
         XCTAssertEqual(vm.model.title, "fixed")
 
-        vm._setModel(Tab(title: "service-updated")) // @testable internal path
+        vm._setModel(Tab(title: "service-updated"))  // @testable internal path
         XCTAssertEqual(vm.model.title, "service-updated")
     }
 
@@ -157,7 +158,7 @@ final class ComponentVMTests: XCTestCase {
             .model(Tab(title: "home"))
             .modeledHinter { $0.title.uppercased() }
             .modelEquals(==)
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()
         XCTAssertEqual(vm.modeledHint, "HOME")
 
@@ -165,7 +166,8 @@ final class ComponentVMTests: XCTestCase {
         let cancel = hub.messages
             .compactMap { msg -> String? in
                 guard let pcm = msg as? PropertyChangedMessage, pcm.sender === vm,
-                      pcm.propertyName == "modeledHint" else { return nil }
+                    pcm.propertyName == "modeledHint"
+                else { return nil }
                 return pcm.propertyName
             }
             .sink { hintMessages.append($0) }
@@ -173,7 +175,8 @@ final class ComponentVMTests: XCTestCase {
         vm.model = Tab(title: "settings")
 
         XCTAssertEqual(vm.modeledHint, "SETTINGS")
-        XCTAssertEqual(hintMessages.count, 1,
+        XCTAssertEqual(
+            hintMessages.count, 1,
             "exactly one PropertyChangedMessage(modeledHint) on model change")
         cancel.cancel()
     }
@@ -202,11 +205,11 @@ final class ComponentVMTests: XCTestCase {
         let hub = MessageHub()
         let child = try ComponentVM.builder()
             .name("child")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()
         let comp = try CompositeVM<ComponentVM>.builder()
             .name("c")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .children { [child] }
             .build()
         try comp.construct()
@@ -226,7 +229,7 @@ final class ComponentVMTests: XCTestCase {
     /// membership, so the notification runs with no container lock held (ADR-0242).
     func testCvm011SelectionCommandsRenotifyOnSelectionInputs() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let a = try ComponentVM.builder()
             .name("a").services(hub: hub, dispatcher: dispatcher).build()
         let b = try ComponentVM.builder()
@@ -268,12 +271,13 @@ final class ComponentVMTests: XCTestCase {
     func testCvm007NotificationHelperEmitsHubThenLocalOnce() {
         let hub = MessageHub()
         let vm = NotificationProbeVM(
-            name: "probe", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+            name: "probe", hub: hub, dispatcher: ImmediateDispatcher.shared
         )
         var trace: [String] = []
         let hubCancel = hub.messages.sink { message in
             if let change = message as? PropertyChangedMessage,
-               change.propertyName == "value" {
+                change.propertyName == "value"
+            {
                 trace.append("hub:\(vm.value)")
             }
         }
@@ -292,12 +296,13 @@ final class ComponentVMTests: XCTestCase {
     func testCvm007DeferredDeliveryAndReentrantDisposalCompletePair() throws {
         let batchedHub = MessageHub()
         let batchedVM = NotificationProbeVM(
-            name: "batched", hub: batchedHub, dispatcher: ImmediateDispatcher.INSTANCE
+            name: "batched", hub: batchedHub, dispatcher: ImmediateDispatcher.shared
         )
         var batchedTrace: [String] = []
         let batchedHubCancel = batchedHub.messages.sink { message in
             if let change = message as? PropertyChangedMessage,
-               change.propertyName == "value" {
+                change.propertyName == "value"
+            {
                 batchedTrace.append("hub")
             }
         }
@@ -313,12 +318,13 @@ final class ComponentVMTests: XCTestCase {
 
         let disposingHub = MessageHub()
         let disposingVM = NotificationProbeVM(
-            name: "disposing", hub: disposingHub, dispatcher: ImmediateDispatcher.INSTANCE
+            name: "disposing", hub: disposingHub, dispatcher: ImmediateDispatcher.shared
         )
         var disposingTrace: [String] = []
         let disposingHubCancel = disposingHub.messages.sink { message in
             if let change = message as? PropertyChangedMessage,
-               change.propertyName == "value" {
+                change.propertyName == "value"
+            {
                 disposingTrace.append("hub")
                 disposingVM.dispose()
             }
@@ -338,7 +344,7 @@ final class ComponentVMTests: XCTestCase {
     func testCvm008EqualityGuardSuppressesBothChannels() {
         let hub = MessageHub()
         let vm = NotificationProbeVM(
-            name: "probe", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+            name: "probe", hub: hub, dispatcher: ImmediateDispatcher.shared
         )
         var hubNames: [String] = []
         var localNames: [String] = []
@@ -361,7 +367,7 @@ final class ComponentVMTests: XCTestCase {
     func testCvm009NotificationHelperIsInertAfterDisposal() {
         let hub = MessageHub()
         let vm = NotificationProbeVM(
-            name: "probe", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+            name: "probe", hub: hub, dispatcher: ImmediateDispatcher.shared
         )
         var hubNames: [String] = []
         var localNames: [String] = []
@@ -402,7 +408,7 @@ final class ComponentVMTests: XCTestCase {
                 return lhs === rhs
             }
             .onModelChanged { _ in callbackCalls += 1 }
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()
         let hint = vm.modeledHint
         let hinterCallsAfterBuild = hinterCalls
@@ -410,7 +416,8 @@ final class ComponentVMTests: XCTestCase {
         var trace: [String] = []
         let hubCancel = hub.messages.sink { message in
             if let change = message as? PropertyChangedMessage,
-               change.propertyName == "model", change.senderObject === vm {
+                change.propertyName == "model", change.senderObject === vm
+            {
                 trace.append("hub:model")
             }
         }
@@ -448,12 +455,13 @@ final class ComponentVMTests: XCTestCase {
         let readonlyVM = try ReadonlyComponentVMOfBuilder<RefModel>()
             .name("readonly")
             .model(model)
-            .services(hub: readonlyHub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: readonlyHub, dispatcher: ImmediateDispatcher.shared)
             .build()
         var readonlyTrace: [String] = []
         let readonlyHubCancel = readonlyHub.messages.sink { message in
             if let change = message as? PropertyChangedMessage,
-               change.propertyName == "model" {
+                change.propertyName == "model"
+            {
                 readonlyTrace.append("hub:model")
             }
         }
@@ -472,14 +480,15 @@ final class ComponentVMTests: XCTestCase {
         let wrapped = try ComponentVMOf<RefModel>.builder()
             .name("wrapped")
             .model(model)
-            .services(hub: wrappedHub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: wrappedHub, dispatcher: ImmediateDispatcher.shared)
             .build()
         let forwarding = ForwardingComponentVM(wrapped)
         var forwardedSenders: [AnyObject] = []
         var forwardedLocal: [String] = []
         let forwardedHubCancel = wrappedHub.messages.sink { message in
             if let change = message as? PropertyChangedMessage,
-               change.propertyName == "model" {
+                change.propertyName == "model"
+            {
                 forwardedSenders.append(change.senderObject)
             }
         }
@@ -512,7 +521,7 @@ final class ComponentVMTests: XCTestCase {
         let disposedVM = try ComponentVMOf<RefModel>.builder()
             .name("disposed")
             .model(model)
-            .services(hub: disposedHub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: disposedHub, dispatcher: ImmediateDispatcher.shared)
             .build()
         var disposedHubNames: [String] = []
         var disposedLocal: [String] = []
@@ -535,13 +544,14 @@ final class ComponentVMTests: XCTestCase {
         let reentrantVM = try ComponentVMOf<RefModel>.builder()
             .name("reentrant")
             .model(model)
-            .services(hub: reentrantHub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: reentrantHub, dispatcher: ImmediateDispatcher.shared)
             .build()
         var reentered = false
         var reentrantTrace: [String] = []
         let reentrantHubCancel = reentrantHub.messages.sink { message in
             guard let change = message as? PropertyChangedMessage,
-                  change.propertyName == "model" else { return }
+                change.propertyName == "model"
+            else { return }
             reentrantTrace.append("hub:model")
             guard !reentered else { return }
             reentered = true
@@ -559,6 +569,58 @@ final class ComponentVMTests: XCTestCase {
         )
         reentrantHubCancel.cancel()
         reentrantLocalCancel.cancel()
+    }
+
+    /// CVM-017 — a model equality that compares only `id` makes an equal-id candidate silent.
+    func testCvm017ModelEqualityComparesOnlyTheKey() throws {
+        struct Keyed {
+            let id: Int
+            let content: String
+        }
+
+        var comparedCurrent: [String] = []
+        var comparedCandidate: [String] = []
+        var callbackContents: [String] = []
+        let hub = MessageHub()
+        let vm = try ComponentVMOf<Keyed>.builder()
+            .name("keyed")
+            .model(Keyed(id: 1, content: "first"))
+            .modeledHinter { value in "hint:\(value.content)" }
+            .modelEquals { lhs, rhs in
+                comparedCurrent.append(lhs.content)
+                comparedCandidate.append(rhs.content)
+                return lhs.id == rhs.id
+            }
+            .onModelChanged { callbackContents.append($0.content) }
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
+            .build()
+        var hubNames: [String] = []
+        var localNames: [String] = []
+        let hubCancel = hub.messages
+            .compactMap { ($0 as? PropertyChangedMessage)?.propertyName }
+            .sink { hubNames.append($0) }
+        let localCancel = vm.propertyChanged.sink { localNames.append($0) }
+
+        vm.model = Keyed(id: 1, content: "changed")
+
+        XCTAssertEqual(hubNames, [])
+        XCTAssertEqual(localNames, [])
+        XCTAssertEqual(vm.model.content, "first")
+        XCTAssertEqual(vm.modeledHint, "hint:first")
+        XCTAssertEqual(callbackContents, [])
+        XCTAssertEqual(comparedCurrent, ["first"])
+        XCTAssertEqual(comparedCandidate, ["changed"])
+
+        vm.model = Keyed(id: 2, content: "other")
+
+        // The changed hint also publishes `modeledHint`; only `model` counts here.
+        XCTAssertEqual(hubNames.filter { $0 == "model" }, ["model"])
+        XCTAssertEqual(localNames.filter { $0 == "model" }, ["model"])
+        XCTAssertEqual(vm.model.id, 2)
+        XCTAssertEqual(vm.modeledHint, "hint:other")
+        XCTAssertEqual(callbackContents, ["other"])
+        hubCancel.cancel()
+        localCancel.cancel()
     }
 
     /// Modeled component starts with its initial model.
@@ -579,7 +641,7 @@ final class ComponentVMTests: XCTestCase {
             .name("tab")
             .model(Tab(title: "home"))
             .modelEquals(==)
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()
         var seen: [String] = []
         let cancel = hub.messages
@@ -600,17 +662,17 @@ final class ComponentVMTests: XCTestCase {
         let vm = try ComponentVMOf<Tab>.builder()
             .name("tab")
             .model(Tab(title: "home"))
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()
         var seen: [String] = []
         let cancel = hub.messages
             .compactMap { ($0 as? PropertyChangedMessage)?.propertyName }
             .sink { seen.append($0) }
 
-        vm.model = Tab(title: "home") // equal — suppressed by the == default
+        vm.model = Tab(title: "home")  // equal — suppressed by the == default
         XCTAssertFalse(seen.contains("model"))
 
-        vm.model = Tab(title: "settings") // different — fires
+        vm.model = Tab(title: "settings")  // different — fires
         XCTAssertTrue(seen.contains("model"))
         cancel.cancel()
     }
@@ -658,17 +720,17 @@ final class ComponentVMTests: XCTestCase {
         let vm = try ComponentVMOf<RefModel>.builder()
             .name("ref")
             .model(first)
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()
         var seen: [String] = []
         let cancel = hub.messages
             .compactMap { ($0 as? PropertyChangedMessage)?.propertyName }
             .sink { seen.append($0) }
 
-        vm.model = first            // same instance — suppressed (HUB-005)
+        vm.model = first  // same instance — suppressed (HUB-005)
         XCTAssertFalse(seen.contains("model"), "identity-equal set must not publish")
 
-        vm.model = RefModel(2)      // different instance — publishes
+        vm.model = RefModel(2)  // different instance — publishes
         XCTAssertTrue(seen.contains("model"), "a different instance must publish")
         cancel.cancel()
     }
@@ -686,6 +748,116 @@ final class ComponentVMTests: XCTestCase {
         XCTAssertEqual(vm.model.title, "fixed")
     }
 
+    /// The read-only builder keeps the `==` default for an `Equatable` model, so
+    /// an equal internal assignment publishes nothing (#1598).
+    func testReadonlyBuilderKeepsEquatableDefault() throws {
+        let hub = MessageHub()
+        let vm = try ReadonlyComponentVMOfBuilder<Tab>()
+            .name("tab")
+            .model(Tab(title: "fixed"))
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
+            .build()
+        var seen: [String] = []
+        let cancel = hub.messages
+            .compactMap { ($0 as? PropertyChangedMessage)?.propertyName }
+            .sink { seen.append($0) }
+
+        vm._setModel(Tab(title: "fixed"))
+        XCTAssertFalse(seen.contains("model"), "an equal model publishes nothing")
+
+        vm._setModel(Tab(title: "other"))
+        XCTAssertTrue(seen.contains("model"), "a changed model publishes")
+        cancel.cancel()
+    }
+
+    /// CVM-014 — observeProperty emits the current value during subscribe, then each changed value, and ignores other names.
+    func testCvm014TypedPropertyStreamStartsWithCurrentValue() {
+        let vm = NotificationProbeVM(
+            name: "probe", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared
+        )
+        vm.value = 3
+        var values: [Int] = []
+        let cancel = observeProperty(vm, "value", \.value).sink { values.append($0) }
+        XCTAssertEqual(values, [3], "the first value arrives during the subscribe call")
+        vm.value = 4
+        XCTAssertEqual(values, [3, 4])
+
+        var other: [Int] = []
+        let otherCancel = observeProperty(vm, "other", \.value).sink { other.append($0) }
+        XCTAssertEqual(other, [4], "the start value arrives during subscribe")
+        vm.value = 5
+        XCTAssertEqual(other, [4], "a notification of another name does not emit")
+        cancel.cancel()
+        otherCancel.cancel()
+    }
+
+    /// CVM-015 — observeProperty skips an unchanged value, honours custom equality, and gives each subscription its own baseline.
+    func testCvm015TypedPropertyStreamEqualityAndBaselines() {
+        let vm = NotificationProbeVM(
+            name: "probe", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared
+        )
+        var first: [Int] = []
+        let firstCancel = observeProperty(vm, "value", \.value).sink { first.append($0) }
+        vm.emitValueNotification()
+        XCTAssertEqual(first, [0], "an unchanged value emits nothing")
+
+        var parity: [Int] = []
+        let parityCancel = observeProperty(
+            vm, "value", \.value, isEqual: { $0 % 2 == $1 % 2 }
+        ).sink { parity.append($0) }
+        vm.value = 2
+        XCTAssertEqual(parity, [0], "a custom-equal value is suppressed")
+        XCTAssertEqual(first, [0, 2])
+        vm.value = 3
+        XCTAssertEqual(parity, [0, 3])
+
+        var second: [Int] = []
+        let secondCancel = observeProperty(vm, "value", \.value).sink { second.append($0) }
+        XCTAssertEqual(second, [3], "a second subscriber starts from its own current value")
+        vm.value = 4
+        XCTAssertEqual(first, [0, 2, 3, 4])
+        XCTAssertEqual(second, [3, 4])
+        firstCancel.cancel()
+        parityCancel.cancel()
+        secondCancel.cancel()
+    }
+
+    /// CVM-016 — disposal completes the stream after IsConstructed false; a later subscription emits nothing and completes; a cancelled subscription receives nothing more.
+    func testCvm016TypedPropertyStreamCompletesOnDisposal() throws {
+        let vm = NotificationProbeVM(
+            name: "probe", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared
+        )
+        try vm.construct()
+        var constructed: [Bool] = []
+        var constructedCompletions = 0
+        let constructedCancel = observeProperty(vm, "isConstructed", \.isConstructed).sink(
+            receiveCompletion: { _ in constructedCompletions += 1 },
+            receiveValue: { constructed.append($0) }
+        )
+        XCTAssertEqual(constructed, [true])
+
+        var cancelled: [Int] = []
+        let cancelledStream = observeProperty(vm, "value", \.value).sink { cancelled.append($0) }
+        cancelledStream.cancel()
+
+        vm.dispose()
+        XCTAssertEqual(
+            constructed, [true, false], "disposal raises IsConstructed false before completion")
+        XCTAssertEqual(constructedCompletions, 1)
+
+        var late: [Int] = []
+        var lateCompletions = 0
+        let lateCancel = observeProperty(vm, "value", \.value).sink(
+            receiveCompletion: { _ in lateCompletions += 1 },
+            receiveValue: { late.append($0) }
+        )
+        XCTAssertEqual(late, [], "a subscription after disposal emits nothing")
+        XCTAssertEqual(lateCompletions, 1, "a subscription after disposal completes at once")
+        XCTAssertEqual(cancelled, [0], "a cancelled subscription received nothing more")
+        constructedCancel.cancel()
+        lateCancel.cancel()
+    }
+
     /// ADR-0091 — after dispose, setting `model` preserves the retained model
     /// and publishes nothing further.
     func testDisposedModelSetIsInert() throws {
@@ -694,7 +866,7 @@ final class ComponentVMTests: XCTestCase {
             .name("tab")
             .model(Tab(title: "home"))
             .modelEquals(==)
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()
         vm.dispose()
 

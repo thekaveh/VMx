@@ -20,6 +20,8 @@ Four groups live here:
 These pieces are deliberately separate from the core hierarchy so you can opt
 into them only where they help.
 
+A subclass constructor takes the same option names as the builder and `create`: `model`, `children`, `current`, `childModelToChildViewModel` and `component1` to `component6` (Python: `child_model_to_child_view_model`, `component_1` to `component_6`). A constructor without `children` builds an empty `CompositeVM` or `GroupVM`; the builder and `create` require `children`. The older constructor names (`initialModel`, `childrenFactory`, `currentSelector`, `factory1`, ...) are deprecated aliases that each flavor removes in its next major version (ADR-0325).
+
 The core `CompositeVM` / `GroupVM` child surface is a different concern. Both
 implement the [VM Collection Contract](vm-collection-contract.md), including
 atomic identity-preserving move; selection is a composite-only extension.
@@ -40,6 +42,59 @@ instead. See
 and
 [Children Of A Leaf View-Model](viewmodel-families/component-family.md#6237-children-of-a-leaf-view-model).
 
+A view-model subclass that adds its own options or commands is constructed with
+its own constructor, not with a builder. The constructor takes the library
+option names (`name`, `hint`, `model`, `hub`, `dispatcher`) and its own options,
+and passes the library options to the base constructor. Its parameter types make
+the required options required, so the compiler or type checker reports a missing
+one. In C#, where a null reference compiles, the constructor also calls
+`BuilderValidationException.Require`. The notes-showcase `NoteVM` follows this
+pattern. VMx has no builder base class and no factory setter on the library
+builders (ADR-0326).
+
+### 6.7.2.1. Reusable Builder Recipes
+
+Builders have no `validate()` or `tryBuild()` (ADR-0359). `build()` reports the first missing
+required field, in the order of chapter 10 §3. Catch `BuilderValidationError` (C#
+`BuilderValidationException`), or match `Err(VmxError::BuilderValidation(..))` in Rust.
+
+To share configuration, write a function that takes a builder and returns a builder.
+Builders are immutable, so every call starts from its own builder, two builds never share a
+view-model, and a setter called after the recipe replaces the recipe's value.
+
+TypeScript:
+
+<!-- checked-snippet: langs/typescript/tests/unit/builderRecipe.test.ts#builder-recipe -->
+
+```typescript
+const panel = (builder: ComponentVMBuilder): ComponentVMBuilder =>
+  builder.services(hub, dispatcher).hint("panel");
+
+const first = panel(ComponentVM.builder().name("first")).build();
+const second = panel(ComponentVM.builder().name("second")).hint("local").build();
+```
+
+Python:
+
+<!-- checked-snippet: langs/python/tests/unit/components/test_builder_recipe.py#builder-recipe -->
+
+```python
+def panel(builder: ComponentVMBuilder) -> ComponentVMBuilder:
+    return builder.services(hub, dispatcher).hint("panel")
+
+first = panel(ComponentVM.builder().name("first")).build()
+second = panel(ComponentVM.builder().name("second")).hint("local").build()
+```
+
+In C#, write `static ComponentVMBuilder Panel(ComponentVMBuilder builder) => builder.Services(hub, dispatcher).Hint("panel");`.
+In Swift, write `func panel(_ builder: ComponentVMBuilder) -> ComponentVMBuilder`.
+In Rust, write a function that takes the builder by value and returns the builder that its
+`services` call returns, because Rust builders are consumed by `build(self)`.
+
+A recipe should set only optional fields and services. Leave `name` and the model to the
+call site, so each view-model keeps its own identity. Recipes apply to the library builders.
+A view-model subclass uses its own constructor, not a builder (ADR-0326).
+
 ## 6.7.3. Lifecycle And Messaging
 
 The main operational rules:
@@ -49,6 +104,10 @@ The main operational rules:
 - `ObservableList` and VM container batching are independent scopes
 - `ObservableList` whole-list replacement emits one Reset; see
   [ObservableList Whole-List Refresh](#679-observablelist-whole-list-refresh)
+- `ObservableList` has one any-change stream: `collection_changed()` in Rust,
+  `collectionChanged` in TypeScript and Swift, `on_collection_changed` in Python,
+  and `CollectionChanged` in C#. It fires once for each effective change, after
+  the granular event and before `Count` (ADR-0304).
 - `ServicedObservableCollection` publishes local collection events before hub
   messages
 - a failing local collection subscriber does not suppress the hub message; C#
@@ -70,6 +129,10 @@ The main operational rules:
   loaded item
 - a shorter empty or terminal first page replaces the accumulator; a load or
   refresh superseded by a later one commits nothing
+- `TokenPagedComposition` never disposes its items; the caller owns them, also after a
+  replacing refresh and after `dispose()` (ADR-0273)
+- with the optional `cleanupItem`, the pager hands each item it displaces, drops
+  uncommitted or holds at disposal back to the caller, once (ADR-0301)
 - tree utilities are pure reads; they do not trigger lifecycle transitions
 
 Batch handles, paging helpers, disposable collections, and frozen projections
@@ -232,6 +295,8 @@ contained values are children rather than caller-owned data.
 | `ObservableDictionary<K1, K2, V>`                              | dual-key observable lookup plus live key views   |
 | `PagedComposition<TVM>` / `TokenPagedComposition<TVM, TToken>` | paging helpers                                   |
 | `AggregateChangeStream<T>`                                     | membership plus member-stream fan-in             |
+| `ChangeSet<TKey>`                                              | keyed change marks taken once per flush          |
+| `SelectionSet<TKey>`                                           | keyed multi-selection beside `Current`           |
 | `walk`, `find`, `walk_expanded`                                | tree traversal helpers                           |
 
 Paging sizes and indexes are integer state. TypeScript rejects `NaN`, infinities,
@@ -247,6 +312,13 @@ member of `ObservableList<T>` and no mutator, so it cannot change the
 dictionary. This was a source break in C#, TypeScript and Swift (ADR-0193,
 COL-070): code that edited a key view, or named its type as `ObservableList`,
 no longer compiles.
+
+A consumer can also wrap a list it owns in a read-only view of its own. Every
+flavor takes the owned list in its constructor: `new ReadOnlyObservableList<T>(list)`
+in C#, `ReadOnlyObservableList(list)` in Python and Swift,
+`new ReadOnlyObservableList(list)` in TypeScript, and
+`ReadOnlyObservableList::new(list)` in Rust. Create one view per list and return it
+on every read (spec chapter 21 §3.7, ADR-0313).
 
 ## 6.7.7. Serviced Mutation Contract
 
@@ -373,6 +445,43 @@ into the outermost Reset. If the batch body fails after replacement, the scope
 still closes, publishes that completed mutation once, and rethrows the original
 failure. This is list-local batching; it does not suppress VM container events.
 
+### 6.7.9.1. Appending Chunks And Bounded Tails
+
+To append a chunk of lines, append them inside one batch scope; the list
+publishes one Reset, then `Count` if the length changed.
+
+<!-- checked-snippet: langs/python/tests/unit/collections/test_observable_list_tail_recipe.py#observable-list-chunk -->
+
+```python
+def append_chunk(lines: ObservableList[str], chunk: list[str]) -> None:
+    with lines.batch_update():  # one Reset, then Count if the length changed
+        for line in chunk:
+            lines.append(line)
+```
+
+To keep a bounded tail, call `replace_all` once per chunk with the last `cap`
+lines; the list publishes one Reset, then `Count` only while the length grows.
+
+<!-- checked-snippet: langs/python/tests/unit/collections/test_observable_list_tail_recipe.py#observable-list-tail -->
+
+```python
+def append_tail(lines: ObservableList[str], chunk: list[str], cap: int) -> None:
+    if not chunk:
+        return  # an empty chunk publishes nothing
+    items = [*lines, *chunk]
+    lines.replace_all(items[max(len(items) - cap, 0) :])
+```
+
+The other flavors use `BatchUpdate` and `ReplaceAll` in C#, `withBatch` and
+`replaceAll` in TypeScript and Swift, and `batch_update` and `replace_all` in
+Rust.
+
+A bounded tail drops old lines; show that the head was dropped if users need
+complete history.
+
+`ObservableList` has no range append and no capacity bound
+([ADR-0421](../../../spec/ADRs/0421-observable-list-range-append-and-capacity-rejected.md)).
+
 ## 6.7.10. Paged Composition Sources
 
 In C#, Python and TypeScript, `PagedComposition` decorates a live source. The
@@ -418,6 +527,34 @@ exists. A factory that throws fails only that read; the page index is
 unchanged. Snapshots hold item references only; the pager never disposes the
 items it pages.
 
+A `FilteredCompositeVM` is also a paging source. C#, Python and TypeScript take
+the view in the pager's constructor. Swift takes it through
+`init(sourceFiltered:pageSize:)`, and Rust through
+`PagedComposition::from_filtered`. The pager pages the view's `Visible` sequence
+in view order. After each recompute the view publishes one collection `Reset`,
+and the pager clamps its current page index and publishes as for any source
+change. The pager never reads or changes the `Current` of the view or of its
+source composite, so a filter change never moves the selection. After the view
+is disposed, the pager keeps paging the view's last `Visible`. The stage order
+is filter, then sort, then page, so a view's ordering runs before the pager.
+
+The example below pages a filtered view of ten items, three to a page.
+
+<!-- checked-snippet: langs/typescript/tests/conformance/col-085-filtered-view-paging.test.ts#filtered-pager -->
+
+```ts
+const src = source(Array.from({ length: 10 }, (_, i) => `n${i}`));
+const view = new FilteredCompositeVM(src, { predicate: keepMultiplesOfThree });
+const pager = new PagedComposition(view, 3);
+// Page 0 holds the first three visible items, in view order.
+expect(names(pager.items)).toEqual(["n0", "n3", "n6"]);
+
+// A predicate change re-pages the view; the last page shows the last visible item.
+view.setPredicate(() => true);
+pager.moveToLastPage();
+expect(names(pager.items)).toEqual(["n9"]);
+```
+
 ## 6.7.11. Token-Paged Fetch Failures
 
 `TokenPagedComposition` does not catch a failed `fetchNext`. A failed load or
@@ -438,9 +575,132 @@ pager.refreshCommand.errors.subscribe(notify);
 An awaited `executeAsync()` rejects instead. A failed operation still
 supersedes an older load or refresh that is in progress. Unlike
 `AsyncResourceVM`, the composition has no Error state to show. In Rust the
-fetch function returns a page and cannot fail.
+fetch function returns `VmxResult`; an `Err` takes the same route, and `refresh()`
+and `load_next()` return it.
 
-## 6.7.12. Example
+## 6.7.12. Overlapping Token Pages
+
+`TokenPagedComposition` appends every page it loads, and a refresh keeps the
+accumulator only when the first page is unchanged (spec 21 §6.2). VMx ships no
+keyed reconciliation
+([ADR-0374](../../../spec/ADRs/0374-no-keyed-token-page-reconciliation.md)).
+When a backend can return a record again on a later page, skip loaded keys in
+the fetch function, before any view-model exists:
+
+<!-- checked-snippet: langs/typescript/tests/unit/keyedTokenPagesRecipe.test.ts#keyed-pages -->
+
+```typescript
+interface ModelPage<M, Token> {
+  readonly models: readonly M[];
+  readonly nextToken: Token | null;
+}
+
+/**
+ * Builds a view-model only for a model whose key is new. A load skips keys
+ * that the loaded items already hold. A refresh (token null) is a new first
+ * page, so it skips only keys repeated inside that page.
+ */
+function skipLoadedKeys<M, VM, Token, K>(options: {
+  readonly fetch: (token: Token | null) => Promise<ModelPage<M, Token>>;
+  readonly keyOf: (model: M) => K;
+  readonly loadedKeys: () => Iterable<K>;
+  readonly create: (model: M) => VM;
+}): (token: Token | null) => Promise<TokenPage<VM, Token>> {
+  return async (token) => {
+    const page = await options.fetch(token);
+    const seen = new Set<K>(token === null ? [] : options.loadedKeys());
+    const items: VM[] = [];
+    for (const model of page.models) {
+      const key = options.keyOf(model);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push(options.create(model));
+    }
+    return { items, nextToken: page.nextToken };
+  };
+}
+```
+
+<!-- checked-snippet: langs/typescript/tests/unit/keyedTokenPagesRecipe.test.ts#keyed-pages-use -->
+
+```typescript
+const pager: TokenPagedComposition<ComponentVMOf<Note>, string> = new TokenPagedComposition(
+  skipLoadedKeys({
+    fetch: (token: string | null) => api.search(token),
+    keyOf: (note: Note) => note.id,
+    loadedKeys: () => pager.items.map((vm) => vm.model.id),
+    create: (note: Note) => new ComponentVMOf({ name: `note-${note.id}`, model: note, hub, dispatcher }),
+  }),
+);
+```
+
+- **The first copy wins.** A load skips a key that the loaded items hold, and
+  a page skips a key it repeats. Run `refreshCommand` to show edits.
+- **No view-model for a skipped record.** `create` runs only for kept models.
+  The composition does not own its items; the caller does.
+- **Bounded cost.** Each load reads the keys of the current items once. No
+  key history is kept.
+- **Deletions.** A later page cannot remove an item. A refresh whose first
+  page differs replaces the whole accumulator.
+
+This recipe runs as `langs/typescript/tests/unit/keyedTokenPagesRecipe.test.ts`.
+
+## 6.7.13. Change Set
+
+`ChangeSet<TKey>` collects keyed change marks between two takes. Its three mark
+methods record that a key was added, changed or removed, and `take` returns the
+pending keys as three lists, `Added`, `Changed` and `Removed`, then empties the
+set. Marks of one key coalesce by the table below, and a mark made after a take
+belongs to the next take, so a change made during a flush is never lost
+([ADR-0309](../../../spec/ADRs/0309-change-set-keyed-coalescing.md),
+[spec/21 §10](../../../spec/21-collections.md#10-change-set)).
+
+| Pending | Mark added | Mark changed | Mark removed |
+| ------- | ---------- | ------------ | ------------ |
+| none    | added      | changed      | removed      |
+| added   | added      | added        | none         |
+| changed | changed    | changed      | removed      |
+| removed | changed    | removed      | removed      |
+
+A `none` result removes the key from the set. For a user interface, schedule one
+flush per emission of `pending` with `DelayedTask` on the scheduler
+([spec/11 §6.3](../../../spec/11-threading.md#63-delayedtask)).
+
+## 6.7.14. Selection Set
+
+`SelectionSet<TKey>` holds the keys a user has selected, in selection order,
+beside a `Current` item ([ADR-0324](../../../spec/ADRs/0324-selection-set.md),
+[spec/21 §11](../../../spec/21-collections.md#11-selection-set)). It is a
+standalone helper. It has no source, publishes nothing on a message hub, and
+never changes `Current` or `IsCurrent`. It holds keys, not view-models, so a
+recycled or disposed view-model carries no stale selection.
+
+`Items` lists the keys in selection order, and `Count` and `Contains` read the
+set. `Add` and `Remove` return true when the set changed, and `Toggle` returns
+the key's new state. `AddRange` selects each key it is given, `Replace` makes
+its keys the whole selection, and `Clear` deselects every key. `Retain` keeps
+the keys for which a predicate returns true, so the host applies its own rule
+when items leave its source.
+
+`Changed` is a hot stream without replay. It emits the new `Items` once for each
+operation that changes the keys or their order, and nothing for an operation
+that changes nothing. A subscriber may change the set while it receives a value;
+the helper finishes that value for every subscriber before it delivers the next
+one.
+
+A filter that hides an item does not deselect it, so a command that acts on
+visible items intersects `Items` with the visible keys. The set has no anchor,
+range or capacity. A range is the keys the host passes to `AddRange` or
+`Replace`, and a capacity is a `Count` check in the command gate. Trees keep
+`TreeSelection` ([ADR-0164](../../../spec/ADRs/0164-tree-selection-helper.md)).
+
+To re-evaluate a command when the selection changes, connect the command to
+`Changed`. In C#, pass `set.Changed.Select(_ => Unit.Default)` to the command
+builder's `Triggers`. In Rust, call the command's `trigger_can_execute_changed()`
+from a `changed()` subscriber. Control groups are a dictionary from group number
+to `SelectionSet`, kept by the host.
+
+## 6.7.15. Example
 
 Representative traversal contract:
 
@@ -448,6 +708,14 @@ Representative traversal contract:
 - `find(root, predicate)` returns the first match in walk order. In TypeScript,
   a type-guard predicate (`vm is T`) narrows the result to `T | null`.
 - `walk_expanded(root)` respects `IExpandable` boundaries
+- A view-model that is not a container or `HierarchicalVM` lists its children
+  through its flavor's tree-children hook: C# `IEnumerable<IComponentVM>`,
+  Python `__iter__`, TypeScript `[Symbol.iterator]`, Swift
+  `TreeChildrenProviding`, and Rust `TreeNode::try_children_nodes`. A
+  view-model without a hook is a leaf. `components()` is the aggregate slot
+  accessor, not a hook; TypeScript 3.x still reads it from any view-model, and
+  4.0 removes that route
+  ([spec/13 §2](../../../spec/13-tree-utilities.md#2-walk)).
 - `walk`, `walk_expanded`, and `find` report a children factory's invalid
   output as an error and leave the node retryable. Swift `walk`,
   `walkExpanded`, and `find` are `throws` functions, so each call needs `try`.
@@ -459,10 +727,13 @@ Representative traversal contract:
 On the collection side, the Notes Workspace note lists and notifications layers
 are practical references for observable-list and paging composition.
 
-## 6.7.13. Common Pitfalls
+## 6.7.16. Common Pitfalls
 
 - Mutating a builder and expecting in-place changes. Builder setters return new
   instances.
+- Calling the inherited `builder()` or `create()` on a view-model subclass. They
+  build the base class, not the subclass. Construct the subclass with its
+  constructor.
 - Assuming `ObservableList` batch scopes also suppress `CompositeVM` or
   `GroupVM` collection events. They do not.
 - Expecting a serviced collection to batch, emit a `Count` channel, implement
@@ -478,8 +749,10 @@ are practical references for observable-list and paging composition.
   [whole-list replacement](#679-observablelist-whole-list-refresh) instead.
 - Rewriting custom tree walkers when the built-in helpers already express the
   intended traversal semantics.
+- Expecting `TokenPagedComposition` to drop a record that a later page
+  repeats. Skip loaded keys in the fetch function (§6.7.12).
 
-## 6.7.14. Related Primitives
+## 6.7.17. Related Primitives
 
 - [Composite Family](viewmodel-families/composite-family.md)
 - [Hierarchical Family](viewmodel-families/hierarchical-family.md)

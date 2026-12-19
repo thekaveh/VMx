@@ -7,8 +7,7 @@ Rust flavor of VMx, the language-neutral, lifecycle-aware MVVM viewmodel framewo
 **v0.37.0** implements spec 3.30.0. Behavioral Rust tests cover every
 library conformance ID. Rust has no UI scenario suite for the THEME IDs.
 
-The crate is not yet published to crates.io. Use a git or path dependency, as
-§2 shows.
+Install the crate from crates.io, as §2 shows.
 
 The public surface and some behaviors are not fully aligned with the other
 flavors. The status paragraph at the top of the
@@ -23,11 +22,15 @@ lists the open items and the recorded difference.
   sub-package of spec/16 (`NotificationHub`, `NullNotificationHub`,
   `NotificationHubApi`, `make_confirm`, `NotificationVm`, `ConfirmationVm`).
   Set `default-features = false` to build the core without it (ADR-0211).
-- Add the crate from the repository by git, or by path from a VMx checkout.
+- Add `vmx-rs` from crates.io. The git and path forms below build the crate
+  from the repository instead.
 
 ```toml
 [dependencies]
-vmx-rs = { git = "https://github.com/thekaveh/VMx.git" }
+vmx-rs = "0.37.0"
+
+# Or, from the repository as a git dependency:
+# vmx-rs = { git = "https://github.com/thekaveh/VMx.git" }
 
 # Or, with VMx cloned beside your project:
 # vmx-rs = { path = "../VMx/langs/rust" }
@@ -85,8 +88,9 @@ complete their two-phase transition synchronously.
 Containers stay Constructing or Destructing until their background children
 settle, so a container call can return `Ok` while the container is transient.
 A child failure rolls the container back and arrives on its
-`background_errors()` stream. Wrapper nodes should forward
-`VmNode::when_lifecycle_settled`.
+`background_errors()` stream. Wrapper nodes implement `VmNode` with
+`vmx::delegate_vm_node!(Wrapper => field)`, which forwards every method, including
+`when_lifecycle_settled`.
 
 Without background children, reconstruct remains a synchronous
 destruct/construct operation. A rejected background or foreground scheduling
@@ -159,7 +163,7 @@ The crate uses idiomatic Rust naming and error handling:
 - UI integrations belong in examples or adapter crates, not in the core crate.
 
 See the
-[Rust flavor guide](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/rust.md)
+[Rust flavor guide](https://thekaveh.github.io/VMx/flavors/rust/)
 for runtime behavior, threading, and nested command execution.
 
 ## 5. Fixed aggregates
@@ -167,7 +171,7 @@ for runtime behavior, threading, and nested command execution.
 `AggregateVm1` through `AggregateVm6` use immutable builders and populate typed
 slots from factories at construct time. Accessors return `None` before
 construction. A failed candidate leaves previous slots intact. See
-[Rust fixed aggregates](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/rust.md#764-fixed-aggregates).
+[Rust fixed aggregates](https://thekaveh.github.io/VMx/flavors/rust/#764-fixed-aggregates).
 
 ## 6. Serviced collections
 
@@ -176,7 +180,7 @@ an always-present local stream and can also publish to an external hub.
 `KeyedServicedObservableCollection<K, T>` adds captured-key lookup
 (`get_by_key`), upsert, and deletion; keys need `Eq + Hash + Send`, not
 `Clone`. Neither type batches or owns stored-item lifecycle. See
-[Rust serviced collections](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/rust.md#765-serviced-collections).
+[Rust serviced collections](https://thekaveh.github.io/VMx/flavors/rust/#765-serviced-collections).
 
 ## 7. Imperative engine bridge
 
@@ -184,7 +188,7 @@ an always-present local stream and can also publish to an external hub.
 `sender_id` into an imperative host as `(current, previous)`. It returns a
 host-owned `Subscription`; VMx does not attach it to the observed VM's
 lifetime. See
-[Rust imperative engine bridge](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/rust.md#766-imperative-engine-bridge).
+[Rust imperative engine bridge](https://thekaveh.github.io/VMx/flavors/rust/#766-imperative-engine-bridge).
 
 ## 8. Conformance
 

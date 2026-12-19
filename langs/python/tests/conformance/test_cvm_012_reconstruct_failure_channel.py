@@ -12,6 +12,7 @@ from collections.abc import Callable
 import pytest
 
 from vmx.components.builders import ComponentVMBuilder
+from vmx.components.component_vm import ComponentVM
 from vmx.composites.builders import CompositeVMBuilder
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.services.dispatcher import RxDispatcher
@@ -65,7 +66,7 @@ def test_CVM_012_failed_composite_child_reconstruct_raises_from_command_and_dest
     ``reconstruct_command.execute()`` on the composite raises the child's exception once,
     and the composite status is Destructed.
     """
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher.immediate()
     error = _ReconstructHookError("child reconstruct construct failure")
     child = (
@@ -76,7 +77,7 @@ def test_CVM_012_failed_composite_child_reconstruct_raises_from_command_and_dest
         .build()
     )
     parent = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("cvm-012-parent")
         .services(hub, dispatcher)
         .children(lambda: (child,))

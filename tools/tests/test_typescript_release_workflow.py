@@ -23,7 +23,9 @@ def test_typescript_example_locks_embed_current_local_vmx_metadata() -> None:
         "peerDependencies",
         "peerDependenciesMeta",
     )
-    expected = {field: manifest[field] for field in stored_fields}
+    # A package with no runtime dependencies has no dependencies field (#1720), so an
+    # absent field compares as absent on both sides.
+    expected = {field: manifest.get(field) for field in stored_fields}
     linked_locks: list[Path] = []
 
     for path in sorted((REPO_ROOT / "examples/typescript").rglob("package-lock.json")):
@@ -39,7 +41,7 @@ def test_typescript_example_locks_embed_current_local_vmx_metadata() -> None:
         linked_locks.append(path)
         package = lock["packages"]["node_modules/@thekaveh/vmx"]
         assert package["resolved"] == local_spec, path.relative_to(REPO_ROOT)
-        assert {field: package[field] for field in stored_fields} == expected, path.relative_to(
+        assert {field: package.get(field) for field in stored_fields} == expected, path.relative_to(
             REPO_ROOT
         )
 
@@ -88,7 +90,7 @@ def test_conformance_runs_on_every_push_including_typescript_release_changes() -
     assert push_path_patterns(workflow) is None, "conformance.yml runs on every push (#1836)"
 
 
-def test_test_tsconfig_uses_es2022_without_raising_production_target() -> None:
+def test_production_tsconfig_emits_es2022_with_assignment_class_fields() -> None:
     test_config = json.loads(
         (REPO_ROOT / "langs/typescript/tsconfig.tests.json").read_text(encoding="utf-8")
     )
@@ -98,7 +100,8 @@ def test_test_tsconfig_uses_es2022_without_raising_production_target() -> None:
 
     assert test_config["compilerOptions"]["lib"] == ["ES2022", "ESNext.Symbol", "DOM"]
     assert "target" not in test_config["compilerOptions"]
-    assert production_config["compilerOptions"]["target"] == "ES2020"
+    assert production_config["compilerOptions"]["target"] == "ES2022"
+    assert production_config["compilerOptions"]["useDefineForClassFields"] is False
 
 
 _TYPESCRIPT_RELEASE_JOBS = (

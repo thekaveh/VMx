@@ -4,10 +4,13 @@ Each setter returns a NEW builder instance via ``dataclasses.replace`` (BLD-001)
 ``build()`` validates required fields and raises ``BuilderValidationError`` on failure
 (BLD-002). Per ADR-0035 §2 H1 / H2.
 
-In Python, ``HierarchicalVM[TModel, TVM]`` is concrete-enough to instantiate
-directly (unlike the C# variant), so the builder constructs a plain
-``HierarchicalVM`` by default. Consumers with a concrete subclass set a
-``vm_factory`` callable to wire their subclass instead.
+The ``name``, ``hint`` and ``services`` setters and their state come from
+:class:`vmx.builders._serviced._ServicedBuilder`. ``services`` is overridden here
+only to keep its hub parameter typed ``MessageHubProto[Any]``.
+
+``build()`` requires ``vm_factory``, as in C#, TypeScript and Swift
+(spec/18-hierarchical-vm.md §2.1). Pass ``HierarchicalVM`` itself to build plain
+nodes, or a subclass to build subclass nodes.
 
 See spec/10-builders.md §3 (the HierarchicalVM required-fields row) and
 spec/18-hierarchical-vm.md.
@@ -20,6 +23,7 @@ from collections.abc import Callable, Iterable
 from typing import Any, Generic, TypeVar
 
 from vmx.builders import _validation
+from vmx.builders._serviced import _ServicedBuilder
 from vmx.builders.exceptions import BuilderValidationError
 from vmx.services.dispatcher import Dispatcher
 from vmx.services.message_hub import MessageHub, MessageHubProto
@@ -31,15 +35,15 @@ _MODEL_SENTINEL = object()  # marker for "model not set"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class HierarchicalVMBuilder(Generic[TModel, TVM]):
+class HierarchicalVMBuilder(_ServicedBuilder, Generic[TModel, TVM]):
     """Immutable fluent builder for :class:`HierarchicalVM`.
 
     Required fields: ``model(TModel)``, ``children_factory(callable)``,
-    ``services(hub, dispatcher)``.
+    ``services(hub, dispatcher)``, ``vm_factory(callable)``.
 
-    Optional: ``name``, ``hint``, ``eager_children``,
-    ``vm_factory`` (override the concrete VM class), plus the ``with_default_services``
-    Wither (default-services opt-in) per ADR-0035 §2 H2.
+    Optional: ``name`` (default: the concrete class name), ``hint``,
+    ``eager_children``, plus the ``with_default_services`` Wither
+    (default-services opt-in) per ADR-0035 §2 H2.
 
     Usage::
 
@@ -48,6 +52,7 @@ class HierarchicalVMBuilder(Generic[TModel, TVM]):
             .model(root_model)
             .children_factory(lambda parent: [...])
             .services(hub, dispatcher)
+            .vm_factory(HierarchicalVM)
             .eager_children(True)
             .build()
         )
@@ -64,14 +69,9 @@ class HierarchicalVMBuilder(Generic[TModel, TVM]):
         )
     """
 
-    __orig_class__: object = dataclasses.field(init=False, repr=False, compare=False)
     _model: object = dataclasses.field(default=_MODEL_SENTINEL)
     _model_set: bool = dataclasses.field(default=False)
     _children_factory: Callable[[Any], Iterable[Any]] | None = dataclasses.field(default=None)
-    _hub: MessageHubProto[Any] | None = dataclasses.field(default=None)
-    _dispatcher: Dispatcher | None = dataclasses.field(default=None)
-    _name: str | None = dataclasses.field(default=None)
-    _hint: str = dataclasses.field(default="")
     _eager_children: bool = dataclasses.field(default=False)
     _vm_factory: Callable[..., Any] | None = dataclasses.field(default=None)
 
@@ -93,14 +93,6 @@ class HierarchicalVMBuilder(Generic[TModel, TVM]):
         """Set the required hub + dispatcher."""
         return dataclasses.replace(self, _hub=hub, _dispatcher=dispatcher)
 
-    def name(self, value: str) -> HierarchicalVMBuilder[TModel, TVM]:
-        """Set the optional ``name`` (default: concrete class name)."""
-        return dataclasses.replace(self, _name=value)
-
-    def hint(self, value: str) -> HierarchicalVMBuilder[TModel, TVM]:
-        """Set the optional ``hint`` (default: empty string)."""
-        return dataclasses.replace(self, _hint=value)
-
     def eager_children(self, value: bool) -> HierarchicalVMBuilder[TModel, TVM]:
         """When ``True``, the built node constructs its children at construct() time.
 
@@ -112,8 +104,8 @@ class HierarchicalVMBuilder(Generic[TModel, TVM]):
     def vm_factory(self, factory: Callable[..., TVM]) -> HierarchicalVMBuilder[TModel, TVM]:
         """Set the concrete VM class (or factory callable) to instantiate.
 
-        Default: ``HierarchicalVM`` itself. Consumers with a subclass should
-        set this to that subclass. The factory is invoked with keyword args
+        Required. Pass ``HierarchicalVM`` for plain nodes or a subclass for
+        subclass nodes. The factory is invoked with keyword args
         ``model``, ``children_factory``, ``hub``, ``dispatcher``, ``name``,
         ``hint``, ``eager_children``.
         """
@@ -138,16 +130,14 @@ class HierarchicalVMBuilder(Generic[TModel, TVM]):
         Raises
         ------
         BuilderValidationError
-            If ``model``, ``children_factory``, or ``services`` is not set.
+            If ``model``, ``children_factory``, ``services`` or ``vm_factory`` is not set.
         """
-        from vmx.hierarchical.hierarchical_vm import HierarchicalVM
-
         if not self._model_set:
             raise BuilderValidationError("model")
         children_factory = _validation.require_field(self._children_factory, "children_factory")
         hub, dispatcher = _validation.require_services(self._hub, self._dispatcher)
 
-        factory: Callable[..., Any] = self._vm_factory or HierarchicalVM
+        factory = _validation.require_field(self._vm_factory, "vm_factory")
         result: TVM = factory(
             model=self._model,
             children_factory=children_factory,

@@ -100,4 +100,39 @@ public class ModeledCrudConformanceTests
         await confDelete2!.ExecuteAsync(null);
         log.Should().Equal(vm1);
     }
+
+    [Theory, Trait("Conformance", "COMP-056")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task COMP_056_Selection_Change_While_Confirming_Skips_The_Action(bool update)
+    {
+        var a = new object();
+        var b = new object();
+        var selected = a;
+        var asked = new List<object?>();
+        var acted = new List<object>();
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Func<Task<bool>> confirm = () =>
+        {
+            asked.Add(selected);
+            return gate.Task;
+        };
+        using var crud = new ModeledCrudCommands<object, object>(
+            current: () => selected,
+            createNew: () => { },
+            updateCurrent: acted.Add,
+            deleteCurrent: acted.Add,
+            confirmUpdate: update ? confirm : null,
+            confirmDelete: update ? null : confirm);
+        var command = (update ? crud.UpdateCurrentCommand : crud.DeleteCurrentCommand) as ConfirmationDecoratorCommand;
+        command.Should().NotBeNull();
+
+        var running = command!.ExecuteAsync(null);
+        selected = b;
+        gate.SetResult(true);
+        await running;
+
+        asked.Should().ContainSingle().Which.Should().BeSameAs(a, "the prompt named the item current when it opened");
+        acted.Should().BeEmpty("the selection changed while the prompt was open");
+    }
 }

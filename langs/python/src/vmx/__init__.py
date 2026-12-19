@@ -58,6 +58,8 @@ from vmx.collections import (
     AggregateChangeReason,
     AggregateChangeStream,
     BatchUpdateHandle,
+    ChangeSet,
+    ChangeSetDiff,
     CollectionChangedEvent,
     KeyedServicedObservableCollection,
     ObservableDictionary,
@@ -66,6 +68,7 @@ from vmx.collections import (
     PagedComposition,
     ReadOnlyObservableList,
     SelectableVmCollectionProto,
+    SelectionSet,
     ServicedObservableCollection,
     TokenPagedComposition,
     VmCollectionProto,
@@ -79,6 +82,7 @@ from vmx.commands import (
     DecoratorCommand,
     ModeledCrudCommands,
     ParameterizedCommand,
+    ReasonedCommand,
     RelayCommand,
     RelayCommandBuilder,
     RelayCommandOf,
@@ -87,17 +91,20 @@ from vmx.commands import (
     confirm_with_dialog_service,
     precede_with,
     succeed_with,
+    with_parameter,
     wrap_with,
 )
 from vmx.components import (
     ChildOrder,
     ComponentVM,
+    ComponentVMBase,
     ComponentVMBuilder,
     ComponentVMOf,
     ComponentVMOfBuilder,
     ReadonlyComponentVMOf,
     ReadonlyComponentVMOfBuilder,
     ViewModelType,
+    observe_property,
 )
 from vmx.composites import (
     CompositeVM,
@@ -139,6 +146,7 @@ from vmx.messages import (
     TreeStructureChange,
     TreeStructureChangedMessage,
     TypedMessage,
+    messages_of,
     property_value_changed_messages_for,
     subscribe_value,
     when_property_changed,
@@ -217,11 +225,14 @@ __all__ = [
     "BatchAttachResult",
     "BatchUpdateHandle",
     "BuilderValidationError",
+    "ChangeSet",
+    "ChangeSetDiff",
     "ChildOrder",
     "CollectionChangedEvent",
     "CollectionChangedMessage",
     "Command",
     "ComponentVM",
+    "ComponentVMBase",
     "ComponentVMBuilder",
     "ComponentVMOf",
     "ComponentVMOfBuilder",
@@ -296,6 +307,7 @@ __all__ = [
     "ReadOnlyObservableList",
     "ReadonlyComponentVMOf",
     "ReadonlyComponentVMOfBuilder",
+    "ReasonedCommand",
     "RelayCommand",
     "RelayCommandBuilder",
     "RelayCommandOf",
@@ -304,6 +316,7 @@ __all__ = [
     "ScoredFilteredCompositeVM",
     "SearchableState",
     "SelectableVmCollectionProto",
+    "SelectionSet",
     "ServicedObservableCollection",
     "StatusTransitionError",
     "TokenPagedComposition",
@@ -326,6 +339,8 @@ __all__ = [
     "from_sources",
     "from_three",
     "from_two",
+    "messages_of",
+    "observe_property",
     "precede_with",
     "property_value_changed_messages_for",
     "subscribe_value",
@@ -333,10 +348,9 @@ __all__ = [
     "walk",
     "walk_expanded",
     "when_property_changed",
+    "with_parameter",
     "wrap_with",
 ]
-
-from vmx.components.base import _ComponentVMBase
 
 # Lifecycle capabilities are baseline: every core VM trivially satisfies them.
 # See spec/14-capabilities.md rule 2 and CAP-020.
@@ -344,8 +358,8 @@ from vmx.components.base import _ComponentVMBase
 # aggregates, hierarchical, and async-resource VMs, and both forwarding VMs.
 # ForwardingCompositeVM is listed too; the second entry is redundant but keeps
 # mypy from narrowing the loop variable to the abstract base.
-for _lifecycle_vm in (_ComponentVMBase, ForwardingCompositeVM):
+for _lifecycle_vm in (ComponentVMBase, ForwardingCompositeVM):
     IConstructable.register(_lifecycle_vm)
     IDestructable.register(_lifecycle_vm)
     IReconstructable.register(_lifecycle_vm)
-del _lifecycle_vm, _ComponentVMBase
+del _lifecycle_vm

@@ -4,7 +4,38 @@ This file records how each spec release changed the chapters and the
 conformance catalog. [`README.md`](README.md) lists the current chapters. The
 ADRs in [`ADRs/`](ADRs/README.md) hold the rationale for each change.
 
-## 1. v2.1.0 chapter extensions
+## 1. v1.0.0 to v2.1.0 releases
+
+### 1.1 v1.0.0
+
+v1.0.0 is the first spec release. It holds chapters `00-overview.md` to
+`12-conformance.md` and 68 conformance IDs: `LIFE-001..013`, `HUB-001..007`,
+`PROP-001..004`, `CMD-001..007`, `CVM-001..006`, `COMP-001..011`,
+`GRP-001..004`, `AGG-001..005`, `FWD-001..003`, `BLD-001..004` and
+`THR-001..004`.
+
+See ADR-0001 through ADR-0007.
+
+### 1.2 v1.0.0 → v2.0.0 changes
+
+v2.0.0 adds chapters `13-tree-utilities.md`, `14-capabilities.md`,
+`15-derived-properties.md`, `16-notifications.md` and `17-localization.md`. Its
+84 new conformance IDs bring the catalog to 152: `COMP-012..024`,
+`GRP-005..010`, `UTIL-001..003`, `CAP-001..020`, `NULL-001..003`,
+`LOC-001..003`, `EXP-001..005`, `NOTIF-001..010`, `CMDD-001..009` and
+`DPROP-001..012`.
+
+See ADR-0008 through ADR-0019. ADR-0008 and ADR-0009 carry the label 1.1.0, a
+version with no tag.
+
+### 1.3 v2.0.0 → v2.1.0 changes
+
+v2.1.0 adds chapters `18-hierarchical-vm.md`, `19-dialogs.md`, `20-form-vm.md`
+and `21-collections.md`. Its 67 new conformance IDs bring the catalog to 219:
+`CMD-008..011`, `CAP-021..022`, `NOTIF-011..016`, `COL-001..023`,
+`HIER-001..014`, `DIA-001..008` and `FORM-001..010`.
+
+It also extends these chapters:
 
 - `03-messages.md` — §7 Convenience helpers (ADR-0032, informative):
   `PropertyValueChangedMessagesFor` batch publisher.
@@ -16,6 +47,8 @@ ADRs in [`ADRs/`](ADRs/README.md) hold the rationale for each change.
   lazy initialization.
 - `16-notifications.md` — §6–§7 render-side VMs `NotificationVM` and
   `ConfirmationVM` (ADR-0031, NOTIF-011..016) with auto-dismiss lifecycle.
+
+See ADR-0020 through ADR-0033.
 
 ## 2. v2.1.x → v2.2.0 changes
 
@@ -540,7 +573,8 @@ boundaries, callback-safe lifecycle publication, isolated container membership
 transactions, cycle-aware cross-hub coordination, and the intentional Rust
 ID-based sender identity. It also records targeted TypeScript and documentation
 contract corrections, current five-flavor catalog clarifications, and stable
-membership ordering for disposal racing ownership transfer. The final
+membership ordering for disposal racing ownership transfer. The aggregate
+reconstruction transaction rule (ADR-0125) adds `AGG-007`, and the final
 forwarding-ownership clarification adds `FWD-004`, bringing the current catalog
 to 397 library IDs plus 5 scenario IDs.
 
@@ -693,7 +727,11 @@ notification VMs take a scheduler in place of `advance_by_ms`. Rust
 carries consumer node data, and a Rust token read holds no lock while
 `Token::clone` runs. A built Rust `CompositeVm` or `GroupVm` runs its children
 factory on the first construct, and Rust containers own their registered
-members.
+members. v3.30.0 also adds a no-expiry `NotificationVM` factory in every flavor
+(`NOTIF-026`, ADR-0320, #1640). TypeScript `whenPropertyChanged` and
+`isPropertyChanged` gain typed property-name overloads for editor completion
+(ADR-0344). TypeScript also adds `asCapability`, a typed check over the
+capability marker, and ADR-0345 records why VMx ships no capability projection. Python view-models support the `with` statement; leaving the block disposes the view-model (ADR-0346). The TypeScript conformance subpath uses a validator compiled at build time; `ajv` is no longer a runtime dependency (ADR-0349).
 
 ADR-0262 bounds a notification's remaining time by its lifespan and clamps its opacity to [0, 1] in every flavor. The Python threading rule takes Option A, which locks the resolution claim and the remaining-time read.
 
@@ -702,6 +740,8 @@ ADR-0264 decides how a structural call on a container during its own publication
 ADR-0265 writes the reconstruct failure channel of ADR-0263 into the spec. Chapter 05 §5 and the new `CVM-012` ID state it, and ADR-0009 §2.38 records the flavor difference. The spec version stays at 3.30.0.
 
 ADR-0266 decides the batch-exit gap of ADR-0264: the outermost batch completion holds the membership transaction, and a `Reset` that finds a transaction open waits for it to end. Chapters 06 and 07 and the `GRP-018` and `COMP-055` IDs state the rule.
+
+ADR-0267 states that an externally cancelled async execution stays in flight until its body ends (chapter 04 §10.2, `CMD-022`, #1618). The Python awaiter now waits for the body before it re-raises the cancellation.
 
 v3.30.0 also clarifies lifecycle and container behavior. A cross-thread
 container disposal that would close a wait cycle defers to the transaction
@@ -854,12 +894,26 @@ value, so a cancel returns to that `Error`. The baseline is `Idle` only after a
 value was relinquished. Swift now matches the other flavors (`ARES-013`). See
 ADR-0228 and chapter 23 §7 and §8.
 
+v3.30.0 also fixes seven smaller behaviors and catalog clauses. The sender-filter
+hub helpers match a forwarding decorator by its canonical ownership identity
+(ADR-0233, `FWD-007`). A failing token-paging subscriber skips no later
+notification step (ADR-0239, `COL-073`). A TypeScript aggregate reconciliation
+that sees disposal releases what it staged (ADR-0240). The derived-property
+fixture scenarios record their `ValueChanged` emissions (ADR-0241).
+`SelectCommand` and `DeselectCommand` re-raise `CanExecuteChanged` on their
+selection inputs (ADR-0242, `CVM-011`). A load or reload from an observer of the
+`Disposed` publication starts no loader (ADR-0244). The catalog clauses of
+`UTIL-002` and `HIER-012` match the spec, and `LIFE-004` asserts `Disposed` in
+every flavor (ADR-0245).
+
 v3.30.0 also corrects spec prose that disagreed with the code and names all
 five flavors where ADR-0121 requires it. It moves the spec release history from
 `spec/README.md` to this file. These changes add no behavior.
 
-The 72 new conformance IDs bring the catalog to 497 library IDs plus 5
-scenario IDs. Chapter count stays at 24.
+v3.30.0 also states that a disposed composite or group refuses `add`, `remove`, `clear` and `move`, with the result of each flavor (chapter 06 §4.4, chapter 07 §1.2, ADR-0285, `COMP-057`). No library code changes.
+
+The new conformance IDs are named above. `spec/12-conformance.md` is the catalog of
+all IDs. The chapter count is unchanged.
 
 v3.30.0 also records five decisions on registered reactive state for
 view-models, which no flavor implements yet. They add no conformance ID.
@@ -921,3 +975,364 @@ anything. No behavior changes in this release on account of it.
 v3.30.0 also records how a failed built-in reconstruct reaches its caller in Swift and
 Rust (ADR-0263, #1920). Option B is chosen: a command-level error channel. No behavior
 changes in this release on account of it, because the implementation lands later.
+v3.30.0 also gives the hub one subscriber-failure rule, chapter 03 §3.6, and states the
+development drain bound of 10,000 deliveries with its abandoned queue (ADR-0268, #1761,
+`HUB-014`).
+v3.30.0 also states that a `CompositeCommand` runs its children in constructor order and
+stops at a child whose `Execute` throws, and that a decorator's post-action runs when its
+inner command throws (ADR-0269, #1760, `CMDD-020`).
+v3.30.0 also corrects the chapter 20 summaries to match §5.1 to §5.5 (ADR-0270, #1771).
+The `CanExecute` formulas include the in-flight gate, `ApproveErrors` names every
+command-path failure, and `Dispose()` also completes `ErrorsChanged`, which `FORM-014`
+now asserts. No behavior changes.
+
+v3.30.0 also states the `PagedComposition` property-change sequences in chapter 21 §5.7 and
+adds the property-changed member to the §5.1 shape (ADR-0271, #1782, `COL-076`). No flavor's
+behavior changes.
+
+v3.30.0 also states the `DerivedProperty` value before the first value, the write-back
+configurations, the empty-source-list outcomes and one disposal rule in chapter 15 (ADR-0272,
+#1767, `DPROP-014`).
+
+v3.30.0 also records that the caller owns the items of a token pager: the pager never
+disposes an item (ADR-0273, #2282, `COL-077`).
+
+v3.30.0 also states that a failing `Pending` subscriber drops no snapshot: the chapter 03 §3.6
+channel list covers `Pending`, and the C# and Python hubs deliver every queued snapshot
+(ADR-0274, #1876, `NOTIF-022`).
+
+v3.30.0 also lists `ExpandableState.IsExpandedChanged` as a stream-fed channel of chapter 03
+§3.6 (ADR-0275, #1882, `EXP-009`). A failing subscriber no longer stops the expansion
+commands' triggers in C# and Python.
+
+v3.30.0 also makes the start notifications of a run stream-fed (ADR-0276, #1909, `CMD-023`):
+a failing `CanExecuteChanged` observer no longer cancels an `AsyncRelayCommand` run, an
+`AsyncResourceVM` load or a `FormVM` approval in C# and Python.
+
+v3.30.0 also adds `TreeSelection.CurrentChanged` to the library channels whose failing subscriber
+stops no delivery (ADR-0277, #2302, `HIER-046`). C# and Python now reach every subscriber.
+
+v3.30.0 also records the subscriber-failure route of command disposal and of
+`NotificationHub` `Post`, `Resolve` and `Dispose` (ADR-0278, #1847, `NOTIF-023`). Both are
+call-fed, as C# and Python already behaved. `CMD-021` gains a disposal step, and C# and
+Python `ConfirmationVM` raise their resolution changes even when `Resolve` throws.
+
+v3.30.0 also gives the Python stream-fed subscriber-failure log records a stable
+`vmx_channel` attribute (ADR-0279, #1636). A redaction filter matches the channel, not
+the message text.
+
+v3.30.0 also makes a cross-thread notification-hub wait join the wait-for graph (ADR-0280,
+#1877, `NOTIF-024`). A cyclic wait is refused and returns at once; its snapshot is delivered
+later, in order. The C# members that `VMx.Notifications` calls stay internal and frozen.
+
+v3.30.0 also fixes batch attachment: a structural root that gains a parent hands its parked
+items to the new structural root, and a resent parked instance is reported once (ADR-0281,
+#1880, `HIER-047`, `HIER-048`).
+
+v3.30.0 also makes a modeled leaf's setter prepare the hint, commit `Model` and `ModeledHint`
+together, and then notify (ADR-0282, #1879, `CVM-013`). A failing hinter changes nothing, and a
+nested assignment supersedes the outer call's hint notification and callback.
+
+v3.30.0 also makes a confirmed modeled-CRUD Update or Delete run only on the item that was
+current when the prompt opened (ADR-0283, #1906, `COMP-056`). A selection change while the prompt
+is open skips the action. Rust's helper requires `VM: PartialEq`.
+
+v3.30.0 also orders the two messages of a structural tree call: the `TreeStructureChangedMessage`
+first, then the moved child's `Parent` message (ADR-0284, #1908, `HIER-049`). A change that a `Parent`
+subscriber makes is now published after the call's own structure message.
+
+v3.30.0 also makes a refused `CompositeVMOf` projection dispose its unowned candidates in every flavor (ADR-0286, #2299, `COMP-058`). A failure after a child's construct starts still rolls back and stays retryable.
+
+v3.30.0 also makes a token pager load whose page is empty publish no `Reset` (ADR-0287, #2310, `COL-078`). It still publishes the `Items`, `CurrentToken` and `HasMore` notifications. C#, Python, TypeScript and Swift published a `Reset`; Rust already did not.
+
+v3.30.0 also treats a panicking Rust slot factory or `ModeledCompositeVm` projector as a failed population: the fresh candidates that nobody owns are disposed, and the panic then resumes (ADR-0288, #2317).
+
+Rust view-models release their stored hooks and composite callbacks when disposal completes, so a hook may capture its own view-model (ADR-0289, #1605).
+
+v3.30.0 also states the notification order of a deny (ADR-0290, #1772, `FORM-046`): `ErrorsChanged`, `FormRevertedMessage`, the model message, then `CanExecuteChanged`. Every flavor already sends this order.
+
+v3.30.0 also states that strict mode gates only `ApproveCommand.CanExecute()`: an awaited approve on a valid, unchanged strict form invokes the persister (chapter 20 §9, ADR-0291, `FORM-009`). Every flavor already behaved this way.
+
+v3.30.0 also makes `Clear()` on an empty `ObservableDictionary`, `CompositeVM` or `GroupVM` a true no-op: no key-view, local or hub notification, and no batch `Reset` (ADR-0292, #1781, `COL-022`, `COMP-042`, `COMP-043`, `GRP-012`, `GRP-013`). Rust changes only `ObservableMultiDictionary`.
+
+v3.30.0 also makes a raising command predicate a MUST rule (`CanExecute` returns `false` and nothing propagates), makes the consumer the subject of the throwing cancellation option, names the dialog-service `Confirm` helpers in chapter 04 §9.1, and rewrites the §4.1 trigger recipe with `whenPropertyChanged` and a Rust hub form (ADR-0293, #1762, `CMD-024`).
+
+v3.30.0 also records that Rust built-in commands refresh from a VM-local status trigger instead of a hub subscription (ADR-0294, #1608); they now notify inside a hub batch and on a null hub, as in the other flavors.
+
+v3.30.0 also clarifies ADR-0058 §3.5 for Rust: one declarative macro generates the constructors and inherent impls of `AggregateVm1` to `AggregateVm6`, with the public surface unchanged (ADR-0295, #1952). No conformance ID is added.
+
+v3.30.0 also states that `AsyncResourceVM` is constructor-only in every flavor, with no builder or `create` factory, and gives Rust an associated constructor `AsyncResourceVm::with_hint` that fixes the presentation hint (ADR-0296, #1589). ARES-001 gains the hint assertion in every flavor; no conformance ID is added.
+
+v3.30.0 also adds `vmx::delegate_vm_node!`, which implements `VmNode`, `PartialEq` and `Eq` for a Rust wrapper view-model by forwarding every method to one field (ADR-0297, #1606). No conformance ID is added.
+
+v3.30.0 also stops Rust containers from sending a hub `PropertyChanged("Count")` per membership change, so every flavor sends one `CollectionChangedMessage` (ADR-0298, #2505). `ObservableList::with_hub` is unchanged. No conformance ID is added.
+
+v3.30.0 also corrects chapter 02 §6: since #2418, the Rust builder composites and groups start factory-populated children during population, as the other four flavors do, so background children in those containers can run concurrently (ADR-0299, #2429). No code or conformance ID changes.
+
+v3.30.0 also adds the Swift non-suspending `postWithoutWaiting(_:)` to `NotificationHubProtocol` (ADR-0300, #1641).
+
+v3.30.0 also adds an optional `cleanupItem` callback to `TokenPagedComposition` (chapter 21 §6.2). The callback releases each item that the pager displaces, drops uncommitted or holds at disposal, once, after the notification steps. The new IDs are `COL-079`..`COL-081`, and ADR-0301 extends ADR-0273 (#1627). The spec version stays at 3.30.0. Every flavor implements the callback in the same release, because the conformance gate requires each catalogued ID to execute and pass.
+
+v3.30.0 also adds the `refresh()` and `ensureLoaded()` intents to `AsyncResourceVM` (chapter 23 §4, ADR-0302, #2182). `refresh` loads from `Idle` and reloads from every other state, and `ensureLoaded` starts work only from `Idle` or `Error`. Neither intent is a command. The new IDs are `ARES-014` and `ARES-015`, and ADR-0302 extends ADR-0100. The spec version stays at 3.30.0, and every flavor adds both intents in the same release.
+
+v3.30.0 also adds a `reset()` intent to `AsyncResourceVM` (chapter 23 §4, ADR-0303, #1622). Reset returns a loaded, failed or loading resource to `Idle`, releases its value through the cleanup callback, and has no command. From `Idle` and after disposal it is a silent no-op that never calls the loader. The new IDs are `ARES-016` and `ARES-017`, and ADR-0303 extends ADR-0100. The spec version stays at 3.30.0, and every flavor adds the intent in the same release.
+
+ADR-0304 gives `ObservableList<T>` one any-change stream under the collection-changed name that its sibling container types already expose: `CollectionChanged` in C#, `on_collection_changed` in Python, `collectionChanged` in TypeScript and Swift, and `collection_changed()` in Rust. The stream fires once for each effective change, after the granular event and before `Count`. The new IDs `COL-082` and `COL-083` state it. C# adds no member, and the spec version stays at 3.30.0.
+
+ADR-0305 makes a `FilteredCompositeVM` an observed paging source (#1629). After each projection recompute, before `Changed`, the view publishes one collection `Reset`, and a `PagedComposition` over the view pages its `Visible` sequence in view order. C#, Python and TypeScript take the view directly, and Swift and Rust gain one pager constructor each. A change of `Current` alone publishes no `Reset`, and `Changed` keeps its triggers and count. The new IDs are `COL-084` and `COL-085`, and the spec version stays at 3.30.0.
+
+ADR-0306 gives `FilteredCompositeVM` an optional comparer (#2564). The view takes it at construction and through a setter, and orders the items that pass the predicate, with equal items kept in source order. A scored view orders by descending score, then by the comparer. Setting or clearing the comparer recomputes the projection and publishes one collection `Reset` and one `Changed`. The new IDs are `COMP-059` and `COMP-060`, and the spec version stays at 3.30.0.
+
+ADR-0307 gives `FilteredCompositeVM` a public `Refresh()` in C#, Python, TypeScript and Swift (#1631). `Refresh()` runs the current predicate again over the current source children and reconciles `Current` by the cursor policy, as a predicate change does, so a caller whose predicate reads outside state no longer sets an identical predicate again to force a recompute. Rust already has `refresh()`. The new ID is `COMP-061`, and the spec version stays at 3.30.0.
+
+ADR-0308 gives `PagedComposition` four page commands in every flavor (#1628). Each is a relay command whose predicate reads `CurrentPageIndex` and `PageCount`, and it re-evaluates on those two notifications. C#, Python and TypeScript also gain a public `Refresh()`/`refresh()`, which re-reads an unobserved live source and delivers the change as an observed source change does. Swift and Rust page a stored copy, so they add no refresh and keep `setSource(_:)` and `set_source`. The new IDs are `COL-086` and `COL-087`, and the spec version stays at 3.30.0.
+
+v3.30.0 also adds `ChangeSet<TKey>`, keyed change marks that coalesce until the host takes them (ADR-0309, #1658, `COL-088`..`COL-092`).
+
+v3.30.0 also gives a subscription made after disposal completion only, for every VMx-owned stream (ADR-0310, #1839, `DISP-015`). C# and Python streams had raised or sent a disposed-object error; TypeScript, Swift and Rust already completed. The C# and Python subjects stay released.
+
+v3.30.0 also makes every concrete command notify once at disposal (ADR-0311, #1849, `CMD-025`). Disposing a live `AsyncRelayCommand`, idle or in flight, now sends one `CanExecuteChanged` after the command is inert, and the relay-command notification of chapter 04 §5 changes from MAY to MUST, which every flavor's relay commands already met. The spec version stays at 3.30.0.
+
+v3.30.0 also settles three C# shapes (ADR-0312, #1841). `RelayCommand<T>` passes `null` to its delegates when `T` is a `Nullable<V>` value type, such as `int?`, and still rejects it for a reference type, `string?` included (ADR-0009 §2.41). `ConfirmationDecoratorCommand.ExecuteAsync` makes its parameter optional, so `ExecuteAsync()` compiles as it does on `IAsyncCommand`. A cancelled `Present` dismisses the modal with its `cancellationResult` and completes with that result without throwing (chapter 19 §7, `DIA-007`). The spec version stays at 3.30.0.
+
+v3.30.0 also lets consumers construct a `ReadOnlyObservableList` over a list they own, in every flavor (ADR-0313, #1861, `COL-093`). C#, Swift and Rust make the source-taking constructor public, TypeScript drops its `@internal` tag, and Python does not change. The spec version stays at 3.30.0.
+
+v3.30.0 also records that the lifecycle transition helper is public in C#,
+Python and TypeScript only, keeps its operation a string, and makes Python read
+the lifecycle table from its package data only (ADR-0314, #1786). No conformance
+ID or public API changes.
+
+v3.30.0 also gives the Rust `FormVm` typed error streams (ADR-0315, #1858).
+`error_map_changes()` is a hot stream of the error map each update commits, and
+`approve_error_stream()` delivers the persister's original `VmxError`. The
+`errors()` and `error_map()` accessors keep their shapes. Rust `errors_changed()`
+and `approve_errors()` are deprecated and keep sending. A denied Rust form names
+its component on `FormReverted`. The spec version stays at 3.30.0, and no
+conformance ID changes.
+
+v3.30.0 also specifies the `NotificationVM` change stream and tick interval
+(ADR-0316, #1859, `NOTIF-025`). `PropertyChanged` names each changed property,
+and a positive `TickInterval` raises `RemainingTime` and `Opacity` at each decay
+tick; the default is no tick. Chapter 16 §6 states both. ADR-0009 §2.9 records
+the helper visibility of each flavor and the `IsResolved` value of a VM built
+after its notification resolved. The spec version stays at 3.30.0.
+
+v3.30.0 also gives the Rust, C# and Swift hubs a per-hub switch for the
+development drain bound, as Python and TypeScript have (ADR-0317, #2502,
+`HUB-015`). Defaults are unchanged.
+
+ADR-0318 records that Rust view-models take the concrete `MessageHub` and that
+Rust has no message-hub trait (#1845). The spec version stays at 3.30.0, and no
+conformance ID changes.
+
+ADR-0319 extends ADR-0072 with a dismissal signal that fires inside `Dismiss` on each library modal (`DIA-014` and `DIA-015`).
+
+ADR-0321 makes the Rust token pager loaders return `VmxResult`, so a failed fetch fails through the load and refresh commands (`COL-094`, #1894). `refresh()`, `load_next()` and `load_more()` return the failure instead of discarding it, and a loader panic resumes on the caller of `refresh()` and `load_next()`. The other flavors do not change, and the spec version stays at 3.30.0.
+
+v3.30.0 also records that Rust messages share the sender name as `Arc<str>` and carry a property name as `Cow<'static, str>` (ADR-0322, #2501). No conformance ID is added.
+
+v3.30.0 also adds a sender-keyed route to the library message hubs, which the sender-scoped helpers use (chapter 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`).
+
+v3.30.0 also adds `SelectionSet<TKey>`, a keyed multi-selection with one change per operation (ADR-0324, #1643, `COL-095`..`COL-097`).
+
+v3.30.0 also gives view-model constructors the builder's option names (chapter 10 §7.1, ADR-0325, #1593). Python, TypeScript and Swift keep the old constructor names as deprecated aliases until their next major versions. A constructor without children builds an empty container; the builder and the options form still require `Children`.
+
+v3.30.0 also records a disposition for seven parallel construction paths (ADR-0327, #1586). Python `from_many`, TypeScript `fromMany`, C# `FromMany`, the C# public command-builder constructors and Swift `FormVMBuilder.withDefaultServices()` are deprecated; no chapter text changes.
+
+v3.30.0 also records how a consumer view-model is constructed (ADR-0326, #1583).
+A subclass with its own options uses its own constructor. VMx adds no factory
+setter on the library builders and no builder base class, and ADR-0035 deferred
+item MT1 is closed as not adopted. No chapter text or conformance ID changes.
+
+v3.30.0 also lets the TypeScript generic builder entries take the type-carrying setter values as optional arguments, so the compiler infers the type arguments (ADR-0328, #1584).
+
+v3.30.0 also adds the fluent helper `WithParameter` (ADR-0329, #1842, `CMD-026`): a parameterless relay command over a parameterized command and a parameter source, which every wrapper accepts.
+
+v3.30.0 also adds a blocked reason beside `CanExecute` for relay and async commands (ADR-0330, #616, `CMD-027`..`CMD-028`).
+
+v3.30.0 also makes the command wrappers forward the blocked reason (ADR-0331, #616, `CMDD-021`..`CMDD-022`).
+
+v3.30.0 also names the Swift accessor of the six shared null-object and dispatcher values `shared`; `INSTANCE` stays as a deprecated alias (ADR-0348, #1948).
+
+v3.30.0 also adds `FormVM` reset, which replaces the model and the snapshot without persisting (ADR-0332, #617, `FORM-047`..`FORM-050`).
+
+v3.30.0 also adds first, last and wrap to the filtered composite cursor (ADR-0333, #620, `COMP-062`..`COMP-065`).
+
+v3.30.0 also adds `IsApproving` and `TryApproveAsync` to `FormVM` (ADR-0334, #365, `FORM-051`, `FORM-052`).
+
+v3.30.0 also adds a typed value stream of one view-model property that starts with the current value (ADR-0335, chapter 05 §2.4, `CVM-014`, `CVM-015` and `CVM-016`).
+
+v3.30.0 also adds an initial value to `AsyncResourceVM`: a seeded constructor starts in `Ready` without a load, and the seed is an accepted value for retention and cleanup (ADR-0336, #2178, `ARES-018` and `ARES-019`).
+
+v3.30.0 also makes the materialized state of a `HierarchicalVM` public in every flavor: `IsChildrenMaterialized` reports whether a node holds a child cache, and `MaterializedSubtree()` lists the node and its materialized descendants without calling a children factory (ADR-0337, #2180, `HIER-050` and `HIER-051`).
+
+v3.30.0 also lets a writable modeled leaf take an optional model equality, `equals(current, candidate)`, on its constructor, options and builder paths. An assignment that the equality reports equal stays silent: no model or hint change, no notification and no `OnModelChanged` call. Without the option the flavor's default equality applies, and Rust keeps the model type's `PartialEq` (ADR-0338, chapter 05 §3.4, `CVM-017`).
+
+v3.30.0 also adds `SetExpanded(value)` to `ExpandableState` in every flavor, which sets the expansion from a Boolean and behaves as `Expand()` or `Collapse()` (ADR-0339, `EXP-010`).
+
+v3.30.0 also lets the list hooks of `@thekaveh/vmx-react` render at most once per animation frame with `{ schedule: "frame" }` (ADR-0340, #1662). No conformance ID is added.
+
+v3.30.0 also records that `@thekaveh/vmx-react` binds hub-less state with `useObservableState` and accepts `null` sources (ADR-0341, #1663). No conformance ID is added.
+
+v3.30.0 also lets the TypeScript `isPropertyChanged`, `isCollectionChanged` and `isConstructionStatusChanged` predicates match a message from a second package copy by its exact own fields, and routes `whenPropertyChanged`, `propertyValueChangedMessagesFor`, the testing recorders and the DevTools classifier through them (ADR-0342, #1666). No conformance ID is added.
+
+v3.30.0 also adds `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCount` to the TypeScript and Swift `ManualDispatcher`, and VMx adds no message script, quiescence assert or dialog double (ADR-0343, #1670).
+
+v3.30.0 also adds the informative Python helper `messages_of(hub, message_type)`, a typed stream of one message class on the hub (chapter 03 §7.5, ADR-0347, #1582). The other flavors keep their idioms, and no conformance ID is added.
+
+v3.30.0 also makes a change to `spec/fixtures/lifecycle-transitions.json` need an ADR, as a chapter change does (ADR-0350, #1787). The other three fixtures stay exempt; no chapter, conformance ID or flavor changes.
+
+v3.30.0 also records the release-prep decisions for the Rust package (ADR-0246):
+the packaged `vmx-rs` README and CHANGELOG are corrected before the
+`rust-v0.37.0` tag. These are release-process records, and they add no behavior
+and no conformance ID.
+
+v3.30.0 also records that Python ships a `vmx.testing` module and that C#, Swift and Rust have no testkit until two consumers need one (ADR-0351, #367).
+
+v3.30.0 also records a bounded differential-trace pilot for lifecycle transitions and serviced collections, run by Python and TypeScript only, with a stop rule (ADR-0352, #368).
+
+v3.30.0 also records that VMx adds no typed operation type; native async functions pass results between steps (ADR-0353, #369).
+
+v3.30.0 also makes a `DecoratorCommand` keep its inner command's failure when the post-action also fails, and states that the post-action of an asynchronous inner runs when the operation starts (ADR-0354, #370, `CMDD-023`).
+
+v3.30.0 also makes C# command wrappers attach to their inner commands only while observed, so an undisposed wrapper is collectable (ADR-0355, #371).
+
+v3.30.0 also records that VMx adds no decorator gate helper; a relay command with triggers gates a borrowed command on an input outside the reactive graph (ADR-0356, #372).
+
+v3.30.0 also records that VMx adds no typed tuple or record helper for DerivedProperty; more than five typed sources use the combine-latest recipe (ADR-0357, #373).
+
+v3.30.0 also makes a failing `DerivedProperty` transform or source keep the last value and stay subscribed, with the failure on the stream-fed route, and adds the comparer recipe; no factory takes a comparer (ADR-0358, #374, `DPROP-015`, `DPROP-016` and `DPROP-017`).
+
+v3.30.0 also records that VMx adds no builder diagnostics API and that a reusable builder recipe is a plain function (ADR-0359, #375).
+
+v3.30.0 also records that async commands get no admission-policy API: drop stays the only rule, results restart through AsyncResourceVM, and queue-latest is a recipe (ADR-0360, #376).
+
+v3.30.0 also records that a confirmation that must run once at a time is asked inside an AsyncRelayCommand task, and that ConfirmationDecoratorCommand is unchanged (ADR-0361, #377).
+
+v3.30.0 also adds a value-or accessor to async resource states (chapter 23 §2, ADR-0362, `ARES-020`): C# `ValueOr`, Python `value_or` and TypeScript `asyncResourceValueOr`. Swift and Rust keep their optional accessors. No map, match or combine helper is added.
+
+v3.30.0 also records that FormVM validation stays synchronous and that an asynchronous field check is a checked recipe (ADR-0363, #379). No conformance ID is added.
+
+v3.30.0 also records that FormVM ships no per-field dirty, touched or draft state and that a field-state recipe covers it (ADR-0364, #380). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no validation-rule combinators and that rule helpers are a checked recipe in TypeScript and Python (ADR-0365, #381). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no schema-to-FormVM adapter and that a Standard Schema model validator is a checked recipe (ADR-0366, #382). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no draft persistence adapter and that draft autosave is a checked recipe (ADR-0367, #383). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no undo and redo history service; an editor keeps its own history, shown as a checked recipe. It amends ADR-0051 §2.6 (ADR-0368, #384). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no optimistic-mutation adapter and that a revision-checked rollback is a checked pattern (ADR-0369, #385). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no query-cache adapter and that a TanStack Query cache behind an AsyncResourceVM loader is a checked recipe (ADR-0370, #386). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no request-sharing helper; loaders share an in-flight request with per-caller cancellation, as a checked TypeScript recipe shows (ADR-0371, #387). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no retry or timeout wrapper; a loader that is safe to repeat retries with DelayedTask on the injected scheduler, as a checked TypeScript recipe shows (ADR-0372, #388). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no streaming resource type; streamed results bind to a component view-model, where Stop keeps the partial result, as a checked TypeScript recipe shows (ADR-0373, #389). No conformance ID is added.
+
+v3.30.0 also records that `TokenPagedComposition` gets no keyed reconciliation; a fetch function that sees repeated records skips loaded keys, as a checked TypeScript recipe shows (ADR-0374, #390). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no windowed-activation package; a host passes its active keys to an application helper that constructs, reuses and disposes view-models, as a checked TypeScript recipe shows (ADR-0375, #391). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no activation lease API; a host adapter counts the views of a view-model to construct and destruct it, as a checked TypeScript recipe shows (ADR-0376, #392). No conformance ID is added.
+
+v3.30.0 also records that the Swift flavor ships no Observation bridge product; apps that use Observation bind with the `ObservableObject` adapter recipe (ADR-0377, #393). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no Svelte adapter package; the checked recipe stays the supported binding (ADR-0378, #395). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no Solid adapter package; the checked recipe, with fixed inputs, stays the supported binding (ADR-0379, #396). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no Angular adapter package or recipe until an Angular consumer exists (ADR-0380, #397). No conformance ID is added.
+
+v3.30.0 also records that the C# flavor ships no host dispatcher package; `RxDispatcher.CreateForCurrentContext()` on the UI thread is the WPF, Avalonia and MAUI view-model dispatcher (ADR-0381, #398). No conformance ID is added.
+
+v3.30.0 also records that the C# flavor ships no source generator for now; the registered-state helpers come first (ADR-0382, #399). No conformance ID is added.
+
+v3.30.0 also records that the Swift flavor ships no macros for now; the registered-state property wrappers come first (ADR-0383, #400). No conformance ID is added.
+
+v3.30.0 also records that the Rust flavor ships no executor bridge; the `Dispatcher` and `Scheduler` traits are the seams, and the per-run worker threads are a documented limit (ADR-0384, #401). No conformance ID is added.
+
+v3.30.0 also records Python host-loop ownership: `RxDispatcher.asyncio(loop)` is the borrowed-loop API, the shared fallback loop lives for the process, and thread-free hosts await the async entry points on a loop they own (ADR-0385, #402). No conformance ID is added.
+
+v3.30.0 also records that navigation stays an application concern: VMx adds no navigation type or router package, and the `DiscriminatorVM` page documents routes and leave guards (ADR-0386, #403). No conformance ID is added.
+
+v3.30.0 also records that URL state binding stays outside VMx packages until two consumer pilots converge on one transport contract (ADR-0387, #404). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no statechart package; XState binds to a view-model through a checked TypeScript recipe (ADR-0388, #405). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no reducer type or store adapter; reducer-style view-models with effects are a checked TypeScript recipe on `ComponentVMOf` (ADR-0389, #406). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no cross-flavor view-model diagnostics; a test finds unowned view-models by comparing the hub's live set with a walk from the roots (ADR-0390, #407). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no telemetry hooks; applications trace resource loaders and command tasks with wrappers, as a checked TypeScript recipe shows (ADR-0391, #408). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no replay facility; a test replays a reducer-style view-model by folding its reducer over recorded actions (ADR-0392, #409). No conformance ID is added.
+
+v3.30.0 also records that offline and sync presentation stays with the storage engine and the application; an app presents sync state with the connection-state pattern (ADR-0393, #412). No conformance ID is added.
+
+v3.30.0 also records that focus requests are an app-owned recipe, not a VMx intent type, and documents the recipe (ADR-0394, #413). No conformance ID is added.
+
+v3.30.0 also names Rust `ForwardingCompositeVm` in chapter 13 §4: it lists the children of the composite it wraps, so a tree walk crosses it (ADR-0395, #2390). The code shipped with #2312, and no conformance ID changes.
+
+v3.30.0 also amends ADR-0282 rule 4: a modeled setter publishes `ModeledHint` when the committed hint differs from the last hint published, so a nested assignment that keeps the hint publishes it once (ADR-0396, #2737). CVM-013 gains a case; no conformance ID is added.
+
+v3.30.0 also adds `ChangeSet.Pending` and `SelectionSet.Changed` to the chapter 03 §3.6 channel list, and makes a `ChangeSet` mark or disposal and a `SelectionSet` operation or disposal call-fed, so one failing subscriber no longer stops the others (ADR-0398, `COL-098`, #2783).
+
+v3.30.0 also records that Rust getters of private change channels return subscribe-only handles: `MessageStream` for a hub and `ReadOnlyValueStream<T>` for a typed stream, so a caller can subscribe but cannot send or dispose. Triggers and derived-property sources accept either form; the `hub()` getters are unchanged (ADR-0399, #1846). No conformance ID is added.
+
+v3.30.0 also records that a tree node can also be one composite's child and its `Current`, with the tree link non-owning, and that `walk` yields a node once per path (ADR-0401, #1960, `HIER-052`, `UTIL-005`). No library behavior changes; Rust refuses the add.
+
+v3.30.0 also states one child rule for the tree walks: a view-model that is not a container or `HierarchicalVM` contributes children only through its flavor's tree-children hook, Swift gains the public `TreeChildrenProviding` protocol, and the aggregate accessor `components()` is not a hook. Python reads `components()` only from VMx aggregates; TypeScript keeps that route until 4.0 (ADR-0402, ADR-0009 §2.47, #1612, `UTIL-006`).
+
+v3.30.0 also makes member registration refuse a view-model that has a container parent or another owner, and an owner above the registering view-model; a repeat keeps one registration (ADR-0403, #1961, `LIFE-025`).
+
+v3.30.0 also makes the Python `HierarchicalVMBuilder.build()` require `vm_factory`, as C#, TypeScript and Swift do (chapter 18 §2.1, ADR-0404, #1592, `HIER-015`). Before, it fell back to `HierarchicalVM`.
+
+v3.30.0 also makes the Python parameterized command take a parameter of type `T` with no default, as the spec states and the other flavors do (ADR-0405, #1594). No spec text changes.
+
+v3.30.0 also lets a caller post a notification from synchronous code: `Post` needs no running event loop or async runtime, and the notification is pending when the call returns. Python `post` returns `NotificationFuture`, which can be awaited on any running loop or read with `result(timeout)`, instead of `asyncio.Future` (ADR-0406, #1857). `NOTIF-027` covers the rule in every flavor.
+
+v3.30.0 also makes a fixed aggregate slot refuse a view-model that another view-model registered as its member; a failed population no longer disposes such a member (ADR-0407, #1961, `AGG-009`).
+
+v3.30.0 also amends ADR-0266 item 7: when the operation that ends a membership transaction fails, a failure of the batch `Reset` deferred behind it goes to the stream-fed route of chapter 03 §3.6 rule 4, so Python logs it and TypeScript reports it (ADR-0408, #2592). `COMP-066` and `GRP-019` are added.
+
+v3.30.0 also gives Swift a reporting route for a failed background construct or destruct hook: `ComponentVMBase.backgroundErrors` sends the hook error once after the foreground rollback, and the forwarding decorators return the wrapped VM's publisher (ADR-0409, #2593). Chapter 02 §2.5 and chapter 11 §2 and §4 replace the Swift limitation, and ADR-0109 records it as lifted. No conformance ID is added.
+
+v3.30.0 also amends ADR-0303 §2 item 2: a `Reset` whose cleanup callback starts an operation or disposes the resource publishes nothing further, so observers get one `State` change per state change (chapter 23 §4, ADR-0410, #2747). C# and Swift gain the guard that Python, TypeScript and Rust already had. The new ID is `ARES-021`.
+
+v3.30.0 also amends ADR-0280 §2 item 3: the C# `VMx.Notifications` package, which calls `VMx` internals, packs its `VMx` dependency as `[3.30.0, 4.0.0)`, a range that ends before the next VMx major, and each VMx major needs a `VMx.Notifications` release built against it (ADR-0411, #2779). No conformance ID is added.
+
+v3.30.0 also records that root view-model builders keep an explicit dispatcher; a host applies its hub and dispatcher with a composition-root helper (ADR-0412, #144). No conformance ID is added.
+
+v3.30.0 also records that TypeScript 4.0 declares `ICommandOf<in T>` and `RelayCommandOf<in T>`, and that 3.x keeps its declarations (ADR-0413, #1985). No behavior changes in this release on account of it.
+
+v3.30.0 also records that `DerivedProperty` keeps a push-only contract, with no pull recompute and no `model` alias; a refresh source covers inputs that are not streams (ADR-0414, #142). No conformance ID is added.
+
+v3.30.0 also records that the `DiscriminatorVM` modal stack stays key-only; a consumer keeps per-modal data in its own frame array (ADR-0415, #143). No conformance ID is added.
+
+v3.30.0 also records in chapter 04 §10.1 that `AsyncRelayCommand` has no typed-parameter variant and ignores a passed parameter, as `RelayCommand` does; an async action with an argument uses a per-item view-model's own command (ADR-0416, #1595). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no hook before the dispose cascade; construct-scoped reaction teardowns (ADR-0237) and members cover that need (ADR-0417, #1613). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no disposed predicate; an async method compares the public status with `Disposed` after each await, and the lifecycle docs show the check in five flavors (ADR-0418, #1614). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no drain before dispose; an owner keeps the awaitables it starts, cancels them, awaits them, then disposes, as a checked Python recipe shows (ADR-0419, #1616). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no foreground-hop helper; the services page shows, per flavor, how a view-model schedules its post-await state change on the foreground and skips it once disposed, with the Swift bridge as a checked snippet (ADR-0420, #1621). No conformance ID is added.
+
+v3.30.0 also records the rejection of an `ObservableList` range append and capacity bound, with recipes in the docs (ADR-0421, #1633). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no `NotificationListVM` and writes seven rules for an application-owned notification list into the chapter 16 §8.1 recipe, with no conformance ID (ADR-0422, #1639).
+
+v3.30.0 also records that VMx ships no key-binding table package; key bindings stay in the host application, next to its action ids (ADR-0423, #1646). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no job item, job queue or progress view-model; the state-helpers page documents the progress-item rules as a recipe (ADR-0424, #1647). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no `CompositeVM` leave guard or asynchronous `IClosable`; the composite-family page documents a guarded-selection recipe (ADR-0425, #1648). No conformance ID is added.
+
+v3.30.0 also states in chapter 00 §2 what "persistence" covers: storage, wire formats and a general capture and restore contract on view-models (ADR-0426, #1649). No conformance ID is added.
+
+v3.30.0 also states that a `CompositeCommand` does not wait for an asynchronous child, and records that ordered async steps use one async command that awaits each step (ADR-0427, #363). No conformance ID is added.

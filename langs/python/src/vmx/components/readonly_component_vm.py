@@ -8,7 +8,7 @@ See spec/05-component-vm.md §Readonly variant.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Generic, TypeVar
+from typing import TYPE_CHECKING, Generic, TypeVar
 
 from vmx.components.base import _ComponentVMBase
 from vmx.components.component_vm import _empty_hint
@@ -16,6 +16,9 @@ from vmx.components.protocols import ViewModelType
 from vmx.messages.protocols import Message
 from vmx.services.dispatcher import Dispatcher
 from vmx.services.message_hub import MessageHubProto
+
+if TYPE_CHECKING:
+    from vmx.components.builders import ReadonlyComponentVMOfBuilder
 
 M = TypeVar("M")
 
@@ -76,8 +79,6 @@ class ReadonlyComponentVMOf(Generic[M], _ComponentVMBase):
     @staticmethod
     def builder() -> ReadonlyComponentVMOfBuilder[M]:
         """Return a new immutable builder for :class:`ReadonlyComponentVMOf`."""
+        from vmx.components.builders import ReadonlyComponentVMOfBuilder
+
         return ReadonlyComponentVMOfBuilder()
-
-
-# Deferred import to avoid circular references.
-from vmx.components.builders import ReadonlyComponentVMOfBuilder  # noqa: E402

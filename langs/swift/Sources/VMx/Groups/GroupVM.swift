@@ -1,3 +1,4 @@
+import Combine
 //
 // GroupVM<Child> — homogeneous peer-child container (no selection slot).
 //
@@ -5,9 +6,6 @@
 // lifecycle / batch updates (`batchUpdate()`, GRP-006).
 //
 import Foundation
-import Combine
-
-private struct GroupDisposalAdmissionError: Error {}
 
 public struct GroupVMOptions<Child: ComponentVMBase> {
     public var name: String?
@@ -57,8 +55,12 @@ private final class GroupParent<Child: ComponentVMBase>: ParentVM, Transactional
 
     var supportsChildSelection: Bool { false }
     var currentChild: ComponentVMBase? { nil }
-    func selectChild(_ vm: ComponentVMBase) { /* no-op */ }
-    func deselectChild(_ vm: ComponentVMBase) { /* no-op */ }
+    func selectChild(_ vm: ComponentVMBase) {
+        // no-op
+    }
+    func deselectChild(_ vm: ComponentVMBase) {
+        // no-op
+    }
 
     var ownershipOwner: ComponentVMBase { group! }
     var ownershipOwnerParent: OwnershipParentVM? { group?._transferOwnershipParent }
@@ -79,8 +81,15 @@ private final class GroupParent<Child: ComponentVMBase>: ParentVM, Transactional
 }
 
 open class GroupVM<Child: ComponentVMBase>:
-    ComponentVMBase, _Batchable, VMCollection, ObservableMembershipSource {
+    ComponentVMBase, _Batchable, VMCollection, ObservableMembershipSource
+{
     private var children: [Child] = []
+    /// The membership unit: the transaction, the deferred batch `Reset`, the
+    /// member identity index (#2503) and the attach bodies (ContainerSupport.swift).
+    private let membership = MembershipTransaction<Child>(
+        disposalRefusal: ContainerDisposalAdmissionError()
+    )
+    private var membershipGate: NSRecursiveLock { membership.gate }
     private let childrenFactory: (() -> [Child])?
     private var populated = false
     /// Collects the children population started constructing (see `_onConstruct`).
@@ -93,18 +102,6 @@ open class GroupVM<Child: ComponentVMBase>:
     let destructOrder: ChildOrder
     private var disposeRequested = false
     private var disposeDeferred = false
-    private var membershipTransactionActive = false
-    private var membershipTransactionToken: ContainerOwnershipTransaction?
-    private var membershipTransactionDepth = 0
-    private var membershipTransactionOwner: UInt64?
-    private var membershipTransactionCompletion: DispatchGroup?
-    /// Membership wait edges on this container; guarded by `membershipGate`.
-    private var membershipWaits = 0
-    /// A batch `Reset` that completed while a membership transaction was open.
-    /// It is published when that transaction ends (ADR-0266); guarded by
-    /// `membershipGate`.
-    private var batchResetDeferred = false
-    private let membershipGate = NSRecursiveLock()
     /// Start records of the auto-construct adds the construct walk can pull
     /// as late children (spec/06 §5.1).
     private let lateStarts = LateChildStarts()
@@ -139,7 +136,7 @@ open class GroupVM<Child: ComponentVMBase>:
 
     /// Called by `BatchUpdateHandle.dispose()` — do not call directly.
     func _exitBatch() {
-        batch.exit(deliver: deliverBatchReset)
+        batch.exit(deliver: { membership.deliverBatchReset($0, hooks: membershipHooks) })
     }
 
     public init(
@@ -182,10 +179,7 @@ open class GroupVM<Child: ComponentVMBase>:
     }
 
     fileprivate func containsIdentity(_ vm: ComponentVMBase) -> Bool {
-        let identity = vm._ownershipIdentity
-        return membershipGate.withLock {
-            children.contains(where: { $0._ownershipIdentity === identity })
-        }
+        membershipGate.withLock { membership.containsMemberLocked(identityOf: vm) }
     }
 
     fileprivate func detachForTransfer(_ vm: ComponentVMBase) throws -> ParentTransfer {
@@ -201,12 +195,16 @@ open class GroupVM<Child: ComponentVMBase>:
         do {
             detached = try membershipGate.withLock {
                 let identity = vm._ownershipIdentity
-                guard let index = children.firstIndex(where: {
-                    $0._ownershipIdentity === identity
-                }) else {
+                guard
+                    let index = children.firstIndex(where: {
+                        $0._ownershipIdentity === identity
+                    })
+                else {
                     throw ContainerOwnershipError.inconsistentParent
                 }
-                return (index, children.remove(at: index))
+                let removed = children.remove(at: index)
+                membership.indexRemove(removed)
+                return (index, removed)
             }
         } catch {
             endMembershipTransaction()
@@ -227,6 +225,7 @@ open class GroupVM<Child: ComponentVMBase>:
                         return
                     }
                     self.children.insert(child, at: Swift.min(index, self.children.count))
+                    self.membership.indexAdd(child)
                     child._linkParent(self.groupParent)
                 }
             }
@@ -234,89 +233,45 @@ open class GroupVM<Child: ComponentVMBase>:
     }
 
     public func add(_ child: Child) {
-        if case let .failure(error) = addResult(child) {
+        if case .failure(let error) = addResult(child) {
             assertionFailure("GroupVM.add failed — \(error)")
         }
     }
 
+    // When autoConstructOnAdd is set and the group is already Constructed,
+    // the child is constructed BEFORE the Added event (GRP-005). `add` is
+    // non-throwing per the public API contract; failures surface through
+    // assertionFailure in debug/test builds. Divergence from TS (which throws
+    // on failure) is recorded in ADR-0060.
     @discardableResult
     public func addResult(_ child: Child) -> Result<Void, ContainerOwnershipError> {
-        let transaction: ContainerOwnershipTransaction
-        do { transaction = try beginMembershipTransaction() } catch let error as ContainerOwnershipError {
-            return .failure(error)
-        } catch {
-            return .failure(.attachmentFailed(error))
-        }
-        var lateStart: LateChildStarts.Record?
-        // Ends the start attempt after the membership transaction, on success
-        // and after an undo (ADR-0186, ADR-0218 rule 4).
-        defer { finishLateStart(child, lateStart) }
-        defer { endMembershipTransaction() }
-        let originalStatus = child.status
-        let transfer: ParentTransfer?
-        do {
-            transfer = try beginParentTransfer(child, to: groupParent, transaction: transaction)
-        } catch let error as ContainerOwnershipError {
-            return .failure(error)
-        } catch {
-            return .failure(.attachmentFailed(error))
-        }
-        membershipGate.lock()
-        do {
-            try requireTransactionCanContinueLocked()
-        } catch {
-            membershipGate.unlock()
-            transfer?.rollback()
-            return .failure(.attachmentFailed(error))
-        }
-        children.append(child)
-        child._linkParent(groupParent)
-        lateStart = registerLateStartLocked(child)
-        membershipGate.unlock()
-        // When autoConstructOnAdd is set and the group is already Constructed,
-        // construct the child BEFORE emitting the Add event (GRP-005). `add` is
-        // non-throwing per the public API contract; failures surface through
-        // assertionFailure in debug/test builds.
-        // Divergence from TS (which throws on failure) is recorded in ADR-0060.
-        if let error = autoConstructAttached(child, record: lateStart) {
-            membershipGate.withLock {
-                lateStarts.remove(child, lateStart)
-                if let attached = children.firstIndex(where: { $0 === child }) {
-                    children.remove(at: attached)
+        membership.attachChild(
+            child,
+            parent: groupParent,
+            container: self,
+            starts: lateStarts,
+            autoConstructOnAdd: _autoConstructOnAdd,
+            hooks: membershipHooks,
+            indexCheck: { nil },
+            placeLocked: {
+                children.append(child)
+                membership.indexAdd(child)
+                child._linkParent(groupParent)
+                return children.count - 1
+            },
+            undoLocked: { removeAttachedLocked($0) },
+            publish: { appendedIndex in
+                // Emit AFTER the child is appended, parent is wired, and (if
+                // autoConstructOnAdd) the child has been constructed. The
+                // membership transaction refuses nested structural calls from
+                // the append to here (#1915), so the child is still last and the
+                // search from the end costs O(1) (#2743).
+                let index = membershipGate.withLock {
+                    children.lastIndex(where: { $0 === child }) ?? appendedIndex
                 }
-                child._unlinkParent(ifOwnedBy: groupParent)
+                emit(.added(child, at: index))
             }
-            transfer?.rollback()
-            return .failure(.attachmentFailed(error))
-        }
-        do {
-            try membershipGate.withLock { try requireTransactionCanContinueLocked() }
-        } catch {
-            membershipGate.withLock {
-                if let attached = children.firstIndex(where: { $0 === child }) {
-                    children.remove(at: attached)
-                }
-                child._unlinkParent(ifOwnedBy: groupParent)
-            }
-            let compensationError = ContainerSupport.compensateAutoConstruct(
-                child, originalStatus: originalStatus
-            )
-            transfer?.rollback()
-            if let compensationError {
-                return .failure(.attachmentFailed(ContainerRollbackError(
-                    originalError: error, compensationError: compensationError
-                )))
-            }
-            return .failure(.attachmentFailed(error))
-        }
-        transfer?.commit()
-        // Emit AFTER the child is appended, parent is wired, and (if
-        // autoConstructOnAdd) the child has been constructed.
-        let index = membershipGate.withLock {
-            children.firstIndex(where: { $0 === child }) ?? Swift.max(children.count - 1, 0)
-        }
-        emit(.added(child, at: index))
-        return .success(())
+        )
     }
 
     public func insert(_ child: Child, at index: Int) {
@@ -328,76 +283,31 @@ open class GroupVM<Child: ComponentVMBase>:
         _ child: Child,
         at index: Int
     ) -> Result<Void, ContainerOwnershipError> {
-        let transaction: ContainerOwnershipTransaction
-        do { transaction = try beginMembershipTransaction() } catch let error as ContainerOwnershipError {
-            return .failure(error)
-        } catch {
-            return .failure(.attachmentFailed(error))
-        }
-        var lateStart: LateChildStarts.Record?
-        // Ends the start attempt after the membership transaction, on success
-        // and after an undo (ADR-0186, ADR-0218 rule 4).
-        defer { finishLateStart(child, lateStart) }
-        defer { endMembershipTransaction() }
-        let originalStatus = child.status
-        let childCount = membershipGate.withLock { children.count }
-        guard index >= 0 && index <= childCount else {
-            return .failure(.attachmentFailed(VMCollectionIndexError(index: index, count: childCount)))
-        }
-        let transfer: ParentTransfer?
-        do {
-            transfer = try beginParentTransfer(child, to: groupParent, transaction: transaction)
-        } catch let error as ContainerOwnershipError {
-            return .failure(error)
-        } catch {
-            return .failure(.attachmentFailed(error))
-        }
-        membershipGate.lock()
-        do {
-            try requireTransactionCanContinueLocked()
-        } catch {
-            membershipGate.unlock()
-            transfer?.rollback()
-            return .failure(.attachmentFailed(error))
-        }
-        children.insert(child, at: index)
-        child._linkParent(groupParent)
-        lateStart = registerLateStartLocked(child)
-        membershipGate.unlock()
-        if let error = autoConstructAttached(child, record: lateStart) {
-            membershipGate.withLock {
-                lateStarts.remove(child, lateStart)
-                if let attached = children.firstIndex(where: { $0 === child }) {
-                    children.remove(at: attached)
+        membership.attachChild(
+            child,
+            parent: groupParent,
+            container: self,
+            starts: lateStarts,
+            autoConstructOnAdd: _autoConstructOnAdd,
+            hooks: membershipHooks,
+            indexCheck: {
+                let childCount = membershipGate.withLock { children.count }
+                guard index >= 0 && index <= childCount else {
+                    return VMCollectionIndexError(index: index, count: childCount)
                 }
-                child._unlinkParent(ifOwnedBy: groupParent)
+                return nil
+            },
+            placeLocked: {
+                children.insert(child, at: index)
+                membership.indexAdd(child)
+                child._linkParent(groupParent)
+                return index
+            },
+            undoLocked: { removeAttachedLocked($0) },
+            publish: { placed in
+                emit(.added(child, at: placed))
             }
-            transfer?.rollback()
-            return .failure(.attachmentFailed(error))
-        }
-        do {
-            try membershipGate.withLock { try requireTransactionCanContinueLocked() }
-        } catch {
-            membershipGate.withLock {
-                if let attached = children.firstIndex(where: { $0 === child }) {
-                    children.remove(at: attached)
-                }
-                child._unlinkParent(ifOwnedBy: groupParent)
-            }
-            let compensationError = ContainerSupport.compensateAutoConstruct(
-                child, originalStatus: originalStatus
-            )
-            transfer?.rollback()
-            if let compensationError {
-                return .failure(.attachmentFailed(ContainerRollbackError(
-                    originalError: error, compensationError: compensationError
-                )))
-            }
-            return .failure(.attachmentFailed(error))
-        }
-        transfer?.commit()
-        emit(.added(child, at: index))
-        return .success(())
+        )
     }
 
     public func remove(_ child: Child) -> Bool {
@@ -408,6 +318,7 @@ open class GroupVM<Child: ComponentVMBase>:
         let removed: (Child, Int)? = membershipGate.withLock {
             guard let index = children.firstIndex(where: { $0 === child }) else { return nil }
             let item = children.remove(at: index)
+            membership.indexRemove(item)
             item._unlinkParent(ifOwnedBy: groupParent)
             return (item, index)
         }
@@ -438,10 +349,12 @@ open class GroupVM<Child: ComponentVMBase>:
         defer { endMembershipTransaction() }
         let childCount = membershipGate.withLock { children.count }
         guard index >= 0 && index < childCount else {
-            return .failure(.attachmentFailed(VMCollectionIndexError(index: index, count: childCount)))
+            return .failure(
+                .attachmentFailed(VMCollectionIndexError(index: index, count: childCount)))
         }
         let child: Child = membershipGate.withLock {
             let removed = children.remove(at: index)
+            membership.indexRemove(removed)
             removed._unlinkParent(ifOwnedBy: groupParent)
             return removed
         }
@@ -458,94 +371,64 @@ open class GroupVM<Child: ComponentVMBase>:
         at index: Int,
         with child: Child
     ) -> Result<Void, ContainerOwnershipError> {
-        let transaction: ContainerOwnershipTransaction
-        do { transaction = try beginMembershipTransaction() } catch let error as ContainerOwnershipError {
-            return .failure(error)
-        } catch {
-            return .failure(.attachmentFailed(error))
-        }
-        var lateStart: LateChildStarts.Record?
-        // Ends the start attempt after the membership transaction, on success
-        // and after an undo (ADR-0186, ADR-0218 rule 4).
-        defer { finishLateStart(child, lateStart) }
-        defer { endMembershipTransaction() }
-        let originalStatus = child.status
-        let childCount = membershipGate.withLock { children.count }
-        guard index >= 0 && index < childCount else {
-            return .failure(.attachmentFailed(VMCollectionIndexError(index: index, count: childCount)))
-        }
-        let transfer: ParentTransfer?
-        do {
-            transfer = try beginParentTransfer(child, to: groupParent, transaction: transaction)
-        } catch let error as ContainerOwnershipError {
-            return .failure(error)
-        } catch {
-            return .failure(.attachmentFailed(error))
-        }
-        membershipGate.lock()
-        do {
-            try requireTransactionCanContinueLocked()
-        } catch {
-            membershipGate.unlock()
-            transfer?.rollback()
-            return .failure(.attachmentFailed(error))
-        }
-        let old = children[index]
-        children[index] = child
-        old._unlinkParent()
-        child._linkParent(groupParent)
-        lateStart = registerLateStartLocked(child)
-        membershipGate.unlock()
-        if let error = autoConstructAttached(child, record: lateStart) {
-            membershipGate.withLock {
-                lateStarts.remove(child, lateStart)
-                if let attached = children.firstIndex(where: { $0 === child }) {
+        // The child that the replacement takes out of `index`. `placeLocked` sets
+        // it under the gate; the undo and the publication read it.
+        var replaced: Child?
+        return membership.attachChild(
+            child,
+            parent: groupParent,
+            container: self,
+            starts: lateStarts,
+            autoConstructOnAdd: _autoConstructOnAdd,
+            hooks: membershipHooks,
+            indexCheck: {
+                let childCount = membershipGate.withLock { children.count }
+                guard index >= 0 && index < childCount else {
+                    return VMCollectionIndexError(index: index, count: childCount)
+                }
+                return nil
+            },
+            placeLocked: {
+                let old = children[index]
+                replaced = old
+                children[index] = child
+                membership.indexRemove(old)
+                membership.indexAdd(child)
+                old._unlinkParent()
+                child._linkParent(groupParent)
+                return index
+            },
+            undoLocked: { member in
+                if let attached = children.firstIndex(where: { $0 === member }), let old = replaced
+                {
+                    membership.indexRemove(children[attached])
                     children[attached] = old
+                    membership.indexAdd(old)
                     old._linkParent(groupParent)
                 }
-                child._unlinkParent(ifOwnedBy: groupParent)
-            }
-            transfer?.rollback()
-            return .failure(.attachmentFailed(error))
-        }
-        do {
-            try membershipGate.withLock { try requireTransactionCanContinueLocked() }
-        } catch {
-            membershipGate.withLock {
-                if let attached = children.firstIndex(where: { $0 === child }) {
-                    children[attached] = old
-                    old._linkParent(groupParent)
+            },
+            publish: { placed in
+                if let old = replaced {
+                    emit(.removed(old, at: placed))
                 }
-                child._unlinkParent(ifOwnedBy: groupParent)
+                emit(.added(child, at: placed))
             }
-            let compensationError = ContainerSupport.compensateAutoConstruct(
-                child, originalStatus: originalStatus
-            )
-            transfer?.rollback()
-            if let compensationError {
-                return .failure(.attachmentFailed(ContainerRollbackError(
-                    originalError: error, compensationError: compensationError
-                )))
-            }
-            return .failure(.attachmentFailed(error))
-        }
-        transfer?.commit()
-        emit(.removed(old, at: index))
-        emit(.added(child, at: index))
-        return .success(())
+        )
     }
 
     public func clear() {
         guard (try? beginMembershipTransaction()) != nil else { return }
         defer { endMembershipTransaction() }
-        let accepted: Bool = membershipGate.withLock {
+        let removedAny: Bool = membershipGate.withLock {
+            let removedAny = !children.isEmpty
             for child in children {
                 child._unlinkParent(ifOwnedBy: groupParent)
             }
             children.removeAll()
-            return true
+            membership.indexClear()
+            return removedAny
         }
-        guard accepted else { return }
+        guard removedAny else { return }
         emit(.reset())
     }
 
@@ -560,6 +443,7 @@ open class GroupVM<Child: ComponentVMBase>:
             try validateMoveIndex(fromIndex)
             try validateMoveIndex(toIndex)
             guard fromIndex != toIndex else { return nil }
+            // A move keeps the member set, so the member index does not change.
             let item = children.remove(at: fromIndex)
             children.insert(item, at: toIndex)
             return item
@@ -589,38 +473,6 @@ open class GroupVM<Child: ComponentVMBase>:
             gate: membershipGate,
             disposalPending: { disposeRequested || disposeDeferred }
         )
-    }
-
-    private enum BatchResetStart { case deferred, opened, disposing }
-
-    /// Delivers the batch `Reset` of the outermost completion (ADR-0266). It
-    /// holds the membership transaction through its publication, as every
-    /// structural publication does, and opens one when none is open. A
-    /// transaction already open on any thread defers the `Reset` until that
-    /// transaction ends (`endMembershipTransaction`). A disposing group has no
-    /// transaction to open, so it publishes as before: the hub stays silent.
-    private func deliverBatchReset(_ event: CollectionChangedEvent) {
-        let start: BatchResetStart = membershipGate.withLock {
-            if membershipTransactionActive {
-                batchResetDeferred = true
-                return .deferred
-            }
-            do {
-                try beginMembershipTransactionLocked(ContainerOwnershipTransaction(), allowJoin: false)
-                return .opened
-            } catch {
-                return .disposing
-            }
-        }
-        switch start {
-        case .deferred:
-            return
-        case .disposing:
-            deliverCollectionChanged(event)
-        case .opened:
-            defer { endMembershipTransaction() }
-            deliverCollectionChanged(event)
-        }
     }
 
     /// Supplies the construct walk with each late child whose add starts it
@@ -669,15 +521,17 @@ open class GroupVM<Child: ComponentVMBase>:
         ContainerSupport.finishLateStart(child, record, in: self, starts: lateStarts)
     }
 
-    /// Test-only seam: runs at each `LateChildStage` of this container's
-    /// late-child start records. Production code never sets it.
-    var lateChildProbeForTesting: ((ComponentVMBase, LateChildStage) -> Void)? {
-        get { lateStarts.probeForTesting }
-        set { lateStarts.probeForTesting = newValue }
-    }
+    #if DEBUG
+        /// Test-only seam: runs at each `LateChildStage` of this container's
+        /// late-child start records. Production code never sets it.
+        var lateChildProbeForTesting: ((ComponentVMBase, LateChildStage) -> Void)? {
+            get { lateStarts.probeForTesting }
+            set { lateStarts.probeForTesting = newValue }
+        }
 
-    /// Test-only: the start records the current construct walk holds.
-    var lateStartRecordCountForTesting: Int { lateStarts.recordCountForTesting }
+        /// Test-only: the start records the current construct walk holds.
+        var lateStartRecordCountForTesting: Int { lateStarts.recordCountForTesting }
+    #endif
 
     open override func _onConstruct() throws {
         try super._onConstruct()
@@ -717,52 +571,34 @@ open class GroupVM<Child: ComponentVMBase>:
     /// Whether `child` is in `children` now; the construct walk counts
     /// members only (spec/06 §5.1, ADR-0186).
     private func isMember(_ child: ComponentVMBase) -> Bool {
-        membershipGate.withLock { children.contains { $0 === child } }
+        membershipGate.withLock { membership.memberLocked(identicalTo: child) != nil }
+    }
+
+    /// The undo of an add or an insert: removes `child` from the children, if it
+    /// is still attached. Call under `membershipGate`.
+    private func removeAttachedLocked(_ child: Child) {
+        if let attached = children.firstIndex(where: { $0 === child }) {
+            membership.indexRemove(children.remove(at: attached))
+        }
     }
 
     private func attachPopulation(
         _ candidates: [Child]
     ) -> Result<Void, ContainerOwnershipError> {
-        var identities = Set<ObjectIdentifier>()
-        guard candidates.allSatisfy({
-            identities.insert(ObjectIdentifier($0._ownershipIdentity)).inserted
-        }) else {
-            return .failure(.duplicate)
-        }
-        let transaction: ContainerOwnershipTransaction
-        do {
-            transaction = try beginMembershipTransaction()
-        } catch let error as ContainerOwnershipError {
-            return .failure(error)
-        } catch {
-            return .failure(.attachmentFailed(error))
-        }
-        defer { endMembershipTransaction() }
-        let start = membershipGate.withLock { children.count }
-
-        var transfers: [ParentTransfer] = []
-        var originalStatuses: [ConstructionStatus] = []
-        do {
-            try withOwnershipReservationBatch(candidates) {
-                for child in candidates {
-                    let transfer = try beginParentTransfer(
-                        child,
-                        to: groupParent,
-                        transaction: transaction
-                    )
-                    transfers.append(transfer)
-                    originalStatuses.append(child.status)
-                }
-            }
-            try membershipGate.withLock {
-                try requireTransactionCanContinueLocked()
-                for child in candidates {
+        membership.attachPopulation(
+            candidates,
+            parent: groupParent,
+            hooks: membershipHooks,
+            startCount: { children.count },
+            placeLocked: { placed in
+                for child in placed {
                     children.append(child)
+                    membership.indexAdd(child)
                     child._linkParent(groupParent)
                 }
-            }
-            // Make the entire snapshot visible before any child hook runs.
-            for child in candidates {
+            },
+            undoLocked: { removeAttachedLocked($0) },
+            constructChild: { child in
                 if _autoConstructOnAdd && isConstructed { try child.construct() }
                 if status == .constructing && child.status != .constructed {
                     try child.construct()
@@ -771,47 +607,24 @@ open class GroupVM<Child: ComponentVMBase>:
                         populationJoined?.append(child)
                     }
                 }
-            }
-            try membershipGate.withLock { try requireTransactionCanContinueLocked() }
-        } catch let attachmentError {
-            var compensationError: Error?
-            for (offset, child) in candidates.enumerated().reversed() {
-                guard offset < originalStatuses.count else { continue }
-                membershipGate.withLock {
-                    if let attached = children.firstIndex(where: { $0 === child }) {
-                        children.remove(at: attached)
+            },
+            publish: { start in
+                // The candidates were appended in order from `start`, so each is
+                // normally at `start + offset`; the scan is the fallback (#2743).
+                for (offset, child) in candidates.enumerated() {
+                    let found: Int? = membershipGate.withLock {
+                        let expected = start + offset
+                        if expected < children.count && children[expected] === child {
+                            return expected
+                        }
+                        return children.firstIndex(where: { $0 === child })
+                    }
+                    if let index = found, index >= start {
+                        emit(.added(child, at: index))
                     }
                 }
-                // Detached first: a deferred compensation destructs only a
-                // child with no parent (ADR-0218 rule 7).
-                child._unlinkParent(ifOwnedBy: groupParent)
-                if let error = ContainerSupport.compensateAutoConstruct(
-                    child, originalStatus: originalStatuses[offset]
-                ), compensationError == nil {
-                    compensationError = error
-                }
             }
-            for transfer in transfers.reversed() { transfer.rollback() }
-            if let compensationError {
-                return .failure(.attachmentFailed(ContainerRollbackError(
-                    originalError: attachmentError, compensationError: compensationError
-                )))
-            }
-            if let ownershipError = attachmentError as? ContainerOwnershipError {
-                return .failure(ownershipError)
-            }
-            return .failure(.attachmentFailed(attachmentError))
-        }
-
-        for transfer in transfers { transfer.commit() }
-        for child in candidates {
-            if let index = membershipGate.withLock({
-                children.firstIndex(where: { $0 === child })
-            }), index >= start {
-                emit(.added(child, at: index))
-            }
-        }
-        return .success(())
+        ).result
     }
 
     open override func _onDestruct() throws {
@@ -836,16 +649,17 @@ open class GroupVM<Child: ComponentVMBase>:
             var snapshot: [Child]?
             let shouldReturn: Bool = membershipGate.withLock {
                 if disposeRequested { return true }
-                if membershipTransactionActive {
-                    if membershipTransactionOwner == caller {
+                if membership.isActive {
+                    if membership.owner == caller {
                         disposeDeferred = true
                         return true
                     }
-                    if let owner = membershipTransactionOwner,
-                       let completion = membershipTransactionCompletion {
+                    if let owner = membership.owner,
+                        let completion = membership.completion
+                    {
                         // The owner already waits on this thread (#703): record
                         // the terminal intent; `endMembershipTransaction` disposes.
-                        guard registerMembershipWaitLocked(owner: owner) else {
+                        guard membership.registerMembershipWaitLocked(owner: owner) else {
                             disposeDeferred = true
                             return true
                         }
@@ -893,103 +707,29 @@ open class GroupVM<Child: ComponentVMBase>:
         return try b.build()
     }
 
-    private func beginMembershipTransactionLocked(
-        _ transaction: ContainerOwnershipTransaction,
-        allowJoin: Bool
-    ) throws {
-        guard !disposeRequested && !disposeDeferred else {
-            throw ContainerOwnershipError.attachmentFailed(GroupDisposalAdmissionError())
-        }
-        if membershipTransactionActive {
-            guard allowJoin, membershipTransactionToken === transaction else {
-                throw ContainerOwnershipError.attachmentFailed(ContainerMembershipTransactionError())
-            }
-            membershipTransactionDepth += 1
-            // The join is a selection-input scope too; each end closes one (ADR-0242).
-            SelectionInputScope.enter()
-            return
-        }
-        membershipTransactionActive = true
-        membershipTransactionToken = transaction
-        membershipTransactionDepth = 1
-        membershipTransactionOwner = ThreadWaitGraph.currentThread
-        let completion = DispatchGroup()
-        completion.enter()
-        membershipTransactionCompletion = completion
-        // The transaction is a selection-input scope (ADR-0242). Its end closes it.
-        SelectionInputScope.enter()
+    /// The group's container state for the membership unit: the disposal
+    /// checks and the collection-change delivery. A group has no `Current`
+    /// publication, so its deferred disposal runs as soon as the transaction ends.
+    private var membershipHooks: MembershipHooks {
+        MembershipHooks(
+            disposalPending: { self.disposeRequested || self.disposeDeferred },
+            deferredDisposalRuns: { self.disposeDeferred },
+            publish: { self.deliverCollectionChanged($0) },
+            dispose: { self.dispose() }
+        )
     }
 
     private func beginMembershipTransaction() throws -> ContainerOwnershipTransaction {
-        let transaction = ContainerOwnershipTransaction()
-        try enterMembershipTransaction(transaction, allowJoin: false)
-        return transaction
+        try membership.openTransaction(hooks: membershipHooks)
     }
 
     private func joinMembershipTransaction(
         _ transaction: ContainerOwnershipTransaction
     ) throws {
-        try enterMembershipTransaction(transaction, allowJoin: true)
-    }
-
-    /// Opens or joins a membership transaction. While any thread holds this
-    /// container's transaction, a change that does not join it fails at once
-    /// with `ContainerMembershipTransactionError`, on the owner thread
-    /// (ADR-0118) and on any other thread (ADR-0187). It never waits: only
-    /// disposal waits for the transaction boundary.
-    private func enterMembershipTransaction(
-        _ transaction: ContainerOwnershipTransaction,
-        allowJoin: Bool
-    ) throws {
-        try membershipGate.withLock {
-            try beginMembershipTransactionLocked(transaction, allowJoin: allowJoin)
-        }
-    }
-
-    private func requireTransactionCanContinueLocked() throws {
-        guard !disposeRequested && !disposeDeferred else {
-            throw ContainerOwnershipError.attachmentFailed(GroupDisposalAdmissionError())
-        }
-    }
-
-    /// Records, under `membershipGate`, a disposal's wait for another
-    /// thread's open transaction. Returns `false` when the wait would close a
-    /// cycle.
-    private func registerMembershipWaitLocked(owner: UInt64) -> Bool {
-        guard beginMembershipWait(owner: owner, container: self) else { return false }
-        membershipWaits += 1
-        return true
+        try membership.joinTransaction(transaction, hooks: membershipHooks)
     }
 
     private func endMembershipTransaction() {
-        var completion: DispatchGroup?
-        var shouldPublishReset = false
-        var shouldDispose = false
-        membershipGate.withLock {
-            precondition(membershipTransactionDepth > 0)
-            membershipTransactionDepth -= 1
-            if membershipTransactionDepth == 0 {
-                membershipTransactionActive = false
-                membershipTransactionToken = nil
-                membershipTransactionOwner = nil
-                completion = membershipTransactionCompletion
-                membershipTransactionCompletion = nil
-                if membershipWaits > 0 {
-                    membershipWaits = 0
-                    releaseMembershipWaiters(of: self)
-                }
-                // A batch `Reset` that waited for this transaction (ADR-0266).
-                shouldPublishReset = batchResetDeferred
-                batchResetDeferred = false
-                // `dispose()` clears the deferral when it admits the disposal.
-                shouldDispose = disposeDeferred
-            }
-        }
-        completion?.leave()
-        // Closes the scope after the gate is released: a queued Select and
-        // Deselect notification runs with no container lock held (ADR-0242).
-        SelectionInputScope.leave()
-        if shouldPublishReset { deliverBatchReset(.reset()) }
-        if shouldDispose { dispose() }
+        membership.endTransaction(hooks: membershipHooks)
     }
 }

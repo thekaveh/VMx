@@ -6,10 +6,13 @@
 // UTIL-001 walk(_:)  — DFS pre-order traversal returning every reachable node.
 // UTIL-002            — empty/nil aggregate slots are skipped during traversal.
 // UTIL-003 find(_:where:) — returns first matching node, short-circuits on match.
+// UTIL-006 TreeChildrenProviding — a view-model that is not a container lists
+//                      the children the walks visit (ADR-0402).
 //
 // All three throw `HierarchyError.invalidFactoryOutput` when they reach a
 // `HierarchicalVM` whose lazy children factory returns invalid output
-// (spec/13 §6.1, ADR-0170). They never trap.
+// (spec/13 §6.1, ADR-0170), and the error that a `TreeChildrenProviding` hook
+// throws (ADR-0212). They never trap.
 //
 
 // MARK: - Internal child-enumeration protocol
@@ -23,7 +26,7 @@
 /// The requirement is an effectful (`get throws`) property so that the
 /// `HierarchicalVM` conformance can report invalid lazy factory output
 /// (ADR-0170). The non-throwing conformances below, including the
-/// `childComponents` members that `AggregateVM1..6` already declare, satisfy
+/// `childComponents` members that `AggregateVM1..6` declare in their own files, satisfy
 /// it unchanged.
 protocol _TreeContainer {
     var childComponents: [ComponentVMBase] { get throws }
@@ -69,80 +72,38 @@ extension HierarchicalVM: _TreeContainer {
     }
 }
 
-// MARK: - AggregateVM1..6 conformances (nil slots skipped — UTIL-002)
+// MARK: - Tree-children hook
 
-extension AggregateVM1: _TreeContainer {
-    var childComponents: [ComponentVMBase] {
-        var out: [ComponentVMBase] = []
-        if let c = component1 { out.append(c) }
-        return out
-    }
+/// A view-model that is not a VMx container lists the children the tree walks visit (spec/13 §2).
+///
+/// `walk(_:)`, `walkExpanded(_:)` and `find(_:where:)` read `treeChildren` from a
+/// conforming view-model that is not a `CompositeVM`, `GroupVM`, `AggregateVM1`
+/// to `AggregateVM6` or `HierarchicalVM`. A view-model that is neither a
+/// container nor conforming is a leaf (ADR-0402, UTIL-006).
+public protocol TreeChildrenProviding: AnyObject {
+    /// The children, in walk order. A thrown error propagates from the walk.
+    var treeChildren: [ComponentVMBase] { get throws }
 }
 
-extension AggregateVM2: _TreeContainer {
-    var childComponents: [ComponentVMBase] {
-        var out: [ComponentVMBase] = []
-        if let c = component1 { out.append(c) }
-        if let c = component2 { out.append(c) }
-        return out
-    }
-}
-
-extension AggregateVM3: _TreeContainer {
-    var childComponents: [ComponentVMBase] {
-        var out: [ComponentVMBase] = []
-        if let c = component1 { out.append(c) }
-        if let c = component2 { out.append(c) }
-        if let c = component3 { out.append(c) }
-        return out
-    }
-}
-
-extension AggregateVM4: _TreeContainer {
-    var childComponents: [ComponentVMBase] {
-        var out: [ComponentVMBase] = []
-        if let c = component1 { out.append(c) }
-        if let c = component2 { out.append(c) }
-        if let c = component3 { out.append(c) }
-        if let c = component4 { out.append(c) }
-        return out
-    }
-}
-
-extension AggregateVM5: _TreeContainer {
-    var childComponents: [ComponentVMBase] {
-        var out: [ComponentVMBase] = []
-        if let c = component1 { out.append(c) }
-        if let c = component2 { out.append(c) }
-        if let c = component3 { out.append(c) }
-        if let c = component4 { out.append(c) }
-        if let c = component5 { out.append(c) }
-        return out
-    }
-}
-
-extension AggregateVM6: _TreeContainer {
-    var childComponents: [ComponentVMBase] {
-        var out: [ComponentVMBase] = []
-        if let c = component1 { out.append(c) }
-        if let c = component2 { out.append(c) }
-        if let c = component3 { out.append(c) }
-        if let c = component4 { out.append(c) }
-        if let c = component5 { out.append(c) }
-        if let c = component6 { out.append(c) }
-        return out
-    }
+/// The children a walk visits below `node`: a VMx container's children, else
+/// the `TreeChildrenProviding` children, else `nil` for a leaf (spec/13 §2).
+private func childNodes(of node: ComponentVMBase) throws -> [ComponentVMBase]? {
+    if let container = node as? _TreeContainer { return try container.childComponents }
+    if let provider = node as? TreeChildrenProviding { return try provider.treeChildren }
+    return nil
 }
 
 // MARK: - Public API
 
 /// DFS pre-order walk: yields `root`, then each child subtree left to right.
-/// Empty aggregate slots are skipped (UTIL-002). A leaf `ComponentVM` yields
-/// exactly itself. No lifecycle transitions are triggered; this is a pure read.
+/// Empty aggregate slots are skipped (UTIL-002). A view-model that is neither a
+/// container nor `TreeChildrenProviding` yields exactly itself. No lifecycle
+/// transitions are triggered; this is a pure read.
 ///
 /// - Throws: `HierarchyError.invalidFactoryOutput` when a `HierarchicalVM`
 ///   in the tree has a lazy children factory that returns invalid output.
 ///   That node stays unmaterialized, and a later walk retries the factory.
+///   Also the error that a `TreeChildrenProviding` hook throws.
 public func walk(_ root: ComponentVMBase) throws -> [ComponentVMBase] {
     try preOrder(root, shouldDescend: { _ in true })
 }
@@ -154,7 +115,8 @@ public func walk(_ root: ComponentVMBase) throws -> [ComponentVMBase] {
 ///
 /// - Throws: `HierarchyError.invalidFactoryOutput`, as `walk` does, for a
 ///   descended `HierarchicalVM` whose lazy children factory returns invalid
-///   output. A collapsed node's children are not read, so they cannot throw.
+///   output, and a descended hook's error. A collapsed node's children are
+///   not read, so they cannot throw.
 public func walkExpanded(_ root: ComponentVMBase) throws -> [ComponentVMBase] {
     try preOrder(root, shouldDescend: isExpandedOrNotExpandable)
 }
@@ -184,9 +146,8 @@ private func preOrder(
         let node = frames[top].children[frames[top].next]
         frames[top].next += 1
         out.append(node)
-        if shouldDescend(node), let container = node as? _TreeContainer {
-            let children = try container.childComponents
-            if !children.isEmpty { frames.append((children: children, next: 0)) }
+        if shouldDescend(node), let children = try childNodes(of: node), !children.isEmpty {
+            frames.append((children: children, next: 0))
         }
     }
     return out
@@ -199,7 +160,8 @@ private func preOrder(
 ///
 /// - Throws: `HierarchyError.invalidFactoryOutput`, as `walk` does, when the
 ///   search reaches a `HierarchicalVM` whose lazy children factory returns
-///   invalid output before it finds a match.
+///   invalid output, or a `TreeChildrenProviding` hook that throws, before it
+///   finds a match.
 public func find(
     _ root: ComponentVMBase,
     where predicate: (ComponentVMBase) -> Bool
@@ -213,9 +175,8 @@ public func find(
         let node = frames[top].children[frames[top].next]
         frames[top].next += 1
         if predicate(node) { return node }
-        if let container = node as? _TreeContainer {
-            let children = try container.childComponents
-            if !children.isEmpty { frames.append((children: children, next: 0)) }
+        if let children = try childNodes(of: node), !children.isEmpty {
+            frames.append((children: children, next: 0))
         }
     }
     return nil

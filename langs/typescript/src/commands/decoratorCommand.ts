@@ -1,8 +1,3 @@
-/**
- * DecoratorCommand — wraps a single inner command with pre/post + extra-predicate.
- *
- * See spec/04-commands.md §Decorators and ADR-0012.
- */
 import { Subject, type Observable } from "rxjs";
 import { withDisposalSignal } from "./disposalSignal.js";
 import type { ICommand } from "./types.js";
@@ -13,6 +8,11 @@ export interface DecoratorCommandOptions {
   extraPredicate?: () => boolean;
 }
 
+/**
+ * DecoratorCommand — wraps a single inner command with pre/post + extra-predicate.
+ *
+ * See spec/04-commands.md §Decorators and ADR-0012.
+ */
 export class DecoratorCommand implements ICommand {
   readonly #inner: ICommand;
   readonly #pre: (() => void) | null;
@@ -44,18 +44,36 @@ export class DecoratorCommand implements ICommand {
     }
   }
 
+  /**
+   * Why the decorator is blocked (spec 04 §8.2, ADR-0331): its inner command's
+   * reason. Null when disposed, before the inner command is read, and null
+   * when the inner reason read disposes the decorator (spec 04 §8.4).
+   */
+  blockedReason(): string | null {
+    if (this.#disposed) return null;
+    const reason = this.#inner.blockedReason?.() ?? null;
+    return this.#isDisposed() ? null : reason;
+  }
+
   execute(): void {
     if (!this.canExecute()) return;
     if (this.#pre) this.#pre();
+    let innerFailure: { readonly error: unknown } | null = null;
     try {
       // The pre-action may dispose the decorator: skip the inner command, but
       // keep the admitted pre/post pair balanced (spec §8.4, ADR-0134).
       if (!this.#isDisposed()) this.#inner.execute();
-    } finally {
-      // post runs whether or not the inner threw, so that a "busy" flag set
-      // in preExecute always gets cleared.
-      if (this.#post) this.#post();
+    } catch (error) {
+      innerFailure = { error };
     }
+    // post runs once on every exit path, so that a "busy" flag set in
+    // preExecute always gets cleared; the inner failure wins (spec §8.4).
+    try {
+      if (this.#post) this.#post();
+    } catch (postError) {
+      if (innerFailure === null) throw postError;
+    }
+    if (innerFailure !== null) throw innerFailure.error;
   }
 
   /**

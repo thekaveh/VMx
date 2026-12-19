@@ -2,8 +2,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use vmx::{
-    ConstructionStatus, HierarchicalVm, MessageHub, NullDispatcher, TreeSelection, ValueStream,
-    ValueSubscription, VmNode, VmxError,
+    CompositeVm, ConstructionStatus, HierarchicalVm, MessageHub, NullDispatcher,
+    ReadOnlyValueStream, TreeSelection, ValueSubscription, VmNode, VmxError,
 };
 
 fn leaf(name: &str) -> HierarchicalVm<String> {
@@ -13,7 +13,9 @@ fn leaf(name: &str) -> HierarchicalVm<String> {
 type Seen = Arc<Mutex<Vec<Option<String>>>>;
 
 /// Records every emission of `stream` as the emitted node's model.
-fn record(stream: ValueStream<Option<HierarchicalVm<String>>>) -> (Seen, ValueSubscription) {
+fn record(
+    stream: ReadOnlyValueStream<Option<HierarchicalVm<String>>>,
+) -> (Seen, ValueSubscription) {
     let seen: Seen = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&seen);
     let subscription =
@@ -369,4 +371,53 @@ fn tree_selection_tracks_node_data_nodes() {
 
     assert_eq!(selection.current().unwrap().node_data().size, 3);
     assert_eq!(seen.lock().unwrap().last().copied(), Some(Some(3)));
+}
+
+/// HIER-046 — a panicking `current_changed` subscriber stops no other subscriber.
+/// Rust catches each subscriber's panic, so every call returns normally (ADR-0277).
+#[test]
+fn panicking_current_changed_subscriber_reaches_every_subscriber() {
+    let [root, a, aa, _] = tree();
+    let selection = TreeSelection::new(&root);
+    let failing: Seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&failing);
+    let _panicking = selection.current_changed().subscribe(move |node| {
+        sink.lock().unwrap().push(node.map(|node| node.model()));
+        panic!("subscriber failed");
+    });
+    let (seen, _subscription) = record(selection.current_changed());
+
+    selection.select(&a).unwrap();
+    selection.clear();
+    selection.select(&aa).unwrap();
+    root.remove_child(&a).unwrap();
+
+    let expected = vec![some("a"), None, some("aa"), None];
+    assert_eq!(*failing.lock().unwrap(), expected);
+    assert_eq!(*seen.lock().unwrap(), expected);
+}
+
+/// HIER-052 — a tree node can also be a composite child in the other flavors.
+/// Rust refuses the add of a node that has a tree parent with
+/// `InconsistentParent`, and the node keeps its tree parent and stays
+/// unselectable (ADR-0401, ADR-0009 §2.46).
+#[test]
+fn a_composite_refuses_a_tree_node_that_has_a_tree_parent() {
+    let [root, a, _, _] = tree();
+    let favorites = CompositeVm::new("favorites");
+    favorites.construct().unwrap();
+    assert!(!a.can_select());
+
+    assert!(matches!(
+        favorites.add(a.clone()),
+        Err(VmxError::InconsistentParent)
+    ));
+
+    assert!(favorites.is_empty());
+    assert!(favorites.current().is_none());
+    assert!(!a.can_select());
+    a.select();
+    assert!(!a.is_current());
+    assert_eq!(a.parent().map(|parent| parent.id()), Some(root.id()));
+    assert!(root.children().iter().any(|child| child.id() == a.id()));
 }

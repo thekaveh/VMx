@@ -1,3 +1,5 @@
+import Combine
+import VMx
 //
 // SharedScenarioTests — shared showcase scenarios `notes-lifecycle-v1` and
 // `theme-v1` (#346).
@@ -9,8 +11,7 @@
 // through their own adapters.
 //
 import XCTest
-import Combine
-import VMx
+
 @testable import NotesShowcaseCore
 
 private let flavor = "swift"
@@ -50,7 +51,9 @@ private final class ScenarioAdapter {
             workspace.noteForm.onSaved
                 .sink(
                     receiveCompletion: { [unowned self] _ in self.savedCompleted = true },
-                    receiveValue: { [unowned self] model in self.events.append("saved:\(model.title)") }
+                    receiveValue: { [unowned self] model in
+                        self.events.append("saved:\(model.title)")
+                    }
                 )
                 .store(in: &subscriptions)
         case "create_note":
@@ -89,7 +92,8 @@ private final class ScenarioAdapter {
         }
         let view = workspace.notesView
         let form = workspace.noteForm
-        let formSnapshot: Any = form.hasBoundNote
+        let formSnapshot: Any =
+            form.hasBoundNote
             ? ["title": form.title, "dirty": form.isDirty, "valid": form.isValid] as [String: Any]
             : NSNull()
         return [
@@ -135,7 +139,7 @@ private final class ThemeScenarioAdapter {
         let hub = MessageHub()
         theme = try ThemeVM.builder()
             .name("theme")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .initialModel(ThemeModel.LIGHT_PRESET)
             .systemThemeProvider { "light" }
             .build()
@@ -208,9 +212,11 @@ private func loadScenario(_ fileName: String) throws -> [String: Any] {
 }
 
 private func canonical(_ value: Any) -> String {
-    guard let data = try? JSONSerialization.data(
-        withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed]
-    ) else { return "\(value)" }
+    guard
+        let data = try? JSONSerialization.data(
+            withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed]
+        )
+    else { return "\(value)" }
     return String(decoding: data, as: UTF8.self)
 }
 

@@ -42,7 +42,7 @@ namespace NotesShowcase.ViewModels;
 /// other flavors mirror this shape under their own idiomatic casing.
 /// </para>
 /// </summary>
-public sealed class ThemeVM : ComponentVMBase
+public class ThemeVM : ComponentVMBase
 {
     // ADR-0201 §2.5: an accent is #RGB or #RRGGBB, hex digits in either case.
     private static readonly Regex AccentPattern = new(
@@ -128,7 +128,7 @@ public sealed class ThemeVM : ComponentVMBase
     /// </summary>
     public ICommand FollowSystemCommand { get; }
 
-    private ThemeVM(
+    protected ThemeVM(
         string name,
         string hint,
         ThemeModel initialModel,
@@ -153,21 +153,26 @@ public sealed class ThemeVM : ComponentVMBase
             _modelSubject,
             m => m.FollowsSystem);
 
-        SetThemeCommand = RelayCommand<string>.Builder()
+        var setThemeCommand = Own(RelayCommand<string>.Builder()
             .Task(ApplyPreset)
-            .Build();
-        ToggleHighContrast = RelayCommand.Builder()
+            .Build());
+        SetThemeCommand = setThemeCommand;
+        var toggleHighContrast = Own(RelayCommand.Builder()
             .Task(ApplyToggleHighContrast)
-            .Build();
-        SetAccentColor = RelayCommand<string>.Builder()
+            .Build());
+        ToggleHighContrast = toggleHighContrast;
+        var setAccentColor = Own(RelayCommand<string>.Builder()
             .Task(ApplySetAccentColor)
-            .Build();
-        SetFontScale = RelayCommand<double>.Builder()
+            .Build());
+        SetAccentColor = setAccentColor;
+        var setFontScale = Own(RelayCommand<double>.Builder()
             .Task(ApplySetFontScale)
-            .Build();
-        FollowSystemCommand = RelayCommand.Builder()
+            .Build());
+        SetFontScale = setFontScale;
+        var followSystemCommand = Own(RelayCommand.Builder()
             .Task(ApplyFollowSystem)
-            .Build();
+            .Build());
+        FollowSystemCommand = followSystemCommand;
     }
 
     private void ApplyPreset(string presetName)
@@ -240,15 +245,12 @@ public sealed class ThemeVM : ComponentVMBase
     /// <inheritdoc/>
     protected override void OnDispose()
     {
+        // kept in the hook: the derived properties dispose before the model
+        // subject completes and disposes, the order the observers rely on.
         CurrentTheme.Dispose();
         FollowsSystem.Dispose();
         _modelSubject.OnCompleted();
         _modelSubject.Dispose();
-        (SetThemeCommand as IDisposable)?.Dispose();
-        (ToggleHighContrast as IDisposable)?.Dispose();
-        (SetAccentColor as IDisposable)?.Dispose();
-        (SetFontScale as IDisposable)?.Dispose();
-        (FollowSystemCommand as IDisposable)?.Dispose();
         base.OnDispose();
     }
 

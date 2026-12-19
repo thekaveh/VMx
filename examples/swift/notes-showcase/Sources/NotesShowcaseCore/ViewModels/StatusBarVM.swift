@@ -1,3 +1,4 @@
+import Combine
 //
 // StatusBarVM — three DerivedProperty<String> slots for the status bar.
 //
@@ -21,7 +22,6 @@
 // `_notifyPropertyChanged` are `public` on `ComponentVMBase`.
 //
 import Foundation
-import Combine
 import VMx
 
 /// Read-only VM driving the three status-bar slots.
@@ -37,9 +37,6 @@ public final class StatusBarVM: ComponentVMBase {
 
     private let _nvSubject: CurrentValueSubject<NotesViewVM, Never>
     private let _nfSubject: CurrentValueSubject<NoteFormVM, Never>
-
-    private var _nvCancellable: AnyCancellable?
-    private var _nfCancellable: AnyCancellable?
 
     // ── Derived properties ─────────────────────────────────────────────────
 
@@ -64,7 +61,7 @@ public final class StatusBarVM: ComponentVMBase {
         noteForm: NoteFormVM
     ) {
         _notesView = notesView
-        _noteForm  = noteForm
+        _noteForm = noteForm
 
         // Phase 1: create subjects (BehaviorSubject equivalents) before
         // super.init, then create DerivedProperties from them.  We use local
@@ -95,41 +92,42 @@ public final class StatusBarVM: ComponentVMBase {
         // Pattern mirrors C# `.Where(m => ReferenceEquals(m.Sender, notesView))`:
         // filter `PropertyChangedMessage`s whose `sender` is the watched VM,
         // then foreground-marshal the subject re-send.
-        _nvCancellable = hub.messages
-            .compactMap { $0 as? PropertyChangedMessage }
-            .filter { [weak notesView] m in m.sender === notesView }
-            .sink { [weak self] _ in
-                guard let self else { return }
-                self.dispatcher.scheduleForeground { [weak self] in
+        own(
+            hub.messages
+                .compactMap { $0 as? PropertyChangedMessage }
+                .filter { [weak notesView] m in m.sender === notesView }
+                .sink { [weak self] _ in
                     guard let self else { return }
-                    self._nvSubject.send(self._notesView)
-                }
-            }
+                    self.dispatcher.scheduleForeground { [weak self] in
+                        guard let self else { return }
+                        self._nvSubject.send(self._notesView)
+                    }
+                })
 
-        _nfCancellable = hub.messages
-            .compactMap { $0 as? PropertyChangedMessage }
-            .filter { [weak noteForm] m in m.sender === noteForm }
-            .sink { [weak self] _ in
-                guard let self else { return }
-                self.dispatcher.scheduleForeground { [weak self] in
+        own(
+            hub.messages
+                .compactMap { $0 as? PropertyChangedMessage }
+                .filter { [weak noteForm] m in m.sender === noteForm }
+                .sink { [weak self] _ in
                     guard let self else { return }
-                    self._nfSubject.send(self._noteForm)
-                }
-            }
+                    self.dispatcher.scheduleForeground { [weak self] in
+                        guard let self else { return }
+                        self._nfSubject.send(self._noteForm)
+                    }
+                })
+
+        own { [noteCountText] in noteCountText.dispose() }
+        own { [starredText] in starredText.dispose() }
+        own { [editingText] in editingText.dispose() }
     }
 
     // ── Lifecycle overrides ────────────────────────────────────────────────
 
     public override func _onDispose() {
-        _nvCancellable?.cancel()
-        _nvCancellable = nil
-        _nfCancellable?.cancel()
-        _nfCancellable = nil
+        // kept in the hook: completes the subjects that back the watched-view-model
+        // subscriptions before their owned releases run.
         _nvSubject.send(completion: .finished)
         _nfSubject.send(completion: .finished)
-        noteCountText.dispose()
-        starredText.dispose()
-        editingText.dispose()
         super._onDispose()
     }
 
@@ -156,22 +154,34 @@ public final class StatusBarVM: ComponentVMBase {
         fileprivate init() {}
 
         public func name(_ value: String) -> StatusBarVMBuilder {
-            var c = self; c._name = value; return c
+            var c = self
+            c._name = value
+            return c
         }
         public func hint(_ value: String) -> StatusBarVMBuilder {
-            var c = self; c._hint = value; return c
+            var c = self
+            c._hint = value
+            return c
         }
-        public func services(hub: MessageHubProtocol, dispatcher: Dispatcher) -> StatusBarVMBuilder {
-            var c = self; c._hub = hub; c._dispatcher = dispatcher; return c
+        public func services(hub: MessageHubProtocol, dispatcher: Dispatcher) -> StatusBarVMBuilder
+        {
+            var c = self
+            c._hub = hub
+            c._dispatcher = dispatcher
+            return c
         }
         public func notesView(_ vm: NotesViewVM) -> StatusBarVMBuilder {
-            var c = self; c._notesView = vm; return c
+            var c = self
+            c._notesView = vm
+            return c
         }
         /// Kept for cross-flavor builder parity; `NotebooksRootVM` is not
         /// currently used in the status-bar computation.
         public func notebooks(_ vm: NotebooksRootVM) -> StatusBarVMBuilder { self }
         public func noteForm(_ vm: NoteFormVM) -> StatusBarVMBuilder {
-            var c = self; c._noteForm = vm; return c
+            var c = self
+            c._noteForm = vm
+            return c
         }
 
         /// Validates required fields and constructs a `StatusBarVM`.
@@ -180,9 +190,15 @@ public final class StatusBarVM: ComponentVMBase {
         public func build() throws -> StatusBarVM {
             guard let name = _name else { throw BuilderValidationError(missingField: "name") }
             guard let hub = _hub else { throw BuilderValidationError(missingField: "hub") }
-            guard let dispatcher = _dispatcher else { throw BuilderValidationError(missingField: "dispatcher") }
-            guard let notesView = _notesView else { throw BuilderValidationError(missingField: "notesView") }
-            guard let noteForm = _noteForm else { throw BuilderValidationError(missingField: "noteForm") }
+            guard let dispatcher = _dispatcher else {
+                throw BuilderValidationError(missingField: "dispatcher")
+            }
+            guard let notesView = _notesView else {
+                throw BuilderValidationError(missingField: "notesView")
+            }
+            guard let noteForm = _noteForm else {
+                throw BuilderValidationError(missingField: "noteForm")
+            }
             return StatusBarVM(
                 name: name, hint: _hint,
                 hub: hub, dispatcher: dispatcher,

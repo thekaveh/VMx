@@ -11,8 +11,9 @@ namespace VMx.Components;
 internal static class UnownedCandidates
 {
     /// <summary>
-    /// Disposes each candidate that has no parent, is in no other ownership
-    /// transaction, and is not an owner on the ancestor chain of
+    /// Disposes each candidate that has no parent, that no other view-model
+    /// registered as its member (ADR-0407), that is in no other ownership
+    /// transaction, and that is not an owner on the ancestor chain of
     /// <paramref name="parent"/>. Each canonical identity is disposed once.
     /// The disposal is best-effort: the population's own failure is the one
     /// that propagates.
@@ -32,6 +33,7 @@ internal static class UnownedCandidates
             var identity = candidate.GetOwnershipIdentity();
             if (!seen.Add(identity)) continue;
             if (candidate.GetParent() is not null) continue;
+            if (candidate.GetMemberOwner() is not null) continue;
             if (ComponentOwnership.IsInProgress(identity)) continue;
             if (ComponentOwnership.IsOwnerOnChain(parent, identity)) continue;
             ExceptionDispatchInfo? ignored = null;

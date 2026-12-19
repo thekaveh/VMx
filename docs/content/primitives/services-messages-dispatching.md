@@ -29,6 +29,45 @@ The core message families are:
   (containers: one message per local change, and one `Reset` per batch that
   changes the collection, ADR-0142)
 
+### 6.6.2.1. Passing Services At A Composition Root
+
+Builders of root VMs require a hub and a dispatcher. VMx has no default
+dispatcher on them (ADR-0412), because the scheduler is the host's choice.
+
+Create the hub and the dispatcher once, at the composition root. Then apply
+them to each root builder with a helper:
+
+<!-- checked-snippet: langs/typescript/tests/unit/compositionRootServicesRecipe.test.ts#composition-root-services -->
+
+```ts
+interface AcceptsServices<B> {
+  services(hub: IMessageHub, dispatcher: IDispatcher): B;
+}
+
+// Created once at the composition root.
+function createAppServices(dispatcher: IDispatcher = RxDispatcher.immediate()) {
+  const hub = new MessageHub();
+  return {
+    hub,
+    dispatcher,
+    apply<B extends AcceptsServices<B>>(builder: B): B {
+      return builder.services(hub, dispatcher);
+    },
+  };
+}
+```
+
+The other flavors use the same pattern:
+
+- C#: call `builder.Services(hub, dispatcher)` inside a static helper, or call
+  `Services(IServiceProvider)` with dependency injection.
+- Python:
+  `def with_app_services(builder): return builder.services(hub, dispatcher)`.
+- Swift and Rust: a helper that calls `services(hub, dispatcher)`.
+
+Members registered with `member()` take the owner's dispatcher (ADR-0236;
+#669 implements it). The helper is only for VMs that the host builds itself.
+
 ## 6.6.3. Lifecycle And Messaging
 
 Important runtime rules from the spec:
@@ -95,6 +134,34 @@ const host = hub.messages
 hub.send(new NavigateRequest(toolbar, toolbar.name, "/settings"));
 ```
 
+In Python, a frozen dataclass with `sender_object` and `sender_name` is an application message:
+
+<!-- checked-snippet: langs/python/tests/unit/messages/test_messages_of.py#request-message -->
+
+```python
+@dataclass(frozen=True)
+class NavigateRequest:
+    """An application message: the hub carries any Message."""
+
+    sender_object: object
+    sender_name: str
+    route: str
+```
+
+The Python host subscribes with `messages_of`, which keeps only that class and types the handler's argument:
+
+<!-- checked-snippet: langs/python/tests/unit/messages/test_messages_of.py#request-host -->
+
+```python
+# Subscribe the host before any view-model can send a request.
+def on_navigate(request: NavigateRequest) -> None:
+    routes.append(request.route)  # typed: no isinstance test, no cast
+
+host = messages_of(hub, NavigateRequest).subscribe(on_navigate)
+
+hub.send(NavigateRequest(toolbar, toolbar.name, "/settings"))
+```
+
 Requests follow the hub delivery rules. Rust adds one limit:
 
 - **No replay.** The hub is hot. A request sent before the host subscribes is
@@ -113,6 +180,86 @@ action on it. The action runs where the scheduler runs it, never through
 `IDispatcher`. A host that needs UI-thread delivery passes a UI scheduler.
 See [Delayed Work By Flavor](state-reactive-helpers.md#6532-delayed-work-by-flavor)
 for the schedulers and recipes.
+
+### 6.6.3.3. Returning To The Foreground After Awaited Work
+
+VMx does not move a continuation back to the foreground (spec/11 §3.1,
+ADR-0195). After awaited work, schedule the state change on the dispatcher's
+foreground target. The view-model may be disposed before the work runs, so
+check its status first. The immediate and null dispatchers run the work
+inline. VMx adds no helper for this hop (ADR-0420).
+
+=== "C#"
+
+    ```csharp
+    var notes = await _store.LoadAsync(id, ct).ConfigureAwait(false);
+    Dispatcher.Foreground.Schedule(() =>
+    {
+        if (Status == ConstructionStatus.Disposed) return; // the hop can run after dispose
+        Notes = notes;
+    });
+    ```
+
+=== "Python"
+
+    ```python
+    notes = await self._store.load(note_id)
+
+    def apply(_scheduler: object, _state: object) -> None:
+        if self.status is ConstructionStatus.DISPOSED:
+            return
+        self.notes = notes
+
+    self._dispatcher.foreground.schedule(apply)
+    ```
+
+=== "TypeScript"
+
+    ```typescript
+    const notes = await this.#store.load(noteId);
+    this._dispatcher.foreground.schedule(() => {
+      if (this.status === ConstructionStatus.Disposed) return;
+      this.notes = notes;
+    });
+    ```
+
+=== "Swift"
+
+    Swift view-models that await work can copy this bridge from the flagship;
+    it resumes after the foreground work ran.
+
+    <!-- checked-snippet: examples/swift/notes-showcase/Sources/NotesShowcaseCore/ViewModels/ForegroundExecution.swift#swift-foreground-hop -->
+
+    ```swift
+    /// Bridges VM state work onto the injected foreground dispatcher and resumes
+    /// only after the work has completed. The example keeps UI executor policy in
+    /// the host dispatcher instead of imposing `MainActor` on VMx protocols.
+    func performOnForeground<Value: Sendable>(
+        using dispatcher: Dispatcher,
+        _ work: @escaping () -> Value
+    ) async -> Value {
+        await withCheckedContinuation { continuation in
+            dispatcher.scheduleForeground {
+                continuation.resume(returning: work())
+            }
+        }
+    }
+    ```
+
+    Inside the work, check `status == .disposed` before you change state.
+
+=== "Rust"
+
+    ```rust
+    let notes = store.load(note_id)?; // on a worker thread
+    let target = vm.clone();
+    dispatcher.dispatch(Box::new(move || {
+        if target.status() == ConstructionStatus::Disposed {
+            return;
+        }
+        target.set_notes(notes);
+    }));
+    ```
 
 ## 6.6.4. Cross-Language Surface
 
@@ -186,8 +333,8 @@ even when the source is a typed `ServicedObservableCollection<TItem>`: source
 identity cannot prove a payload type because public message factories accept
 sender and item types independently. An explicitly present `undefined`
 constraint is compared exactly, while an omitted field is ignored.
-`isTreeStructureChanged` also matches a tree message from a second copy of the
-package, because it classifies by shape as well as by class (ADR-0163).
+Each predicate also matches a message from a second copy of the package, because
+it classifies by shape as well as by class (ADR-0163, ADR-0342).
 
 Use `whenPropertyChanged(hub, sender, propertyName)` when those three inputs are
 already known and the subscriber needs the matching message. Pass an array,
@@ -399,7 +546,11 @@ enable the same guard explicitly with
 unbounded so a production bundle never drops a large finite transaction. In
 Python the bound is off by default. It turns on under `python -X dev`, or with
 `MessageHub(development_diagnostics=True)`. `development_diagnostics=False`
-turns it off even under `-X dev`.
+turns it off even under `-X dev`. C#, Swift and Rust bound a drain in a Debug
+build by default. `new MessageHub(developmentDiagnostics: false)`,
+`MessageHub(developmentDiagnostics: false)` and
+`MessageHub::with_development_diagnostics(false)` turn it off, and `true` turns
+it on in any build.
 
 ### 6.6.7.1. Composing With Collection Batches
 
@@ -459,25 +610,30 @@ viewmodels, and `first` and `second` are note viewmodels.
 ### 6.6.7.2. Coalescing Host Refresh
 
 A hub transaction stays lossless, so a host adapter coalesces expensive work
-itself. Wrap command-side multi-VM mutations in `hub.batch(...)`. Then schedule
-one invalidation for the synchronous drain:
+itself. Wrap command-side multi-VM mutations in `hub.batch(...)`. Mark each
+changed sender in a `ChangeSet`, and let a `DelayedTask` run one flush per
+batch of marks (spec 21 §10):
+
+<!-- checked-snippet: langs/typescript/tests/unit/coalescingHostRefreshRecipe.test.ts#coalescing-host-refresh -->
 
 ```typescript
-let invalidationPending = false;
-const sub = app.canvas.hub.messages.subscribe(() => {
-  if (invalidationPending) return;
-  invalidationPending = true;
-  queueMicrotask(() => {
-    try {
-      app.refreshShell();
-      version += 1;
-      for (const listener of listeners) listener();
-    } finally {
-      invalidationPending = false;
-    }
+const changes = new ChangeSet<unknown>();
+const flush = new DelayedTask(asapScheduler); // one microtask per batch
+changes.pending.subscribe(() => {
+  flush.schedule(0, () => {
+    app.refreshShell(changes.take());
+    version += 1;
+    for (const listener of listeners) listener();
   });
 });
+const sub = app.canvas.hub.messages.subscribe((message) => {
+  changes.markChanged(message.sender);
+});
 ```
+
+`take()` empties the set before the refresh runs. A change made during the
+refresh marks the set again, which emits `pending` and schedules the next
+flush, so no change is lost.
 
 For a transaction that publishes `N` messages to `S` subscribers, the hub
 performs `N × S` message callbacks; it discards no typed event. All `N`
@@ -564,7 +720,10 @@ new admissions, cancel resource work, and drain it while that loop can still
 run before closing the loop. Once a loop is closed, VMx cannot finish pending
 tasks, deliver callbacks discarded by closure, or force coroutine `finally`
 blocks. The shared daemon loop used by the no-loop command fallback is VMx
-infrastructure; applications do not close it.
+infrastructure. VMx starts it, as the daemon thread `vmx-asyncio-runner`, on the
+first fire-and-forget call made with no running loop. It lives for the rest of
+the process: neither VMx nor the application stops or closes it, and work still
+pending on it when the interpreter exits is dropped.
 
 The tracked
 [`langs/python/tests/unit/state/test_async_resource_threading.py`](../../../langs/python/tests/unit/state/test_async_resource_threading.py)
@@ -572,7 +731,7 @@ executes the synchronous launch plus caller-thread cancellation and disposal:
 
 ```bash
 cd langs/python
-uv sync --locked --all-extras
+uv sync --locked --all-groups
 PYTHONASYNCIODEBUG=1 uv run python -m pytest \
   tests/unit/state/test_async_resource_threading.py::test_no_loop_command_caller_cancels_on_operation_loop \
   -q
@@ -630,6 +789,37 @@ report.dispose()
 hub.dispose()
 ```
 
+### 6.6.9.2. Hosts That Forbid Worker Threads
+
+Some hosts, such as Blender, do not support Python threads and run add-on code
+with no running event loop. In such a host, `AsyncRelayCommand.execute()`,
+`ConfirmationDecoratorCommand.execute()`, and `FormVM.approve_command.execute()`
+would start the shared `vmx-asyncio-runner` thread. Call the awaitable forms
+instead (`execute_async()`, `approve_async()`, and `AsyncResourceVM.load()` or
+`reload()`) on an event loop that the host creates, steps from its own timer,
+and closes:
+
+<!-- checked-snippet: langs/python/tests/unit/services/test_host_loop_ownership.py#host-stepped-loop -->
+
+```python
+loop = asyncio.new_event_loop()  # created, stepped and closed by the host
+
+def step_vmx_loop() -> None:
+    """Run the callbacks that are ready, then return to the host."""
+    loop.call_soon(loop.stop)
+    loop.run_forever()
+
+task = loop.create_task(save_command.execute_async())
+# The host calls step_vmx_loop() from its own timer, on its own thread.
+```
+
+The awaited work runs on the host thread, and no thread starts. A failure
+raises from the awaited task: read `task.exception()` once `task.done()` is
+true. Before the host closes the loop, it cancels the tasks it created and
+keeps stepping until `asyncio.all_tasks(loop)` is empty.
+[`test_host_loop_ownership.py`](../../../langs/python/tests/unit/services/test_host_loop_ownership.py)
+runs these steps.
+
 ## 6.6.10. Common Pitfalls
 
 - Treating the hub like a replaying event store. It is hot and current-subscriber
@@ -637,7 +827,7 @@ hub.dispose()
 - Reading Rust's deprecated `MessageHub::history()`, which is always empty.
   Attach a `MessageRecorder` before the sends to inspect.
 - Treating a hub transaction as message deduplication. It defers and orders;
-  host adapters decide whether expensive rendering should be coalesced.
+  host adapters coalesce expensive rendering themselves, for example with a `ChangeSet` (§6.6.7.2).
 - Waiting inside a transaction for another thread that must send through the
   same hub.
 - Assuming background lifecycle completion arrives on a background thread in

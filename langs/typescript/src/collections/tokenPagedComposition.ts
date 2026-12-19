@@ -23,12 +23,22 @@ export interface TokenPage<TVM, TToken> {
 export interface TokenPagedCompositionOptions<TVM> {
   readonly autoConstructOnAdd?: boolean;
   readonly pagesEqual?: (left: readonly TVM[], right: readonly TVM[]) => boolean;
+  /**
+   * Releases each item the pager lets go of, once. The callback must not be given an item the
+   * pager still holds (spec 21 §6.2, ADR-0301).
+   */
+  readonly cleanupItem?: (item: TVM) => void;
 }
 
+/**
+ * The caller owns the items: the composition never disposes an item (spec 21 §6.2, ADR-0273).
+ * A caller that passes `cleanupItem` receives each item the pager releases (ADR-0301).
+ */
 export class TokenPagedComposition<TVM, TToken> {
   readonly #fetchNext: (token: TToken | null) => Promise<TokenPage<TVM, TToken>>;
   readonly #autoConstructOnAdd: boolean;
   readonly #pagesEqual: (left: readonly TVM[], right: readonly TVM[]) => boolean;
+  readonly #cleanupItem: ((item: TVM) => void) | null;
   readonly #collectionChanged = new Subject<CollectionChangedEvent>();
   readonly #propertyChanged = new Subject<string>();
   readonly #commandChanged = new Subject<void>();
@@ -47,6 +57,7 @@ export class TokenPagedComposition<TVM, TToken> {
     this.#fetchNext = fetchNext;
     this.#autoConstructOnAdd = options.autoConstructOnAdd ?? false;
     this.#pagesEqual = options.pagesEqual ?? shallowEqual;
+    this.#cleanupItem = options.cleanupItem ?? null;
     this.#loadMoreCommand = AsyncRelayCommand.builder()
       .predicate(() => this.hasMore && !this.#disposed)
       .triggers(this.#commandChanged)
@@ -95,35 +106,61 @@ export class TokenPagedComposition<TVM, TToken> {
     if (this.#disposed || !this.hasMore) return;
     const generation = ++this.#operationGeneration;
     const page = await this.#fetchNext(this.#currentToken);
-    if (!this.#isOperationCurrent(generation)) return;
-    this.#constructIfNeeded(page.items, generation);
-    if (!this.#isOperationCurrent(generation)) return;
-    this.#items.push(...page.items);
-    this.#currentToken = page.nextToken;
-    this.#loadedOnce = true;
-    this.#notifyReset();
+    let committed = false;
+    try {
+      if (!this.#isOperationCurrent(generation)) return;
+      this.#constructIfNeeded(page.items, generation);
+      if (!this.#isOperationCurrent(generation)) return;
+      this.#items.push(...page.items);
+      this.#currentToken = page.nextToken;
+      this.#loadedOnce = true;
+      committed = true;
+      // An empty page does not mutate the accumulator: no collection event, only
+      // the property notifications (spec 21 §6.2, ADR-0287).
+      if (page.items.length === 0) {
+        this.#notifyProperties();
+      } else {
+        this.#notifyReset();
+      }
+    } finally {
+      // A page that is not committed is released after its operation (ADR-0301).
+      if (!committed) this.#releaseItems(page.items);
+    }
   }
 
   async #refresh(): Promise<void> {
     if (this.#disposed) return;
     const generation = ++this.#operationGeneration;
     const page = await this.#fetchNext(null);
-    if (!this.#isOperationCurrent(generation)) return;
-    const head = this.#items.slice(0, page.items.length);
-    const headMatches = this.#pagesEqual(page.items, head) && head.length === page.items.length;
-    // Items and currentToken must describe one loaded prefix (spec 21 §6.2,
-    // ADR-0136). A matching page as long as the accumulator refreshes its
-    // continuation; a shorter matching non-terminal page keeps the prior one,
-    // because its token addresses items the accumulator already holds.
-    const sameLength = page.items.length === this.#items.length;
-    const retain = headMatches && (sameLength || (page.items.length > 0 && page.nextToken !== null));
-    if (!retain) this.#constructIfNeeded(page.items, generation);
-    if (!this.#isOperationCurrent(generation)) return;
-    if (!retain) this.#items = [...page.items];
-    if (!retain || sameLength) this.#currentToken = page.nextToken;
-    this.#loadedOnce = true;
-    if (retain) this.#notifyProperties();
-    else this.#notifyReset();
+    let displaced: readonly TVM[] = [];
+    let replaced = false;
+    try {
+      if (!this.#isOperationCurrent(generation)) return;
+      const head = this.#items.slice(0, page.items.length);
+      const headMatches = this.#pagesEqual(page.items, head) && head.length === page.items.length;
+      // Items and currentToken must describe one loaded prefix (spec 21 §6.2,
+      // ADR-0136). A matching page as long as the accumulator refreshes its
+      // continuation; a shorter matching non-terminal page keeps the prior one,
+      // because its token addresses items the accumulator already holds.
+      const sameLength = page.items.length === this.#items.length;
+      const retain = headMatches && (sameLength || (page.items.length > 0 && page.nextToken !== null));
+      if (!retain) this.#constructIfNeeded(page.items, generation);
+      if (!this.#isOperationCurrent(generation)) return;
+      if (!retain) {
+        displaced = this.#items;
+        replaced = true;
+        this.#items = [...page.items];
+      }
+      if (!retain || sameLength) this.#currentToken = page.nextToken;
+      this.#loadedOnce = true;
+      if (retain) this.#notifyProperties();
+      else this.#notifyReset();
+    } finally {
+      // Released after the operation's notifications (ADR-0301): the displaced items
+      // of a replacing refresh, otherwise the fetched page that was not committed.
+      if (replaced) this.#releaseItems(displaced);
+      else this.#releaseItems(page.items);
+    }
   }
 
   #isOperationCurrent(generation: number): boolean {
@@ -176,6 +213,24 @@ export class TokenPagedComposition<TVM, TToken> {
     this.#commandChanged.next();
   }
 
+  /**
+   * Releases each unit the operation let go of, in order, exactly once (spec 21 §6.2,
+   * ADR-0301). Each returned item is its own unit, even when it is reference-identical to
+   * another. A caller that passes `cleanupItem` must not return an item the pager still
+   * holds. A failing callback skips no later unit.
+   */
+  #releaseItems(units: readonly TVM[]): void {
+    const cleanup = this.#cleanupItem;
+    if (cleanup === null) return;
+    for (const item of units) {
+      try {
+        cleanup(item);
+      } catch {
+        // Best-effort cleanup, as in spec 23 §9.
+      }
+    }
+  }
+
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
@@ -184,6 +239,8 @@ export class TokenPagedComposition<TVM, TToken> {
     this.#collectionChanged.complete();
     this.#propertyChanged.complete();
     this.#commandChanged.complete();
+    // The held items are released once, after the dispose steps (ADR-0301).
+    this.#releaseItems(this.#items);
   }
 }
 

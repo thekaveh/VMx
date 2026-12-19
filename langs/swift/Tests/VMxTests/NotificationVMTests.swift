@@ -1,8 +1,9 @@
+import Combine
 //
-// NotificationVMTests.swift — NOTIF-011..016, NOTIF-018, NOTIF-019 and NOTIF-021 conformance.
+// NotificationVMTests.swift — NOTIF-011..016, NOTIF-018, NOTIF-019, NOTIF-021, NOTIF-025 and NOTIF-026 conformance.
 //
 // Claimed IDs: NOTIF-011, NOTIF-012, NOTIF-013, NOTIF-014, NOTIF-015,
-//              NOTIF-016, NOTIF-018, NOTIF-019, NOTIF-021.
+//              NOTIF-016, NOTIF-018, NOTIF-019, NOTIF-021, NOTIF-025, NOTIF-026.
 //
 // See spec/16-notifications.md §6-7, ADR-0031, ADR-0197, ADR-0257.
 //
@@ -24,7 +25,7 @@
 // used for every @escaping / async closure capture to avoid value-copy loss.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 // Disambiguate VMx.Notification from Foundation.Notification.
@@ -97,16 +98,19 @@ final class NotificationVMTests: XCTestCase {
         _ = await post(hub, n)
         let sut = NotificationVM(notification: n, hub: hub, scheduler: scheduler, lifespan: 10)
 
-        XCTAssertEqual(sut.opacity, 1.0, accuracy: 0.001,
-                       "NOTIF-011: opacity is 1.0 at t0")
+        XCTAssertEqual(
+            sut.opacity, 1.0, accuracy: 0.001,
+            "NOTIF-011: opacity is 1.0 at t0")
 
         scheduler.advance(toSeconds: 5)
-        XCTAssertEqual(sut.opacity, 0.5, accuracy: 0.01,
-                       "NOTIF-011: opacity is ~0.5 at lifespan/2")
+        XCTAssertEqual(
+            sut.opacity, 0.5, accuracy: 0.01,
+            "NOTIF-011: opacity is ~0.5 at lifespan/2")
 
         scheduler.advance(toSeconds: 10)
-        XCTAssertEqual(sut.opacity, 0.0, accuracy: 0.01,
-                       "NOTIF-011: opacity is ~0.0 at lifespan")
+        XCTAssertEqual(
+            sut.opacity, 0.0, accuracy: 0.01,
+            "NOTIF-011: opacity is ~0.0 at lifespan")
 
         sut.dispose()
     }
@@ -128,8 +132,9 @@ final class NotificationVMTests: XCTestCase {
 
         XCTAssertTrue(sut.isResolved, "NOTIF-012: resolved at lifespan")
         await fulfillment(of: [poster.resolved], timeout: hangGuard)
-        XCTAssertEqual(poster.reaction, .approve,
-                       "NOTIF-012: auto-dismiss resolves with .approve")
+        XCTAssertEqual(
+            poster.reaction, .approve,
+            "NOTIF-012: auto-dismiss resolves with .approve")
 
         sut.dispose()
     }
@@ -162,14 +167,16 @@ final class NotificationVMTests: XCTestCase {
         let sutA = ConfirmationVM(notification: nA, hub: hubA, scheduler: schedulerA)
 
         schedulerA.advance(toSeconds: 1000)  // well past the 300 s default lifespan
-        XCTAssertFalse(sutA.isResolved,
-                       "NOTIF-013: ConfirmationVM must NOT auto-resolve at lifespan")
+        XCTAssertFalse(
+            sutA.isResolved,
+            "NOTIF-013: ConfirmationVM must NOT auto-resolve at lifespan")
 
         sutA.approveCommand.execute()
         XCTAssertTrue(sutA.isResolved)
         await fulfillment(of: [posterA.resolved], timeout: hangGuard)
-        XCTAssertEqual(posterA.reaction, .approve,
-                       "NOTIF-013: approveCommand resolves with .approve")
+        XCTAssertEqual(
+            posterA.reaction, .approve,
+            "NOTIF-013: approveCommand resolves with .approve")
         sutA.dispose()
 
         // Reject path.
@@ -182,8 +189,9 @@ final class NotificationVMTests: XCTestCase {
         sutR.rejectCommand.execute()
         XCTAssertTrue(sutR.isResolved)
         await fulfillment(of: [posterR.resolved], timeout: hangGuard)
-        XCTAssertEqual(posterR.reaction, .reject,
-                       "NOTIF-013: rejectCommand resolves with .reject")
+        XCTAssertEqual(
+            posterR.reaction, .reject,
+            "NOTIF-013: rejectCommand resolves with .reject")
         sutR.dispose()
     }
 
@@ -196,7 +204,8 @@ final class NotificationVMTests: XCTestCase {
         let hub = NotificationHub()
         let n = Notif(type: .notification, message: "dismiss")
         let poster = await post(hub, n)
-        let sut = ExpireCountingNotificationVM(notification: n, hub: hub, scheduler: scheduler, lifespan: 10)
+        let sut = ExpireCountingNotificationVM(
+            notification: n, hub: hub, scheduler: scheduler, lifespan: 10)
 
         let names = NameRecorder()
         var cancellables = Set<AnyCancellable>()
@@ -210,16 +219,19 @@ final class NotificationVMTests: XCTestCase {
         // Advance past lifespan — the cancelled timer must not fire again.
         scheduler.advance(toSeconds: 20)
         XCTAssertTrue(sut.isResolved)
-        XCTAssertEqual(sut.expireCalls, 0,
-                       "NOTIF-014: the cancelled lifespan timer never runs the expire hook")
-        XCTAssertEqual(names.names.filter { $0 == "isResolved" }.count, 1,
-                       "NOTIF-014: resolves exactly once; timer cancelled")
+        XCTAssertEqual(
+            sut.expireCalls, 0,
+            "NOTIF-014: the cancelled lifespan timer never runs the expire hook")
+        XCTAssertEqual(
+            names.names.filter { $0 == "isResolved" }.count, 1,
+            "NOTIF-014: resolves exactly once; timer cancelled")
 
         // The notification is gone from pending (resolved once, not twice).
         let pending = PendingRecorder()
         hub.pending.sink { pending.last = $0 }.store(in: &cancellables)
-        XCTAssertFalse(pending.last.contains { $0 === n },
-                       "NOTIF-014: notification removed from pending")
+        XCTAssertFalse(
+            pending.last.contains { $0 === n },
+            "NOTIF-014: notification removed from pending")
 
         cancellables.removeAll()
         sut.dispose()
@@ -234,7 +246,8 @@ final class NotificationVMTests: XCTestCase {
         let hub = NotificationHub()
         let n = Notif(type: .notification, message: "hub resolves")
         let poster = await post(hub, n)
-        let sut = ExpireCountingNotificationVM(notification: n, hub: hub, scheduler: scheduler, lifespan: 60)
+        let sut = ExpireCountingNotificationVM(
+            notification: n, hub: hub, scheduler: scheduler, lifespan: 60)
 
         XCTAssertFalse(sut.isResolved, "NOTIF-015: not resolved initially")
 
@@ -249,10 +262,12 @@ final class NotificationVMTests: XCTestCase {
         sut.propertyChanged.sink { names.names.append($0) }.store(in: &cancellables)
         scheduler.advance(toSeconds: 60)
         XCTAssertTrue(sut.isResolved)
-        XCTAssertEqual(sut.expireCalls, 0,
-                       "NOTIF-015: an external resolve cancels the lifespan timer")
-        XCTAssertEqual(names.names.filter { $0 == "isResolved" }.count, 0,
-                       "NOTIF-015: timer cancelled — no re-fire after external resolve")
+        XCTAssertEqual(
+            sut.expireCalls, 0,
+            "NOTIF-015: an external resolve cancels the lifespan timer")
+        XCTAssertEqual(
+            names.names.filter { $0 == "isResolved" }.count, 0,
+            "NOTIF-015: timer cancelled — no re-fire after external resolve")
 
         cancellables.removeAll()
         sut.dispose()
@@ -268,7 +283,8 @@ final class NotificationVMTests: XCTestCase {
         let hub = NotificationHub()
         let n = Notif(type: .notification, message: "tick")
         let poster = await post(hub, n)
-        let sut = ExpireCountingNotificationVM(notification: n, hub: hub, scheduler: scheduler, lifespan: 10)
+        let sut = ExpireCountingNotificationVM(
+            notification: n, hub: hub, scheduler: scheduler, lifespan: 10)
 
         let names = NameRecorder()
         var cancellables = Set<AnyCancellable>()
@@ -283,10 +299,12 @@ final class NotificationVMTests: XCTestCase {
 
         scheduler.advance(toSeconds: 10)
         XCTAssertTrue(sut.isResolved, "NOTIF-016: auto-dismissed at lifespan")
-        XCTAssertEqual(sut.remaining, 0, accuracy: 0.001,
-                       "NOTIF-016: remaining is 0 at the lifespan")
-        XCTAssertEqual(sut.expireCalls, 1,
-                       "NOTIF-016: the expire hook runs exactly once at the lifespan")
+        XCTAssertEqual(
+            sut.remaining, 0, accuracy: 0.001,
+            "NOTIF-016: remaining is 0 at the lifespan")
+        XCTAssertEqual(
+            sut.expireCalls, 1,
+            "NOTIF-016: the expire hook runs exactly once at the lifespan")
         XCTAssertEqual(sut.opacity, 0.0, accuracy: 0.01)
         await fulfillment(of: [poster.resolved], timeout: hangGuard)
         XCTAssertEqual(poster.reaction, .approve)
@@ -294,10 +312,12 @@ final class NotificationVMTests: XCTestCase {
         // No double-resolve: advancing far past lifespan is inert.
         scheduler.advance(toSeconds: 110)
         XCTAssertTrue(sut.isResolved)
-        XCTAssertEqual(names.names.filter { $0 == "isResolved" }.count, 1,
-                       "NOTIF-016: auto-dismiss fires exactly once")
-        XCTAssertEqual(sut.expireCalls, 1,
-                       "NOTIF-016: still one expire-hook call after advancing past the lifespan")
+        XCTAssertEqual(
+            names.names.filter { $0 == "isResolved" }.count, 1,
+            "NOTIF-016: auto-dismiss fires exactly once")
+        XCTAssertEqual(
+            sut.expireCalls, 1,
+            "NOTIF-016: still one expire-hook call after advancing past the lifespan")
 
         cancellables.removeAll()
         sut.dispose()
@@ -316,10 +336,12 @@ final class NotificationVMTests: XCTestCase {
         let sutA = NotificationVM(notification: nA, hub: hubA, scheduler: schedulerA, lifespan: 10)
         sutA.dismissCommand.execute()
         schedulerA.advance(by: .seconds(10))
-        XCTAssertEqual(sutA.remaining, 10, accuracy: 0.001,
-                       "NOTIF-019: remaining keeps its value from dismissal")
-        XCTAssertEqual(sutA.opacity, 1.0, accuracy: 0.001,
-                       "NOTIF-019: opacity keeps its value from dismissal")
+        XCTAssertEqual(
+            sutA.remaining, 10, accuracy: 0.001,
+            "NOTIF-019: remaining keeps its value from dismissal")
+        XCTAssertEqual(
+            sutA.opacity, 1.0, accuracy: 0.001,
+            "NOTIF-019: opacity keeps its value from dismissal")
         sutA.dispose()
 
         // Disposed at 0 s, then 10 s pass.
@@ -330,10 +352,12 @@ final class NotificationVMTests: XCTestCase {
         let sutB = NotificationVM(notification: nB, hub: hubB, scheduler: schedulerB, lifespan: 10)
         sutB.dispose()
         schedulerB.advance(by: .seconds(10))
-        XCTAssertEqual(sutB.remaining, 10, accuracy: 0.001,
-                       "NOTIF-019: remaining keeps its value from disposal")
-        XCTAssertEqual(sutB.opacity, 1.0, accuracy: 0.001,
-                       "NOTIF-019: opacity keeps its value from disposal")
+        XCTAssertEqual(
+            sutB.remaining, 10, accuracy: 0.001,
+            "NOTIF-019: remaining keeps its value from disposal")
+        XCTAssertEqual(
+            sutB.opacity, 1.0, accuracy: 0.001,
+            "NOTIF-019: opacity keeps its value from disposal")
         hubB.dispose()
 
         // 4 s pass, dismissed, then 6 s more pass.
@@ -345,10 +369,12 @@ final class NotificationVMTests: XCTestCase {
         schedulerC.advance(by: .seconds(4))
         sutC.dismissCommand.execute()
         schedulerC.advance(by: .seconds(6))
-        XCTAssertEqual(sutC.remaining, 6, accuracy: 0.001,
-                       "NOTIF-019: remaining keeps its value from a later dismissal")
-        XCTAssertEqual(sutC.opacity, 0.6, accuracy: 0.01,
-                       "NOTIF-019: opacity keeps its value from a later dismissal")
+        XCTAssertEqual(
+            sutC.remaining, 6, accuracy: 0.001,
+            "NOTIF-019: remaining keeps its value from a later dismissal")
+        XCTAssertEqual(
+            sutC.opacity, 0.6, accuracy: 0.01,
+            "NOTIF-019: opacity keeps its value from a later dismissal")
         sutC.dispose()
     }
 
@@ -371,11 +397,13 @@ final class NotificationVMTests: XCTestCase {
         scheduler.advance(by: .seconds(10))
 
         XCTAssertTrue(sut.isResolved, "NOTIF-021: expiry resolves the notification")
-        XCTAssertTrue(names.names.contains("isResolved"),
-                      "NOTIF-021: the isResolved change is raised at expiry")
+        XCTAssertTrue(
+            names.names.contains("isResolved"),
+            "NOTIF-021: the isResolved change is raised at expiry")
         await fulfillment(of: [poster.resolved], timeout: hangGuard)
-        XCTAssertEqual(poster.reaction, .approve,
-                       "NOTIF-021: the awaitable returned by Post completes with .approve")
+        XCTAssertEqual(
+            poster.reaction, .approve,
+            "NOTIF-021: the awaitable returned by Post completes with .approve")
 
         cancellables.removeAll()
         sut.dispose()
@@ -389,23 +417,28 @@ final class NotificationVMTests: XCTestCase {
         let hub = NotificationHub()
         let n = Notif(type: .notification, message: "decay")
         _ = await post(hub, n)
-        let sut = NotificationVM(notification: n, hub: hub, scheduler: scheduler,
-                                 lifespan: 10, tickInterval: 1)
+        let sut = NotificationVM(
+            notification: n, hub: hub, scheduler: scheduler,
+            lifespan: 10, tickInterval: 1)
         let names = NameRecorder()
         var cancellables = Set<AnyCancellable>()
         sut.propertyChanged.sink { names.names.append($0) }.store(in: &cancellables)
 
         scheduler.advance(by: .seconds(1))
-        XCTAssertEqual(names.names.filter { $0 == "remaining" }.count, 1,
-                       "NOTIF-021: the first decay tick raises remaining")
+        XCTAssertEqual(
+            names.names.filter { $0 == "remaining" }.count, 1,
+            "NOTIF-021: the first decay tick raises remaining")
 
         scheduler.advance(by: .seconds(1))
-        XCTAssertEqual(names.names.filter { $0 == "remaining" }.count, 2,
-                       "NOTIF-021: the second decay tick raises remaining")
-        XCTAssertFalse(sut.isResolved,
-                       "NOTIF-021: the decay does not resolve the notification")
-        XCTAssertEqual(sut.remaining, 8, accuracy: 0.001,
-                       "NOTIF-021: remaining is 8 after two seconds of a 10 s lifespan")
+        XCTAssertEqual(
+            names.names.filter { $0 == "remaining" }.count, 2,
+            "NOTIF-021: the second decay tick raises remaining")
+        XCTAssertFalse(
+            sut.isResolved,
+            "NOTIF-021: the decay does not resolve the notification")
+        XCTAssertEqual(
+            sut.remaining, 8, accuracy: 0.001,
+            "NOTIF-021: remaining is 8 after two seconds of a 10 s lifespan")
 
         cancellables.removeAll()
         sut.dispose()
@@ -432,16 +465,168 @@ final class NotificationVMTests: XCTestCase {
 
         sut.dismissCommand.execute()
 
-        XCTAssertEqual(names.names, ["isResolved", "remaining", "opacity"],
-                       "NOTIF-021: IsResolved is raised first, then remaining and opacity")
-        XCTAssertEqual(resolvedWhenRaised, [true],
-                       "NOTIF-021: the resolved state is committed before IsResolved is raised")
+        XCTAssertEqual(
+            names.names, ["isResolved", "remaining", "opacity"],
+            "NOTIF-021: IsResolved is raised first, then remaining and opacity")
+        XCTAssertEqual(
+            resolvedWhenRaised, [true],
+            "NOTIF-021: the resolved state is committed before IsResolved is raised")
         await fulfillment(of: [poster.resolved], timeout: hangGuard)
-        XCTAssertEqual(poster.reaction, .approve,
-                       "NOTIF-021: dismiss resolves the hub with .approve")
+        XCTAssertEqual(
+            poster.reaction, .approve,
+            "NOTIF-021: dismiss resolves the hub with .approve")
 
         cancellables.removeAll()
         sut.dispose()
+    }
+
+    // MARK: NOTIF-025
+
+    /// NOTIF-025 — `propertyChanged` sends `isResolved`, `remaining`, `opacity` on the first
+    /// resolution and `remaining`, `opacity` on each decay tick; no tick interval sends no tick
+    /// change; a VM built after the hub resolved its notification reports `isResolved` false and
+    /// resolves at expiry.
+    func testNotif025ChangeStreamTickIntervalAndLateConstruction() async {
+        var sinks = Set<AnyCancellable>()
+
+        // First resolution: the names come in this order.
+        let resolveHub = NotificationHub()
+        let resolving = Notif(type: .notification, message: "resolve")
+        let resolvePoster = await post(resolveHub, resolving)
+        let resolveVM = NotificationVM(
+            notification: resolving, hub: resolveHub,
+            scheduler: VirtualTimeScheduler(), lifespan: 10)
+        let resolveNames = NameRecorder()
+        resolveVM.propertyChanged.sink { resolveNames.names.append($0) }.store(in: &sinks)
+
+        resolveVM.dismissCommand.execute()
+
+        XCTAssertEqual(
+            resolveNames.names, ["isResolved", "remaining", "opacity"],
+            "NOTIF-025: the first resolution sends isResolved, remaining, opacity")
+        await fulfillment(of: [resolvePoster.resolved], timeout: hangGuard)
+        XCTAssertEqual(
+            resolvePoster.reaction, .approve,
+            "NOTIF-025: the dismissal resolved the hub with .approve")
+        resolveVM.dispose()
+
+        // Each decay tick: remaining, then opacity.
+        let tickScheduler = VirtualTimeScheduler()
+        let tickHub = NotificationHub()
+        let ticking = Notif(type: .notification, message: "tick")
+        _ = await post(tickHub, ticking)
+        let tickVM = NotificationVM(
+            notification: ticking, hub: tickHub,
+            scheduler: tickScheduler, lifespan: 10, tickInterval: 1)
+        let tickNames = NameRecorder()
+        tickVM.propertyChanged.sink { tickNames.names.append($0) }.store(in: &sinks)
+
+        tickScheduler.advance(by: .seconds(1))
+        XCTAssertEqual(
+            tickNames.names, ["remaining", "opacity"],
+            "NOTIF-025: the first decay tick sends remaining, then opacity")
+        tickScheduler.advance(by: .seconds(1))
+        tickScheduler.advance(by: .seconds(1))
+        XCTAssertEqual(
+            tickNames.names,
+            ["remaining", "opacity", "remaining", "opacity", "remaining", "opacity"],
+            "NOTIF-025: each later decay tick sends remaining, then opacity")
+        tickVM.dispose()
+
+        // No tick interval (the default): no change before the resolution.
+        let pollScheduler = VirtualTimeScheduler()
+        let pollHub = NotificationHub()
+        let polling = Notif(type: .notification, message: "poll")
+        _ = await post(pollHub, polling)
+        let pollVM = NotificationVM(
+            notification: polling, hub: pollHub,
+            scheduler: pollScheduler, lifespan: 10)
+        let pollNames = NameRecorder()
+        pollVM.propertyChanged.sink { pollNames.names.append($0) }.store(in: &sinks)
+
+        pollScheduler.advance(toSeconds: 3)
+        XCTAssertEqual(
+            pollNames.names, [],
+            "NOTIF-025: no tick interval sends no tick change")
+        pollVM.dispose()
+
+        // Late construction: the hub resolved the notification before the VM was built.
+        let lateHub = NotificationHub()
+        let late = Notif(type: .notification, message: "late")
+        let latePoster = await post(lateHub, late)
+        lateHub.resolve(late, .approve)
+        await fulfillment(of: [latePoster.resolved], timeout: hangGuard)
+        let lateScheduler = VirtualTimeScheduler()
+        let lateVM = NotificationVM(
+            notification: late, hub: lateHub,
+            scheduler: lateScheduler, lifespan: 10)
+
+        XCTAssertFalse(
+            lateVM.isResolved,
+            "NOTIF-025: a VM built after the hub resolved reports isResolved false")
+        lateScheduler.advance(toSeconds: 10)
+        XCTAssertTrue(
+            lateVM.isResolved,
+            "NOTIF-025: the late VM resolves at expiry")
+        lateVM.dispose()
+
+        sinks.removeAll()
+    }
+
+    // MARK: NOTIF-026
+
+    /// NOTIF-026 — a no-expiry NotificationVM never auto-dismisses and keeps full opacity.
+    func testNotif026NoExpiryNeverAutoDismissesAndKeepsFullOpacity() async {
+        // Dismissed: still pending at 120 s, then resolved with the lifespan kept.
+        let scheduler = VirtualTimeScheduler()
+        let hub = NotificationHub()
+        let n = Notif(type: .notification, message: "sticky")
+        let poster = await post(hub, n)
+        let sut = NotificationVM.withoutExpiry(notification: n, hub: hub, scheduler: scheduler)
+
+        scheduler.advance(toSeconds: 120)
+        XCTAssertNil(poster.reaction, "NOTIF-026: the notification is still pending at 120 s")
+        XCTAssertFalse(sut.isResolved, "NOTIF-026: not resolved at 120 s")
+        XCTAssertEqual(
+            sut.remaining, 60, accuracy: 0.001,
+            "NOTIF-026: remaining equals the 60 s lifespan at 120 s")
+        XCTAssertEqual(
+            sut.opacity, 1.0, accuracy: 0.001,
+            "NOTIF-026: opacity is 1.0 at 120 s")
+
+        sut.dismissCommand.execute()
+        await fulfillment(of: [poster.resolved], timeout: hangGuard)
+        XCTAssertEqual(
+            poster.reaction, .approve,
+            "NOTIF-026: the dismissal resolved the hub with .approve")
+        XCTAssertTrue(sut.isResolved, "NOTIF-026: resolved after DismissCommand")
+        XCTAssertEqual(
+            sut.remaining, 60, accuracy: 0.001,
+            "NOTIF-026: remaining keeps the lifespan after resolution")
+        XCTAssertEqual(
+            sut.opacity, 1.0, accuracy: 0.001,
+            "NOTIF-026: opacity keeps 1.0 after resolution")
+        sut.dispose()
+
+        // Disposed: pending at 120 s, and opacity stays 1.0 after disposal.
+        let disposedScheduler = VirtualTimeScheduler()
+        let disposedHub = NotificationHub()
+        let disposedNotification = Notif(type: .notification, message: "sticky disposed")
+        let disposedPoster = await post(disposedHub, disposedNotification)
+        let disposedVM = NotificationVM.withoutExpiry(
+            notification: disposedNotification, hub: disposedHub, scheduler: disposedScheduler)
+        disposedVM.dispose()
+        disposedScheduler.advance(toSeconds: 120)
+        XCTAssertNil(
+            disposedPoster.reaction,
+            "NOTIF-026: disposal leaves the notification pending")
+        XCTAssertEqual(
+            disposedVM.remaining, 60, accuracy: 0.001,
+            "NOTIF-026: remaining equals the lifespan after disposal")
+        XCTAssertEqual(
+            disposedVM.opacity, 1.0, accuracy: 0.001,
+            "NOTIF-026: opacity is 1.0 after disposal")
+        disposedHub.dispose()
     }
 
     /// An approved `ConfirmationVM` keeps the opacity it had at approval.
@@ -538,11 +723,13 @@ final class NotificationVMTests: XCTestCase {
         var rejectCompletions = 0
         var cancellables = Set<AnyCancellable>()
         sut.approveCommand.canExecuteChanged
-            .sink(receiveCompletion: { _ in approveCompletions += 1 },
-                  receiveValue: {
-                      approveChanges += 1
-                      sut.rejectCommand.execute()
-                  })
+            .sink(
+                receiveCompletion: { _ in approveCompletions += 1 },
+                receiveValue: {
+                    approveChanges += 1
+                    sut.rejectCommand.execute()
+                }
+            )
             .store(in: &cancellables)
         sut.rejectCommand.canExecuteChanged
             .sink(receiveCompletion: { _ in rejectCompletions += 1 }, receiveValue: {})

@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use vmx::{CollectionChangeAction, Message, MessageHub, ObservableMultiDictionary};
+use vmx::{CollectionChangeAction, Message, MessageHub, MessageStream, ObservableMultiDictionary};
 
 type Dictionary = ObservableMultiDictionary<u32, u32, u32>;
 type Change = (CollectionChangeAction, Option<usize>);
@@ -14,7 +14,7 @@ fn comparison_failed() {
     panic!("comparison failed");
 }
 
-fn changes(stream: &MessageHub) -> (Arc<Mutex<Vec<Change>>>, vmx::Subscription) {
+fn changes(stream: &MessageStream) -> (Arc<Mutex<Vec<Change>>>, vmx::Subscription) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&seen);
     let subscription = stream.subscribe(move |message| {
@@ -102,7 +102,7 @@ fn add_hub_position_is_read_when_the_message_is_sent() {
             writer.remove(&1, &1);
         }
     });
-    let (seen, _hub) = changes(&hub);
+    let (seen, _hub) = changes(&hub.clone().into());
 
     dictionary.add(3, 3, 30).unwrap();
 

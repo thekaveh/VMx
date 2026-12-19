@@ -7,6 +7,7 @@
 
 import Combine
 import XCTest
+
 @testable import VMx
 
 // MARK: - Test model
@@ -21,7 +22,8 @@ private struct TestModel: Equatable {
 private final class PersistRecorder {
     var calls: [TestModel] = []
     var shouldThrow = false
-    var error: Error = NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "persist failed"])
+    var error: Error = NSError(
+        domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "persist failed"])
 
     func persister(_ model: TestModel) async throws {
         calls.append(model)
@@ -116,8 +118,11 @@ final class FormVMApproveTests: XCTestCase {
         sut.setModel(TestModel(name: "Bob", value: 2))
         try await sut.approveAsync()
 
-        XCTAssertEqual(approved.count, 1, "onApproved should fire exactly once after successful approve")
-        XCTAssertEqual(approved[0], TestModel(name: "Bob", value: 2), "onApproved value should match the persisted model")
+        XCTAssertEqual(
+            approved.count, 1, "onApproved should fire exactly once after successful approve")
+        XCTAssertEqual(
+            approved[0], TestModel(name: "Bob", value: 2),
+            "onApproved value should match the persisted model")
 
         cancellables.removeAll()
     }
@@ -216,12 +221,19 @@ final class FormVMApproveTests: XCTestCase {
 
         let revertMsg = received.first { $0 is FormRevertedMessage } as? FormRevertedMessage
         XCTAssertNotNil(revertMsg, "hub messages should include a FormRevertedMessage")
-        XCTAssertTrue(revertMsg?.senderObject === sut, "FormRevertedMessage.senderObject should be the form")
-        XCTAssertEqual(revertMsg?.senderName, "FormVM", "FormRevertedMessage.senderName should be 'FormVM'")
+        XCTAssertTrue(
+            revertMsg?.senderObject === sut, "FormRevertedMessage.senderObject should be the form")
+        XCTAssertEqual(
+            revertMsg?.senderName, "FormVM", "FormRevertedMessage.senderName should be 'FormVM'")
 
-        let propMsg = received.first { ($0 as? PropertyChangedMessage)?.propertyName == "model" } as? PropertyChangedMessage
-        XCTAssertNotNil(propMsg, "hub messages should include a PropertyChangedMessage with propertyName 'model'")
-        XCTAssertTrue(propMsg?.senderObject === sut, "PropertyChangedMessage.senderObject should be the form")
+        let propMsg =
+            received.first { ($0 as? PropertyChangedMessage)?.propertyName == "model" }
+            as? PropertyChangedMessage
+        XCTAssertNotNil(
+            propMsg,
+            "hub messages should include a PropertyChangedMessage with propertyName 'model'")
+        XCTAssertTrue(
+            propMsg?.senderObject === sut, "PropertyChangedMessage.senderObject should be the form")
     }
 
     // ── FORM-015 ──────────────────────────────────────────────────────────────
@@ -261,10 +273,13 @@ final class FormVMApproveTests: XCTestCase {
 
         wait(for: [errorExpectation], timeout: hangGuard)
 
-        XCTAssertEqual(errors.count, 1, "approveErrors should surface the persister failure exactly once")
-        XCTAssertEqual(approved.count, 0, "onApproved must not fire when persist fails via command path")
+        XCTAssertEqual(
+            errors.count, 1, "approveErrors should surface the persister failure exactly once")
+        XCTAssertEqual(
+            approved.count, 0, "onApproved must not fire when persist fails via command path")
         XCTAssertTrue(sut.isDirty, "isDirty should remain true after a failed command-path approve")
-        XCTAssertEqual(sut.snapshot, initial, "snapshot must not advance when persist fails via command path")
+        XCTAssertEqual(
+            sut.snapshot, initial, "snapshot must not advance when persist fails via command path")
 
         cancellables.removeAll()
         sut.dispose()

@@ -7,14 +7,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import timedelta
-from threading import Barrier, Thread
+from threading import Barrier, Event, Thread, get_ident
 from typing import Any
 
 import pytest
 from reactivex.testing import TestScheduler
 
+from tests.conformance.test_hub import _make_msg
 from tests.liveness import HANG_GUARD, join_thread
+from vmx import MessageHub
+from vmx._wait_for_graph import WAITS
 from vmx.notifications import (
     ConfirmationVM,
     Notification,
@@ -26,8 +30,8 @@ from vmx.notifications import (
     make_confirm,
 )
 
-# Most tests below are async (the hub returns asyncio futures); the two
-# enum-shape checks (NOTIF-004, NOTIF-005) are sync and carry no asyncio mark.
+# Most tests below are async and await the hub's futures; the two enum-shape
+# checks (NOTIF-004, NOTIF-005) and the loop-less post (NOTIF-027) are sync.
 
 
 # ---------------------------------------------------------------------------
@@ -192,19 +196,19 @@ async def test_NOTIF_010_make_confirm_helper() -> None:
     confirm = make_confirm(hub, "ok?")
 
     # Auto-approve any pending notification
-    sub = hub.pending.subscribe(
-        on_next=lambda snapshot: [
-            hub.resolve(n, NotificationReaction.APPROVE) for n in list(snapshot)
-        ]
-    )
+    def approve_all(snapshot: list[Notification]) -> None:
+        for n in list(snapshot):
+            hub.resolve(n, NotificationReaction.APPROVE)
+
+    def reject_all(snapshot: list[Notification]) -> None:
+        for n in list(snapshot):
+            hub.resolve(n, NotificationReaction.REJECT)
+
+    sub = hub.pending.subscribe(on_next=approve_all)
     assert await confirm() is True
     sub.dispose()
 
-    sub = hub.pending.subscribe(
-        on_next=lambda snapshot: [
-            hub.resolve(n, NotificationReaction.REJECT) for n in list(snapshot)
-        ]
-    )
+    sub = hub.pending.subscribe(on_next=reject_all)
     assert await confirm() is False
     sub.dispose()
 
@@ -822,4 +826,425 @@ async def test_notif021_on_expire_override_failure_reaches_the_scheduler() -> No
     with pytest.raises(RuntimeError, match="override failure"):
         scheduler.advance_by(10)  # the override's failure is not contained (ADR-0257)
     sut.dispose()
+    hub.dispose()
+
+
+# ---------------------------------------------------------------------------
+# NOTIF-022 — A failing Pending subscriber drops no snapshot
+# ---------------------------------------------------------------------------
+
+
+def _waits_in_graph(idents: list[int]) -> bool:
+    """Poll until the thread whose ident ``idents`` holds records a wait-for-graph wait.
+
+    The thread may record its ident after the poll starts, so each pass reads
+    ``idents`` again. Returns whether the wait was recorded before ``HANG_GUARD``
+    expired (#2749).
+    """
+    deadline = time.monotonic() + HANG_GUARD
+    while not (idents and WAITS.is_waiting_for_testing(idents[0])):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.001)
+    return True
+
+
+@pytest.mark.conformance("NOTIF-022")
+async def test_NOTIF_022_failing_pending_subscriber_drops_no_snapshot() -> None:
+    hub = NotificationHub()
+    n1 = Notification(NotificationType.NOTIFICATION, "n1")
+    n2 = Notification(NotificationType.NOTIFICATION, "n2")
+    first = hub.post(n1)
+    s0: list[list[Notification]] = []
+    s3: list[list[Notification]] = []
+    armed = [True]
+
+    def resolve_on_pair(snapshot: list[Notification]) -> None:
+        if n2 in snapshot:
+            hub.resolve(n1, NotificationReaction.APPROVE)
+
+    def fail_once(snapshot: list[Notification]) -> None:
+        if armed[0] and n2 in snapshot:
+            armed[0] = False
+            raise RuntimeError("subscriber fails")
+
+    hub.pending.subscribe(on_next=lambda snapshot: s0.append(list(snapshot)))
+    hub.pending.subscribe(on_next=resolve_on_pair)
+    hub.pending.subscribe(on_next=fail_once)
+    hub.pending.subscribe(on_next=lambda snapshot: s3.append(list(snapshot)))
+
+    with pytest.raises(RuntimeError, match="subscriber fails"):
+        hub.post(n2)
+
+    assert await first == NotificationReaction.APPROVE, "n1 completed"
+    assert s0 == [[n1], [n1, n2], [n2]]
+    assert s3 == [[n1], [n1, n2], [n2]]
+    assert _pending(hub) == [n2], "a later subscriber receives the current snapshot"
+    hub.dispose()
+
+
+@pytest.mark.conformance("NOTIF-022")
+async def test_NOTIF_022_queued_post_does_not_raise_an_earlier_delivery_failure() -> None:
+    hub = NotificationHub()
+    n1 = Notification(NotificationType.NOTIFICATION, "n1")
+    n2 = Notification(NotificationType.NOTIFICATION, "n2")
+    entered = Event()
+    release = Event()
+
+    def fail_on_first(snapshot: list[Notification]) -> None:
+        if snapshot == [n1] and not entered.is_set():
+            entered.set()
+            release.wait(HANG_GUARD)
+            raise RuntimeError("delivery failed")
+
+    hub.pending.subscribe(on_next=fail_on_first)
+    errors: dict[str, BaseException] = {}
+
+    def post_from_thread(name: str, notification: Notification) -> None:
+        async def run() -> None:
+            hub.post(notification)
+
+        try:
+            asyncio.run(run())
+        except BaseException as error:
+            errors[name] = error
+
+    thread_a = Thread(target=post_from_thread, args=("a", n1), daemon=True)
+    thread_a.start()
+    assert entered.wait(HANG_GUARD), "thread A entered its delivery"
+    thread_b = Thread(target=post_from_thread, args=("b", n2), daemon=True)
+    thread_b.start()
+    b_queued = _waits_in_graph([thread_b.ident or 0])
+    release.set()
+    join_thread(thread_a, HANG_GUARD)
+    join_thread(thread_b, HANG_GUARD)
+    assert b_queued, "thread B queues behind thread A's delivery"
+    assert isinstance(errors.get("a"), RuntimeError), "thread A raises its own failure"
+    assert "b" not in errors, "thread B does not raise thread A's failure"
+    hub.dispose()
+
+
+# ---------------------------------------------------------------------------
+# NOTIF-023 — A failing Pending subscriber takes the call-fed route of Post, Resolve and Dispose
+# ---------------------------------------------------------------------------
+
+
+class _PendingSubscriberError(Exception):
+    """A Pending subscriber's failure in the NOTIF-023 tests."""
+
+
+@pytest.mark.conformance("NOTIF-023")
+async def test_NOTIF_023_failing_pending_subscriber_takes_the_call_fed_route_of_resolve() -> None:
+    hub = NotificationHub()
+    notification = Notification(NotificationType.NOTIFICATION, "saved")
+    post = hub.post(notification)
+    armed = [False]
+
+    def fail_when_armed(_: list[Notification]) -> None:
+        if armed[0]:
+            raise _PendingSubscriberError
+
+    hub.pending.subscribe(on_next=fail_when_armed)
+    snapshots: list[list[Notification]] = []
+    hub.pending.subscribe(on_next=snapshots.append)
+    armed[0] = True
+
+    with pytest.raises(_PendingSubscriberError):
+        hub.resolve(notification, NotificationReaction.APPROVE)
+
+    assert snapshots[-1] == [], "the later subscriber receives the empty list"
+    assert await asyncio.wait_for(post, timeout=HANG_GUARD) is NotificationReaction.APPROVE
+    hub.dispose()
+
+
+@pytest.mark.conformance("NOTIF-023")
+async def test_NOTIF_023_confirmation_raises_is_resolved_when_resolve_throws() -> None:
+    hub = NotificationHub()
+    notification = Notification(NotificationType.CONFIRMATION, "confirm?")
+    hub.post(notification)
+    armed = [False]
+
+    def fail_when_armed(_: list[Notification]) -> None:
+        if armed[0]:
+            raise _PendingSubscriberError
+
+    hub.pending.subscribe(on_next=fail_when_armed)
+    vm = ConfirmationVM(notification=notification, hub=hub, scheduler=TestScheduler())
+    changed: list[str] = []
+    vm.property_changed.subscribe(on_next=changed.append)
+    armed[0] = True
+
+    with pytest.raises(_PendingSubscriberError):
+        vm.approve_command.execute()
+
+    assert "is_resolved" in changed, "the IsResolved change is raised whether or not resolve raises"
+    vm.dispose()
+    hub.dispose()
+
+
+@pytest.mark.conformance("NOTIF-023")
+async def test_NOTIF_023_failing_pending_completion_is_raised_from_dispose() -> None:
+    hub = NotificationHub()
+    post = hub.post(Notification(NotificationType.NOTIFICATION, "saved"))
+
+    def fail_on_completion() -> None:
+        raise _PendingSubscriberError
+
+    hub.pending.subscribe(on_completed=fail_on_completion)
+
+    with pytest.raises(_PendingSubscriberError):
+        hub.dispose()
+
+    assert await asyncio.wait_for(post, timeout=HANG_GUARD) is NotificationReaction.PENDING
+
+
+# ---------------------------------------------------------------------------
+# NOTIF-024 — A cross-thread notification-hub wait joins the wait-for graph
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("NOTIF-024")
+async def test_NOTIF_024_cross_thread_cycle_finishes_and_snapshots_stay_in_order() -> None:
+    """A drainer that sends on a message hub, while another thread holds its batch
+    and resolves a notification, is a refused cycle: both threads finish (ADR-0280)."""
+    hub = NotificationHub()
+    messages = MessageHub()
+    n1 = Notification(NotificationType.NOTIFICATION, "n1")
+    n2 = Notification(NotificationType.NOTIFICATION, "n2")
+    hub.post(n1)
+    hub.post(n2)
+    snapshots: list[list[Notification]] = []
+
+    def observe(snapshot: list[Notification]) -> None:
+        snapshots.append(list(snapshot))
+        if snapshot == [n2]:
+            messages.send(_make_msg("delivery"))
+
+    subscription = hub.pending.subscribe(on_next=observe)
+    batch_open = Event()
+    drainer_ident: list[int] = []
+    drainer_waited: list[bool] = []
+
+    def owner() -> None:
+        with messages.batch():
+            batch_open.set()
+            # The drainer's send waits on this batch before this resolve (#2749).
+            drainer_waited.append(_waits_in_graph(drainer_ident))
+            hub.resolve(n2, NotificationReaction.APPROVE)
+
+    def drainer() -> None:
+        drainer_ident.append(get_ident())
+        batch_open.wait(HANG_GUARD)
+        hub.resolve(n1, NotificationReaction.APPROVE)
+
+    threads = [Thread(target=owner, daemon=True), Thread(target=drainer, daemon=True)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        await asyncio.to_thread(join_thread, thread, 3)
+
+    assert not any(thread.is_alive() for thread in threads), "both threads finish within the bound"
+    assert drainer_waited == [True], "the drainer waits on the batch"
+    assert snapshots == [[n1, n2], [n2], []], "the snapshots arrive in order"
+    subscription.dispose()
+
+
+@pytest.mark.conformance("NOTIF-024")
+async def test_NOTIF_024_non_cyclic_cross_thread_wait_returns_after_its_snapshot() -> None:
+    """A wait that closes no cycle returns only after its own snapshot is delivered."""
+    hub = NotificationHub()
+    n1 = Notification(NotificationType.NOTIFICATION, "n1")
+    n2 = Notification(NotificationType.NOTIFICATION, "n2")
+    hub.post(n1)
+    hub.post(n2)
+    first_delivering = Event()
+    delivered: list[list[Notification]] = []
+    waiter_ident: list[int] = []
+    waiter_waited: list[bool] = []
+
+    def observe(snapshot: list[Notification]) -> None:
+        delivered.append(list(snapshot))
+        if snapshot == [n2]:
+            first_delivering.set()
+            # The waiter's resolve queues behind this delivery (#2749).
+            waiter_waited.append(_waits_in_graph(waiter_ident))
+
+    subscription = hub.pending.subscribe(on_next=observe)
+    results: list[bool] = []
+
+    def drainer() -> None:
+        hub.resolve(n1, NotificationReaction.APPROVE)
+
+    def waiter() -> None:
+        waiter_ident.append(get_ident())
+        first_delivering.wait(HANG_GUARD)
+        hub.resolve(n2, NotificationReaction.APPROVE)
+        results.append(bool(delivered) and delivered[-1] == [])
+
+    threads = [Thread(target=drainer, daemon=True), Thread(target=waiter, daemon=True)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        await asyncio.to_thread(join_thread, thread, 3)
+
+    assert not any(thread.is_alive() for thread in threads), "both threads finish within the bound"
+    assert waiter_waited == [True], "the waiter waits for the drainer"
+    assert results == [True], "the wait returned only after its snapshot was delivered"
+    subscription.dispose()
+
+
+# ---------------------------------------------------------------------------
+# NOTIF-025 — The change stream orders resolution and decay ticks; a zero tick interval is silent
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("NOTIF-025")
+async def test_NOTIF_025_change_stream_orders_resolution_and_decay_ticks() -> None:
+    """Resolution raises is_resolved, remaining_time, then opacity; each tick raises the last two.
+
+    A zero tick interval (the default) raises no tick change, and a VM built after its
+    notification was resolved reports is_resolved False until it expires.
+    """
+    tick_hub = NotificationHub()
+    tick_scheduler = TestScheduler()
+    ticked = Notification(NotificationType.NOTIFICATION, "tick")
+    tick_hub.post(ticked)
+    ticking = NotificationVM(
+        notification=ticked,
+        hub=tick_hub,
+        scheduler=tick_scheduler,
+        lifespan=timedelta(seconds=10),
+        tick_interval=timedelta(seconds=1),
+    )
+    tick_changes: list[str] = []
+    ticking.property_changed.subscribe(on_next=tick_changes.append)
+
+    tick_scheduler.advance_by(1)
+    assert tick_changes == ["remaining_time", "opacity"], (
+        "the first tick raises remaining_time, then opacity"
+    )
+    tick_changes.clear()
+    tick_scheduler.advance_by(1)
+    assert tick_changes == ["remaining_time", "opacity"], "the second tick raises the same pair"
+    tick_changes.clear()
+
+    tick_hub.resolve(ticked, NotificationReaction.APPROVE)
+    assert tick_changes == ["is_resolved", "remaining_time", "opacity"], (
+        "resolution raises the three names in order"
+    )
+    tick_changes.clear()
+    tick_scheduler.advance_by(1)
+    assert tick_changes == [], "a resolved VM raises no tick change"
+    ticking.dispose()
+    tick_hub.dispose()
+
+    plain_hub = NotificationHub()
+    plain_scheduler = TestScheduler()
+    plain = Notification(NotificationType.NOTIFICATION, "no tick")
+    plain_hub.post(plain)
+    unticked = NotificationVM(
+        notification=plain,
+        hub=plain_hub,
+        scheduler=plain_scheduler,
+        lifespan=timedelta(seconds=10),
+    )
+    plain_changes: list[str] = []
+    unticked.property_changed.subscribe(on_next=plain_changes.append)
+
+    plain_scheduler.advance_by(3)
+    assert plain_changes == [], "the default zero tick interval raises no tick change"
+    unticked.dismiss_command.execute()
+    assert plain_changes == ["is_resolved", "remaining_time", "opacity"], (
+        "the first resolution raises the same three"
+    )
+    unticked.dispose()
+    plain_hub.dispose()
+
+    late_hub = NotificationHub()
+    late_scheduler = TestScheduler()
+    early = Notification(NotificationType.NOTIFICATION, "late")
+    late_hub.post(early)
+    late_hub.resolve(early, NotificationReaction.APPROVE)
+    late = NotificationVM(
+        notification=early,
+        hub=late_hub,
+        scheduler=late_scheduler,
+        lifespan=timedelta(seconds=10),
+    )
+    assert late.is_resolved is False, (
+        "a VM built after the hub resolved the notification reports is_resolved False"
+    )
+    late_scheduler.advance_by(10)
+    assert late.is_resolved is True, "the VM resolves at lifespan expiry"
+    late.dispose()
+    late_hub.dispose()
+
+
+# ---------------------------------------------------------------------------
+# NOTIF-026 — A no-expiry NotificationVM never auto-dismisses and keeps full opacity
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("NOTIF-026")
+async def test_NOTIF_026_no_expiry_vm_stays_pending_at_full_opacity() -> None:
+    """A without_expiry VM outlives its lifespan and reads Lifespan and 1.0 until resolved."""
+    hub = NotificationHub()
+    scheduler = TestScheduler()
+    notification = Notification(NotificationType.NOTIFICATION, "sticky")
+    posted = hub.post(notification)
+    sticky = NotificationVM.without_expiry(notification, hub, scheduler)
+
+    scheduler.advance_by(120)
+    snapshots: list[list[Notification]] = []
+    subscription = hub.pending.subscribe(snapshots.append)
+    assert snapshots[-1] == [notification], "the notification is still pending after 120 s"
+    subscription.dispose()
+    assert not sticky.is_resolved
+    assert sticky.remaining_time == timedelta(seconds=60)
+    assert sticky.opacity == pytest.approx(1.0)
+
+    sticky.dismiss_command.execute()
+    assert await posted == NotificationReaction.APPROVE
+    assert sticky.is_resolved
+    assert sticky.remaining_time == timedelta(seconds=60)
+    assert sticky.opacity == pytest.approx(1.0)
+    sticky.dispose()
+
+    disposed_scheduler = TestScheduler()
+    disposed = NotificationVM.without_expiry(
+        Notification(NotificationType.NOTIFICATION, "disposed"), hub, disposed_scheduler
+    )
+    disposed.dispose()
+    disposed_scheduler.advance_by(120)
+    assert disposed.remaining_time == timedelta(seconds=60)
+    assert disposed.opacity == pytest.approx(1.0)
+    hub.dispose()
+
+
+# ---------------------------------------------------------------------------
+# NOTIF-027 — A post from synchronous code needs no event loop or async runtime
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("NOTIF-027")
+def test_NOTIF_027_post_from_synchronous_code_needs_no_event_loop() -> None:
+    """A plain ``def`` test runs with no event loop; both hubs post without raising."""
+    with pytest.raises(RuntimeError):
+        asyncio.get_running_loop()
+    hub = NotificationHub()
+    last: list[Notification] = []
+
+    def _on_next(snapshot: list[Notification]) -> None:
+        last.clear()
+        last.extend(snapshot)
+
+    hub.pending.subscribe(on_next=_on_next)
+    n = Notification(NotificationType.NOTIFICATION, "info")
+
+    hub.post(n)
+
+    assert n in last, "the notification is pending when post returns"
+    null_result = NullNotificationHub().post(n)
+    assert null_result.done()
+    assert null_result.result() is NotificationReaction.APPROVE
     hub.dispose()

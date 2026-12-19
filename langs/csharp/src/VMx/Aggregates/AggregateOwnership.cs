@@ -87,6 +87,9 @@ internal static class AggregateOwnership
             if (existingParent is not null)
                 throw new InvalidOperationException(
                     $"Cannot populate aggregate slot with '{child.Name}': it already has a parent.");
+            if (child.GetMemberOwner() is not null)
+                throw new InvalidOperationException(
+                    $"Cannot populate aggregate slot with '{child.Name}': it already has an owner.");
 
             if (ComponentOwnership.IsOwnerOnChain(parent, identity))
                 throw new InvalidOperationException(

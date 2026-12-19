@@ -1,9 +1,3 @@
-/**
- * ConfirmationDecoratorCommand — gates execution on an async confirm delegate.
- *
- * See spec/04-commands.md §8.3 (§8.3.1 errors channel, §8.3.2 asynchronous
- * inner commands), ADR-0012, ADR-0049, ADR-0134, and ADR-0145.
- */
 import { Subject } from "rxjs";
 import type { Observable } from "rxjs";
 import { withDisposalSignal } from "./disposalSignal.js";
@@ -14,6 +8,12 @@ export type ConfirmDelegate = () => Promise<boolean>;
 /** An inner command whose operation the awaited path can await (spec §8.3.2). */
 type AsyncInnerCommand = ICommand & { executeAsync(): Promise<void> };
 
+/**
+ * ConfirmationDecoratorCommand — gates execution on an async confirm delegate.
+ *
+ * See spec/04-commands.md §8.3 (§8.3.1 errors channel, §8.3.2 asynchronous
+ * inner commands), ADR-0012, ADR-0049, ADR-0134, and ADR-0145.
+ */
 export class ConfirmationDecoratorCommand implements ICommand {
   readonly #inner: ICommand;
   readonly #confirm: ConfirmDelegate;
@@ -50,6 +50,17 @@ export class ConfirmationDecoratorCommand implements ICommand {
     // Re-check after the call-out: the inner predicate may dispose this
     // wrapper (spec/04 §8.4).
     return !this.#disposed && this.#inner.canExecute() && !this.#disposed;
+  }
+
+  /**
+   * Why the confirmation decorator is blocked (spec 04 §8.3, ADR-0331): its
+   * inner command's reason. Null when disposed, before the inner command is read,
+   * and null when the inner reason read disposes the decorator (spec 04 §8.4).
+   */
+  blockedReason(): string | null {
+    if (this.#disposed) return null;
+    const reason = this.#inner.blockedReason?.() ?? null;
+    return this.#isDisposed() ? null : reason;
   }
 
   /**

@@ -20,6 +20,7 @@
 //
 import Foundation
 import XCTest
+
 @testable import VMx
 
 final class SnapshotEnumerationRaceTests: XCTestCase {
@@ -93,8 +94,10 @@ final class SnapshotEnumerationRaceTests: XCTestCase {
             if !(childCount...(childCount + 1)).contains(expanded) { outOfRange += 1 }
             if !(found == nil || found === victim) { outOfRange += 1 }
         }
-        XCTAssertEqual(finished.wait(timeout: .now() + bound), .success, "mutating thread did not finish")
-        XCTAssertEqual(outOfRange, 0, "a walk or find read a membership that no whole change leaves")
+        XCTAssertEqual(
+            finished.wait(timeout: .now() + bound), .success, "mutating thread did not finish")
+        XCTAssertEqual(
+            outOfRange, 0, "a walk or find read a membership that no whole change leaves")
         XCTAssertEqual(try walk(root).count, childCount + 1, "the last cycle re-adds the victim")
     }
 
@@ -138,8 +141,10 @@ final class SnapshotEnumerationRaceTests: XCTestCase {
             let count = view.orderedVisible().count
             if !((childCount - 1)...childCount).contains(count) { outOfRange += 1 }
         }
-        XCTAssertEqual(finished.wait(timeout: .now() + bound), .success, "mutating thread did not finish")
-        XCTAssertEqual(outOfRange, 0, "orderedVisible read a membership that no whole change leaves")
+        XCTAssertEqual(
+            finished.wait(timeout: .now() + bound), .success, "mutating thread did not finish")
+        XCTAssertEqual(
+            outOfRange, 0, "orderedVisible read a membership that no whole change leaves")
         XCTAssertEqual(view.visible.count, childCount)
         view.dispose()
     }
@@ -165,8 +170,10 @@ final class SnapshotEnumerationRaceTests: XCTestCase {
             // Descending by score; every score is distinct, so the order is strict.
             if zip(scores, scores.dropFirst()).contains(where: { $0 < $1 }) { unsorted += 1 }
         }
-        XCTAssertEqual(finished.wait(timeout: .now() + bound), .success, "mutating thread did not finish")
-        XCTAssertEqual(outOfRange, 0, "orderedVisible read a membership that no whole change leaves")
+        XCTAssertEqual(
+            finished.wait(timeout: .now() + bound), .success, "mutating thread did not finish")
+        XCTAssertEqual(
+            outOfRange, 0, "orderedVisible read a membership that no whole change leaves")
         XCTAssertEqual(unsorted, 0, "orderedVisible returned items out of score order")
         XCTAssertEqual(view.visible.count, childCount)
         view.dispose()
@@ -188,11 +195,14 @@ final class SnapshotEnumerationRaceTests: XCTestCase {
         for _ in 0..<(reads / 10) {
             pages.append(PagedComposition(sourceComposite: source))
         }
-        XCTAssertEqual(finished.wait(timeout: .now() + bound), .success, "mutating thread did not finish")
+        XCTAssertEqual(
+            finished.wait(timeout: .now() + bound), .success, "mutating thread did not finish")
         // A page created during the change may keep the membership it read
         // before the last change, so only the range is checked.
-        let outOfRange = pages.filter { !((childCount - 1)...childCount).contains($0.items.count) }.count
-        XCTAssertEqual(outOfRange, 0, "PagedComposition read a membership that no whole change leaves")
+        let outOfRange = pages.filter { !((childCount - 1)...childCount).contains($0.items.count) }
+            .count
+        XCTAssertEqual(
+            outOfRange, 0, "PagedComposition read a membership that no whole change leaves")
         pages.forEach { $0.dispose() }
     }
 

@@ -1,31 +1,8 @@
-/**
- * PagedComposition<TVM> — paged-view decorator for any source array or factory.
- *
- * Decorates any source (array, ObservableList, or lazy factory) with
- * paged-view semantics.  Implements IPageable (CAP-022, ADR-0023).
- *
- * The source is never mutated; this class computes a read-only slice on
- * demand.  If the source is an ObservableList or composite-style collection,
- * mutations are observed automatically so pageCount and items stay in sync.
- *
- * Arrays, other repeatable iterables, and factories stay live: every read
- * enumerates them again.  A source that is itself a one-shot iterator (a
- * generator object, for example) is materialized once at construction, as in
- * Python; pass a factory returning a fresh generator to keep it live.  Every
- * source must be finite, because pageCount needs its total length.
- *
- * pageSize = 0 disables paging: all source items appear on a single page
- * (pageCount = 1, isPagingEnabled = false).
- *
- * Empty source with pageSize > 0: pageCount = 0, currentPageIndex = 0,
- * items = [].  (Spec §5.4.)
- *
- * See spec/21-collections.md §5 and ADR-0023.
- */
-
-import { Observable, Subject, Subscription } from "rxjs";
+import { Observable, Subject, Subscription, filter } from "rxjs";
 import type { IPageable } from "../capabilities/pageable.js";
 import { declareCapabilities } from "../capabilities/registry.js";
+import { RelayCommand } from "../commands/relayCommand.js";
+import { disposeBestEffort } from "../components/disposal.js";
 
 // Source type: an array, an iterable, or a zero-arg factory.
 export type PagedCompositionSource<T> =
@@ -53,6 +30,30 @@ function requireFiniteInteger(value: number, name: string): number {
   return value;
 }
 
+/**
+ * PagedComposition<TVM> — paged-view decorator for any source array or factory.
+ *
+ * Decorates any source (array, ObservableList, or lazy factory) with
+ * paged-view semantics.  Implements IPageable (CAP-022, ADR-0023).
+ *
+ * The source is never mutated; this class computes a read-only slice on
+ * demand.  If the source is an ObservableList or composite-style collection,
+ * mutations are observed automatically so pageCount and items stay in sync.
+ *
+ * Arrays, other repeatable iterables, and factories stay live: every read
+ * enumerates them again.  A source that is itself a one-shot iterator (a
+ * generator object, for example) is materialized once at construction, as in
+ * Python; pass a factory returning a fresh generator to keep it live.  Every
+ * source must be finite, because pageCount needs its total length.
+ *
+ * pageSize = 0 disables paging: all source items appear on a single page
+ * (pageCount = 1, isPagingEnabled = false).
+ *
+ * Empty source with pageSize > 0: pageCount = 0, currentPageIndex = 0,
+ * items = [].  (Spec §5.4.)
+ *
+ * See spec/21-collections.md §5 and ADR-0023.
+ */
 export class PagedComposition<TVM> implements IPageable {
   readonly #rawSource: PagedCompositionSource<TVM>;
   readonly #factory: () => Iterable<TVM>;
@@ -62,6 +63,12 @@ export class PagedComposition<TVM> implements IPageable {
 
   readonly #propertyChanged = new Subject<string>();
   readonly #subscriptions: Subscription[] = [];
+  // Built on first read (ADR-0159), so a pager whose commands are never read
+  // holds no trigger subscriptions and disposal creates none.
+  #moveToFirstPageCommand: RelayCommand | null = null;
+  #moveToPreviousPageCommand: RelayCommand | null = null;
+  #moveToNextPageCommand: RelayCommand | null = null;
+  #moveToLastPageCommand: RelayCommand | null = null;
 
   /**
    * @param source  Source array, iterable, or zero-arg factory.
@@ -91,25 +98,28 @@ export class PagedComposition<TVM> implements IPageable {
       this.#factory = () => source as Iterable<TVM>;
     }
 
-    // Subscribe to mutation events if the source supports them (duck-typing:
-    // ObservableList exposes .itemAdded / .itemRemoved / .itemReplaced /
-    // .reset — replace mutates page contents too).
+    // Subscribe to mutation events if the source supports them (duck-typing).
+    // A source that exposes the any-change `collectionChanged` stream (one
+    // emission per effective change, ObservableList per ADR-0304) is subscribed
+    // once through that stream; only a source without it is subscribed to the
+    // granular names (replace mutates page contents too).
     const src = source as unknown as Record<string, unknown>;
-    for (const key of ["itemAdded", "itemRemoved", "itemReplaced", "reset"] as const) {
-      if (src[key] instanceof Observable) {
-        this.#subscriptions.push(
-          (src[key] as Observable<unknown>).subscribe({
-            next: () => this.#onSourceMutated(),
-          }),
-        );
-      }
-    }
     if (src.collectionChanged instanceof Observable) {
       this.#subscriptions.push(
         (src.collectionChanged as Observable<unknown>).subscribe({
           next: () => this.#onSourceMutated(),
         }),
       );
+    } else {
+      for (const key of ["itemAdded", "itemRemoved", "itemReplaced", "reset"] as const) {
+        if (src[key] instanceof Observable) {
+          this.#subscriptions.push(
+            (src[key] as Observable<unknown>).subscribe({
+              next: () => this.#onSourceMutated(),
+            }),
+          );
+        }
+      }
     }
   }
 
@@ -187,6 +197,65 @@ export class PagedComposition<TVM> implements IPageable {
   // ── PagedComposition-specific surface ─────────────────────────────────────
 
   /**
+   * Runs `moveToFirstPage()` when `currentPageIndex > 0`. Owned by this pager:
+   * `dispose()` disposes it, and callers must not.
+   */
+  get moveToFirstPageCommand(): RelayCommand {
+    this.#moveToFirstPageCommand ??= this.#buildCommand(
+      () => this.currentPageIndex > 0,
+      () => this.moveToFirstPage(),
+    );
+    return this.#moveToFirstPageCommand;
+  }
+
+  /**
+   * Runs `moveToPreviousPage()` when `currentPageIndex > 0`. Owned by this
+   * pager: `dispose()` disposes it, and callers must not.
+   */
+  get moveToPreviousPageCommand(): RelayCommand {
+    this.#moveToPreviousPageCommand ??= this.#buildCommand(
+      () => this.currentPageIndex > 0,
+      () => this.moveToPreviousPage(),
+    );
+    return this.#moveToPreviousPageCommand;
+  }
+
+  /**
+   * Runs `moveToNextPage()` when `currentPageIndex < pageCount - 1`. Owned by
+   * this pager: `dispose()` disposes it, and callers must not.
+   */
+  get moveToNextPageCommand(): RelayCommand {
+    this.#moveToNextPageCommand ??= this.#buildCommand(
+      () => this.currentPageIndex < this.pageCount - 1,
+      () => this.moveToNextPage(),
+    );
+    return this.#moveToNextPageCommand;
+  }
+
+  /**
+   * Runs `moveToLastPage()` when `currentPageIndex < pageCount - 1`. Owned by
+   * this pager: `dispose()` disposes it, and callers must not.
+   */
+  get moveToLastPageCommand(): RelayCommand {
+    this.#moveToLastPageCommand ??= this.#buildCommand(
+      () => this.currentPageIndex < this.pageCount - 1,
+      () => this.moveToLastPage(),
+    );
+    return this.#moveToLastPageCommand;
+  }
+
+  /**
+   * Re-reads the source and clamps the page, for a source the pager cannot
+   * observe (a factory, for example). Publishes `pageCount`, then
+   * `currentPageIndex` when the clamp changed it, then `items`. A disposed
+   * pager changes nothing and publishes nothing.
+   */
+  refresh(): void {
+    if (this.#disposed) return;
+    this.#onSourceMutated();
+  }
+
+  /**
    * The raw source passed to the constructor (never mutated). For a one-shot
    * iterator this is the exhausted iterator; `items` reads its snapshot.
    */
@@ -222,15 +291,29 @@ export class PagedComposition<TVM> implements IPageable {
   }
 
   /**
-   * Unsubscribes from source observables. Idempotent. After disposal,
-   * `pageSize` and `currentPageIndex` writes and the four move calls change
-   * no state and emit nothing; reads keep the last page (ADR-0214).
+   * Disposes the commands that were read, unsubscribes from source
+   * observables, then completes `propertyChanged`. Every step runs; the first
+   * failure is rethrown. Idempotent. After disposal, `pageSize` and
+   * `currentPageIndex` writes, the four move calls and `refresh()` change no
+   * state and emit nothing; reads keep the last page (ADR-0214).
    */
   dispose(): void {
+    if (this.#disposed) return;
     this.#disposed = true;
-    for (const sub of this.#subscriptions) sub.unsubscribe();
-    this.#subscriptions.length = 0;
-    this.#propertyChanged.complete();
+    const commands = [
+      this.#moveToFirstPageCommand,
+      this.#moveToPreviousPageCommand,
+      this.#moveToNextPageCommand,
+      this.#moveToLastPageCommand,
+    ].filter((command) => command !== null);
+    disposeBestEffort([
+      ...commands.map((command) => () => command.dispose()),
+      () => {
+        for (const sub of this.#subscriptions) sub.unsubscribe();
+        this.#subscriptions.length = 0;
+      },
+      () => this.#propertyChanged.complete(),
+    ]);
   }
 
   // ── Internal helpers ───────────────────────────────────────────────────────
@@ -241,6 +324,22 @@ export class PagedComposition<TVM> implements IPageable {
     let count = 0;
     for (const _ of src) count++;
     return count;
+  }
+
+  // A command read after disposal is built without the trigger and disposed at
+  // once, so it is inert like the others (ADR-0068, ADR-0214).
+  #buildCommand(predicate: () => boolean, task: () => void): RelayCommand {
+    let builder = RelayCommand.builder().predicate(predicate).task(task);
+    if (!this.#disposed) {
+      builder = builder.triggers(
+        this.#propertyChanged.pipe(
+          filter((name) => name === "currentPageIndex" || name === "pageCount"),
+        ),
+      );
+    }
+    const command = builder.build();
+    if (this.#disposed) command.dispose();
+    return command;
   }
 
   // Stores a page move and publishes it only when it changes the stored index (ADR-0251).

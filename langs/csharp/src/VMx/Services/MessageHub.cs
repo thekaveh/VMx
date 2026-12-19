@@ -1,4 +1,5 @@
 using System.Reactive.Subjects;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
 using VMx.Messages;
@@ -9,11 +10,15 @@ namespace VMx.Services;
 /// Default Subject-backed hub. Hot stream — late subscribers do not see
 /// prior messages. Subscriber-handler exceptions are swallowed (per HUB-007).
 /// </summary>
-public sealed class MessageHub : ITransactionalMessageHub, IDisposable
+public sealed class MessageHub : ITransactionalMessageHub, IDisposable, ISenderRoutedMessageHub
 {
 #if DEBUG
-    private const int DevelopmentDrainLimit = 10_000;
+    private const bool DefaultDevelopmentDiagnostics = true;
+#else
+    private const bool DefaultDevelopmentDiagnostics = false;
 #endif
+    private const int DevelopmentDrainLimit = 10_000;
+    private readonly bool _developmentDiagnostics;
     private readonly object _gate = new();
     private readonly Queue<IMessage> _pending = new();
     private readonly Subject<IMessage> _subject = new();
@@ -33,6 +38,38 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable
     // borrowed scope records an edge to it. A borrower's own sends, batches
     // and disposal on this hub never wait (spec/03 §4.2, ADR-0172).
     private readonly Dictionary<int, int> _borrowers = new();
+    // The sender-keyed route (spec/03 §3.7). _routeLock guards the route fields and
+    // no subscriber runs under it. _senderRoutes maps a canonical sender identity,
+    // by reference, to its keyed subscribers. _routerSubscription is the one
+    // subscription to _subject that delivers to them: it exists while a route does.
+    // _deliveryEpoch counts the messages handed to _subject and is written under _gate.
+    private readonly object _routeLock = new();
+    private readonly Dictionary<object, SenderRoute> _senderRoutes = new(new IdentityComparer());
+    private IDisposable? _routerSubscription;
+    private bool _routeTerminated;
+    private long _deliveryEpoch;
+
+    /// <summary>
+    /// Creates a hub that applies the development drain bound in a Debug build
+    /// and does not apply it in a Release build (spec/03 §3.3).
+    /// </summary>
+    public MessageHub() : this(DefaultDevelopmentDiagnostics)
+    {
+    }
+
+    /// <summary>
+    /// Creates a hub that applies the development drain bound when
+    /// <paramref name="developmentDiagnostics"/> is true, in any build, and
+    /// applies no bound when it is false (spec/03 §3.3).
+    /// </summary>
+    /// <remarks>
+    /// The bound is a cycle detector, not a limit. When it applies, a drain that
+    /// delivers 10,000 messages with messages still queued drops the queue and
+    /// throws an <see cref="InvalidOperationException"/> that names the message
+    /// types. Pass <c>false</c> for a hub that carries a long finite batch, such
+    /// as a map load, in a Debug build.
+    /// </remarks>
+    public MessageHub(bool developmentDiagnostics) => _developmentDiagnostics = developmentDiagnostics;
 
     /// <inheritdoc/>
     /// <remarks>
@@ -203,10 +240,8 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable
     private void DrainQueue()
     {
         var caller = Environment.CurrentManagedThreadId;
-#if DEBUG
         var delivered = 0;
-        var messageTypes = new HashSet<string>(StringComparer.Ordinal);
-#endif
+        var messageTypes = _developmentDiagnostics ? new HashSet<string>(StringComparer.Ordinal) : null;
         while (true)
         {
             IMessage? message = null;
@@ -232,13 +267,12 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable
                 else
                 {
                     message = _pending.Dequeue();
+                    _deliveryEpoch++;
                 }
             }
             if (shouldTerminateSubject) TerminateSubject();
             if (stopDraining) return;
-#if DEBUG
-            messageTypes.Add(message!.GetType().Name);
-#endif
+            messageTypes?.Add(message!.GetType().Name);
             try
             {
                 _subject.OnNext(message!);
@@ -249,7 +283,7 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable
                 catch { /* preserve the original delivery failure */ }
                 throw;
             }
-#if DEBUG
+            if (messageTypes is null) continue;
             delivered++;
             lock (_gate)
             {
@@ -263,7 +297,6 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable
                 $"{string.Join(", ", messageTypes.OrderBy(name => name, StringComparer.Ordinal))}");
             AbandonPending();
             throw cycleError;
-#endif
         }
     }
 
@@ -328,6 +361,9 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable
 
     private void TerminateSubject()
     {
+        // Set before _subject completes, so a keyed call that sees the route live
+        // never subscribes to a subject that is stopped or disposed.
+        lock (_routeLock) _routeTerminated = true;
         try
         {
             _subject.OnCompleted();
@@ -462,6 +498,164 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable
         _subjectTerminationClaimed = true;
         return true;
     }
+
+    // Test-only seams: the number of senders with a keyed subscriber, and whether
+    // the router is subscribed to _subject.
+    internal int KeyedSenderCountForTesting
+    {
+        get { lock (_routeLock) return _senderRoutes.Count; }
+    }
+
+    internal bool IsRouteAttachedForTesting
+    {
+        get { lock (_routeLock) return _routerSubscription is not null; }
+    }
+
+    IObservable<IMessage> ISenderRoutedMessageHub.MessagesFrom(object identity) => new SenderStream(this, identity);
+
+    // Subscribes observer to the messages whose sender has the given identity
+    // (spec/03 §3.7). On a terminated hub the call completes, as Messages does (rule 6).
+    private IDisposable SubscribeSender(object identity, IObserver<IMessage> observer)
+    {
+        ThrowHelper.ThrowIfNull(observer, nameof(observer));
+        lock (_routeLock)
+        {
+            if (!_routeTerminated)
+            {
+                if (!_senderRoutes.TryGetValue(identity, out var route))
+                {
+                    route = new SenderRoute();
+                    _senderRoutes.Add(identity, route);
+                }
+
+                // _routeTerminated is set before _subject completes, so _subject is live here.
+                _routerSubscription ??= _subject.Subscribe(new SenderRouter(this));
+                var subscription = new IsolatedMessages(route.Subject)
+                    .Subscribe(new JoinedObserver(this, Volatile.Read(ref _deliveryEpoch), observer));
+                route.Subscribers++;
+                return new SenderSubscription(this, identity, route, subscription);
+            }
+        }
+
+        observer.OnCompleted();
+        return System.Reactive.Disposables.Disposable.Empty;
+    }
+
+    // Removes one keyed subscription. The last one of a sender removes its entry,
+    // and the last entry detaches the router (rule 5).
+    private void ReleaseRoute(object identity, SenderRoute route)
+    {
+        lock (_routeLock)
+        {
+            route.Subscribers--;
+            if (route.Subscribers == 0 && _senderRoutes.TryGetValue(identity, out var current) &&
+                ReferenceEquals(current, route))
+            {
+                _senderRoutes.Remove(identity);
+            }
+
+            if (_senderRoutes.Count == 0)
+            {
+                // Disposed under the lock, so no new router attaches while the old one is still
+                // subscribed and one message reaches both (#2785). An Rx Subject unsubscribe runs
+                // no subscriber code, so no subscriber code runs under the lock.
+                _routerSubscription?.Dispose();
+                _routerSubscription = null;
+            }
+        }
+    }
+
+    // Hands a message to the subscribers keyed by its sender. A message from a
+    // sender with no keyed subscriber runs no subscriber's code.
+    private void RouteToSender(IMessage message)
+    {
+        var sender = message.SenderObject;
+        SenderRoute? route = null;
+        lock (_routeLock)
+        {
+            if (sender is not null) _senderRoutes.TryGetValue(sender, out route);
+        }
+
+        route?.Subject.OnNext(message);
+    }
+
+    // Completes every keyed subscriber when _subject completes (rule 6).
+    private void CompleteRoutes(Exception? error)
+    {
+        SenderRoute[] routes;
+        lock (_routeLock)
+        {
+            routes = _senderRoutes.Values.ToArray();
+            _senderRoutes.Clear();
+            _routerSubscription = null;
+        }
+
+        foreach (var route in routes)
+        {
+            if (error is null) route.Subject.OnCompleted();
+            else route.Subject.OnError(error);
+        }
+    }
+
+    private sealed class SenderStream(MessageHub hub, object identity) : IObservable<IMessage>
+    {
+        public IDisposable Subscribe(IObserver<IMessage> observer) => hub.SubscribeSender(identity, observer);
+    }
+
+    private sealed class SenderSubscription(MessageHub hub, object identity, SenderRoute route, IDisposable subscription)
+        : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            subscription.Dispose();
+            hub.ReleaseRoute(identity, route);
+        }
+    }
+
+    // The one subscription to _subject. It hands each message to its sender's route.
+    private sealed class SenderRouter(MessageHub hub) : IObserver<IMessage>
+    {
+        public void OnNext(IMessage value) => hub.RouteToSender(value);
+
+        public void OnError(Exception error) => hub.CompleteRoutes(error);
+
+        public void OnCompleted() => hub.CompleteRoutes(null);
+    }
+
+    // Gates one keyed subscriber. IsolatedMessages wraps it in an isolating observer,
+    // so a throwing subscriber stays attached (HUB-007). A delivery in the epoch the
+    // subscriber joined in is not for it: the subscriber subscribed during that
+    // delivery (rule 4).
+    private sealed class JoinedObserver(MessageHub hub, long joinEpoch, IObserver<IMessage> inner) : IObserver<IMessage>
+    {
+        public void OnNext(IMessage value)
+        {
+            if (Volatile.Read(ref hub._deliveryEpoch) > joinEpoch) inner.OnNext(value);
+        }
+
+        public void OnError(Exception error) => inner.OnError(error);
+
+        public void OnCompleted() => inner.OnCompleted();
+    }
+
+    private sealed class SenderRoute
+    {
+        public Subject<IMessage> Subject { get; } = new();
+
+        public int Subscribers { get; set; }
+    }
+
+    // Reference equality for the route keys, as ReferenceEqualityComparer on netstandard2.0.
+    private sealed class IdentityComparer : IEqualityComparer<object>
+    {
+        public new bool Equals(object? x, object? y) => ReferenceEquals(x, y);
+
+        public int GetHashCode(object obj) => RuntimeHelpers.GetHashCode(obj);
+    }
+
     private sealed class IsolatedMessages(Subject<IMessage> subject) : IObservable<IMessage>
     {
         public IDisposable Subscribe(IObserver<IMessage> observer)
@@ -471,11 +665,11 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable
             {
                 return subject.Subscribe(new IsolatingObserver(observer));
             }
-            catch (ObjectDisposedException error)
+            catch (ObjectDisposedException)
             {
-                // A late subscriber after Dispose gets OnError, as Rx
-                // Observable.Create delivered it, instead of a caller throw.
-                observer.OnError(error);
+                // A late subscriber after Dispose completes only, and the
+                // subscribe call does not raise (spec/01 §4, ADR-0310).
+                observer.OnCompleted();
                 return System.Reactive.Disposables.Disposable.Empty;
             }
         }
@@ -491,6 +685,10 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable
 
         public void OnError(Exception error) => inner.OnError(error);
 
-        public void OnCompleted() => inner.OnCompleted();
+        public void OnCompleted()
+        {
+            try { inner.OnCompleted(); }
+            catch { /* stream-fed: discard the completion failure and keep completing the others (spec/03 §3.6) */ }
+        }
     }
 }

@@ -1,3 +1,11 @@
+import { Subject, Subscription } from "rxjs";
+import type { Observable } from "rxjs";
+import type { IAsyncCommand } from "./types.js";
+
+/** The asynchronous work of an `AsyncRelayCommand`. `signal` aborts when the run is cancelled. */
+export type AsyncTask = (signal: AbortSignal) => Promise<void>;
+type CancellationOrigin = "command" | "external";
+
 /**
  * AsyncRelayCommand — a cancellable async ICommand implementation.
  *
@@ -10,6 +18,10 @@
  * - While an execution is in flight, canExecute returns false (so the command
  *   cannot double-run) and canExecuteChanged fires when the in-flight state flips
  *   on start and on completion.
+ * - Blocked reason (optional, spec 04 §5.1, ADR-0330): a reason function that
+ *   returns non-null makes canExecute false. blockedReason() is null while the
+ *   command is disposed or in flight, and a reason function that raises is
+ *   treated like a predicate that raises.
  * - Cancellation is NON-THROWING by default (DIA-007 alignment): the awaited
  *   `executeAsync` resolves on cancel. Opt into rejection via `throwOnCancel()`.
  * - A rejecting task (non-cancellation) propagates to the awaiter of
@@ -18,17 +30,10 @@
  *   an unhandled rejection (mirrors ConfirmationDecoratorCommand, ADR-0049).
  * - Builder is immutable (BLD-001): every setter returns a NEW builder instance.
  */
-import { Subject, Subscription } from "rxjs";
-import type { Observable } from "rxjs";
-import type { IAsyncCommand } from "./types.js";
-
-/** The asynchronous work of an `AsyncRelayCommand`. `signal` aborts when the run is cancelled. */
-export type AsyncTask = (signal: AbortSignal) => Promise<void>;
-type CancellationOrigin = "command" | "external";
-
 export class AsyncRelayCommand implements IAsyncCommand {
   readonly #task: AsyncTask | null;
   readonly #predicate: (() => boolean) | null;
+  readonly #reason: (() => string | null) | null;
   readonly #throwOnCancel: boolean;
   readonly #canExecuteChangedSubject = new Subject<void>();
   readonly #errorsSubject = new Subject<unknown>();
@@ -47,9 +52,11 @@ export class AsyncRelayCommand implements IAsyncCommand {
     predicate: (() => boolean) | null,
     triggers: Observable<unknown>[],
     throwOnCancel: boolean,
+    reason: (() => string | null) | null = null,
   ) {
     this.#task = task;
     this.#predicate = predicate;
+    this.#reason = reason;
     this.#throwOnCancel = throwOnCancel;
     for (const t of triggers) {
       this.#subscriptions.add(
@@ -88,15 +95,29 @@ export class AsyncRelayCommand implements IAsyncCommand {
     if (this.#disposed) return false;
     if (this.#isExecuting) return false;
     if (this.#evaluatingPredicate) return false;
-    if (this.#predicate === null) return true;
+    if (this.#predicate === null && this.#reason === null) return true;
     this.#evaluatingPredicate = true;
     try {
-      const allowed = this.#predicate();
-      return allowed && this.#isAdmissionStillValid();
+      // The reason function runs only after the predicate allows execution.
+      if (this.#predicate !== null && !this.#predicate()) return false;
+      return this.#isAdmissionStillValid() && this.#reasonText() === null;
     } catch {
       return false;
     } finally {
       this.#evaluatingPredicate = false;
+    }
+  }
+
+  /**
+   * Why the command is blocked, or null (spec 04 §5.1). Null while the command
+   * is disposed or in flight, and null when the reason function raises.
+   */
+  blockedReason(): string | null {
+    if (this.#disposed || this.#isExecuting) return null;
+    try {
+      return this.#reasonText();
+    } catch {
+      return null;
     }
   }
 
@@ -175,12 +196,21 @@ export class AsyncRelayCommand implements IAsyncCommand {
     return !this.#disposed && !this.#isExecuting;
   }
 
+  /** The reason function's text, or null when there is none. A raising function throws. */
+  #reasonText(): string | null {
+    if (this.#reason === null) return null;
+    return this.#reason() ?? null;
+  }
+
   /** Idempotent: subsequent calls are a no-op. */
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
     if (this.#isExecuting) this.#cancellationOrigin ??= "command";
     this.#controller?.abort();
+    // One final notification once the command is inert (spec/04 §10.2, CMD-025).
+    // The cancelled run's completion notification is dropped by raiseCanExecuteChanged.
+    this.#canExecuteChangedSubject.next();
     this.#canExecuteChangedSubject.complete();
     this.#errorsSubject.complete();
     this.#subscriptions.unsubscribe();
@@ -191,9 +221,11 @@ export class AsyncRelayCommand implements IAsyncCommand {
   }
 }
 
+/** Builds an {@link AsyncRelayCommand}. Its build() validates the required fields (spec/10-builders.md). */
 export class AsyncRelayCommandBuilder {
   readonly #task: AsyncTask | null;
   readonly #predicate: (() => boolean) | null;
+  readonly #reason: (() => string | null) | null;
   readonly #triggers: readonly Observable<unknown>[];
   readonly #throwOnCancel: boolean;
 
@@ -202,11 +234,13 @@ export class AsyncRelayCommandBuilder {
     predicate: (() => boolean) | null,
     triggers: readonly Observable<unknown>[],
     throwOnCancel: boolean,
+    reason: (() => string | null) | null = null,
   ) {
     this.#task = task;
     this.#predicate = predicate;
     this.#triggers = triggers;
     this.#throwOnCancel = throwOnCancel;
+    this.#reason = reason;
   }
 
   task(fn: AsyncTask): AsyncRelayCommandBuilder {
@@ -215,6 +249,7 @@ export class AsyncRelayCommandBuilder {
       this.#predicate,
       this.#triggers,
       this.#throwOnCancel,
+      this.#reason,
     );
   }
 
@@ -224,6 +259,18 @@ export class AsyncRelayCommandBuilder {
       fn,
       this.#triggers,
       this.#throwOnCancel,
+      this.#reason,
+    );
+  }
+
+  /** Sets the reason function. A non-null result makes `canExecute()` false. */
+  blockedReason(fn: () => string | null): AsyncRelayCommandBuilder {
+    return new AsyncRelayCommandBuilder(
+      this.#task,
+      this.#predicate,
+      this.#triggers,
+      this.#throwOnCancel,
+      fn,
     );
   }
 
@@ -233,6 +280,7 @@ export class AsyncRelayCommandBuilder {
       this.#predicate,
       [...this.#triggers, obs],
       this.#throwOnCancel,
+      this.#reason,
     );
   }
 
@@ -242,6 +290,7 @@ export class AsyncRelayCommandBuilder {
       this.#predicate,
       this.#triggers,
       value,
+      this.#reason,
     );
   }
 
@@ -251,6 +300,7 @@ export class AsyncRelayCommandBuilder {
       this.#predicate,
       [...this.#triggers],
       this.#throwOnCancel,
+      this.#reason,
     );
   }
 }

@@ -49,12 +49,12 @@ Cross-cutting scripts that operate across `spec/` and `langs/`.
   Unit tests live in `tools/tests/`. Run with:
 
   ```bash
-  uv --project langs/python sync --locked --all-extras
+  uv --project langs/python sync --locked --all-groups
   uv --project langs/python run python -m pytest tools/tests/
   ```
 
-  The sync installs the `test` and `tools` extras. The tests stop with a usage
-  error when the installed `markdown-it-py` differs from the `tools` extra pin.
+  The sync installs the `test` and `tools` dependency groups. The tests stop with a usage
+  error when the installed `markdown-it-py` differs from the `tools` group pin.
 
 - `check-fixture-sync.py` — verifies every tracked copy of `spec/fixtures/*.json` is
   byte-identical to its source: the Python runtime and sdist conformance copies, the
@@ -105,10 +105,12 @@ Cross-cutting scripts that operate across `spec/` and `langs/`.
 - `check-react-package.py` — Checks the React adapter manifest name and peer dependencies, then fails on any missing or unexpected file in its npm payload (an exact allowlist).
 - `check-rust-api-baseline.py` — In a pull request, checks that the Rust API baseline revision declares the same `Cargo.toml` version as the base commit, so `cargo semver-checks` cannot accept a break against a stale baseline.
 - `check-rust-doc-snippets.py` — Compiles every Rust fence in the public Rust getting-started guide.
+- `check-type-doc-comments.py` — Reports public TypeScript or Swift types without an attached doc comment (`--flavor`).
 - `check-rust-package.py` — Verifies that the Rust crate package holds exactly the fixed top-level and generated files plus each file Git tracks under `langs/rust/src` and `langs/rust/tests`. A new tracked file needs no edit to the tool.
 - `check-spec-adr.py` — Enforces the spec-discipline ADR rule for one pull request: a spec text change needs a numbered ADR in `spec/ADRs/`, or the `no-adr-needed` label. It diffs from the merge base of the base and head commits, so a base that moved after the branch point adds no changes. Standard library only, because the workflow runs it on the runner's `python3`.
 - `check-swift-package-sync.py` — Verifies that the root and nested SwiftPM manifests stay equivalent.
 - `check-swift-subscript-chains.py` — Rejects `]?.` (optional chaining on a subscript result), also split over two lines, in the repository's Swift files; Swift 6.4 at `-Onone` can return a non-nil member for a missing dictionary key there (#1462).
+- `check-swift-forwarding-overrides.py` — Fails when a Swift base view-model member has no override in a forwarding decorator and no reviewed allowlist entry (#1933).
 - `check-typescript-api.py` — Compares the built `@thekaveh/vmx` declarations, with chunk hashes and comments removed, with `langs/typescript/api/vmx.api.txt`; `--update` rewrites the baseline.
 - `check-typescript-package.py` — Verifies the exact allowlisted contents of the TypeScript npm package.
 - `check-typescript-schema-sync.py` — Asserts that TypeScript's tracked conformance schema copies match the spec.
@@ -119,8 +121,11 @@ Cross-cutting scripts that operate across `spec/` and `langs/`.
 - `conformance_markers.py` — Shared conformance-ID vocabulary for the conformance checkers: the parser for the `### XXX-NNN` headings of `spec/12-conformance.md`, each flavor's marker pattern, comment masking, and the marker readers. It is a module, not a command, and the checkers import it by name.
 - `coverage-floors.json` — Recorded Rust and Swift coverage floors read by `check-coverage-floor.py`.
 - `create-starter.py` — Generates an application starter from `starters/<channel>/` outside the checkout, installs the exact public package and runs its smoke test (channels: `typescript-node`, `python-console`, `swift-package`, `react-vite`). Each template directory has a file allowlist, so any stray file fails generation, including `__pycache__`, `.mypy_cache`, `node_modules` and `.build`. Remove ignored files with `git clean -fdX starters/` (list them first with `-n`). Run the Python channel with an interpreter outside the checkout, not `langs/python/.venv`.
+- `differential-pilot.py` — The differential pilot (ADR-0352): `pilot --seed N --count C --budget-seconds B` generates lifecycle and collection traces, replays them on Python and TypeScript, and compares each step with the oracle and across flavors. The `generate`, `run-python`, `compare` and `shrink` subcommands run each stage alone.
+- `differential/` — The pilot package: SplitMix64 generator, oracle, normalization table, Python and TypeScript runners, comparator, shrinker, `known.json` and the `traces/` folder of shrunk regression traces.
 - `ensure-release-changelog-unreleased.py` — Restores the canonical Unreleased section after Release Please runs, and rewrites Release Please's `*` bullets and blank-line runs into the mdformat-clean form.
 - `extract-release-notes.awk` — Extracts one changelog section for a flavor's GitHub Release (Python, TypeScript, React, Rust, Swift).
+- `mypy.ini` — mypy configuration for the type check of `tools/` and `scripts/docs`; the `coverage` job of `conformance.yml` passes it with `--config-file` (#2577).
 - `release-please-labels.py` — Moves a merged Python release PR to `autorelease: tagged` after its GitHub Release (`relabel`), and fails on one left at `autorelease: pending` (`check`).
 - `render-csharp-release-notes.py` — Renders C# GitHub Release notes from a selected-package manifest.
 - `smoke-npm-consumer.py` — Installs and verifies `@thekaveh/vmx` from a local tarball or the public npm registry.

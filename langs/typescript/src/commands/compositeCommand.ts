@@ -1,12 +1,12 @@
+import { merge, NEVER, Subject, type Observable } from "rxjs";
+import { withDisposalSignal } from "./disposalSignal.js";
+import type { ICommand } from "./types.js";
+
 /**
  * CompositeCommand — aggregates N inner commands.
  *
  * See spec/04-commands.md §Decorators and ADR-0012.
  */
-import { merge, NEVER, Subject, type Observable } from "rxjs";
-import { withDisposalSignal } from "./disposalSignal.js";
-import type { ICommand } from "./types.js";
-
 export class CompositeCommand implements ICommand {
   readonly #inner: readonly ICommand[];
   readonly canExecuteChanged: Observable<void>;
@@ -26,6 +26,23 @@ export class CompositeCommand implements ICommand {
     if (this.#disposed) return false;
     for (const c of this.#inner) if (c.canExecute()) return !this.#isDisposed();
     return false;
+  }
+
+  /**
+   * Why the composite is blocked (spec 04 §8.1, ADR-0331): null while a child
+   * can execute, otherwise the first non-null child reason in child order.
+   * Null when disposed, before any child is read.
+   */
+  blockedReason(): string | null {
+    if (this.#disposed || this.canExecute()) return null;
+    for (const c of this.#inner) {
+      // A child's reason function may dispose the composite (spec 04 §8.4).
+      if (this.#isDisposed()) return null;
+      const reason = c.blockedReason?.() ?? null;
+      if (this.#isDisposed()) return null;
+      if (reason !== null) return reason;
+    }
+    return null;
   }
 
   execute(): void {

@@ -1,8 +1,3 @@
-/**
- * GroupVM<VM> — ordered peer-child container viewmodel (no selection slot).
- *
- * See spec/07-group-vm.md.
- */
 import { Subject } from "rxjs";
 import type { Observable, Subscription } from "rxjs";
 import { ComponentVMBase } from "../components/componentVMBase.js";
@@ -11,11 +6,12 @@ import { ParentTransfer } from "../components/parentTransfer.js";
 import {
   attachChild,
   attachPopulation,
+  MemberIndex,
   MembershipTransaction,
-  removeAttached,
 } from "../components/membershipTransaction.js";
 import { disposeBestEffort } from "../components/disposal.js";
-import { emittedIndex } from "../collections/emittedIndex.js";
+import { requireChild } from "../components/requireChild.js";
+import { emittedIndex, indexOutOfRange } from "../collections/emittedIndex.js";
 import {
   constructWalk,
   ContainerBatch,
@@ -65,6 +61,25 @@ class GroupParent<VM extends ComponentVMBase> implements IOwningParentVM {
   }
 }
 
+/** Constructor options that do not change with the option vocabulary (#1593). */
+export interface GroupVMInit {
+  name: string;
+  /** Defaults to `""`. */
+  hint?: string;
+  hub: IMessageHub;
+  dispatcher: IDispatcher;
+  autoConstructOnAdd?: boolean;
+  /** Defaults to `"insertion"` (spec/07 §2, ADR-0161). */
+  destructOrder?: ChildOrder;
+  onConstruct?: (() => void) | null;
+  onDestruct?: (() => void) | null;
+}
+
+/**
+ * GroupVM<VM> — ordered peer-child container viewmodel (no selection slot).
+ *
+ * See spec/07-group-vm.md.
+ */
 export class GroupVM<VM extends ComponentVMBase>
   extends ComponentVMBase
   implements IBatchable, IVmCollection<VM>, ObservableMembershipSource<VM>
@@ -72,7 +87,17 @@ export class GroupVM<VM extends ComponentVMBase>
   readonly #autoConstructOnAdd: boolean;
   readonly #destructOrder: ChildOrder;
   readonly #childrenFactory: (() => Iterable<VM>) | null;
+  /**
+   * The ordered children. Subclasses read it and must not write it. A direct
+   * write changes iteration and `count`, but not `containsChild` or the
+   * population join, which read the membership index (#2503).
+   */
   protected _children: VM[] = [];
+  /**
+   * Each member's ownership identity mapped to the member (#2503). It changes
+   * only with `_children`, under the same gate, so membership checks are O(1).
+   */
+  readonly #members = new MemberIndex<VM>();
   #populated = false;
   /** Collects the children population started constructing (see `_onConstruct`). */
   #populationJoined: Set<ComponentVMBase> | null = null;
@@ -85,24 +110,25 @@ export class GroupVM<VM extends ComponentVMBase>
   readonly #collectionChangedSubject = new Subject<CollectionChangedEvent>();
   readonly #groupParent: GroupParent<VM>;
 
-  constructor(opts: {
-    name: string;
-    /** Defaults to `""`. */
-    hint?: string;
-    hub: IMessageHub;
-    dispatcher: IDispatcher;
-    autoConstructOnAdd?: boolean;
-    /** Defaults to `"insertion"` (spec/07 §2, ADR-0161). */
-    destructOrder?: ChildOrder;
+  /**
+   * @deprecated `childrenFactory` is renamed `children`, the builder and
+   * `create()` name. 4.0.0 removes this signature (#1593).
+   */
+  constructor(opts: GroupVMInit & { childrenFactory: (() => Iterable<VM>) | null });
+  // eslint-disable-next-line @typescript-eslint/unified-signatures -- the old signature keeps its own @deprecated tag until 4.0.0 (#1593)
+  constructor(opts: GroupVMInit & {
+    /** Without `children`, the group constructs with no children. */
+    children?: (() => Iterable<VM>) | null;
+  });
+  constructor(opts: GroupVMInit & {
+    children?: (() => Iterable<VM>) | null;
     childrenFactory?: (() => Iterable<VM>) | null;
-    onConstruct?: (() => void) | null;
-    onDestruct?: (() => void) | null;
   }) {
     super(opts);
     this.#groupParent = new GroupParent(this);
     this.#autoConstructOnAdd = opts.autoConstructOnAdd ?? false;
     this.#destructOrder = requireChildOrder(opts.destructOrder ?? "insertion");
-    this.#childrenFactory = opts.childrenFactory ?? null;
+    this.#childrenFactory = opts.children ?? opts.childrenFactory ?? null;
   }
 
   get type(): ViewModelType {
@@ -135,24 +161,24 @@ export class GroupVM<VM extends ComponentVMBase>
 
   at(index: number): VM {
     const item = this._children[index];
-    if (item === undefined) throw new RangeError(`Index ${String(index)} out of range`);
+    if (item === undefined) throw indexOutOfRange(index);
     return item;
   }
 
   add(item: VM): void {
-    if ((item as unknown) == null) throw new Error("child must not be null");
+    requireChild(item);
     this.#membership.begin();
     this.#attachAt(item, this._children.length);
   }
 
   insert(index: number, item: VM): void {
-    if ((item as unknown) == null) throw new Error("child must not be null");
+    requireChild(item);
     this.#membership.begin();
     // splice would silently normalize/clamp while the emitted newIndex
     // carried the raw argument (spec/21 §3.2); `length` appends.
     if (!Number.isInteger(index) || index < 0 || index > this._children.length) {
       this.#membership.end();
-      throw new RangeError(`Index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     this.#attachAt(item, emittedIndex(index));
   }
@@ -170,10 +196,11 @@ export class GroupVM<VM extends ComponentVMBase>
     const item = Number.isInteger(index) ? this._children[index] : undefined;
     if (item === undefined) {
       this.#membership.end(false);
-      throw new RangeError(`Index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     index = emittedIndex(index);
     this._children.splice(index, 1);
+    this.#members.remove(item);
     if (item._parent === this.#groupParent) item._parent = null;
     this.#membership.publishAndEnd(() => {
       this._emitCollectionChanged(
@@ -184,12 +211,12 @@ export class GroupVM<VM extends ComponentVMBase>
 
   /** Replace the child at *index*. Emits a Remove followed by an Add (per spec). */
   setAt(index: number, value: VM): void {
-    if ((value as unknown) == null) throw new Error("child must not be null");
+    requireChild(value);
     this.#membership.begin();
     const old = Number.isInteger(index) ? this._children[index] : undefined;
     if (old === undefined) {
       this.#membership.end();
-      throw new RangeError(`Index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     const slot = emittedIndex(index);
     const commitError = attachChild(this.#membership, value, {
@@ -197,12 +224,18 @@ export class GroupVM<VM extends ComponentVMBase>
       parent: this.#groupParent,
       place: (child) => {
         this._children[slot] = child;
+        this.#members.remove(old);
+        this.#members.add(child);
         old._parent = null;
         child._parent = this.#groupParent;
       },
       unplace: (child) => {
         const actual = this._children.indexOf(child);
-        if (actual >= 0) this._children[actual] = old;
+        if (actual >= 0) {
+          this._children[actual] = old;
+          this.#members.remove(child);
+          this.#members.add(old);
+        }
         old._parent = this.#groupParent;
         if (child._parent === this.#groupParent) child._parent = null;
       },
@@ -220,12 +253,16 @@ export class GroupVM<VM extends ComponentVMBase>
 
   clear(): void {
     this.#membership.begin();
+    const removedAny = this._children.length > 0;
     for (const child of this._children) {
       if (child._parent === this.#groupParent) child._parent = null;
     }
     this._children = [];
+    this.#members.clear();
     this.#membership.publishAndEnd(() => {
-      this._emitCollectionChanged(makeCollectionChangedEvent("reset"));
+      if (removedAny) {
+        this._emitCollectionChanged(makeCollectionChangedEvent("reset"));
+      }
     });
   }
 
@@ -283,8 +320,7 @@ export class GroupVM<VM extends ComponentVMBase>
 
   /** @internal */
   _containsIdentity(vm: ComponentVMBase): boolean {
-    const identity = vm._ownershipIdentity;
-    return this._children.some((child) => child._ownershipIdentity === identity);
+    return this.#members.has(vm);
   }
 
   /** @internal */
@@ -297,6 +333,7 @@ export class GroupVM<VM extends ComponentVMBase>
     }
     const child = this._children[index] as VM;
     this._children.splice(index, 1);
+    this.#members.remove(child);
     return new ParentTransfer(
       () => {
         this.#membership.publishAndEnd(() => {
@@ -308,6 +345,7 @@ export class GroupVM<VM extends ComponentVMBase>
       () => {
         try {
           this._children.splice(Math.min(index, this._children.length), 0, child);
+          this.#members.add(child);
           child._parent = this.#groupParent;
         } finally {
           this.#membership.end(false);
@@ -323,9 +361,10 @@ export class GroupVM<VM extends ComponentVMBase>
       parent: this.#groupParent,
       place: (child) => {
         this._children.splice(index, 0, child);
+        this.#members.add(child);
         child._parent = this.#groupParent;
       },
-      unplace: (child) => removeAttached(this._children, child, this.#groupParent),
+      unplace: (child) => this.#members.unplace(this._children, child, this.#groupParent),
       autoConstruct: (child) => this._maybeAutoConstruct(child),
     });
     this.#membership.publishAndEnd(() => {
@@ -342,7 +381,7 @@ export class GroupVM<VM extends ComponentVMBase>
   /** Rejects an index outside the children; returns it with -0 as +0 (#769). */
   private _validateMoveIndex(index: number): number {
     if (!Number.isInteger(index) || index < 0 || index >= this._children.length) {
-      throw new RangeError(`Move index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     return emittedIndex(index);
   }
@@ -374,7 +413,7 @@ export class GroupVM<VM extends ComponentVMBase>
       true,
       undefined,
       joined,
-      (child) => this._children.includes(child as VM),
+      (child) => this.#members.isMember(child),
     );
   }
 
@@ -430,9 +469,10 @@ export class GroupVM<VM extends ComponentVMBase>
       parent: this.#groupParent,
       place: (child) => {
         this._children.push(child);
+        this.#members.add(child);
         child._parent = this.#groupParent;
       },
-      unplace: (child) => removeAttached(this._children, child, this.#groupParent),
+      unplace: (child) => this.#members.unplace(this._children, child, this.#groupParent),
       autoConstruct: (child) => this._maybeAutoConstruct(child),
       join: (child) => this.#joinIfPending(child),
     });
@@ -449,8 +489,15 @@ export class GroupVM<VM extends ComponentVMBase>
     }, commitError);
   }
 
-  static builder<VM extends ComponentVMBase>(): GroupVMBuilder<VM> {
-    return new GroupVMBuilder<VM>();
+  /**
+   * Starts an empty builder. A `children` argument sets the factory, as
+   * `.children()` does, so `VM` is inferred from it (ADR-0328).
+   */
+  static builder<VM extends ComponentVMBase>(
+    children?: () => Iterable<VM>,
+  ): GroupVMBuilder<VM> {
+    const b = new GroupVMBuilder<VM>();
+    return arguments.length === 0 ? b : b.children(children as () => Iterable<VM>);
   }
 
   /**
@@ -534,6 +581,7 @@ function groupVMBuilderDefaults<VM extends ComponentVMBase>(): GroupVMBuilderSta
   };
 }
 
+/** Builds a {@link GroupVM}. Its build() validates the required fields (spec/10-builders.md). */
 export class GroupVMBuilder<VM extends ComponentVMBase> {
   #state: Readonly<GroupVMBuilderState<VM>>;
 
@@ -607,7 +655,7 @@ export class GroupVMBuilder<VM extends ComponentVMBase> {
       dispatcher: s.dispatcher,
       autoConstructOnAdd: s.autoConstructOnAdd,
       destructOrder: s.destructOrder,
-      childrenFactory: s.childrenFactory,
+      children: s.childrenFactory,
       onConstruct: s.onConstruct,
       onDestruct: s.onDestruct,
     });

@@ -268,10 +268,10 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 sample(info.pid)
                 kill(info.pid)
-            name = None if cases is None else cases.overdue(time.monotonic(), args.per_test_timeout)
-            if name is not None:
+            late = None if cases is None else cases.overdue(time.monotonic(), args.per_test_timeout)
+            if late is not None:
                 print(
-                    f"::error::XCTest case {name} ran longer than "
+                    f"::error::XCTest case {late} ran longer than "
                     f"{args.per_test_timeout:g} s; killing {' '.join(command)}",
                     flush=True,
                 )
@@ -281,7 +281,7 @@ def main(argv: list[str] | None = None) -> int:
                 kill_tree(process.pid)
                 process.wait()
                 reader.join(timeout=10)
-                print(f"::error::Hung XCTest cases: {name}", flush=True)
+                print(f"::error::Hung XCTest cases: {late}", flush=True)
                 return 1
             time.sleep(args.poll_interval)
     except BaseException:

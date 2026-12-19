@@ -1,5 +1,6 @@
 using FluentAssertions;
 using VMx.Components;
+using VMx.Composites;
 using VMx.Hierarchical;
 using VMx.Lifecycle;
 using VMx.Messages;
@@ -10,7 +11,8 @@ namespace VMx.Conformance.Tests;
 
 /// <summary>
 /// HIER-033..HIER-040 — the opt-in <see cref="TreeSelection{TModel,TVM}"/>
-/// helper (spec/18 §10, ADR-0164).
+/// helper (spec/18 §10, ADR-0164). HIER-052 — a tree node can also be a
+/// composite child and its <c>Current</c> (ADR-0401).
 /// </summary>
 public class HIER_033_to_040_TreeSelectionTests
 {
@@ -56,6 +58,8 @@ public class HIER_033_to_040_TreeSelectionTests
             return [];
         }
     }
+
+    private sealed class SubscriberFailure() : Exception("subscriber failed");
 
     private static (TreeSelection<Model, Node> Selection, List<Node?> Seen) SelectAA(Tree tree)
     {
@@ -280,5 +284,83 @@ public class HIER_033_to_040_TreeSelectionTests
 
         selection.Current.Should().BeNull();
         seen.Should().BeEmpty();
+    }
+
+    [Fact, Trait("Conformance", "HIER-046")]
+    public void HIER_046_Failing_CurrentChanged_Subscriber_Stops_No_Other_Subscriber()
+    {
+        var tree = new Tree();
+        var selection = new TreeSelection<Model, Node>(tree.Root);
+        var failing = new List<Node?>();
+        var seen = new List<Node?>();
+        selection.CurrentChanged.Subscribe(node =>
+        {
+            failing.Add(node);
+            throw new SubscriberFailure();
+        });
+        selection.CurrentChanged.Subscribe(seen.Add);
+
+        // Call-fed: each Select and Clear rethrows the failure after every subscriber ran.
+        selection.Invoking(s => s.Select(tree.A)).Should().Throw<SubscriberFailure>();
+        selection.Invoking(s => s.Clear()).Should().Throw<SubscriberFailure>();
+        selection.Invoking(s => s.Select(tree.AA)).Should().Throw<SubscriberFailure>();
+
+        // Stream-fed: removing the selected ancestor clears the selection and discards the failure.
+        tree.Root.Invoking(r => r.RemoveChild(tree.A)).Should().NotThrow();
+
+        failing.Should().Equal(tree.A, null, tree.AA, null);
+        seen.Should().Equal(tree.A, null, tree.AA, null);
+        selection.Current.Should().BeNull();
+    }
+
+    [Fact, Trait("Conformance", "HIER-046")]
+    public void HIER_046_Failing_Completion_Observer_Stops_No_Later_Completion()
+    {
+        var tree = new Tree();
+        var selection = new TreeSelection<Model, Node>(tree.Root);
+        var laterCompleted = false;
+        selection.CurrentChanged.Subscribe(_ => { }, () => throw new SubscriberFailure());
+        selection.CurrentChanged.Subscribe(_ => { }, () => laterCompleted = true);
+
+        selection.Invoking(s => s.Dispose()).Should().Throw<SubscriberFailure>();
+
+        laterCompleted.Should().BeTrue();
+        selection.Current.Should().BeNull();
+    }
+
+    [Fact, Trait("Conformance", "HIER-052")]
+    public void HIER_052_A_Tree_Node_Can_Be_A_Composite_Child_And_Its_Current()
+    {
+        var tree = new Tree();
+        using var favorites = CompositeVM<Node>.Builder()
+            .Name("favorites")
+            .Services(tree.Hub, new TestDispatcher())
+            .Children(() => [])
+            .Build();
+        favorites.Construct();
+        tree.A.CanSelect().Should().BeFalse();
+
+        favorites.Add(tree.A);
+        tree.A.Construct();
+        tree.A.Select();
+
+        favorites.Current.Should().BeSameAs(tree.A);
+        tree.A.IsCurrent.Should().BeTrue();
+        tree.A.HierarchicalParent.Should().BeSameAs(tree.Root);
+
+        favorites.Remove(tree.A);
+
+        favorites.Current.Should().BeNull();
+        tree.A.IsCurrent.Should().BeFalse();
+        tree.A.Status.Should().NotBe(ConstructionStatus.Disposed);
+        tree.Root.Children.Should().Contain(tree.A);
+        tree.A.HierarchicalParent.Should().BeSameAs(tree.Root);
+
+        favorites.Add(tree.A);
+        favorites.Dispose();
+
+        tree.A.Status.Should().Be(ConstructionStatus.Disposed);
+        tree.Root.Children.Should().Contain(tree.A);
+        tree.A.HierarchicalParent.Should().BeSameAs(tree.Root);
     }
 }

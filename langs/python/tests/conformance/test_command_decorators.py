@@ -1,4 +1,4 @@
-"""Conformance tests: CMDD-001..013 and CMDD-018 — command decorators.
+"""Conformance tests: CMDD-001..013, CMDD-018 and CMDD-020 — command decorators.
 
 Per spec/04-commands.md §Decorators, ADR-0012 and ADR-0195.
 """
@@ -64,6 +64,26 @@ def test_CMDD_002_composite_execute_invokes_only_enabled() -> None:
     composite = CompositeCommand(c1, c2, c3)
     composite.execute()
     assert log == ["c1", "c3"]
+
+
+@pytest.mark.conformance("CMDD-020")
+def test_CMDD_020_composite_stops_at_a_throwing_child() -> None:
+    log: list[str] = []
+    boom = RuntimeError("c2")
+
+    def _raise() -> None:
+        raise boom
+
+    c1 = _recording_command(log, "c1", True)
+    c2 = RelayCommand.builder().task(_raise).build()
+    c3 = _recording_command(log, "c3", True)
+    composite = CompositeCommand(c1, c2, c3)
+
+    with pytest.raises(RuntimeError) as raised:
+        composite.execute()
+
+    assert raised.value is boom
+    assert log == ["c1"]
 
 
 # ---------------------------------------------------------------------------
@@ -583,6 +603,49 @@ def test_CMDD_013_admitted_pair_with_throwing_inner_runs_post_and_reraises() -> 
 
     assert raised.value is boom
     assert log == ["pre", "post"]
+
+
+@pytest.mark.conformance("CMDD-023")
+def test_CMDD_023_inner_failure_wins_when_post_also_fails() -> None:
+    log: list[str] = []
+    inner_error = RuntimeError("inner")
+    post_error = RuntimeError("post")
+
+    def _raise_inner() -> None:
+        raise inner_error
+
+    def _raise_post() -> None:
+        log.append("post")
+        raise post_error
+
+    decorator = DecoratorCommand(
+        RelayCommand.builder().task(_raise_inner).build(),
+        post_execute=_raise_post,
+    )
+
+    with pytest.raises(RuntimeError) as raised:
+        decorator.execute()
+
+    assert raised.value is inner_error
+    assert log == ["post"]
+
+
+@pytest.mark.conformance("CMDD-023")
+def test_CMDD_023_post_failure_propagates_when_inner_succeeds() -> None:
+    post_error = RuntimeError("post")
+
+    def _raise_post() -> None:
+        raise post_error
+
+    decorator = DecoratorCommand(
+        RelayCommand.builder().task(lambda: None).build(),
+        post_execute=_raise_post,
+    )
+
+    with pytest.raises(RuntimeError) as raised:
+        decorator.execute()
+
+    assert raised.value is post_error
 
 
 # ---------------------------------------------------------------------------

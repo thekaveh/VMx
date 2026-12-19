@@ -25,8 +25,9 @@ Rust is the fifth VMx source flavor. It lives under `langs/rust/` as the
     The ledger's section "Recorded Difference: Background Child Settle" has the
     details.
   - Retained idioms: message sender identity uses the `sender_id` and
-    `sender_name` fields (ADR-0120), and `HierarchicalVm<M, N>` takes node data
-    in place of a subclass (ADR-0202).
+    `sender_name` fields (ADR-0120), `HierarchicalVm<M, N>` takes node data
+    in place of a subclass (ADR-0202), and view-models take the concrete
+    `MessageHub`, with no hub trait (ADR-0318).
   - The [Rust parity ledger](../../maintenance/2026-07-16-rust-capability-parity.md)
     records the evidence and the closed items.
 
@@ -103,7 +104,8 @@ that destruct then fails, the container rolls back to `Constructed`, and
 before its call returns is returned from the call instead. A refusal from the
 inline dispose cascade (spec/02 §7.2) is not joined, and it keeps its error.
 
-Wrapper nodes should forward `VmNode::when_lifecycle_settled`. If a node does
+Wrapper nodes implement `VmNode` with `vmx::delegate_vm_node!(Wrapper => field)`, which
+forwards every method, including `when_lifecycle_settled`. If a node does
 not forward it, the container watches its own message hub instead (ADR-0205):
 
 - The container waits for a node that it started when the hub delivered or
@@ -136,6 +138,20 @@ scheduler, and disposal cancels it. These types use a scheduler by default:
 [Delayed Work By Flavor](../primitives/state-reactive-helpers.md#6532-delayed-work-by-flavor)
 gives the full contract.
 
+### 7.6.3.1. Threads VMx Starts
+
+The crate has no async runtime dependency and ships no executor bridge
+([ADR-0384](../../../spec/ADRs/0384-no-rust-executor-bridge.md)). An application
+that runs its own executor keeps VMx work off library threads with the seams in
+this table. The last two rows have no seam.
+
+| Thread                                | Started by                                                                                                                                                                    | How to avoid it                                                                                                                                                            |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `vmx-foreground` and `vmx-background` | `DefaultDispatcher::new()`                                                                                                                                                    | Pass `NullDispatcher`, `ImmediateDispatcher`, `ManualDispatcher` (the host calls `drain` from its own loop), or the application's own `Dispatcher` type                    |
+| `vmx-timer`                           | The first delayed action on a `SystemScheduler`: the `SearchableState` debounce, `NotificationVm` and `ConfirmationVm` expiry, and a `DelayedTask` built on it                | Pass the application's own `Scheduler` type to `SearchableState::with_scheduler`, `NotificationVm::with_scheduler`, `ConfirmationVm::with_scheduler` or `DelayedTask::new` |
+| Unnamed per-run workers               | `AsyncRelayCommand::execute` and `execute_async`, the continuation of a `ConfirmationDecoratorCommand`, and each `AsyncResourceVm` load, reload, refresh or ensure-loaded run | None. This is a known limit                                                                                                                                                |
+| One unnamed thread on a panic path    | A child start that unwinds from a panic while a container walk waits for it                                                                                                   | None. It starts only while a panic unwinds                                                                                                                                 |
+
 ## 7.6.4. Fixed Aggregates
 
 `AggregateVm1` through `AggregateVm6` expose immutable builders whose required
@@ -164,7 +180,7 @@ reconstruction invokes the factories again and disposes replaced children.
 ## 7.6.5. Serviced Collections
 
 Rust's `ServicedObservableCollection<T>` is distinct from `ObservableList<T>`.
-It owns an always-present local `MessageHub` stream and may also forward to an
+It owns an always-present local `MessageStream` and may also forward to an
 external hub:
 
 ```rust
@@ -189,7 +205,9 @@ Rust messages carry the action, optional old and new positions, sender ID, and
 property name. They carry no legacy `index` and no typed item payload. Use
 `ObservableList<T>` for granular streams, batching, and `Count` notifications.
 `ObservableList::new(owner_id)` has no hub, and `with_hub(owner_id, hub)` also
-publishes to a hub. Its `item_added()`, `item_removed()`, and `item_replaced()`
+publishes to a hub. Its `collection_changed()` returns a `MessageStream` that fires
+once for each effective change, after the granular event and before `Count`.
+Its `item_added()`, `item_removed()`, and `item_replaced()`
 streams carry typed payloads, `reset()` carries no payload, and
 `property_changed()` sends `Count` after each granular event that changed the
 count:

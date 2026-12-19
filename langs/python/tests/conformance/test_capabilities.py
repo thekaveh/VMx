@@ -576,8 +576,10 @@ def test_CAP_020_bare_componentvm_opt_in_only() -> None:
     ):
         assert not isinstance(vm, cap), f"bare ComponentVM should NOT satisfy {cap.__name__}"
     # Lifecycle capabilities — must be True per spec rule 2
-    for cap in (IConstructable, IDestructable, IReconstructable):
-        assert isinstance(vm, cap), f"bare ComponentVM should satisfy {cap.__name__}"
+    for lifecycle_cap in (IConstructable, IDestructable, IReconstructable):
+        assert isinstance(vm, lifecycle_cap), (
+            f"bare ComponentVM should satisfy {lifecycle_cap.__name__}"
+        )
 
 
 @pytest.mark.conformance("CAP-020")
@@ -591,11 +593,11 @@ def test_CAP_020_container_vms_satisfy_lifecycle_capabilities() -> None:
     )
 
     hub, dispatcher = MessageHub(), RxDispatcher.immediate()
-    child = ComponentVMOf.builder().name("child").model(1).services(hub, dispatcher).build()
-    containers = (
+    child = ComponentVMOf[int].builder().name("child").model(1).services(hub, dispatcher).build()
+    containers: tuple[object, ...] = (
         CompositeVM.builder().name("composite").services(hub, dispatcher).children(list).build(),
         GroupVMBuilder().name("group").services(hub, dispatcher).children(list).build(),
-        AggregateVM1Builder()
+        AggregateVM1Builder[ComponentVMOf[int]]()
         .name("aggregate")
         .services(hub, dispatcher)
         .component_1(lambda: child)

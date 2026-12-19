@@ -119,4 +119,5 @@ async def test_COL_073_disposing_reset_subscriber_stops_the_later_steps() -> Non
     await sut.load_more_command.execute_async()
 
     assert names == []
-    assert re_signals == []
+    # Only the refresh command's disposal notification (CMD-025).
+    assert re_signals == [None]

@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use vmx::{
-    KeyedServicedObservableCollection, MessageHub, ObservableDictionary, ObservableMultiDictionary,
-    ServicedObservableCollection,
+    KeyedServicedObservableCollection, MessageHub, ObservableDictionary, ObservableList,
+    ObservableMultiDictionary, ServicedObservableCollection,
 };
 
 /// The bound on every wait in this file.
@@ -441,4 +441,145 @@ fn collections_stay_send_and_sync_for_sync_items_and_keys() {
     assert_send_sync::<vmx::ObservableDictionary<String, u32>>();
     assert_send_sync::<vmx::ObservableMultiDictionary<String, u32, u32>>();
     assert_send_sync::<vmx::ServicedObservableCollection<vmx::ComponentVm<u32>>>();
+}
+
+thread_local! {
+    static IN_CLONE_HOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs a `Clone` hook's body unless one is already running on this thread.
+/// It has its own guard, so it also runs inside an `eq` hook (#2321).
+fn call_clone_hook(hook: &Hook) {
+    if IN_CLONE_HOOK.with(|flag| flag.replace(true)) {
+        return;
+    }
+    let body = hook.lock().unwrap().clone();
+    if let Some(body) = body {
+        body();
+    }
+    IN_CLONE_HOOK.with(|flag| flag.set(false));
+}
+
+/// A key whose `eq` and `Clone` call hooks that read or write the dictionary
+/// it lives in (#2321).
+struct CloneHooked {
+    id: u32,
+    on_eq: Hook,
+    on_clone: Hook,
+}
+
+impl CloneHooked {
+    fn new(id: u32, on_eq: &Hook, on_clone: &Hook) -> Self {
+        Self {
+            id,
+            on_eq: Arc::clone(on_eq),
+            on_clone: Arc::clone(on_clone),
+        }
+    }
+
+    /// A key with no hooks, for calls from inside a hook.
+    fn plain(id: u32) -> Self {
+        Self::new(id, &hook(), &hook())
+    }
+}
+
+impl Clone for CloneHooked {
+    fn clone(&self) -> Self {
+        call_clone_hook(&self.on_clone);
+        Self::new(self.id, &self.on_eq, &self.on_clone)
+    }
+}
+
+impl PartialEq for CloneHooked {
+    fn eq(&self, other: &Self) -> bool {
+        call(&self.on_eq);
+        self.id == other.id
+    }
+}
+
+impl Eq for CloneHooked {}
+
+impl std::hash::Hash for CloneHooked {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.id.hash(state);
+    }
+}
+
+/// #2321 — a write that a lookup's comparison makes copies the key list
+/// while the lookup holds its snapshot. The copy runs no key `Clone` under
+/// the dictionary lock, so a `Clone` that reads the dictionary returns.
+#[test]
+fn dictionary_write_during_a_lookup_runs_no_key_clone_under_the_lock() {
+    let (on_eq, on_clone) = (hook(), hook());
+    let dictionary = ObservableDictionary::new(1, MessageHub::new());
+    dictionary.insert(CloneHooked::new(1, &on_eq, &on_clone), "one");
+    dictionary.insert(CloneHooked::new(2, &on_eq, &on_clone), "two");
+    let writer = dictionary.clone();
+    *on_eq.lock().unwrap() = Some(first_call(move || {
+        writer.insert(CloneHooked::plain(3), "three");
+    }));
+    let reader = dictionary.clone();
+    *on_clone.lock().unwrap() = Some(Arc::new(move || {
+        let _ = reader.get(&CloneHooked::plain(2));
+    }));
+    let value = within_timeout("ObservableDictionary::get", BOUND, {
+        let dictionary = dictionary.clone();
+        move || dictionary.get(&CloneHooked::plain(2))
+    });
+    disarm(&[&on_eq, &on_clone]);
+    assert_eq!(value, Some("two"));
+    let ids: Vec<u32> = dictionary.keys().iter().map(|key| key.id).collect();
+    assert_eq!(ids, [1, 2, 3]);
+}
+
+/// #2321 — the same rule for the multi-key dictionary, whose entry keys and
+/// distinct-key lists are both copied.
+#[test]
+fn multi_dictionary_write_during_a_lookup_runs_no_key_clone_under_the_lock() {
+    let (on_eq, on_clone) = (hook(), hook());
+    let dictionary = ObservableMultiDictionary::with_hub(1, MessageHub::new());
+    dictionary.insert(CloneHooked::new(1, &on_eq, &on_clone), 0_u8, "one");
+    dictionary.insert(CloneHooked::new(2, &on_eq, &on_clone), 0_u8, "two");
+    let writer = dictionary.clone();
+    *on_eq.lock().unwrap() = Some(first_call(move || {
+        writer.insert(CloneHooked::plain(3), 1_u8, "three");
+    }));
+    let reader = dictionary.clone();
+    *on_clone.lock().unwrap() = Some(Arc::new(move || {
+        let _ = reader.count();
+    }));
+    let value = within_timeout("ObservableMultiDictionary::get", BOUND, {
+        let dictionary = dictionary.clone();
+        move || dictionary.get(&CloneHooked::plain(2), &0)
+    });
+    disarm(&[&on_eq, &on_clone]);
+    assert_eq!(value, Some("two"));
+    assert_eq!(dictionary.count(), 3);
+}
+
+/// #2321 — the same rule for `ObservableList::remove(&item)` (ADR-0208): a
+/// write that the comparison makes copies the shared item handles, so a
+/// `Clone` that reads the list returns. It needs the shared items of #1925.
+#[test]
+fn observable_list_write_during_remove_runs_no_item_clone_under_the_lock() {
+    let (on_eq, on_clone) = (hook(), hook());
+    let list = ObservableList::new(1);
+    list.push(CloneHooked::new(1, &on_eq, &on_clone));
+    list.push(CloneHooked::new(2, &on_eq, &on_clone));
+    let writer = list.clone();
+    *on_eq.lock().unwrap() = Some(first_call(move || {
+        writer.push(CloneHooked::plain(3));
+    }));
+    let reader = list.clone();
+    *on_clone.lock().unwrap() = Some(Arc::new(move || {
+        let _ = reader.len();
+    }));
+    let removed = within_timeout("ObservableList::remove", BOUND, {
+        let list = list.clone();
+        move || list.remove(&CloneHooked::plain(2))
+    });
+    disarm(&[&on_eq, &on_clone]);
+    assert!(removed);
+    let ids: Vec<u32> = list.to_vec().iter().map(|item| item.id).collect();
+    assert_eq!(ids, [1, 3]);
 }

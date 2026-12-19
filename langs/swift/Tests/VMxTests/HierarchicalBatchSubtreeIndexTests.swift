@@ -3,6 +3,7 @@
 // candidate (spec/18 §6, ADR-0212).
 //
 import XCTest
+
 @testable import VMx
 
 private struct SubtreeModel {
@@ -22,7 +23,7 @@ final class HierarchicalBatchSubtreeIndexTests: XCTestCase {
             model: SubtreeModel(key: key, parentKey: parent),
             childrenFactory: factory,
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             name: key
         )
     }
@@ -144,7 +145,8 @@ final class HierarchicalBatchSubtreeIndexTests: XCTestCase {
         XCTAssertEqual(result.orphans.count, 1)
         XCTAssertTrue(result.orphans.first === c2)
         XCTAssertEqual(result.rejections.count, 2)
-        XCTAssertTrue(result.rejections.contains { $0.item === p && $0.reason == .duplicateBatchKey })
+        XCTAssertTrue(
+            result.rejections.contains { $0.item === p && $0.reason == .duplicateBatchKey })
         XCTAssertTrue(result.rejections.contains { $0.item === c2 && $0.reason == .missingParent })
         XCTAssertNil(p.parent)
         XCTAssertNil(c2.parent)

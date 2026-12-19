@@ -6,7 +6,7 @@ Spec: spec/04-commands.md
 from __future__ import annotations
 
 from collections.abc import Awaitable
-from typing import Protocol, TypeVar, runtime_checkable
+from typing import Any, Protocol, TypeVar, runtime_checkable
 
 import reactivex as rx
 
@@ -44,17 +44,33 @@ class ParameterizedCommand(Protocol[T]):
     value of type ``T``.
     """
 
-    def can_execute(self, parameter: T | None = None) -> bool:
+    def can_execute(self, parameter: T) -> bool:
         """Return whether the command can execute with the given parameter."""
         ...
 
-    def execute(self, parameter: T | None = None) -> None:
+    def execute(self, parameter: T) -> None:
         """Execute the command with the given parameter (gated on ``can_execute``)."""
         ...
 
     @property
     def can_execute_changed(self) -> rx.Observable[None]:
         """Observable that emits whenever ``can_execute`` may have changed."""
+        ...
+
+
+@runtime_checkable
+class ReasonedCommand(Protocol):
+    """A command that reports why it cannot run (spec/04-commands.md §5.1, ADR-0330).
+
+    ``blocked_reason()`` returns the application's text while the command's reason
+    function reports one. It returns ``None`` when the function reports none, when
+    the command is disposed, and while an execution is in flight. A non-``None``
+    reason makes ``can_execute()`` False. VMx never formats or localizes the text
+    (ADR-0019).
+    """
+
+    def blocked_reason(self, parameter: Any = None) -> str | None:
+        """Return the reason the command cannot run, or ``None``."""
         ...
 
 

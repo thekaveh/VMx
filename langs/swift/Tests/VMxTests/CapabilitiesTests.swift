@@ -1,3 +1,4 @@
+import Combine
 //
 // Capability micro-interface conformance tests — complete CAP coverage.
 //
@@ -25,7 +26,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class CapabilitiesTests: XCTestCase {
@@ -276,14 +277,15 @@ final class CapabilitiesTests: XCTestCase {
             func canFilter() -> Bool { true }
         }
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let optIn = OptInComposite(name: "opt-in", hub: hub, dispatcher: dispatcher)
         let plain = CompositeVM<ComponentVM>(name: "plain", hub: hub, dispatcher: dispatcher)
 
         XCTAssertTrue((optIn as AnyObject) is any Filterable)
         XCTAssertTrue(optIn.canFilter())
-        XCTAssertFalse((plain as AnyObject) is any Filterable,
-                       "a core CompositeVM must not opt in to Filterable")
+        XCTAssertFalse(
+            (plain as AnyObject) is any Filterable,
+            "a core CompositeVM must not opt in to Filterable")
     }
 
     /// CAP-022 — Pageable contract: `pageSize` / `currentPageIndex` mutate;
@@ -326,7 +328,7 @@ final class CapabilitiesTests: XCTestCase {
             func moveToLastPage() { storedPageIndex = pageCount - 1 }
 
             private func clamp(_ index: Int) -> Int {
-                if pageCount == 0 { return 0 } // empty source: index stays at 0
+                if pageCount == 0 { return 0 }  // empty source: index stays at 0
                 let maxIndex = pageCount - 1
                 if index < 0 { return 0 }
                 if index > maxIndex { return maxIndex }
@@ -339,7 +341,7 @@ final class CapabilitiesTests: XCTestCase {
         XCTAssertEqual(sut.pageSize, 10)
         XCTAssertEqual(sut.currentPageIndex, 0)
         XCTAssertTrue(sut.isPagingEnabled)
-        XCTAssertEqual(sut.pageCount, 3) // ceil(25/10)
+        XCTAssertEqual(sut.pageCount, 3)  // ceil(25/10)
 
         // pageSize=0 disables paging, pageCount=1, navigation no-ops.
         let disabled = PageableFixture(itemCount: 25)
@@ -353,9 +355,9 @@ final class CapabilitiesTests: XCTestCase {
         // Clamping currentPageIndex above max and below 0.
         let clampSut = PageableFixture(itemCount: 25)
         clampSut.currentPageIndex = 99
-        XCTAssertEqual(clampSut.currentPageIndex, 2) // clamped to pageCount-1
+        XCTAssertEqual(clampSut.currentPageIndex, 2)  // clamped to pageCount-1
         clampSut.currentPageIndex = -1
-        XCTAssertEqual(clampSut.currentPageIndex, 0) // clamped to 0
+        XCTAssertEqual(clampSut.currentPageIndex, 0)  // clamped to 0
 
         // Navigation methods work and are no-ops at both bounds.
         let nav = PageableFixture(itemCount: 25)
@@ -364,26 +366,26 @@ final class CapabilitiesTests: XCTestCase {
         XCTAssertEqual(nav.currentPageIndex, 0)
         nav.moveToLastPage()
         XCTAssertEqual(nav.currentPageIndex, 2)
-        nav.moveToNextPage() // no-op at upper bound
+        nav.moveToNextPage()  // no-op at upper bound
         XCTAssertEqual(nav.currentPageIndex, 2)
         nav.moveToPreviousPage()
         XCTAssertEqual(nav.currentPageIndex, 1)
         nav.moveToFirstPage()
-        nav.moveToPreviousPage() // no-op at lower bound
+        nav.moveToPreviousPage()  // no-op at lower bound
         XCTAssertEqual(nav.currentPageIndex, 0)
         nav.moveToNextPage()
         XCTAssertEqual(nav.currentPageIndex, 1)
 
         // pageSize resize re-clamps currentPageIndex.
         let resize = PageableFixture(itemCount: 25)
-        resize.currentPageIndex = 2 // page 3 of 3
-        resize.pageSize = 20        // pageCount = ceil(25/20) = 2 → pages 0..1
-        XCTAssertEqual(resize.currentPageIndex, 1) // clamped from 2 to 1
+        resize.currentPageIndex = 2  // page 3 of 3
+        resize.pageSize = 20  // pageCount = ceil(25/20) = 2 → pages 0..1
+        XCTAssertEqual(resize.currentPageIndex, 1)  // clamped from 2 to 1
 
         // itemCount=0 with pageSize>0 yields pageCount=0.
         let empty = PageableFixture(itemCount: 0)
         empty.pageSize = 5
-        XCTAssertEqual(empty.pageCount, 0) // ceil(0/5) = 0 (empty source has no pages)
+        XCTAssertEqual(empty.pageCount, 0)  // ceil(0/5) = 0 (empty source has no pages)
     }
 
     // ── CRUD / current / management — CAP-011..017 ───────────────────────────
@@ -503,7 +505,7 @@ final class CapabilitiesTests: XCTestCase {
         // Static type `Any` so the casts below are genuine runtime checks
         // (no "'is'/'as?' is always true/false" static-resolution warning).
         let vm: Any = ComponentVM(
-            name: "life", hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE
+            name: "life", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared
         )
         let constructable = vm as? Constructable
         let destructable = vm as? Destructable
@@ -535,7 +537,10 @@ final class CapabilitiesTests: XCTestCase {
             func canSelect() -> Bool { true }
             func select() { selects += 1 }
             func canExpand() -> Bool { true }
-            func expand() { isExpanded = true; expands += 1 }
+            func expand() {
+                isExpanded = true
+                expands += 1
+            }
             func canClose() -> Bool { true }
             func close() { closes += 1 }
             func canApprove() -> Bool { true }
@@ -572,7 +577,7 @@ final class CapabilitiesTests: XCTestCase {
     /// recorded in ADR-0059 §2.3).
     func testCap020CapabilitiesAreOptIn() {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         // Static type `Any` so each check is a real runtime cast across the four
         // core VM kinds (Component / Composite / Group / Aggregate).
         let coreVMs: [Any] = [

@@ -27,6 +27,18 @@ only their host-specific rows.
 | `INotifyCollectionChanged` | `ServicedObservableCollection<T>` or wrap `ObservableList<T>`       |
 | WPF `Dispatcher` thread    | `SynchronizationContextScheduler` created on the UI thread (`host`) |
 
+View models take an `IDispatcher` as well. On all three hosts, build it with
+`RxDispatcher.CreateForCurrentContext()` on the UI thread, after the framework
+has installed its `SynchronizationContext`: for example in WPF's `App.OnStartup`
+or a window constructor, or in Avalonia's `OnFrameworkInitializationCompleted`.
+Its foreground posts to that context, and its background is
+`TaskPoolScheduler.Default`. On a thread without a context it throws
+`InvalidOperationException`. VMx ships no host dispatcher package
+([ADR-0381](../../../spec/ADRs/0381-no-dotnet-host-dispatcher-package.md)). The
+WPF TodoApp uses this call. The Avalonia Notes-Showcase writes its own
+`AvaloniaDispatcher` instead, which runs timed foreground work on a
+`DispatcherTimer`; a host needs that only when it wants the same timer.
+
 ## 9.3.3. XAML Adapter
 
 WPF, Avalonia, and MAUI use this adapter unchanged. The adapter is

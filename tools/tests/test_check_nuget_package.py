@@ -46,7 +46,7 @@ def _nuspec(
 <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
   <metadata>
     <id>{package_id}</id><version>{version}</version>{main_metadata}
-    <projectUrl>https://github.com/thekaveh/VMx</projectUrl>
+    <projectUrl>https://thekaveh.github.io/VMx/</projectUrl>
     <description>VMx package.</description><tags>mvvm reactive</tags>
     {package_type}
     <repository type="git" url="https://github.com/thekaveh/VMx" commit="{"a" * 40}" />
@@ -107,10 +107,13 @@ def _write_packages(
                 package.writestr(unexpected, b"secret")
 
 
-def test_validate_package_pair_accepts_exact_assets_and_dependency_floor(tmp_path: Path) -> None:
-    _write_packages(tmp_path, "VMx.Notifications", "1.2.0", "3.20.0")
+def test_validate_package_pair_accepts_exact_assets_and_dependency_range(tmp_path: Path) -> None:
+    _write_packages(tmp_path, "VMx.Notifications", "1.2.0", "[3.20.0, 4.0.0)")
 
-    assert checker.validate_package_pair(tmp_path, "VMx.Notifications", "1.2.0", "3.20.0") == []
+    assert (
+        checker.validate_package_pair(tmp_path, "VMx.Notifications", "1.2.0", "[3.20.0, 4.0.0)")
+        == []
+    )
 
 
 def test_validate_package_pair_accepts_nuget_named_core_properties(tmp_path: Path) -> None:
@@ -231,6 +234,39 @@ def test_validate_package_pair_rejects_wrong_companion_floor(tmp_path: Path) -> 
     )
 
 
+def _write_projects(project_root: Path, *packages: tuple[str, str]) -> None:
+    for package_id, version in packages:
+        project = project_root / package_id / f"{package_id}.csproj"
+        project.parent.mkdir(parents=True)
+        project.write_text(
+            f"<Project><PropertyGroup><PackageId>{package_id}</PackageId>"
+            f"<Version>{version}</Version></PropertyGroup></Project>",
+            encoding="utf-8",
+        )
+
+
+def test_validate_package_pair_rejects_open_notifications_range(tmp_path: Path) -> None:
+    # #2779: VMx.Notifications calls VMx internals (ADR-0280), so a VMx
+    # dependency with no upper bound would accept the next VMx major (ADR-0411).
+    project_root = tmp_path / "src"
+    _write_projects(project_root, ("VMx", "3.30.0"), ("VMx.Notifications", "1.2.0"))
+    version, vmx_dependency = checker.discover_expected(project_root)["VMx.Notifications"]
+    package_dir = tmp_path / "packages"
+    package_dir.mkdir()
+    _write_packages(package_dir, "VMx.Notifications", version, "3.30.0")
+
+    errors = checker.validate_package_pair(
+        package_dir, "VMx.Notifications", version, vmx_dependency
+    )
+
+    assert any(
+        "dependencies must be exactly" in error
+        and "('VMx', '[3.30.0, 4.0.0)')" in error
+        and "('VMx', '3.30.0')" in error
+        for error in errors
+    )
+
+
 @pytest.mark.parametrize("vmx_floor", [None, "3.20.0"])
 def test_validate_package_pair_rejects_additional_dependencies(
     tmp_path: Path, vmx_floor: str | None
@@ -295,19 +331,28 @@ def test_validate_package_pair_requires_one_core_properties_member(tmp_path: Pat
 
 
 def test_discover_expected_reads_all_packable_projects(tmp_path: Path) -> None:
-    for package_id, version in (("VMx", "3.20.0"), ("VMx.Notifications", "1.2.0")):
-        project = tmp_path / package_id / f"{package_id}.csproj"
-        project.parent.mkdir()
-        project.write_text(
-            f"<Project><PropertyGroup><PackageId>{package_id}</PackageId>"
-            f"<Version>{version}</Version></PropertyGroup></Project>",
-            encoding="utf-8",
-        )
+    _write_projects(
+        tmp_path,
+        ("VMx", "3.20.0"),
+        ("VMx.Notifications", "1.2.0"),
+        ("VMx.Extensions.DependencyInjection", "2.1.1"),
+    )
 
+    # Only VMx.Notifications calls VMx internals, so only it is capped below
+    # the next VMx major (ADR-0411, #2779).
     assert checker.discover_expected(tmp_path) == {
         "VMx": ("3.20.0", None),
-        "VMx.Notifications": ("1.2.0", "3.20.0"),
+        "VMx.Notifications": ("1.2.0", "[3.20.0, 4.0.0)"),
+        "VMx.Extensions.DependencyInjection": ("2.1.1", "3.20.0"),
     }
+
+
+@pytest.mark.parametrize(
+    ("core_version", "expected"),
+    [("3.30.0", "[3.30.0, 4.0.0)"), ("4.1.0-rc.1", "[4.1.0-rc.1, 5.0.0)")],
+)
+def test_major_bounded_range_matches_the_nuget_pack_form(core_version: str, expected: str) -> None:
+    assert checker.major_bounded_range(core_version) == expected
 
 
 def test_main_rejects_project_root_without_packable_projects(

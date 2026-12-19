@@ -204,6 +204,8 @@ the render and the subscription.
 
 ## 9.10.6. Fuller Example
 
-There is no Svelte Notes-Showcase. The runnable reference is
-`examples/typescript/integration-recipes`. For a packaged adapter, see the
+There is no Svelte Notes-Showcase, and VMx ships no Svelte package: the checked
+recipe on this page is the supported binding. [ADR-0378](../../../spec/ADRs/0378-no-svelte-adapter-package.md)
+records why and which evidence would reopen the question. The runnable reference
+is `examples/typescript/integration-recipes`. For a packaged adapter, see the
 React recipe ([react.md](react.md)).

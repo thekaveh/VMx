@@ -1,9 +1,3 @@
-/**
- * ExpandableState — composition-friendly helper for expand/collapse.
- *
- * See spec/05-component-vm.md §8 (`IExpandable` integration), ADR-0015 and
- * ADR-0159 (expansion commands).
- */
 import { Subject, type Observable } from "rxjs";
 import { RelayCommand } from "../commands/relayCommand.js";
 import { disposeBestEffort } from "../components/disposal.js";
@@ -23,6 +17,12 @@ const CAPS: CapabilityName[] = [
   "IExpansionTogglable",
 ];
 
+/**
+ * ExpandableState — composition-friendly helper for expand/collapse.
+ *
+ * See spec/05-component-vm.md §8 (`IExpandable` integration), ADR-0015 and
+ * ADR-0159 (expansion commands).
+ */
 export class ExpandableState
   implements IExpandable, ICollapsible, IExpansionTogglable
 {
@@ -113,6 +113,17 @@ export class ExpandableState
   toggleExpansion(): void {
     if (this.#expanded) this.collapse();
     else this.expand();
+  }
+
+  /**
+   * Sets the expansion from a Boolean: `true` behaves as `expand()` and `false`
+   * as `collapse()`. A call with the current value changes nothing: it emits no
+   * `isExpandedChanged` value and raises no `canExecuteChanged`. After
+   * `dispose()` the call does nothing. `isExpanded` stays read-only.
+   */
+  setExpanded(expanded: boolean): void {
+    if (expanded) this.expand();
+    else this.collapse();
   }
 
   /**

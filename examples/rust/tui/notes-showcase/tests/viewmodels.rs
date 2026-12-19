@@ -6,7 +6,7 @@ use std::sync::{mpsc, Arc, Barrier, Mutex};
 use std::thread;
 use std::time::Duration;
 use vmx::{
-    Command, ConstructionStatus, NotificationReaction, NotificationType, VirtualTimeScheduler,
+    ConstructionStatus, Message, NotificationReaction, NotificationType, VirtualTimeScheduler,
     VmNode,
 };
 
@@ -230,6 +230,35 @@ fn global_search_uses_token_paging_and_can_load_more_results() {
         vec!["Rust flavor parity", "VMx inspector notes", "Theme polish"]
     );
     assert!(!search.can_load_more());
+}
+
+#[test]
+fn global_search_term_notifies_once_per_change_and_the_refresh_uses_it() {
+    let workspace = WorkspaceVm::seeded().expect("workspace builds");
+    let search = workspace.global_search();
+    let search_id = search.id();
+    let changes = Arc::new(Mutex::new(Vec::new()));
+    let recorded = changes.clone();
+    let _subscription = workspace.hub().subscribe(move |message| {
+        if let Message::PropertyChanged(change) = message {
+            if change.sender_id == search_id {
+                recorded
+                    .lock()
+                    .unwrap()
+                    .push(change.property_name.to_string());
+            }
+        }
+    });
+
+    search.set_query("vmx");
+    search.set_query("vmx");
+    assert_eq!(*changes.lock().unwrap(), vec!["search_term"]);
+
+    search.refresh();
+    assert_eq!(
+        search.result_titles(),
+        vec!["Rust flavor parity", "VMx inspector notes"]
+    );
 }
 
 #[test]
@@ -567,6 +596,21 @@ fn a_resolved_notification_entry_is_disposed() {
     notifications.resolve(id, NotificationReaction::Approve);
 
     assert!(notifications.visible().is_empty());
+    assert!(is_disposed(&entry));
+}
+
+#[test]
+fn a_hub_resolved_notification_entry_is_disposed_at_once() {
+    let workspace = WorkspaceVm::seeded().unwrap();
+    let notifications = workspace.notifications();
+    let id = notifications.post(NotificationType::Notification, "saved");
+    let entry = notifications.visible()[0].clone();
+
+    notifications
+        .hub()
+        .resolve(id, NotificationReaction::Approve);
+
+    // No `visible()` or `post()` call runs between the resolution and this check.
     assert!(is_disposed(&entry));
 }
 

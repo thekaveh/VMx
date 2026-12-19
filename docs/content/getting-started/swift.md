@@ -45,7 +45,7 @@ between viewmodels and a dispatcher that knows about your scheduler pair.
 import VMx
 
 let hub = MessageHub()
-let dispatcher = ImmediateDispatcher.INSTANCE
+let dispatcher = ImmediateDispatcher.shared
 // Both foreground and background run synchronously on the calling thread.
 // Safe for XCTest suites with no async event loop.
 ```
@@ -233,6 +233,17 @@ a non-child. It also throws for a child while disposal of the composite is
 pending, and for any value inside the caller's own uncommitted membership
 transaction (ADR-0173). A builder throws `BuilderValidationError` from `build()` when a
 required field is missing.
+
+Register each long-lived subscription or command with `own(...)` where the view-model
+creates it. `dispose()` then releases each one once, after the disposal hook, in reverse
+registration order:
+
+```swift
+own(subscription)                                 // a Combine Cancellable
+own { [closeCommand] in closeCommand.dispose() }  // a command
+```
+
+The helper is described in [Owning Long-Lived Resources](../primitives/viewmodel-families/component-family.md#6236-owning-long-lived-resources).
 
 > See [Lifecycle & Messaging](../architecture/lifecycle-messaging.md) for the
 > transition table, the error of a refused operation, and the callback

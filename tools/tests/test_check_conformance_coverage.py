@@ -558,6 +558,38 @@ def test_swift_header_summary_does_not_count_as_marker(tmp_path: Path) -> None:
     assert rc == 1
 
 
+def test_swift_marker_on_mismatched_name_fails(tmp_path: Path) -> None:
+    """A marked test whose name omits its ID (`testConstructs` for LIFE-001) fails
+    even though the marker still covers the ID."""
+    test_with_mismatched_name = (
+        "/// LIFE-001 — construct transitions\n"
+        "func testConstructs() {}\n"
+        "/// LIFE-002 — destruct transitions\n"
+        "func testLife002() {}\n"
+    )
+    _make_swift_fixture(tmp_path, _SWIFT_CATALOG_TEXT, test_with_mismatched_name)
+
+    rc = ccc.main(["--repo-root", str(tmp_path), "--require", "swift"])
+
+    assert rc == 1
+
+
+def test_swift_upper_case_id_name_fails(tmp_path: Path) -> None:
+    """A test name that spells the ID in upper case (`testLIFE001`) fails: the
+    rule is title case, so `swift test --filter Life001` must select it."""
+    test_with_upper_case_name = (
+        "/// LIFE-001 — construct transitions\n"
+        "func testLIFE001() {}\n"
+        "/// LIFE-002 — destruct transitions\n"
+        "func testLife002() {}\n"
+    )
+    _make_swift_fixture(tmp_path, _SWIFT_CATALOG_TEXT, test_with_upper_case_name)
+
+    rc = ccc.main(["--repo-root", str(tmp_path), "--require", "swift"])
+
+    assert rc == 1
+
+
 _SWIFT_TESTS_WITH_ORPHAN = (
     "/// LIFE-001 — construct transitions\n"
     "func testLife001() {}\n"
@@ -587,6 +619,50 @@ def test_orphan_id_stays_informational_in_report_only_mode(tmp_path: Path) -> No
     _make_swift_fixture(tmp_path, _SWIFT_CATALOG_TEXT, _SWIFT_TESTS_WITH_ORPHAN)
 
     assert ccc.main(["--repo-root", str(tmp_path)]) == 0
+
+
+def test_swift_ignores_block_commented_test(tmp_path: Path) -> None:
+    """A marker inside a block-commented Swift test must not count as coverage."""
+    test_file = tmp_path / "LifecycleTests.swift"
+    test_file.write_text(
+        textwrap.dedent(
+            """\
+            /*
+            /// LIFE-001 — disabled
+            func testLife001Disabled() {}
+            */
+
+            /// LIFE-002 — live
+            func testLife002Live() {}
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    found = ccc.scrape_swift_conformance_ids(tmp_path)
+
+    assert found == {"LIFE-002"}
+
+
+def test_swift_name_check_ignores_block_commented_test(tmp_path: Path) -> None:
+    """A block-commented Swift test is not a test, so its name is not checked."""
+    test_file = tmp_path / "LifecycleTests.swift"
+    test_file.write_text(
+        textwrap.dedent(
+            """\
+            /*
+            /// LIFE-001 — disabled
+            func testDisabled() {}
+            */
+
+            /// LIFE-002 — live
+            func testLife002Live() {}
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    assert ccc.find_swift_name_mismatches(tmp_path) == []
 
 
 # ─── Rust conformance scraper ────────────────────────────────────────────────

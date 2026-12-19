@@ -11,6 +11,8 @@
 - Package name: `@thekaveh/vmx`
 - Bundles: dual ESM + CJS, with `notifications`, `conformance`, `testing`, and
   `devtools` subpaths
+- Bundle size (gzip, `rxjs` excluded, 3.31.0 from `npm run check:size`): root 35,990;
+  notifications 2,000; conformance 4,788; testing 7,844; devtools 3,301 bytes
 - Naming idiom: camelCase
 
 ## 7.4.2. What To Reach For
@@ -98,6 +100,7 @@ The package root and message barrel export four filter-safe type predicates:
 | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | `isPropertyChanged(message)` or `isPropertyChanged(message, { propertyName? })`     | `PropertyChangedMessage<unknown>`                                  |
 | `isPropertyChanged(message, { sender, propertyName? })`                             | `PropertyChangedMessage<TSender>` inferred from the checked sender |
+| `isPropertyChanged(message, { sender, propertyName })` with a key of the sender     | `PropertyChangedMessage<TSender>`; editors offer the sender's keys |
 | `isCollectionChanged(message)` or any source/action constraints                     | `CollectionChangedMessage<unknown>`                                |
 | `isConstructionStatusChanged(message)` or its sender/status constraints             | `ConstructionStatusChangedMessage`                                 |
 | `isTreeStructureChanged(message)` or `isTreeStructureChanged(message, { change? })` | `TreeStructureChangedMessage<unknown, unknown>`                    |
@@ -117,11 +120,14 @@ Use these predicates for mixed raw message arrays and streams. When the hub,
 sender, and property are already known, `whenPropertyChanged` is the shorter
 message-returning helper; it also takes an array of property names for one
 sender (ADR-0160), while `propertyValueChangedMessagesFor` emits the
-property's current value.
+property's current value. With a typed sender, both helpers offer the
+sender's property names in the editor; any other string still compiles.
 
-`isTreeStructureChanged` also matches a tree message from a second copy of the
-package. It classifies by class, then by shape, while the other three predicates use
-`instanceof`.
+Each predicate also matches a message from a second copy of the package: it
+classifies by class, then by shape (ADR-0163 for trees; for the other three, the
+message's own fields must be exactly those of the class, ADR-0342).
+`subscribeValue`, `whenPropertyChanged`, `propertyValueChangedMessagesFor` and the
+testing recorders use the predicates, so they accept such a message too.
 
 These predicates are TypeScript-only; see ADR-0094 and ADR-0163.
 
@@ -133,6 +139,8 @@ a test framework. It is isolated from the root runtime entry. Full schema,
 factory, teardown, diagnostics, and non-goal guidance lives in
 [Specification & Conformance](../specification-conformance.md).
 
+The validator is compiled at build time, so the package has no runtime dependency.
+
 ## 7.4.7. Runner-Neutral Testing Support
 
 The `@thekaveh/vmx/testing` subpath is isolated from the root runtime entry.
@@ -141,7 +149,8 @@ remains `sideEffects: false`. The subpath adds:
 
 - `RecordingMessageHub`, which retains real delivery order;
 - `createTestServices()` and `ManualDispatcher`, which separates explicitly
-  flushed foreground and background queues;
+  flushed foreground and background queues and counts the work waiting in each
+  (`queuedCount`, `foregroundQueuedCount`, `backgroundQueuedCount`);
 - semantic property, serviced-collection, and `ObservableList` recorders that
   own their subscriptions;
 - parameterless, parameterized, and async command doubles that control
@@ -153,6 +162,12 @@ The helpers return ordinary readonly records and import no Vitest or Jest API,
 so they work with any runner. Every disposable helper has idempotent
 `dispose()`. `RecordingMessageHub`, the recorders, the command doubles, and the
 form harness also expose `clear()`, which drops recorded history.
+
+To check a test's messages, compare the whole recorded list, for example
+`expect(changes.propertyNames).toEqual(["total"])`, so an extra message fails
+the test. A test that uses `ManualDispatcher` ends with
+`expect(dispatcher.queuedCount).toBe(0)`, so work still queued at the end
+cannot hide.
 
 The subpath follows TypeScript-package SemVer. Incompatible removal waits for a
 major release. Replacements are deprecated in declarations, documentation, and
@@ -178,13 +193,13 @@ messages of every sender on a shared hub, in delivery order:
 const services = createTestServices();
 const first = new ComponentVMOf({
   name: "first",
-  initialModel: 1,
+  model: 1,
   hub: services.hub,
   dispatcher: services.dispatcher,
 });
 const second = new ComponentVMOf({
   name: "second",
-  initialModel: 1,
+  model: 1,
   hub: services.hub,
   dispatcher: services.dispatcher,
 });
@@ -199,6 +214,57 @@ expect(changes.propertyNames).toEqual(["model", "model"]);
 changes.dispose();
 services.dispose();
 ```
+
+### 7.4.7.1. Finding Unowned View-Models
+
+A view-model that was constructed and never disposed, and that no owner holds,
+keeps its subscriptions and pending work alive. VMx ships no ownership
+diagnostics (ADR-0390), but a test can find such view-models. The hub already
+carries every status change, and `walk` lists what a root holds:
+
+<!-- checked-snippet: langs/typescript/tests/unit/unownedViewModelsRecipe.test.ts#unowned-view-models -->
+
+```typescript
+/** Tracks the view-models on `hub` that were constructed and are not disposed. */
+function trackLiveViewModels(hub: IMessageHub): { readonly live: ReadonlySet<object>; dispose(): void } {
+  const live = new Set<object>();
+  const subscription = hub.messages.subscribe((message) => {
+    if (!isConstructionStatusChanged(message)) return;
+    if (message.status === ConstructionStatus.Constructed) live.add(message.sender);
+    if (message.status === ConstructionStatus.Disposed) live.delete(message.sender);
+  });
+  return { live, dispose: () => subscription.unsubscribe() };
+}
+
+/** The live view-models that a walk from `root` does not reach. */
+function unowned(live: ReadonlySet<object>, root: ComponentVMBase): object[] {
+  const owned = new Set<object>(walk(root));
+  return [...live].filter((vm) => !owned.has(vm));
+}
+```
+
+<!-- checked-snippet: langs/typescript/tests/unit/unownedViewModelsRecipe.test.ts#unowned-view-models-use -->
+
+```typescript
+const tracker = trackLiveViewModels(hub);
+const root = new CompositeVM<ComponentVMOf<string>>({ name: "workspace", hub, dispatcher });
+root.add(new ComponentVMOf({ name: "note", model: "a", hub, dispatcher }));
+const stray = new ComponentVMOf({ name: "stray", model: "b", hub, dispatcher });
+root.construct();
+stray.construct(); // nobody owns it, and nobody will dispose it
+
+expect(unowned(tracker.live, root)).toEqual([stray]);
+tracker.dispose();
+```
+
+- **One hub.** The tracker sees view-models on the hub it watches. Watch each
+  hub of the application.
+- **Ownership is yours.** `walk` visits container children only. A view-model
+  that a component holds through `own()` is not a child; add it to the owned
+  set yourself.
+- **Start early.** Create the tracker before the view-models are constructed.
+
+This recipe runs as `langs/typescript/tests/unit/unownedViewModelsRecipe.test.ts`.
 
 ## 7.4.8. DevTools Observability
 
@@ -251,6 +317,71 @@ complete or inverse mutations, so replay, time travel, inverse mutation, and
 state reconstruction are out of scope. See the
 [TypeScript getting-started guide](../getting-started/typescript.md#349-observe-a-hub-safely)
 for a complete example.
+
+To replay a session in a test, record the actions of a reducer-style view-model and fold its reducer over them ([Replaying A Recorded Session](../primitives/state-reactive-helpers.md#6556-replaying-a-recorded-session)).
+
+### 7.4.8.1. Tracing Loads And Commands
+
+DevTools events carry a sequence number and a timestamp, not the start and end
+of an operation. VMx ships no telemetry hooks (ADR-0391). Trace the work you
+hand to VMx instead: wrap a resource loader or a command task, and end one span
+per call:
+
+<!-- checked-snippet: langs/typescript/tests/unit/tracedLoaderRecipe.test.ts#traced-loader -->
+
+```typescript
+type Outcome = "ok" | "cancelled" | "error";
+
+/** The application's tracer: an OpenTelemetry span, a log line, a metric. */
+type StartSpan = (name: string) => { end(outcome: Outcome, error?: unknown): void };
+
+/**
+ * Reports one outcome per call. A rejection named "AbortError", or any end
+ * after the signal aborted, is a cancellation, as spec 23 §7 classifies it.
+ */
+function traced<T>(
+  name: string,
+  startSpan: StartSpan,
+  work: (signal: AbortSignal) => Promise<T>,
+): (signal: AbortSignal) => Promise<T> {
+  return async (signal) => {
+    const span = startSpan(name);
+    try {
+      const value = await work(signal);
+      span.end(signal.aborted ? "cancelled" : "ok");
+      return value;
+    } catch (error) {
+      const aborted = signal.aborted || (error as { name?: unknown } | null)?.name === "AbortError";
+      span.end(aborted ? "cancelled" : "error", error);
+      throw error;
+    }
+  };
+}
+```
+
+<!-- checked-snippet: langs/typescript/tests/unit/tracedLoaderRecipe.test.ts#traced-loader-use -->
+
+```typescript
+const resource = new AsyncResourceVM({
+  name: "metrics",
+  hub,
+  dispatcher,
+  loader: traced("metrics.load", startSpan, (signal) => api.fetch(signal)),
+});
+const refresh = AsyncRelayCommand.builder()
+  .task(traced("metrics.refresh", startSpan, (signal) => resource.refresh(signal)))
+  .build();
+```
+
+- **One end per call.** Each call ends its span once: `ok`, `cancelled` or
+  `error`. A timeout error is an `error`, as spec 23 §7 classifies it.
+- **Nesting.** The refresh span starts before its load span and ends after
+  it. Pass parent context the way your tracer does, for example the
+  active OpenTelemetry context.
+- **What a span carries is yours.** The wrapper sees a name, the signal and
+  the error. Redact before you export.
+
+This recipe runs as `langs/typescript/tests/unit/tracedLoaderRecipe.test.ts`.
 
 ## 7.4.9. Compiler Options For Subclasses
 

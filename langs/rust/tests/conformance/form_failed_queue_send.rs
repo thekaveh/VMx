@@ -10,7 +10,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use vmx::{Command, FormVm, Message, MessageHub, Subscription};
+use vmx::{FormVm, Message, MessageHub, Subscription};
 
 type Model = &'static str;
 
@@ -151,7 +151,7 @@ fn a_failed_send_releases_a_nested_approval_without_its_persister() {
 fn a_failed_send_releases_a_nested_command_approval_silently() {
     let run = run(|form| form.approve_command().execute());
     let errors = Arc::new(AtomicUsize::new(0));
-    let _errors = run.form.approve_errors().subscribe({
+    let _errors = run.form.approve_error_stream().subscribe({
         let errors = errors.clone();
         move |_| {
             errors.fetch_add(1, Ordering::SeqCst);

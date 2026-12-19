@@ -6,14 +6,15 @@
 //!
 //! The threads are ordered by observed wait registrations, not by sleeps.
 
+use super::support::{eventually, join_by};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle, ThreadId};
+use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use vmx::{
     wait_registered_for_testing, CollectionChangeAction, KeyedServicedObservableCollection,
-    Message, MessageHub, ServicedObservableCollection,
+    Message, MessageHub, MessageStream, ServicedObservableCollection,
 };
 
 /// The hang guard of every wait in this file.
@@ -21,7 +22,7 @@ const BOUND: Duration = Duration::from_secs(5);
 
 type Change = (CollectionChangeAction, Option<usize>);
 
-fn changes(stream: &MessageHub) -> (Arc<Mutex<Vec<Change>>>, vmx::Subscription) {
+fn changes(stream: &MessageStream) -> (Arc<Mutex<Vec<Change>>>, vmx::Subscription) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&seen);
     let subscription = stream.subscribe(move |message| {
@@ -32,29 +33,6 @@ fn changes(stream: &MessageHub) -> (Arc<Mutex<Vec<Change>>>, vmx::Subscription) 
         }
     });
     (seen, subscription)
-}
-
-/// Polls `condition` until it holds or the bound passes. Returns whether it
-/// held, so a batch body never panics inside the library.
-fn eventually(condition: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + BOUND;
-    while !condition() {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(1));
-    }
-    true
-}
-
-/// Joins `handle`, failing instead of hanging when it does not return by
-/// `deadline`.
-fn join_by<T>(handle: JoinHandle<T>, deadline: Instant, what: &str) -> T {
-    while !handle.is_finished() {
-        assert!(Instant::now() < deadline, "{what} did not return: deadlock");
-        thread::sleep(Duration::from_millis(1));
-    }
-    handle.join().unwrap()
 }
 
 /// A thread id that a test publishes once the thread runs.
@@ -80,7 +58,7 @@ fn a_push_whose_delivery_wait_closes_a_cycle_queues_its_change() {
     let hub = MessageHub::new();
     let list = ServicedObservableCollection::with_hub(1, hub.clone());
     let (local, _local) = changes(&list.collection_changed());
-    let (published, _hub) = changes(&hub);
+    let (published, _hub) = changes(&hub.clone().into());
     let deadline = Instant::now() + BOUND * 2;
 
     let a_thread = Slot::default();
@@ -95,8 +73,9 @@ fn a_push_whose_delivery_wait_closes_a_cycle_queues_its_change() {
             hub.batch(|| {
                 batch_open.store(true, Ordering::SeqCst);
                 // A's hub message waits for this batch.
-                let a_waits =
-                    eventually(|| a_thread.get().is_some_and(wait_registered_for_testing));
+                let a_waits = eventually(BOUND, || {
+                    a_thread.get().is_some_and(wait_registered_for_testing)
+                });
                 if a_waits {
                     list.push(2);
                 }
@@ -110,7 +89,7 @@ fn a_push_whose_delivery_wait_closes_a_cycle_queues_its_change() {
         let a_thread = a_thread.clone();
         let batch_open = Arc::clone(&batch_open);
         thread::spawn(move || {
-            assert!(eventually(|| batch_open.load(Ordering::SeqCst)));
+            assert!(eventually(BOUND, || batch_open.load(Ordering::SeqCst)));
             a_thread.set(thread::current().id());
             list.push(1);
         })
@@ -146,7 +125,7 @@ fn a_refused_change_is_notified_after_a_drainer_subscriber_panics() {
             panic!("subscriber failure");
         }
     });
-    let (published, _hub) = changes(&hub);
+    let (published, _hub) = changes(&hub.clone().into());
     let deadline = Instant::now() + BOUND * 2;
 
     let a_thread = Slot::default();
@@ -160,8 +139,9 @@ fn a_refused_change_is_notified_after_a_drainer_subscriber_panics() {
         thread::spawn(move || {
             hub.batch(|| {
                 batch_open.store(true, Ordering::SeqCst);
-                let a_waits =
-                    eventually(|| a_thread.get().is_some_and(wait_registered_for_testing));
+                let a_waits = eventually(BOUND, || {
+                    a_thread.get().is_some_and(wait_registered_for_testing)
+                });
                 if a_waits {
                     list.push(2);
                 }
@@ -175,7 +155,7 @@ fn a_refused_change_is_notified_after_a_drainer_subscriber_panics() {
         let a_thread = a_thread.clone();
         let batch_open = Arc::clone(&batch_open);
         thread::spawn(move || {
-            assert!(eventually(|| batch_open.load(Ordering::SeqCst)));
+            assert!(eventually(BOUND, || batch_open.load(Ordering::SeqCst)));
             a_thread.set(thread::current().id());
             list.push(1);
         })
@@ -203,7 +183,7 @@ fn a_keyed_push_whose_delivery_wait_closes_a_cycle_queues_its_change() {
     let hub = MessageHub::new();
     let list = KeyedServicedObservableCollection::with_hub(1, hub.clone(), |item: &i32| Ok(*item));
     let (local, _local) = changes(&list.collection_changed());
-    let (published, _hub) = changes(&hub);
+    let (published, _hub) = changes(&hub.clone().into());
     let deadline = Instant::now() + BOUND * 2;
 
     let a_thread = Slot::default();
@@ -217,8 +197,9 @@ fn a_keyed_push_whose_delivery_wait_closes_a_cycle_queues_its_change() {
         thread::spawn(move || {
             hub.batch(|| {
                 batch_open.store(true, Ordering::SeqCst);
-                let a_waits =
-                    eventually(|| a_thread.get().is_some_and(wait_registered_for_testing));
+                let a_waits = eventually(BOUND, || {
+                    a_thread.get().is_some_and(wait_registered_for_testing)
+                });
                 a_waits && list.push(2).is_ok()
             })
         })
@@ -229,7 +210,7 @@ fn a_keyed_push_whose_delivery_wait_closes_a_cycle_queues_its_change() {
         let a_thread = a_thread.clone();
         let batch_open = Arc::clone(&batch_open);
         thread::spawn(move || {
-            assert!(eventually(|| batch_open.load(Ordering::SeqCst)));
+            assert!(eventually(BOUND, || batch_open.load(Ordering::SeqCst)));
             a_thread.set(thread::current().id());
             list.push(1).expect("first keyed push");
         })
@@ -269,7 +250,9 @@ fn a_serviced_mutation_without_a_cycle_waits_for_the_delivery() {
                 if change.new_index == Some(0))
             {
                 // Hold A's delivery until B records its wait for it.
-                let waited = eventually(|| b_thread.get().is_some_and(wait_registered_for_testing));
+                let waited = eventually(BOUND, || {
+                    b_thread.get().is_some_and(wait_registered_for_testing)
+                });
                 release.store(waited, Ordering::SeqCst);
             }
         })
@@ -284,7 +267,7 @@ fn a_serviced_mutation_without_a_cycle_waits_for_the_delivery() {
         let b_thread = b_thread.clone();
         let release = Arc::clone(&release);
         thread::spawn(move || {
-            assert!(eventually(|| !list.is_empty()));
+            assert!(eventually(BOUND, || !list.is_empty()));
             b_thread.set(thread::current().id());
             list.push(2);
             release.load(Ordering::SeqCst)

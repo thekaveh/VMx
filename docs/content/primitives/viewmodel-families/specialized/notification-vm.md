@@ -35,17 +35,21 @@ render-time lifecycle:
   the values they had at that moment (`NOTIF-019`, ADR-0197)
 - a VM built over a disposed hub constructs normally; its pending
   subscription completes at once (`NOTIF-020`)
+- a VM built with the no-expiry factory arms no timer and never auto-dismisses;
+  `RemainingTime` stays at `Lifespan` and `Opacity` at 1.0, also after
+  resolution or disposal (`NOTIF-026`, ADR-0320)
 
 Timer, subscription, command, and property-stream teardown happens at most
 once under the [Disposal Contract](../../disposal-contract.md).
 
 ## 6.2.9.4.4. Cross-Language Surface
 
-| Concept          | C#               | Python            | TypeScript       | Swift            | Rust                |
-| ---------------- | ---------------- | ----------------- | ---------------- | ---------------- | ------------------- |
-| Type             | `NotificationVM` | `NotificationVM`  | `NotificationVM` | `NotificationVM` | `NotificationVm`    |
-| Lifespan default | 60 s             | 60 s              | 60 s             | 60 s             | 60 s                |
-| Dismiss command  | `DismissCommand` | `dismiss_command` | `dismissCommand` | `dismissCommand` | `dismiss_command()` |
+| Concept           | C#               | Python            | TypeScript       | Swift            | Rust                |
+| ----------------- | ---------------- | ----------------- | ---------------- | ---------------- | ------------------- |
+| Type              | `NotificationVM` | `NotificationVM`  | `NotificationVM` | `NotificationVM` | `NotificationVm`    |
+| Lifespan default  | 60 s             | 60 s              | 60 s             | 60 s             | 60 s                |
+| Dismiss command   | `DismissCommand` | `dismiss_command` | `dismissCommand` | `dismissCommand` | `dismiss_command()` |
+| No-expiry factory | `WithoutExpiry`  | `without_expiry`  | `withoutExpiry`  | `withoutExpiry`  | `without_expiry`    |
 
 Swift accepts any `NotificationScheduler`: `DispatchQueue.main`,
 `RunLoop.main` or `OperationQueue.main` in an app, and `VirtualTimeScheduler`
@@ -69,9 +73,15 @@ render VMs:
 - Python: [notifications_vm.py](../../../../../examples/python/textual/notes_showcase/src/notes_showcase/viewmodels/notifications_vm.py)
 - TypeScript: [notificationsVM.ts](../../../../../examples/typescript/react/notes-showcase/src/viewmodels/notificationsVM.ts)
 - Swift: [NotificationsVM.swift](../../../../../examples/swift/notes-showcase/Sources/NotesShowcaseCore/ViewModels/NotificationsVM.swift)
+- Rust: [viewmodels.rs](../../../../../examples/rust/tui/notes-showcase/src/viewmodels.rs)
 
-Those VMs subscribe to `Pending`, build a bounded visible list, and let each
-`NotificationVM` manage its own fade and dismissal timing.
+The C#, Python, TypeScript and Swift VMs subscribe to `Pending` and follow the
+list rules of spec 16 §8.1: one entry per notification, a cap that resolves and
+disposes the oldest entry, no rebuild of an evicted entry, resolve after update,
+one `dispose()` per removed entry, one lock when deliveries can come from
+several threads, and unsubscribe before disposing entries. The Rust VM keeps
+its own list: it adds an entry when it posts, and under one lock it removes each
+resolved entry, which it then disposes once.
 
 === "C#"
 
@@ -127,6 +137,8 @@ Those VMs subscribe to `Pending`, build a bounded visible list, and let each
 - Forgetting to inject a deterministic scheduler in tests.
 - Using `NotificationVM` for prompts that require explicit approve/reject
   actions. That is `ConfirmationVM`.
+- Hiding an entry over the cap without resolving its notification. The next
+  `Pending` delivery rebuilds it.
 
 ## 6.2.9.4.7. Related Primitives
 

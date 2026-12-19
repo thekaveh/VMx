@@ -336,6 +336,10 @@ async def test_disposal_before_retained_prefix_refresh_completes_leaves_state_un
     refresh = asyncio.ensure_future(sut.refresh_command.execute_async())
     await asyncio.sleep(0)
     sut.dispose()
+    # The disposal notification (CMD-025) is the only one; clear it before the
+    # cancelled refresh completes.
+    assert trace == ["load_more:can_execute_changed"]
+    trace.clear()
     held.set_result(([1, 2], "t2"))
     await refresh
 

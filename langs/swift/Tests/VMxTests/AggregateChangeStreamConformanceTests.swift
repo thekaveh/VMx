@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 private struct CrossThreadOncePublisher: Publisher {
@@ -42,10 +43,11 @@ private struct HookCoordinatedPublisher: Publisher {
 
     func receive<S: Subscriber>(subscriber: S)
     where S.Input == Void, S.Failure == Never {
-        subscriber.receive(subscription: HookCoordinatedSubscription(
-            subscriber,
-            hookEntered: hookEntered
-        ))
+        subscriber.receive(
+            subscription: HookCoordinatedSubscription(
+                subscriber,
+                hookEntered: hookEntered
+            ))
     }
 }
 
@@ -86,7 +88,8 @@ private final class AggregateTestChanges {
         } else {
             selected = subject.eraseToAnyPublisher()
         }
-        return selected
+        return
+            selected
             .handleEvents(
                 receiveSubscription: { [weak self] _ in
                     self?.subscribeCount += 1
@@ -472,11 +475,13 @@ final class AggregateChangeStreamConformanceTests: XCTestCase {
         var observed: [AggregateChange<AggregateTestItem>] = []
         observe(sut) { observed.append($0) }
 
-        XCTAssertThrowsError(try sut.withBatch {
-            item.changes.emit()
-            sut.withBatch { source.add(AggregateTestItem("added")) }
-            throw AggregateBodyError()
-        }) { XCTAssertEqual($0 as? AggregateBodyError, AggregateBodyError()) }
+        XCTAssertThrowsError(
+            try sut.withBatch {
+                item.changes.emit()
+                sut.withBatch { source.add(AggregateTestItem("added")) }
+                throw AggregateBodyError()
+            }
+        ) { XCTAssertEqual($0 as? AggregateBodyError, AggregateBodyError()) }
 
         XCTAssertEqual(observed.map(\.reason), [.batch])
         item.changes.emit()
@@ -702,10 +707,11 @@ final class AggregateChangeStreamConformanceTests: XCTestCase {
             var completed: [Int] = []
             var subscriptions: [AnyCancellable] = []
             for label in 0..<5 {
-                subscriptions.append(sut.observe().sink(
-                    receiveCompletion: { _ in completed.append(label) },
-                    receiveValue: { _ in delivered.append(label) }
-                ))
+                subscriptions.append(
+                    sut.observe().sink(
+                        receiveCompletion: { _ in completed.append(label) },
+                        receiveValue: { _ in delivered.append(label) }
+                    ))
             }
             subscriptions[1].cancel()
             subscriptions[1] = sut.observe().sink(
@@ -821,7 +827,7 @@ extension AggregateChangeStreamConformanceTests {
     }
 
     /// AGCH-012 — setup does not deadlock with a source that notifies under its lock.
-    func testAGCH012SetupDoesNotDeadlockWithASourceThatNotifiesUnderItsLock() {
+    func testAgch012SetupDoesNotDeadlockWithASourceThatNotifiesUnderItsLock() {
         let source = LockingSource()
         let first = LockedItem("first")
         let second = LockedItem("second")
@@ -848,14 +854,15 @@ extension AggregateChangeStreamConformanceTests {
     }
 
     /// AGCH-012 — a draining reconciliation does not deadlock with a source that notifies under its lock.
-    func testAGCH012DrainDoesNotDeadlockWithASourceThatNotifiesUnderItsLock() {
+    func testAgch012DrainDoesNotDeadlockWithASourceThatNotifiesUnderItsLock() {
         let source = LockingSource()
         let trigger = LockedItem("trigger")
         let second = LockedItem("second")
         let adder = AdderBox()
         let aggregate = AggregateChangeStream(
             source: source,
-            observeItem: waitingSelector(source: source, trigger: trigger, second: second, adder: adder))
+            observeItem: waitingSelector(
+                source: source, trigger: trigger, second: second, adder: adder))
         var changes: [AggregateChange<LockedItem>] = []
         let subscription = aggregate.observe().sink { changes.append($0) }
 
@@ -873,7 +880,7 @@ extension AggregateChangeStreamConformanceTests {
     }
 
     /// AGCH-012 — dispose does not deadlock with a source that notifies under its lock.
-    func testAGCH012DisposeDoesNotDeadlockWithASourceThatNotifiesUnderItsLock() {
+    func testAgch012DisposeDoesNotDeadlockWithASourceThatNotifiesUnderItsLock() {
         let source = LockingSource()
         source.addThenNotify(LockedItem("first"))
         let aggregate = AggregateChangeStream(source: source) { $0.changes.eraseToAnyPublisher() }

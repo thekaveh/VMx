@@ -31,6 +31,14 @@ Each recipe summarizes the same adapter problem:
 - [Vue 3](vue.md)
 - [Svelte](svelte.md)
 - [SolidJS](solid.md)
+- [XState workflows](xstate.md)
+
+Angular has no recipe page. Angular code can subscribe to the RxJS observables
+that VMx exposes: `vm.hub.messages`, a VM's `propertyChanged`,
+`whenPropertyChanged` and `subscribeValue`. Release each subscription when the
+component is destroyed, for example with Angular's `takeUntilDestroyed`.
+[ADR-0380](../../../spec/ADRs/0380-no-angular-adapter-package-or-recipe.md)
+records why VMx ships no Angular package or recipe.
 
 ### 9.1.2.4. Swift
 
@@ -86,6 +94,9 @@ delivery failures use the hub's isolated subscriber-error path.
 
 This recipe observes one fixed VM. For collection-member
 discovery and dynamic fan-in, use `AggregateChangeStream` (ADR-0098).
+
+For a game's per-tick view layer with thousands of entities, see
+[A Game View Layer On VMx](game-view-layer.md).
 
 ## 9.1.4. Republished Models Keep Their Reference
 
@@ -221,18 +232,20 @@ file, or from the lines between `docs-snippet:start <region>` and
 or `app`, stand for the application's own objects; the checked source defines
 them before the region.
 
-| Recipe                        | Checked source                                                                                             | CI job                                                                   | What runs                                                                                                                           |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Vue, Solid, Svelte            | `examples/typescript/integration-recipes/`                                                                 | typescript `examples (notes-showcase)`, Linux                            | Executed on jsdom: initial value, mutation, command, reconnect, cleanup                                                             |
-| React                         | `examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx`                              | typescript `examples (notes-showcase)`, Linux                            | Executed on jsdom; the install command is not checked                                                                               |
-| Imperative bridge (this page) | `langs/typescript/tests/unit/imperativeBridgeRecipe.test.ts`                                               | typescript `build & test`                                                | Executed                                                                                                                            |
-| WPF                           | `langs/csharp/tests/VMx.Tests/Integration/BindableVm.cs`, `examples/csharp/wpf/RecipeHostCheck/Program.cs` | csharp `build & test`; `example + recipe host (WPF / Windows, executed)` | Executed on test schedulers and on a real WPF Dispatcher                                                                            |
-| MAUI                          | `BindableVm.cs`, `XamlRecipeTests.cs`                                                                      | csharp `build & test`                                                    | Adapter executed; CI has no MAUI host, so the page statement runs against a stand-in page                                           |
-| Textual                       | `examples/python/textual/notes_showcase/tests/views/textual_recipe.py`                                     | python `examples (notes-showcase)`                                       | Executed in a headless Textual app                                                                                                  |
-| SwiftUI                       | `langs/swift/Tests/VMxTests/SwiftUIRecipeTests.swift`                                                      | swift `build & test`, macOS                                              | Adapter, Save, and the command bridge executed; the view is compile-only and never rendered                                         |
-| Avalonia                      | `BindableVm.cs`, `examples/csharp/avalonia/NotesShowcase.Tests/Views/AvaloniaRecipeTests.cs`               | csharp `examples (notes-showcase)`, Linux                                | Executed with real Avalonia bindings on Avalonia's headless UI thread                                                               |
-| Tkinter                       | `examples/python/tk/note_recipe/`                                                                          | python `examples (console + tk)`, Linux                                  | Executed on a real Tk root under Xvfb; `run()` is type-checked, not executed                                                        |
-| NiceGUI                       | `examples/python/nicegui/notes_showcase/src/nicegui_notes/`                                                | python `examples (nicegui)`, Linux                                       | Executed in NiceGUI's user simulation: each bridge, reconnect and deletion, a worker-thread change, host shutdown, and a smoke test |
+| Recipe                        | Checked source                                                                                                                                                                                                                                                                                                    | CI job                                                                                                             | What runs                                                                                                                           |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Vue, Solid, Svelte            | `examples/typescript/integration-recipes/`                                                                                                                                                                                                                                                                        | typescript `examples (notes-showcase)`, Linux                                                                      | Executed on jsdom: initial value, mutation, command, reconnect, cleanup                                                             |
+| XState                        | `examples/typescript/integration-recipes/src/xstate/`                                                                                                                                                                                                                                                             | typescript `examples (notes-showcase)`, Linux                                                                      | Executed: delays on a virtual-time scheduler, owned and borrowed actors                                                             |
+| React                         | `examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx`                                                                                                                                                                                                                                     | typescript `examples (notes-showcase)`, Linux                                                                      | Executed on jsdom; the install command is not checked                                                                               |
+| Imperative bridge (this page) | `langs/typescript/tests/unit/imperativeBridgeRecipe.test.ts`                                                                                                                                                                                                                                                      | typescript `build & test`                                                                                          | Executed                                                                                                                            |
+| WPF                           | `langs/csharp/tests/VMx.Tests/Integration/BindableVm.cs`, `examples/csharp/wpf/RecipeHostCheck/Program.cs`                                                                                                                                                                                                        | csharp `build & test`; `example + recipe host (WPF / Windows, executed)`                                           | Executed on test schedulers and on a real WPF Dispatcher                                                                            |
+| MAUI                          | `BindableVm.cs`, `XamlRecipeTests.cs`                                                                                                                                                                                                                                                                             | csharp `build & test`                                                                                              | Adapter executed; CI has no MAUI host, so the page statement runs against a stand-in page                                           |
+| Textual                       | `examples/python/textual/notes_showcase/tests/views/textual_recipe.py`                                                                                                                                                                                                                                            | python `examples (notes-showcase)`                                                                                 | Executed in a headless Textual app                                                                                                  |
+| SwiftUI                       | `langs/swift/Tests/VMxTests/SwiftUIRecipeTests.swift`                                                                                                                                                                                                                                                             | swift `build & test`, macOS                                                                                        | Adapter, Save, and the command bridge executed; the view is compile-only and never rendered                                         |
+| Avalonia                      | `BindableVm.cs`, `examples/csharp/avalonia/NotesShowcase.Tests/Views/AvaloniaRecipeTests.cs`                                                                                                                                                                                                                      | csharp `examples (notes-showcase)`, Linux                                                                          | Executed with real Avalonia bindings on Avalonia's headless UI thread                                                               |
+| Tkinter                       | `examples/python/tk/note_recipe/`                                                                                                                                                                                                                                                                                 | python `examples (console + tk)`, Linux                                                                            | Executed on a real Tk root under Xvfb; `run()` is type-checked, not executed                                                        |
+| NiceGUI                       | `examples/python/nicegui/notes_showcase/src/nicegui_notes/`                                                                                                                                                                                                                                                       | python `examples (nicegui)`, Linux                                                                                 | Executed in NiceGUI's user simulation: each bridge, reconnect and deletion, a worker-thread change, host shutdown, and a smoke test |
+| Game view layer               | `langs/rust/tests/game_view_layer_recipe.rs`, `langs/typescript/tests/unit/gameViewLayerRecipe.test.ts`, `langs/python/tests/unit/components/test_game_view_layer_recipe.py`, `langs/csharp/tests/VMx.Tests/Integration/GameViewLayerRecipeTests.cs`, `langs/swift/Tests/VMxTests/GameViewLayerRecipeTests.swift` | rust `build & test`; typescript `build & test`; python `build & test`; csharp `build & test`; swift `build & test` | Executed                                                                                                                            |
 
 ## 9.1.9. Host Coverage
 
@@ -271,3 +284,162 @@ registry.
 
 Run `python3 tools/create-starter.py --channel <name>` with the name of the
 template directory. C# and Rust get starters after their packages publish.
+The generator needs a VMx checkout and `python3`. Without a checkout, install
+the package as [Installation](../installation.md) describes and follow the
+getting-started page of your flavor.
+
+## 9.1.11. Views That Share One View-Model
+
+Several views can show one view-model at once, such as a list row and a
+preview pane. VMx ships no activation lease
+([ADR-0376](../../../spec/ADRs/0376-no-activation-lease-api.md)). When the
+view-model should run only while some view shows it, count the views in the
+host adapter:
+
+<!-- checked-snippet: langs/typescript/tests/unit/activationRecipe.test.ts#activation -->
+
+```typescript
+/**
+ * Keeps a view-model constructed while at least one view shows it. It
+ * destructs only a view-model that it constructed, and it never disposes:
+ * the owner does.
+ */
+class Activation {
+  readonly #vm: ComponentVMBase;
+  #leases = 0;
+  #constructedHere = false;
+
+  constructor(vm: ComponentVMBase) {
+    this.#vm = vm;
+  }
+
+  /** Call when a view appears. Returns the call for its disappearance. */
+  acquire(): () => void {
+    if (this.#leases === 0 && !this.#vm.isConstructed) {
+      // A failure, or a disposed view-model, throws here: no lease is taken.
+      this.#vm.construct();
+      this.#constructedHere = true;
+    }
+    this.#leases += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.#leases -= 1;
+      if (this.#leases > 0 || !this.#constructedHere) return;
+      this.#constructedHere = false;
+      if (this.#vm.isConstructed) this.#vm.destruct();
+    };
+  }
+}
+```
+
+<!-- checked-snippet: langs/typescript/tests/unit/activationRecipe.test.ts#activation-use -->
+
+```typescript
+// Two views show one note, for example a list row and a preview pane.
+const releaseRow = activation.acquire(); // constructs
+const releasePreview = activation.acquire();
+releaseRow(); // the preview still shows it: stays constructed
+releasePreview(); // the last view left: destructs
+const releaseAgain = activation.acquire(); // the view returns: constructs again
+```
+
+Call `acquire()` where a view appears (`.onAppear`, `onMounted`, a React
+effect) and the returned release where it disappears.
+
+- **The owner disposes.** The counter constructs and destructs; it never
+  disposes. Disposal stays with the view-model's owner, as in the owned mode of
+  the SwiftUI adapter (§9.12).
+- **Owner-constructed view-models stay constructed.** A child that its parent
+  constructed is never destructed by a view.
+- **Failures reach the host.** A construct failure, or a disposed view-model,
+  throws from `acquire()` and takes no lease.
+- **Release is idempotent.** A second call of one release does nothing.
+- **Commands follow.** Built-in commands such as `reconstructCommand` raise
+  `canExecuteChanged` at each construct and destruct.
+
+This recipe runs as `langs/typescript/tests/unit/activationRecipe.test.ts`.
+
+## 9.1.12. Focus Requests
+
+A view-model sometimes needs its host to move focus, for example to the field
+that failed validation. VMx ships no intent type for this. A focus request is
+an app-owned object with fixed rules, shown here as a recipe that a test runs.
+
+The rules:
+
+- At most one pending request per owner. A newer request replaces an untaken one.
+- A request names a semantic key, never a view element.
+- The matching mounted target takes the request once.
+- A fallback owner takes a request that no target took, after the targets.
+- A detaching view clears the request. Owner disposal drops it and completes the stream.
+- Persistent state, such as validation errors, stays queryable state. Never replay it as a request.
+
+<!-- checked-snippet: langs/typescript/tests/unit/focusRequestRecipe.test.ts#focus-request -->
+
+```typescript
+// App code, not a VMx type. One pending request; a target takes it once.
+class FocusRequests<TKey> {
+  #pending: TKey | null = null;
+  readonly #requested = new Subject<void>();
+
+  get pending(): TKey | null { return this.#pending; }
+  get requested(): Observable<void> { return this.#requested.asObservable(); }
+
+  request(key: TKey): void {
+    this.#pending = key; // A newer request replaces an untaken one.
+    this.#requested.next();
+  }
+
+  consume(key: TKey): boolean { // The matching target takes it once.
+    if (this.#pending === null || this.#pending !== key) return false;
+    this.#pending = null;
+    return true;
+  }
+
+  consumeAny(): TKey | null { // The fallback owner takes what is left.
+    const key = this.#pending;
+    this.#pending = null;
+    return key;
+  }
+
+  clear(): void { this.#pending = null; } // The view detached.
+
+  dispose(): void {
+    this.#pending = null;
+    this.#requested.complete();
+  }
+}
+```
+
+<!-- checked-snippet: langs/typescript/tests/unit/focusRequestRecipe.test.ts#focus-request-owner -->
+
+```typescript
+class NoteEditorVM extends ComponentVMBase {
+  readonly focus = this.own(new FocusRequests<"title" | "body">());
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  rejectApproval(): void {
+    this.focus.request("title");
+  }
+}
+```
+
+On the host side, in React: each field subscribes to `requested` in an effect
+and calls `element.focus()` when `consume(its key)` returns `true`. The form
+container subscribes in its own effect, which React runs after its children's
+effects, and calls `consumeAny()`. On unmount, the container calls `clear()`.
+That ordering is an inference from React's effect order, so check it in your
+own host.
+
+Announcements bind an `aria-live` region to persistent state, such as the
+error summary. File pickers and downloads run inside the user's event handler,
+not through a request: the browser requires transient activation for them. The
+ADR, `spec/ADRs/0394-focus-requests-are-an-app-owned-recipe.md`, says why VMx
+ships no intent type.
+
+This recipe runs as `langs/typescript/tests/unit/focusRequestRecipe.test.ts`.

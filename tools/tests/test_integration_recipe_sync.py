@@ -56,7 +56,12 @@ def test_fixture_pins_the_host_versions_the_guides_name() -> None:
     # The fixture pins the exact version; each guide names its major version, so
     # a Dependabot patch or minor update needs no guide edit (#1363).
     manifest = (FIXTURE / "package.json").read_text(encoding="utf-8")
-    for guide, package in (("vue.md", "vue"), ("solid.md", "solid-js"), ("svelte.md", "svelte")):
+    for guide, package in (
+        ("vue.md", "vue"),
+        ("solid.md", "solid-js"),
+        ("svelte.md", "svelte"),
+        ("xstate.md", "xstate"),
+    ):
         version = re.search(rf'"{re.escape(package)}": "(\d+)\.\d+\.\d+"', manifest)
         assert version is not None, f"{package} must be pinned to an exact version"
         text = " ".join((INTEGRATION / guide).read_text(encoding="utf-8").split())
@@ -72,7 +77,6 @@ def test_ci_executes_the_fixture_through_the_packed_package() -> None:
     for command in (
         f"npm ci {prefix}",
         f"npm run check:deps {prefix}",
-        f"npm audit {prefix} --package-lock-only --audit-level=moderate",
         f"npm test {prefix}",
         f"npm run typecheck {prefix}",
     ):

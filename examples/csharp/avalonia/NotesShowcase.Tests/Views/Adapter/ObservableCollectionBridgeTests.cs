@@ -30,7 +30,7 @@ public sealed class ObservableCollectionBridgeTests
     {
         var model = new NoteModel(id, "nb", id, Array.Empty<string>(), "", false,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
-        var vm = NoteVM.Builder().Name(id).Services(hub, dispatcher).Model(model).Build();
+        var vm = new NoteVM(name: id, model: model, hub: hub, dispatcher: dispatcher);
         vm.Construct();
         return vm;
     }

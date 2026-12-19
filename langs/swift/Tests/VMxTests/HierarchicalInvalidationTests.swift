@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import VMx
 
 private struct InvalidationModel {
@@ -16,12 +17,12 @@ final class HierarchicalInvalidationTests: XCTestCase {
             model: InvalidationModel(value: "m"),
             childrenFactory: childrenFactory,
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
     }
 
     /// HIER-019 — invalidateChildren reloads on next access.
-    func testHIER019InvalidateChildrenReloadsOnNextAccess() {
+    func testHier019InvalidateChildrenReloadsOnNextAccess() {
         var calls = 0
         let root = node { _ in
             calls += 1
@@ -53,7 +54,7 @@ final class HierarchicalInvalidationTests: XCTestCase {
     }
 
     /// HIER-020 — invalidateChildren on an unmaterialized node is a no-op.
-    func testHIER020InvalidateChildrenUnmaterializedIsNoop() {
+    func testHier020InvalidateChildrenUnmaterializedIsNoop() {
         var calls = 0
         let root = node { _ in
             calls += 1
@@ -70,7 +71,7 @@ final class HierarchicalInvalidationTests: XCTestCase {
     }
 
     /// HIER-021 — invalidateSubtree reloads materialized descendants.
-    func testHIER021InvalidateSubtreeReloadsMaterializedDescendants() {
+    func testHier021InvalidateSubtreeReloadsMaterializedDescendants() {
         var rootCalls = 0
         var grandchildCalls = 0
         let child = node { _ in
@@ -88,14 +89,15 @@ final class HierarchicalInvalidationTests: XCTestCase {
         let reloadedChild = root.children[0]
         let secondGrandchild = reloadedChild.children[0]
 
-        XCTAssertEqual(rootCalls, 2,
-                       "HIER-021: the root's cached child list is dropped, so its factory runs again")
+        XCTAssertEqual(
+            rootCalls, 2,
+            "HIER-021: the root's cached child list is dropped, so its factory runs again")
         XCTAssertEqual(grandchildCalls, 2)
         XCTAssertFalse(secondGrandchild === firstGrandchild)
     }
 
     /// HIER-022 — invalidateChildren publishes children property changed.
-    func testHIER022InvalidateChildrenPublishesChildrenPropertyChanged() {
+    func testHier022InvalidateChildrenPublishesChildrenPropertyChanged() {
         let hub = MessageHub()
         var seen: [PropertyChangedMessage] = []
         let token = hub.subscribe { message in

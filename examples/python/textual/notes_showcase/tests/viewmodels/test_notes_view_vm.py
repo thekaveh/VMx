@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import pytest
 from reactivex.scheduler import ImmediateScheduler
 from reactivex.testing import TestScheduler
 from vmx import (
+    AsyncResourceStatus,
     ConstructionStatus,
     Filterable,
     IReconstructable,
@@ -34,12 +36,17 @@ def _build(
     page_size: int = 5,
     debounce: float = 0.0,
     scheduler: object | None = None,
+    repository: InMemoryNoteRepository | None = None,
 ) -> NotesViewVM:
-    repo = InMemoryNoteRepository(
-        build_seed(),
-        load_all_delay=0.0,
-        load_notes_delay=0.0,
-        save_note_delay=0.0,
+    repo = (
+        repository
+        if repository is not None
+        else InMemoryNoteRepository(
+            build_seed(),
+            load_all_delay=0.0,
+            load_notes_delay=0.0,
+            save_note_delay=0.0,
+        )
     )
     hub = MessageHub[Message]()
     dispatcher = RxDispatcher(foreground=ImmediateScheduler(), background=ImmediateScheduler())
@@ -84,6 +91,160 @@ async def test_load_in_flight_at_dispose_leaves_no_children() -> None:
 
     assert vm.inner.count == 0
     assert vm.bound_notebook_id is None
+
+
+class _HeldLoadRepository(InMemoryNoteRepository):
+    """Holds each ``load_notes`` call until the test releases it.
+
+    The hold ignores cancellation, so a superseded load still finishes. Its
+    result must then be discarded by the view-model.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            build_seed(),
+            load_all_delay=0.0,
+            load_notes_delay=0.0,
+            save_note_delay=0.0,
+        )
+        self.releases: list[asyncio.Future[None]] = []
+        self._closed = False
+
+    async def load_notes(self, notebook_id: str) -> list[NoteModel]:
+        if not self._closed:
+            release: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+            self.releases.append(release)
+            while True:
+                try:
+                    await asyncio.shield(release)
+                    break
+                except asyncio.CancelledError:
+                    continue
+        return await super().load_notes(notebook_id)
+
+    def release_all(self) -> None:
+        """Finish every held load, and let later loads pass, so no loader outlives the test."""
+        self._closed = True
+        for release in self.releases:
+            if not release.done():
+                release.set_result(None)
+
+
+async def _until(condition: Callable[[], bool]) -> None:
+    """Yield to the loop until *condition* holds."""
+    for _ in range(100):
+        if condition():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("condition was not reached")
+
+
+async def test_notes_load_shows_loading_text_while_the_load_is_pending() -> None:
+    repo = _HeldLoadRepository()
+    vm = _build(repository=repo)
+    vm.construct()
+
+    bind = asyncio.ensure_future(vm.bind_to_async("nb-reviews"))
+    try:
+        # The load is pending once the repository has been called.
+        await _until(lambda: len(repo.releases) == 1)
+        assert vm.notes_load_status is AsyncResourceStatus.LOADING
+        assert vm.notes_status_text == "Loading notes…"
+        assert vm.inner.count == 0
+
+        repo.release_all()
+        await bind
+        assert vm.notes_load_status is AsyncResourceStatus.READY
+        assert vm.notes_status_text == ""
+        assert vm.inner.count == 7
+    finally:
+        repo.release_all()
+
+
+async def test_failed_notes_load_ends_in_error_and_keeps_the_previous_notes() -> None:
+    repo = InMemoryNoteRepository(
+        build_seed(),
+        load_all_delay=0.0,
+        load_notes_delay=0.0,
+        save_note_delay=0.0,
+    )
+    vm = _build(repository=repo)
+    vm.construct()
+    await vm.bind_to_async("nb-reviews")
+
+    repo.fail_next(RuntimeError("disk gone"))
+    await vm.bind_to_async("nb-personal")  # returns normally: the failure is state
+
+    assert vm.notes_load_status is AsyncResourceStatus.ERROR
+    assert vm.notes_status_text == "Could not load notes."
+    assert vm.bound_notebook_id == "nb-reviews"
+    assert vm.inner.count == 7
+
+    # The notebook whose load failed stays selectable and loads again.
+    await vm.bind_to_async("nb-personal")
+    assert vm.notes_load_status is AsyncResourceStatus.READY
+    assert vm.bound_notebook_id == "nb-personal"
+    assert vm.inner.count == 2
+
+
+async def test_overlapping_binds_commit_only_the_latest_request() -> None:
+    repo = _HeldLoadRepository()
+    vm = _build(repository=repo)
+    vm.construct()
+
+    first_a = asyncio.ensure_future(vm.bind_to_async("nb-reviews"))
+    to_b: asyncio.Future[None] | None = None
+    second_a: asyncio.Future[None] | None = None
+    try:
+        await _until(lambda: len(repo.releases) == 1)
+        to_b = asyncio.ensure_future(vm.bind_to_async("nb-personal"))
+        await _until(lambda: len(repo.releases) == 2)
+        second_a = asyncio.ensure_future(vm.bind_to_async("nb-reviews"))
+        await _until(lambda: len(repo.releases) == 3)
+
+        repo.releases[2].set_result(None)
+        await second_a
+        latest = list(vm.inner)
+        assert vm.bound_notebook_id == "nb-reviews"
+        assert vm.notes_load_status is AsyncResourceStatus.READY
+
+        # The superseded loads finish last. Neither may replace the latest notes.
+        repo.releases[1].set_result(None)
+        repo.releases[0].set_result(None)
+        await asyncio.gather(first_a, to_b)
+        assert vm.bound_notebook_id == "nb-reviews"
+        assert vm.notes_load_status is AsyncResourceStatus.READY
+        assert vm.inner.count == len(latest) == 7
+        assert all(kept is now for kept, now in zip(latest, vm.inner, strict=True))
+    finally:
+        repo.release_all()
+        await asyncio.gather(*(t for t in (first_a, to_b, second_a) if t is not None))
+
+
+async def test_destruct_cancels_a_pending_notes_load() -> None:
+    repo = _HeldLoadRepository()
+    vm = _build(repository=repo)
+    vm.construct()
+
+    pending = asyncio.ensure_future(vm.bind_to_async("nb-reviews"))
+    try:
+        await _until(lambda: len(repo.releases) == 1)
+        assert vm.notes_load_status is AsyncResourceStatus.LOADING
+        vm.destruct()
+        await pending
+
+        assert vm.notes_load_status is AsyncResourceStatus.IDLE
+        assert vm.notes_status_text == ""
+        assert vm.bound_notebook_id is None
+        assert vm.inner.count == 0
+
+        # The superseded load finishes after the destruct and installs nothing.
+        repo.release_all()
+        await asyncio.sleep(0)
+        assert vm.inner.count == 0
+    finally:
+        repo.release_all()
+        vm.dispose()
 
 
 async def test_show_starred_only_filters_to_starred_notes() -> None:
@@ -139,6 +300,45 @@ async def test_bind_to_swaps_inner_items() -> None:
     await vm.bind_to_async("nb-personal")
     assert vm.inner.count == 2
     assert {n.model.id for n in vm.inner} == {"note-11", "note-12"}
+
+
+async def test_notes_of_a_replaced_notebook_reach_disposed_and_clear_the_selection() -> None:
+    vm = _build()
+    vm.construct()
+    await vm.bind_to_async("nb-reviews")
+    replaced = list(vm.inner)
+    vm.current = replaced[0]
+
+    await vm.bind_to_async("nb-personal")
+
+    assert vm.current is None
+    assert vm.inner.count == 2
+    assert all(note.status == ConstructionStatus.DISPOSED for note in replaced)
+
+
+async def test_deleted_note_leaves_the_store_clears_the_selection_and_reaches_disposed() -> None:
+    repo = InMemoryNoteRepository(
+        build_seed(),
+        load_all_delay=0.0,
+        load_notes_delay=0.0,
+        save_note_delay=0.0,
+        delete_note_delay=0.0,
+    )
+    hub = MessageHub[Message]()
+    dispatcher = RxDispatcher(foreground=ImmediateScheduler(), background=ImmediateScheduler())
+    vm = NotesViewVM.builder().name("notes").services(hub, dispatcher).repository(repo).build()
+    vm.construct()
+    await vm.bind_to_async("nb-personal")
+    target = vm.inner[0]
+    before = vm.inner.count
+    vm.current = target
+
+    await target.delete_command.execute_async()
+
+    assert vm.inner.count == before - 1
+    assert all(note is not target for note in vm.inner)
+    assert vm.current is None
+    assert target.status == ConstructionStatus.DISPOSED
 
 
 async def test_is_empty_derived_property_tracks_filtered_count() -> None:
@@ -500,7 +700,6 @@ async def test_global_search_vm_refreshes_resets_terms_and_loads_more() -> None:
         .services(hub, dispatcher)
         .repository(repo)
         .page_size(2)
-        .search_debounce_seconds(0.0)
         .build()
     )
 
@@ -535,7 +734,6 @@ async def test_global_search_vm_keeps_loaded_results_across_unchanged_term_refre
         .services(MessageHub[Message](), dispatcher)
         .repository(repo)
         .page_size(1)
-        .search_debounce_seconds(0.0)
         .build()
     )
 
@@ -592,7 +790,6 @@ def _build_global_search(repo: InMemoryNoteRepository) -> GlobalSearchVM:
         .services(MessageHub[Message](), dispatcher)
         .repository(repo)
         .page_size(1)
-        .search_debounce_seconds(0.0)
         .build()
     )
 
@@ -610,6 +807,64 @@ async def _settle(vm: GlobalSearchVM) -> None:
         if idle_turns >= 5:
             return
         await asyncio.sleep(0.005)
+
+
+async def test_global_search_term_publishes_one_change_and_the_first_fetch_uses_it() -> None:
+    from vmx import PropertyChangedMessage
+
+    repo = _HeldSearchRepository()
+    vm = _build_global_search(repo)
+    observed: list[str] = []
+
+    def _capture(m: Message) -> None:
+        if isinstance(m, PropertyChangedMessage) and m.sender is vm:
+            observed.append(m.property_name)
+
+    vm.hub.messages.subscribe(on_next=_capture)
+
+    vm.search_term = "review"
+    vm.search_term = "review"
+    assert observed == ["search_term"]
+
+    vm.search()
+    await _settle(vm)
+    assert repo.searches[0] == ("review", None)
+    assert vm.results
+    assert all(_matches(note, "review") for note in vm.results)
+    vm.dispose()
+
+
+async def test_global_search_vm_disposes_each_result_it_releases_over_fifty_searches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = InMemoryNoteRepository(
+        build_seed(), load_all_delay=0.0, load_notes_delay=0.0, save_note_delay=0.0
+    )
+    vm = _build_global_search(repo)
+    created: list[NoteVM] = []
+    own_result = vm._own_result
+
+    def record(result: NoteVM, term: str) -> NoteVM:
+        created.append(result)
+        return own_result(result, term)
+
+    monkeypatch.setattr(vm, "_own_result", record)
+    matching = ["note", "plan", "review", "idea", "todo", "project", "meeting", "travel"]
+    terms = [*matching, *(f"absent-{i}" for i in range(50 - len(matching)))]
+    assert len(set(terms)) == 50
+    for term in terms:
+        vm.search_term = term
+        await vm.refresh_command.execute_async()
+        await _settle(vm)
+
+    held = {id(note) for note in vm.results}
+    released = [note for note in created if id(note) not in held]
+    # Some searches must have displaced results, or the test checks nothing.
+    assert released
+    assert all(note._is_disposed() for note in released)
+    assert not any(note._is_disposed() for note in vm.results)
+    vm.dispose()
+    assert all(note._is_disposed() for note in created)
 
 
 async def test_global_search_vm_loads_more_for_the_term_of_the_loaded_pages() -> None:
@@ -858,7 +1113,6 @@ async def test_global_search_uses_the_shared_rule(query: str, expected: list[str
         .services(MessageHub[Message](), dispatcher)
         .repository(_search_rule_repo())
         .page_size(5)
-        .search_debounce_seconds(0.0)
         .build()
     )
 

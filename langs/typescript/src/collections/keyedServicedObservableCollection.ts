@@ -1,3 +1,16 @@
+import { Observable, Subject } from "rxjs";
+import type { Subscription } from "rxjs";
+import type { IMessageHub } from "../services/messageHub.js";
+import { CollectionChangedMessage } from "../messages/collectionChanged.js";
+import type { ObservableMembershipSource } from "./observableMembership.js";
+import { emittedIndex, indexOutOfRange } from "./emittedIndex.js";
+import { resolveSpliceStart } from "./spliceStart.js";
+
+export interface KeyedServicedObservableCollectionOptions<TKey, TItem> {
+  readonly keyOf: (item: TItem) => TKey;
+  readonly hub?: IMessageHub | null;
+}
+
 /**
  * Ordered serviced collection with expected O(1) captured-key lookup.
  *
@@ -6,20 +19,6 @@
  *
  * See spec/21-collections.md §§2.8–2.14 and ADR-0097.
  */
-import { Observable, Subject } from "rxjs";
-import type { Subscription } from "rxjs";
-import type { IMessageHub } from "../services/messageHub.js";
-import { CollectionChangedMessage } from "../messages/collectionChanged.js";
-import type { ObservableMembershipSource } from "./observableMembership.js";
-import { emittedIndex } from "./emittedIndex.js";
-import { resolveSpliceStart } from "./spliceStart.js";
-import { itemAt } from "./itemAt.js";
-
-export interface KeyedServicedObservableCollectionOptions<TKey, TItem> {
-  readonly keyOf: (item: TItem) => TKey;
-  readonly hub?: IMessageHub | null;
-}
-
 export class KeyedServicedObservableCollection<TKey, TItem>
   implements ObservableMembershipSource<TItem>
 {
@@ -44,7 +43,7 @@ export class KeyedServicedObservableCollection<TKey, TItem>
   }
 
   at(index: number): TItem | undefined {
-    return itemAt(this.#items, index);
+    return this.#items.at(index);
   }
 
   toArray(): TItem[] {
@@ -269,7 +268,7 @@ export class KeyedServicedObservableCollection<TKey, TItem>
       index < 0 ||
       index >= this.#items.length
     ) {
-      throw new RangeError(`Index ${String(index)} out of bounds`);
+      throw indexOutOfRange(index);
     }
     return emittedIndex(index);
   }

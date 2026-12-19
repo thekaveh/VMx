@@ -1,6 +1,6 @@
 # ADR 0058 — v3 holds the line on the explicit `AggregateVM1..6` surface
 
-**Status:** Accepted (2026-06-28)
+**Status:** Accepted (2026-06-28; §3.5 clarified by ADR-0295)
 **Spec version:** affirmed for 3.0.0 (no surface change)
 **Related:** [ADR-0007](0007-aggregate-vm-arity-1-to-5.md) (rejected variadic
 generics; explicit arities 1–5), [ADR-0034](0034-aggregate-vm6.md) (added arity

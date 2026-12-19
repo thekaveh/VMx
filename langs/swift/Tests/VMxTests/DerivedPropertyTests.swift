@@ -1,5 +1,7 @@
+import Combine
+import Foundation
 //
-// DerivedProperty conformance tests — DPROP-001..013.
+// DerivedProperty conformance tests — DPROP-001..017.
 //
 // Ports langs/typescript/tests/conformance/derivedProperties.test.ts. See
 // spec/15-derived-properties.md and spec/ADRs/0011-derived-properties.md.
@@ -13,8 +15,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
-import Foundation
+
 @testable import VMx
 
 final class DerivedPropertyTests: XCTestCase {
@@ -85,8 +86,9 @@ final class DerivedPropertyTests: XCTestCase {
         let s1 = CurrentValueSubject<Int, Never>(1)
         let dp = DerivedProperty<Int>.from(s1.eraseToAnyPublisher()) { $0 }
         for candidate in [0, 1, 42, -7] {
-            XCTAssertFalse(dp.canSet(candidate),
-                           "default-built property must reject all writes")
+            XCTAssertFalse(
+                dp.canSet(candidate),
+                "default-built property must reject all writes")
         }
         dp.dispose()
     }
@@ -141,6 +143,77 @@ final class DerivedPropertyTests: XCTestCase {
         dp.dispose()
     }
 
+    /// DPROP-014 — `value` throws until every source has emitted; the first value is silent.
+    func testDprop014NoValueUntilEverySourceEmits() throws {
+        let s1 = PassthroughSubject<Int, Never>()
+        let s2 = PassthroughSubject<Int, Never>()
+        let dp = DerivedProperty<Int>.from(
+            s1.eraseToAnyPublisher(),
+            s2.eraseToAnyPublisher()
+        ) { $0 + $1 }
+        var observed: [Int] = []
+        let cancel = dp.valueChanged.sink { observed.append($0) }
+        s1.send(1)
+        XCTAssertThrowsError(try dp.value)
+        s2.send(2)
+        XCTAssertEqual(try dp.value, 3)
+        XCTAssertEqual(observed, [])
+        cancel.cancel()
+    }
+
+    /// DPROP-015 — a failing transform stops one recompute, and the property recovers.
+    /// Swift transforms cannot throw, and sources have failure type `Never` (spec/15 §4.2).
+    func testDprop015FailingTransformStopsOneRecompute() throws {
+        let source = PassthroughSubject<Int, Never>()
+        let dp = DerivedProperty<Int>.from(source.eraseToAnyPublisher()) { $0 * 10 }
+        var observed: [Int] = []
+        let cancel = dp.valueChanged.sink { observed.append($0) }
+        source.send(1)
+        XCTAssertEqual(try dp.value, 10)
+        source.send(2)
+        XCTAssertEqual(try dp.value, 20)
+        source.send(3)
+        XCTAssertEqual(try dp.value, 30)
+        XCTAssertEqual(observed, [20, 30])
+        cancel.cancel()
+        dp.dispose()
+    }
+
+    /// DPROP-016 — a completing source keeps the last value; valueChanged completes only at dispose.
+    func testDprop016CompletingSourceKeepsTheLastValueUntilDispose() throws {
+        let source = PassthroughSubject<Int, Never>()
+        let dp = DerivedProperty<Int>.from(source.eraseToAnyPublisher()) { $0 * 10 }
+        var completed = false
+        let cancel = dp.valueChanged.sink(
+            receiveCompletion: { _ in completed = true },
+            receiveValue: { _ in }
+        )
+        source.send(1)
+        source.send(completion: .finished)
+        XCTAssertEqual(try dp.value, 10)
+        XCTAssertFalse(completed)
+        dp.dispose()
+        XCTAssertTrue(completed)
+        cancel.cancel()
+    }
+
+    /// DPROP-017 — equality follows IEEE: NaN is republished, and -0 equals 0.
+    func testDprop017NaNIsRepublishedAndNegativeZeroEqualsZero() throws {
+        let source = PassthroughSubject<Double, Never>()
+        let dp = DerivedProperty<Double>.from(source.eraseToAnyPublisher()) { $0 }
+        var observed: [Double] = []
+        let cancel = dp.valueChanged.sink { observed.append($0) }
+        for value in [1.0, Double.nan, Double.nan, 0.0, -0.0] {
+            source.send(value)
+        }
+        XCTAssertEqual(observed.count, 3)
+        XCTAssertTrue(observed[0].isNaN)
+        XCTAssertTrue(observed[1].isNaN)
+        XCTAssertEqual(observed[2], 0.0)
+        cancel.cancel()
+        dp.dispose()
+    }
+
     /// DPROP-010 — `valueChanged` does not emit when the transform output is
     /// unchanged (distinct-until-changed).
     func testDprop010DistinctUntilChanged() {
@@ -152,10 +225,10 @@ final class DerivedPropertyTests: XCTestCase {
         ) { $0 + $1 }
         var observed: [Int] = []
         let cancel = dp.valueChanged.sink { observed.append($0) }
-        s1.send(3) // 3 + 5 = 8  → emit
-        s2.send(7) // 3 + 7 = 10 → emit
+        s1.send(3)  // 3 + 5 = 8  → emit
+        s2.send(7)  // 3 + 7 = 10 → emit
         XCTAssertEqual(observed, [8, 10])
-        s1.send(3) // 3 + 7 still 10 → suppressed (distinct)
+        s1.send(3)  // 3 + 7 still 10 → suppressed (distinct)
         XCTAssertEqual(observed, [8, 10])
         cancel.cancel()
         dp.dispose()
@@ -175,7 +248,7 @@ final class DerivedPropertyTests: XCTestCase {
         XCTAssertEqual(observed, [2])
         dp.dispose()
         XCTAssertTrue(completed, "valueChanged must complete on dispose")
-        s1.send(3) // recompute halted — no further emission, value frozen
+        s1.send(3)  // recompute halted — no further emission, value frozen
         XCTAssertEqual(try dp.value, 2, "value retains its last reading after dispose")
         XCTAssertEqual(observed, [2], "no emission after dispose")
         cancel.cancel()
@@ -187,7 +260,7 @@ final class DerivedPropertyTests: XCTestCase {
         let s1 = CurrentValueSubject<Int, Never>(1)
         let dp = DerivedProperty<Int>.from(s1.eraseToAnyPublisher()) { $0 }
         dp.dispose()
-        dp.dispose() // must not trap or re-complete
+        dp.dispose()  // must not trap or re-complete
     }
 
     /// DPROP-013 — structural: `valueChanged` has the failure type `Never` and
@@ -252,10 +325,12 @@ final class DerivedPropertyTests: XCTestCase {
                 subjects[mutation.index].send(mutation.newValue.anyValue)
                 actuals.append(try dp.value)
             }
-            XCTAssertEqual(actuals, scenario.expectedValues,
-                           "scenario \(scenario.name): value sequence mismatch")
-            XCTAssertEqual(emissions, scenario.expectedEmissions,
-                           "scenario \(scenario.name): ValueChanged emission mismatch")
+            XCTAssertEqual(
+                actuals, scenario.expectedValues,
+                "scenario \(scenario.name): value sequence mismatch")
+            XCTAssertEqual(
+                emissions, scenario.expectedEmissions,
+                "scenario \(scenario.name): ValueChanged emission mismatch")
             emissionSink.cancel()
             dp.dispose()
         }
@@ -332,8 +407,8 @@ private struct FixtureMutation: Decodable {
 
     init(from decoder: Decoder) throws {
         var container = try decoder.unkeyedContainer()
-        index = try container.decode(Int.self)            // always an Int
-        newValue = try container.decode(FixtureValue.self) // Int or String
+        index = try container.decode(Int.self)  // always an Int
+        newValue = try container.decode(FixtureValue.self)  // Int or String
     }
 }
 

@@ -29,8 +29,8 @@ Important members:
 - `Model` plus `SetModel(...)`
 - `Snapshot`
 - `IsDirty`
-- `Errors`, `IsValid`, `FieldError(...)`
-- `ApproveCommand`, `ApproveAsync()`, `ApproveErrors`
+- `Errors`, `IsValid`, `IsApproving`, `FieldError(...)`
+- `ApproveCommand`, `ApproveAsync()`, `TryApproveAsync()`, `ApproveErrors`
 - `DenyCommand`
 - optional builder `resetOnApproved` / `ResetOnApproved` /
   `reset_on_approved`
@@ -95,6 +95,10 @@ other threads do not wait for these callbacks:
   update runs again against the new state.
 - A `Dispose()` from another thread returns at once. The preparing update
   commits nothing, and the teardown runs when that update returns.
+
+**Switching records.** To bind the form to another record, call `reset(record)`
+instead of rebuilding the form. A save in flight still reports `OnApproved` for
+the record it saved.
 
 If a validator itself disposes the form or makes another edit, the interrupted
 update commits nothing and the newest edit stands.
@@ -188,6 +192,16 @@ or the code awaiting `ApproveAsync`, sees an idle form and can approve again.
 To save again after the current save, await it (or react to `OnApproved`) and
 then approve; do not rely on a second call made during the save.
 
+`IsApproving` is true from admission until the approval settles, and false after
+disposal. Bind it to a busy indicator on the save button: `ApproveCommand`
+announces each change through `CanExecuteChanged`, at admission and at
+settlement. `TryApproveAsync()` runs the same approval as `ApproveAsync()`, but
+resolves `true` only when this call's save committed. Use it when the caller
+must know that its call saved, for example before it shows "Saved". It resolves
+`false` when the call was refused, released before its persister started,
+superseded by a reset, or suppressed by disposal. Its failures throw, as
+`ApproveAsync()` does.
+
 ## 6.2.9.2.4. Cross-Language Surface
 
 | Concept                  | C#                          | Python                       | TypeScript                  | Swift                     | Rust                      |
@@ -198,6 +212,9 @@ then approve; do not rely on a second call made during the save.
 | Awaitable/direct approve | `ApproveAsync()`            | `approve_async()`            | `approveAsync()`            | `approveAsync()`          | `approve()`               |
 | Reset builder            | `ResetOnApproved`           | `reset_on_approved`          | `resetOnApproved`           | `resetOnApproved`         | `reset_on_approved`       |
 | Approval subscription    | `OnApproved.Subscribe(...)` | `on_approved.subscribe(...)` | `onApproved.subscribe(...)` | `onApproved.sink { ... }` | `subscribe_approved(...)` |
+| Error map                | `Errors`                    | `errors`                     | `errors`                    | `errors`                  | `error_map()`             |
+| Errors changed           | `ErrorsChanged`             | `errors_changed`             | `errorsChanged`             | `errorsChanged`           | `error_map_changes()`     |
+| Approve errors           | `ApproveErrors`             | `approve_errors`             | `approveErrors`             | `approveErrors`           | `approve_error_stream()`  |
 
 Each approval subscription detaches on its own: dispose the C# `IDisposable`,
 Python disposable, or TypeScript `Subscription`, cancel the Swift
@@ -489,7 +506,598 @@ With this override, a new strict form is clean, `ApproveCommand` cannot
 execute, and an equal-content `SetModel` publishes no `Model` message. A
 changed element still makes the form dirty.
 
-## 6.2.9.2.8. Common Pitfalls
+## 6.2.9.2.8. Recipes
+
+Each recipe composes shipped primitives around a form. VMx adds no API
+for it; the ADR named in the recipe records why. The code is TypeScript
+unless marked; every flavor ships the same primitives under its own
+names. `make docs-check` keeps each code block equal to its test file.
+
+### 6.2.9.2.8.1. An Asynchronous Field Check
+
+FormVM validators are synchronous
+([ADR-0363](../../../../../spec/ADRs/0363-formvm-async-field-check-is-a-recipe.md)).
+A remote check lives beside the form: an `AsyncResourceVM` runs it, a
+`DelayedTask` starts it 300 ms after the last edit, and `submitCommand`
+needs a valid form and a check of the current name. A result names the
+value it checked, so a late result never enables submit. A failed check
+is not a field error. With `resetOnApproved`, also schedule a check from
+`onApproved`: the reset publishes no model message.
+
+<!-- checked-snippet: langs/typescript/tests/unit/forms/asyncFieldCheckRecipe.test.ts#async-field-check -->
+
+```typescript
+class SignupVM extends ComponentVMBase {
+  readonly form: FormVM<Signup>;
+  readonly nameCheck: AsyncResourceVM<NameCheck>;
+  readonly submitCommand: RelayCommand;
+  readonly #debounce: DelayedTask;
+
+  constructor(
+    api: SignupApi,
+    hub: IMessageHub,
+    dispatcher: IDispatcher,
+    scheduler: SchedulerLike,
+  ) {
+    super({ name: "signup", hub, dispatcher });
+    this.form = this.own(
+      new FormVM<Signup>({
+        initial: { name: "" },
+        persister: (model) => api.save(model),
+        hub,
+        validators: { name: (m) => (m.name.trim() === "" ? "Required" : null) },
+      }),
+    );
+    this.nameCheck = this.own(
+      new AsyncResourceVM<NameCheck>({
+        name: "name-check",
+        hub,
+        dispatcher,
+        // The result names the input it checked.
+        loader: async (signal) => {
+          const name = this.form.model.name;
+          return { name, taken: await api.isTaken(name, signal) };
+        },
+      }),
+    );
+    this.#debounce = this.own(new DelayedTask(scheduler));
+    // An accepted edit and a deny each publish one "model" message.
+    const modelChanges = hub.messages.pipe(
+      filter(
+        (message) =>
+          message instanceof PropertyChangedMessage &&
+          message.sender === this.form &&
+          message.propertyName === "model",
+      ),
+    );
+    this.own(modelChanges.subscribe(() => this.#scheduleCheck()));
+    this.submitCommand = this.own(
+      RelayCommand.builder()
+        .task(() => this.form.approveCommand.execute())
+        .predicate(
+          () => this.form.approveCommand.canExecute() && this.nameError === null,
+        )
+        .triggers(this.form.approveCommand.canExecuteChanged)
+        .triggers(this.nameCheck.propertyChanged)
+        .triggers(modelChanges)
+        .build(),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  /** `null` only when a check of the current name says it is free. */
+  get nameError(): string | null {
+    const { state } = this.nameCheck;
+    if (state.status === AsyncResourceStatus.Error) return "Could not check the name";
+    if (
+      state.status !== AsyncResourceStatus.Ready ||
+      state.value.name !== this.form.model.name
+    ) {
+      return "Checking";
+    }
+    return state.value.taken ? "Name taken" : null;
+  }
+
+  #scheduleCheck(): void {
+    this.nameCheck.cancel();
+    this.#debounce.schedule(300, () => {
+      void this.nameCheck.refresh();
+    });
+  }
+}
+```
+
+### 6.2.9.2.8.2. Field Dirty, Touched And Draft State
+
+`FormVM` has one whole-model `isDirty`; field state belongs to the
+view-model that owns the form
+([ADR-0364](../../../../../spec/ADRs/0364-formvm-field-state-is-a-recipe.md)).
+A field is dirty when its value differs from the same field of
+`snapshot`. Only the view marks a field touched, when the user leaves it.
+A text draft keeps input that does not parse on screen with its error,
+and only a parsed value reaches the model. The validator keys name all
+three. An approve or a deny ends the edit session. If other code writes a
+drafted field, reseed its text the same way.
+
+<!-- checked-snippet: langs/typescript/tests/unit/forms/fieldStateRecipe.test.ts#field-state -->
+
+```typescript
+// One key space: a validator key also names the field's dirty and touched state.
+const fields = {
+  title: (m: Settings) => m.title,
+  limit: (m: Settings) => m.limit,
+};
+type Field = keyof typeof fields;
+
+class SettingsEditorVM extends ComponentVMBase {
+  readonly form: FormVM<Settings>;
+  readonly #touched = new Set<Field>();
+  #limitText: string;
+  #limitParseError: string | null = null;
+
+  constructor(
+    initial: Settings,
+    save: (model: Settings) => Promise<void>,
+    hub: IMessageHub,
+    dispatcher: IDispatcher,
+  ) {
+    super({ name: "settings-editor", hub, dispatcher });
+    this.form = this.own(
+      new FormVM<Settings>({
+        initial,
+        persister: save,
+        hub,
+        validators: {
+          title: (m) => (m.title.trim() === "" ? "Required" : null),
+          limit: (m) => (m.limit < 1 ? "At least 1" : null),
+        },
+      }),
+    );
+    this.#limitText = String(initial.limit);
+    // An approve or a deny ends the edit session.
+    this.own(this.form.onApproved.subscribe(() => this.#endSession()));
+    this.own(
+      hub.messages
+        .pipe(filter((m) => m instanceof FormRevertedMessage && m.sender === this.form))
+        .subscribe(() => this.#endSession()),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  /** The field differs from the snapshot, whoever changed it. */
+  isDirty(field: Field): boolean {
+    const select = fields[field];
+    return !Object.is(select(this.form.model), select(this.form.snapshot));
+  }
+
+  /** Only `touch` marks a field; a programmatic `setModel` never does. */
+  isTouched(field: Field): boolean {
+    return this.#touched.has(field);
+  }
+
+  /** The view calls this when the user leaves a field. */
+  touch(field: Field): void {
+    if (this.#touched.has(field)) return;
+    this.#touched.add(field);
+    this._raisePropertyChanged("touched");
+  }
+
+  // A text draft keeps input that does not parse. Only a parsed value
+  // reaches the model, so FormVM validates domain values only.
+  get limitText(): string {
+    return this.#limitText;
+  }
+
+  set limitText(text: string) {
+    this.#limitText = text;
+    const value = Number(text);
+    this.#limitParseError =
+      text.trim() === "" || !Number.isInteger(value) ? "Enter a whole number" : null;
+    if (this.#limitParseError === null) {
+      this.form.setModel({ ...this.form.model, limit: value });
+    }
+    this._raisePropertyChanged("limitText");
+  }
+
+  /** The parse error first, then the form's error for the same key. */
+  get limitError(): string | null {
+    return this.#limitParseError ?? this.form.fieldError("limit") ?? null;
+  }
+
+  #endSession(): void {
+    this.#touched.clear();
+    this.#limitText = String(this.form.model.limit);
+    this.#limitParseError = null;
+    this._raisePropertyChanged("touched");
+    this._raisePropertyChanged("limitText");
+  }
+}
+```
+
+### 6.2.9.2.8.3. Validation Rule Helpers
+
+VMx ships no rule combinators
+([ADR-0365](../../../../../spec/ADRs/0365-validation-rule-helpers-are-a-recipe.md)).
+The helpers return plain field validators, so the validation order
+stays. `firstError` stops at the first failing rule, `when` runs a rule
+only while a condition holds, and `required` builds one validator per
+named field.
+
+<!-- checked-snippet: langs/typescript/tests/unit/forms/validationRuleRecipes.test.ts#validation-rules -->
+
+```typescript
+/** The first failing rule wins; the rules after it do not run. */
+function firstError<TM>(...rules: FieldValidator<TM>[]): FieldValidator<TM> {
+  return (model) => {
+    for (const rule of rules) {
+      const error = rule(model);
+      if (error != null) return error;
+    }
+    return null;
+  };
+}
+
+/** Runs `rule` only while `condition` holds. */
+function when<TM>(
+  condition: (model: TM) => boolean,
+  rule: FieldValidator<TM>,
+): FieldValidator<TM> {
+  return (model) => (condition(model) ? rule(model) : null);
+}
+
+/** One "Required" validator for each named text field. */
+function required<TM>(
+  fields: readonly (keyof TM & string)[],
+  message = "Required",
+): Record<string, FieldValidator<TM>> {
+  return Object.fromEntries(
+    fields.map((field): [string, FieldValidator<TM>] => [
+      field,
+      (model) => (String(model[field]).trim() === "" ? message : null),
+    ]),
+  );
+}
+```
+
+A form that uses them:
+
+<!-- checked-snippet: langs/typescript/tests/unit/forms/validationRuleRecipes.test.ts#validation-rules-usage -->
+
+```typescript
+const form = new FormVM<Connection>({
+  initial,
+  persister: save,
+  validators: {
+    ...required<Connection>(["bucket", "region"]),
+    // Fail fast: the URL rule runs only when the field is not empty.
+    endpoint: firstError(
+      (m) => (m.endpoint.trim() === "" ? "Required" : null),
+      (m) => (/^https?:\/\/\S+$/.test(m.endpoint) ? null : "Not a URL"),
+    ),
+    port: when(
+      (m) => m.customPort,
+      (m) => (m.port > 0 && m.port < 65_536 ? null : "Out of range"),
+    ),
+  },
+});
+```
+
+The same helpers in Python:
+
+<!-- checked-snippet: langs/python/tests/unit/forms/test_validation_rule_recipes.py#validation-rules -->
+
+```python
+Rule = Callable[[TM], str | None]
+
+
+def first_error(*rules: Rule[TM]) -> Rule[TM]:
+    """The first failing rule wins; the rules after it do not run."""
+
+    def rule(model: TM) -> str | None:
+        for each in rules:
+            error = each(model)
+            if error is not None:
+                return error
+        return None
+
+    return rule
+
+
+def when(condition: Callable[[TM], bool], rule: Rule[TM]) -> Rule[TM]:
+    """Runs ``rule`` only while ``condition`` holds."""
+    return lambda model: rule(model) if condition(model) else None
+
+
+def required(*fields: str, message: str = "Required") -> dict[str, Rule[Any]]:
+    """One "Required" validator for each named text field."""
+
+    def rule_for(field: str) -> Rule[Any]:
+        return lambda model: message if not str(getattr(model, field)).strip() else None
+
+    return {field: rule_for(field) for field in fields}
+```
+
+<!-- checked-snippet: langs/python/tests/unit/forms/test_validation_rule_recipes.py#validation-rules-usage -->
+
+```python
+form = FormVM(
+    initial=Connection(),
+    persister=_save,
+    validators={
+        **required("bucket", "region"),
+        # Fail fast: the URL rule runs only when the field is not empty.
+        "endpoint": first_error(
+            lambda m: "Required" if not m.endpoint.strip() else None,
+            lambda m: None if m.endpoint.startswith(("http://", "https://")) else "Not a URL",
+        ),
+        "port": when(
+            lambda m: m.custom_port,
+            lambda m: None if 0 < m.port < 65_536 else "Out of range",
+        ),
+    },
+)
+```
+
+### 6.2.9.2.8.4. Validators From A Standard Schema
+
+VMx ships no schema adapter
+([ADR-0366](../../../../../spec/ADRs/0366-schema-validator-is-a-recipe.md)).
+A schema library that implements Standard Schema v1 becomes a model
+validator in about 25 lines, with no dependency: the recipe declares the
+part of the interface it reads. An issue path becomes a dotted key such as
+`address.city` or `tags.1`; an issue without a path has the key `""`; the
+first issue for a key wins. FormVM validators are synchronous, so the
+validator throws for a schema that returns a `Promise`, and the form is
+not built. Labels, units and other field metadata stay in the application.
+
+<!-- checked-snippet: langs/typescript/tests/unit/forms/standardSchemaRecipe.test.ts#standard-schema -->
+
+```typescript
+// The part of the Standard Schema v1 interface that the adapter reads.
+interface StandardIssue {
+  readonly message: string;
+  readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }> | undefined;
+}
+type StandardResult =
+  | { readonly value: unknown; readonly issues?: undefined }
+  | { readonly issues: ReadonlyArray<StandardIssue> };
+interface StandardSchemaV1 {
+  readonly "~standard": {
+    readonly version: 1;
+    readonly vendor: string;
+    readonly validate: (value: unknown) => StandardResult | Promise<StandardResult>;
+  };
+}
+
+/**
+ * A model validator from a schema. A key is the issue path joined with
+ * dots ("address.city", "tags.1"); an issue without a path has the key "".
+ * The first issue for a key wins.
+ */
+function schemaValidator<TM>(schema: StandardSchemaV1): ModelValidator<TM> {
+  return (model) => {
+    const result = schema["~standard"].validate(model);
+    if (result instanceof Promise) {
+      throw new Error("FormVM validators are synchronous; this schema is asynchronous");
+    }
+    const errors = new Map<string, string>();
+    for (const issue of result.issues ?? []) {
+      const key = (issue.path ?? [])
+        .map((segment) => String(typeof segment === "object" ? segment.key : segment))
+        .join(".");
+      if (!errors.has(key)) errors.set(key, issue.message);
+    }
+    return Object.fromEntries(errors);
+  };
+}
+```
+
+Pass it as the model validator:
+`new FormVM<Contact>({ initial, persister, modelValidator: schemaValidator(contactSchema) })`.
+
+### 6.2.9.2.8.5. Draft Autosave And Restore
+
+VMx ships no draft store; storage and serialization belong to the
+application
+([ADR-0367](../../../../../spec/ADRs/0367-draft-autosave-is-a-recipe.md)).
+The view-model writes a draft 750 ms after the last edit and at least
+every 5 s, with two `DelayedTask`s. The store refuses a revision that is
+not newer, so a slow write never replaces a newer draft. A clean form
+keeps no draft. Call `flush()` before closing: disposal drops a pending
+write.
+
+<!-- checked-snippet: langs/typescript/tests/unit/forms/draftAutosaveRecipe.test.ts#draft-autosave -->
+
+```typescript
+interface Draft<TM> {
+  readonly key: string;
+  readonly revision: number;
+  readonly model: TM;
+}
+
+/** The application's store. It refuses a revision that is not newer. */
+interface DraftStore<TM> {
+  read(key: string): Promise<Draft<TM> | undefined>;
+  write(draft: Draft<TM>): Promise<boolean>;
+  /** Removes the draft when its revision is at most `revision`. */
+  remove(key: string, revision: number): Promise<void>;
+}
+
+class NoteDraftVM extends ComponentVMBase {
+  readonly form: FormVM<Note>;
+  readonly #key: string;
+  readonly #store: DraftStore<Note>;
+  readonly #quiet: DelayedTask;
+  readonly #maxWait: DelayedTask;
+  #revision = 0;
+
+  constructor(
+    key: string,
+    initial: Note,
+    save: (model: Note) => Promise<void>,
+    store: DraftStore<Note>,
+    hub: IMessageHub,
+    dispatcher: IDispatcher,
+    scheduler: SchedulerLike,
+  ) {
+    super({ name: `note-draft:${key}`, hub, dispatcher });
+    this.#key = key;
+    this.#store = store;
+    this.form = this.own(new FormVM<Note>({ initial, persister: save, hub }));
+    this.#quiet = this.own(new DelayedTask(scheduler));
+    this.#maxWait = this.own(new DelayedTask(scheduler));
+    const edits = hub.messages.pipe(
+      filter(
+        (m) =>
+          m instanceof PropertyChangedMessage &&
+          m.sender === this.form &&
+          m.propertyName === "model",
+      ),
+    );
+    this.own(edits.subscribe(() => this.#sync(true)));
+    this.own(this.form.onApproved.subscribe(() => this.#sync(false)));
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  /** Puts a stored draft into the form. Returns false when there is none. */
+  async restore(): Promise<boolean> {
+    const draft = await this.#store.read(this.#key);
+    if (draft === undefined || this.status === ConstructionStatus.Disposed) return false;
+    this.#revision = Math.max(this.#revision, draft.revision);
+    this.form.setModel(draft.model);
+    return true;
+  }
+
+  /** Writes a pending draft now, for example before the application closes. */
+  async flush(): Promise<void> {
+    if (this.#quiet.isPending || this.#maxWait.isPending) await this.#write();
+  }
+
+  #sync(edited: boolean): void {
+    if (!this.form.isDirty) {
+      // Approved, denied or edited back: a clean form keeps no draft.
+      this.#cancel();
+      void this.#store.remove(this.#key, this.#revision);
+      return;
+    }
+    if (!edited) return; // an edit made during the save stays pending
+    this.#revision += 1;
+    // Write 750 ms after the last edit, and at least every 5 s while edits go on.
+    this.#quiet.schedule(750, () => void this.#write());
+    if (!this.#maxWait.isPending) this.#maxWait.schedule(5_000, () => void this.#write());
+  }
+
+  async #write(): Promise<void> {
+    this.#cancel();
+    const draft = { key: this.#key, revision: this.#revision, model: this.form.model };
+    await this.#store.write(draft);
+  }
+
+  #cancel(): void {
+    this.#quiet.cancel();
+    this.#maxWait.cancel();
+  }
+}
+```
+
+### 6.2.9.2.8.6. Undo And Redo In The Editor
+
+VMx ships no undo service
+([ADR-0368](../../../../../spec/ADRs/0368-undo-redo-history-is-a-recipe.md)).
+An editor keeps two stacks of models. Only its own `edit` records a step;
+an equal edit and a `setModel` from other code record nothing. A new edit
+clears redo, and the capacity drops the oldest step. An approve or a deny
+starts a new history. The undo and redo commands re-check `canExecute`
+when the stacks change.
+
+<!-- checked-snippet: langs/typescript/tests/unit/forms/undoHistoryRecipe.test.ts#undo-history -->
+
+```typescript
+class NoteEditorVM extends ComponentVMBase {
+  readonly form: FormVM<Note>;
+  readonly undoCommand: RelayCommand;
+  readonly redoCommand: RelayCommand;
+  readonly #undo: Note[] = [];
+  readonly #redo: Note[] = [];
+  readonly #changed = new Subject<void>();
+  readonly #capacity: number;
+
+  constructor(
+    initial: Note,
+    save: (model: Note) => Promise<void>,
+    hub: IMessageHub,
+    dispatcher: IDispatcher,
+    capacity = 100,
+  ) {
+    super({ name: "note-editor", hub, dispatcher });
+    this.#capacity = capacity;
+    this.form = this.own(new FormVM<Note>({ initial, persister: save, hub }));
+    this.undoCommand = this.own(
+      RelayCommand.builder()
+        .task(() => this.#step(this.#undo, this.#redo))
+        .predicate(() => this.#undo.length > 0)
+        .triggers(this.#changed)
+        .build(),
+    );
+    this.redoCommand = this.own(
+      RelayCommand.builder()
+        .task(() => this.#step(this.#redo, this.#undo))
+        .predicate(() => this.#redo.length > 0)
+        .triggers(this.#changed)
+        .build(),
+    );
+    // An approve or a deny starts a new history.
+    this.own(this.form.onApproved.subscribe(() => this.#clear()));
+    this.own(
+      hub.messages
+        .pipe(filter((m) => m instanceof FormRevertedMessage && m.sender === this.form))
+        .subscribe(() => this.#clear()),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  /** The one edit path that records a step. An equal edit records nothing. */
+  edit(next: Note): void {
+    const previous = this.form.model;
+    this.form.setModel(next);
+    if (this.form.model === previous) return;
+    this.#undo.push(previous);
+    if (this.#undo.length > this.#capacity) this.#undo.shift();
+    this.#redo.length = 0;
+    this.#changed.next();
+  }
+
+  #step(from: Note[], to: Note[]): void {
+    const target = from.at(-1);
+    if (target === undefined) return;
+    const current = this.form.model;
+    this.form.setModel(target);
+    from.pop();
+    to.push(current);
+    this.#changed.next();
+  }
+
+  #clear(): void {
+    this.#undo.length = 0;
+    this.#redo.length = 0;
+    this.#changed.next();
+  }
+}
+```
+
+## 6.2.9.2.9. Common Pitfalls
 
 - Treating `FormVM` as a drop-in `ComponentVM` subclass. It is a distinct
   workflow primitive.
@@ -513,7 +1121,7 @@ changed element still makes the form dirty.
   `setModel` calls. VMx rejects those calls after disposal; retain only
   cancellation that still owns application resources.
 
-## 6.2.9.2.9. Related Primitives
+## 6.2.9.2.10. Related Primitives
 
 - Alternatives: [`ComponentVM<M>`](../component-family.md) when edits apply at
   once, with no approve or deny step.

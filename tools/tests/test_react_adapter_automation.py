@@ -29,13 +29,13 @@ def test_typescript_ci_covers_both_supported_react_majors_on_every_node_line() -
     )
     copy = commands.index(copy_command)
     install = commands.index("npm ci --prefix packages/react\n")
-    audit = commands.index("npm audit --prefix packages/react --package-lock-only")
     assert "if: matrix.react == '18'" in react[: react.index(copy_command)]
-    assert copy < install < audit
+    assert copy < install
     assert "python3 tools/check-react-package.py" in commands
     assert "python3 tools/smoke-react-consumer.py" in commands
     assert (
-        "needs: [build, runtime-floor, react, react-runtime-floor, package, examples]" in workflow
+        "needs: [build, runtime-floor, react, react-runtime-floor, package, examples, "
+        "example-floor]" in workflow
     )
 
 
@@ -113,7 +113,7 @@ def test_release_is_tag_driven_and_core_gated() -> None:
 
 def test_release_audit_is_production_only_and_ci_audits_everything() -> None:
     release = (ROOT / ".github/workflows/release.yml").read_text()
-    ci = (ROOT / ".github/workflows/typescript.yml").read_text()
+    security = (ROOT / ".github/workflows/security-audit.yml").read_text()
     commands = "\n".join(run_commands(workflow_job(release, "react-build")))
     full = "npm audit --prefix packages/react --package-lock-only --audit-level=low"
     assert (
@@ -121,7 +121,13 @@ def test_release_audit_is_production_only_and_ci_audits_everything() -> None:
         in commands
     )
     assert full not in commands
-    assert full in ci
+    # The pull-request audit of both adapter locks runs in security-audit.yml (#1831).
+    assert "          - packages/react\n" in workflow_job(security, "npm")
+    assert "          - packages/react-18-deps\n" in workflow_job(security, "npm")
+    assert (
+        'npm audit --prefix "${{ matrix.project }}" --package-lock-only --audit-level=low'
+        in security
+    )
 
 
 def test_automation_owns_and_monitors_adapter() -> None:

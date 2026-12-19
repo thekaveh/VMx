@@ -3,13 +3,10 @@
 // cannot throw, so a refused preflight is the only failed population.
 
 import XCTest
+
 @testable import VMx
 
 final class RefusedPopulationCleanupTests: XCTestCase {
-    private func leaf(_ name: String) -> ComponentVM {
-        try! ComponentVM.builder().name(name).withNullServices().build()
-    }
-
     /// A component that a constructed composite owns.
     private func owned(_ name: String) throws -> (ComponentVM, CompositeVM<ComponentVM>) {
         let component = leaf(name)
@@ -35,7 +32,8 @@ final class RefusedPopulationCleanupTests: XCTestCase {
     ) {
         XCTAssertThrowsError(try body(), file: file, line: line) { error in
             guard let ownershipError = error as? ContainerOwnershipError,
-                  case .inconsistentParent = ownershipError else {
+                case .inconsistentParent = ownershipError
+            else {
                 return XCTFail("expected inconsistentParent, got \(error)", file: file, line: line)
             }
         }
@@ -43,7 +41,7 @@ final class RefusedPopulationCleanupTests: XCTestCase {
 
     /// AGG-008 — a refused `construct()` disposes the fresh candidate, keeps
     /// the owned candidate's status and parent, and leaves both slots empty.
-    func testRefusedConstructDisposesTheUnownedCandidates() throws {
+    func testAgg008RefusedConstructDisposesTheUnownedCandidates() throws {
         let fresh = leaf("fresh")
         let (borrowed, owner) = try owned("borrowed")
         let aggregate = try AggregateVM2<ComponentVM, ComponentVM>.builder()
@@ -58,9 +56,27 @@ final class RefusedPopulationCleanupTests: XCTestCase {
         XCTAssertNil(aggregate.component2)
     }
 
+    /// AGG-009 — a refused population keeps a registered member at its status
+    /// and still disposes the fresh candidate.
+    func testAgg009RefusedConstructKeepsARegisteredMember() throws {
+        let holder = leaf("holder")
+        let member = holder.ownMember(leaf("member"))
+        let fresh = leaf("fresh")
+        let aggregate = try AggregateVM2<ComponentVM, ComponentVM>.builder()
+            .name("aggregate").withNullServices()
+            .component1 { member }.component2 { fresh }.build()
+
+        assertInconsistentParent { try aggregate.construct() }
+
+        XCTAssertEqual(member.status, .destructed)
+        XCTAssertEqual(fresh.status, .disposed)
+        holder.dispose()
+        XCTAssertEqual(member.status, .disposed)
+    }
+
     /// AGG-008 — a refused `reconstruct()` keeps the old slots and parent
     /// links and disposes the fresh replacement candidate.
-    func testRefusedReconstructDisposesTheFreshCandidatesAndKeepsTheOldSlots() throws {
+    func testAgg008RefusedReconstructDisposesTheFreshCandidatesAndKeepsTheOldSlots() throws {
         let first = leaf("first")
         let second = leaf("second")
         let replacement = leaf("replacement")
@@ -91,5 +107,62 @@ final class RefusedPopulationCleanupTests: XCTestCase {
         XCTAssertEqual(replacement.status, .disposed)
         XCTAssertNil(replacement._ownershipParent)
         assertOwned(borrowed, by: owner)
+    }
+
+    /// COMP-058 — a `CompositeVMOf` projection refused by its duplicate-identity
+    /// check disposes the fresh candidate, keeps the owned candidate's status
+    /// and parent, and leaves the composite with no children.
+    func testComp058RefusedProjectionDisposesTheUnownedCandidates() throws {
+        let fresh = leaf("fresh")
+        let (borrowed, owner) = try owned("borrowed")
+        let composite = try CompositeVMOf<String, ComponentVM>.builder()
+            .name("projection").withNullServices()
+            .childrenModels { ["fresh", "borrowed", "fresh"] }
+            .childModelToChildViewModel { model in model == "borrowed" ? borrowed : fresh }
+            .build()
+
+        XCTAssertThrowsError(try composite.construct()) { error in
+            guard let ownershipError = error as? ContainerOwnershipError,
+                case .duplicate = ownershipError
+            else {
+                return XCTFail("expected duplicate, got \(error)")
+            }
+        }
+
+        XCTAssertEqual(fresh.status, .disposed)
+        assertOwned(borrowed, by: owner)
+        XCTAssertEqual(composite.count, 0)
+    }
+
+    /// COMP-058 — a `CompositeVMOf` population whose second child hook fails
+    /// after the first hook starts rolls back, disposes nothing, and stays
+    /// retryable: a second `construct()` attaches and constructs both children.
+    func testComp058HookFailureAfterStartDisposesNothingAndRetryAttachesBoth() throws {
+        struct HookFailure: Error {}
+        var failSecond = true
+        let first = leaf("first")
+        let second = try ComponentVM.builder().name("second").withNullServices()
+            .onConstruct { if failSecond { throw HookFailure() } }
+            .build()
+        let composite = try CompositeVMOf<String, ComponentVM>.builder()
+            .name("projection").withNullServices()
+            .childrenModels { ["first", "second"] }
+            .childModelToChildViewModel { model in model == "first" ? first : second }
+            .build()
+
+        XCTAssertThrowsError(try composite.construct())
+
+        XCTAssertEqual(first.status, .destructed)
+        XCTAssertEqual(second.status, .destructed)
+        XCTAssertNil(first._ownershipParent)
+        XCTAssertNil(second._ownershipParent)
+        XCTAssertEqual(composite.count, 0)
+
+        failSecond = false
+        try composite.construct()
+
+        XCTAssertEqual(composite.count, 2)
+        XCTAssertEqual(first.status, .constructed)
+        XCTAssertEqual(second.status, .constructed)
     }
 }

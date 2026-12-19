@@ -10,9 +10,35 @@
     <PackageTags>mvvm;viewmodel;reactive;notifications</PackageTags>
     <MinSpecVersion>3.30.0</MinSpecVersion>
   </PropertyGroup>
+
+  <!-- Trim and AOT analyzers for net8.0 (#1713). The pin keeps the implicit
+       ILLink entry in packages.lock.json stable across SDK patch releases. -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <KnownILLinkPack Update="Microsoft.NET.ILLink.Tasks" ILLinkPackVersion="8.0.34" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\VMx\VMx.csproj" />
   </ItemGroup>
+
+  <!-- VMx.Notifications calls VMx internals (ADR-0280), so the package accepts
+       only the VMx major it was built against (ADR-0411, #2779). NuGet packs a
+       ProjectReference version as a minimum; this rewrites it to
+       [<core version>, <core major + 1>.0.0) in every framework group. -->
+  <Target Name="BoundVMxDependencyRange" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_VMxBoundedReference Include="@(_ProjectReferencesWithVersions)"
+                            Condition="'%(Filename)' == 'VMx'">
+        <ProjectVersion>[%(ProjectVersion), $([MSBuild]::Add($([System.String]::Copy('%(ProjectVersion)').Split('.')[0]), 1)).0.0)</ProjectVersion>
+      </_VMxBoundedReference>
+      <_ProjectReferencesWithVersions Remove="@(_VMxBoundedReference)" />
+      <_ProjectReferencesWithVersions Include="@(_VMxBoundedReference)" />
+    </ItemGroup>
+    <Error Condition="'@(_VMxBoundedReference)' == ''"
+           Text="VMx.Notifications must pack a bounded VMx dependency (ADR-0411), but pack found no VMx project reference." />
+  </Target>
   <ItemGroup>
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
       <_Parameter1>MinSpecVersion</_Parameter1>

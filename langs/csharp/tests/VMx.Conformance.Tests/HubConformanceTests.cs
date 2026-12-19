@@ -280,6 +280,36 @@ public class HubConformanceTests
         delivered.Should().BeTrue("ordinary Send must deliver before returning");
     }
 
+    [Fact, Trait("Conformance", "HUB-014")]
+    public void HUB_014_Development_Drain_Bound_Reports_A_Publish_Cycle()
+    {
+#if DEBUG
+        using var hub = new MessageHub();
+        using var subscription = hub.Messages.OfType<Stub>()
+            .Subscribe(message => hub.Send(new Stub(message.Tag)));
+
+        Action act = () => hub.Send(new Stub("cycle"));
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*possible publish cycle involving: Stub*");
+#endif
+    }
+
+    [Fact, Trait("Conformance", "HUB-015")]
+    public void HUB_015_Disabled_Development_Diagnostics_Deliver_A_Long_Finite_Drain()
+    {
+        using var hub = new MessageHub(developmentDiagnostics: false);
+        var delivered = 0;
+        using var subscription = hub.Messages.Subscribe(_ => delivered++);
+
+        hub.Batch(() =>
+        {
+            for (var index = 0; index < 10_001; index++) hub.Send(new Stub("batch"));
+        });
+
+        delivered.Should().Be(10_001);
+    }
+
     private sealed class OrderingFixture
     {
         public List<Scenario> Scenarios { get; init; } = new();

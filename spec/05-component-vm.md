@@ -144,6 +144,54 @@ paragraph changes then. A registered property keeps its value type on the
 view-model's public surface: no `IProperty` wrapper, no implicit conversion and
 no mutation history.
 
+### 2.4 Typed property stream
+
+A typed property stream is the value stream of one property of one VM. It starts
+with the current value and then emits each changed value. The helper reads the
+per-instance surface of §2.1, not the hub, so it works when the hub has no
+subscriber. Each flavor ships one entry point. The value type comes from the name
+or accessor that names the property: a `keyof` name in TypeScript, an expression
+in C#, a key path in Swift, and a getter in Python and Rust.
+
+| Flavor     | Shape                                                                                                                                        |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| TypeScript | `observeProperty(source, propertyName, options?)` returns `Observable<TSource[K]>`, where `K` is a `keyof` the source type                   |
+| C#         | `source.ObserveProperty(property, equalityComparer?)` returns `IObservable<TProperty>`, where `property` is an expression                    |
+| Python     | `observe_property(source, property_name, getter=None, *, equality=None)` returns `Observable[T]` with a getter and `Observable[Any]` without |
+| Swift      | `observeProperty(source, propertyName, keyPath)` returns `AnyPublisher<Value, Never>` for an `Equatable` value, plus an `isEqual:` overload  |
+| Rust       | `observe_property(source, property_name, get)` returns `PropertyValueObservable`, plus `observe_property_with(..., eq)` for custom equality  |
+
+Equality is the default of the §7.4 table unless the caller passes a custom
+equality: the `equality` option, the C# comparer, the Swift `isEqual:` overload,
+or the Rust `observe_property_with` argument.
+
+The helper follows these rules in every flavor.
+
+1. **Attach, then emit the baseline.** Subscribing attaches to the §2.1 surface of
+   the source first, then reads the property and emits that value before the
+   subscribe call returns. This value is the baseline of the subscription.
+1. **Changed values only.** For each §2.1 name equal to the property name (the
+   flavor's member idiom, ADR-0006), the helper reads the property again. An equal
+   value emits nothing. A different value becomes the baseline and is emitted.
+1. **Other names read nothing.** A §2.1 name of another property emits nothing and
+   does not read the property.
+1. **Per-subscription baseline.** Each subscription has its own baseline. A second
+   subscriber starts from the value current when it subscribes.
+1. **Completion.** The stream completes when disposal of the source completes the
+   §2.1 surface. Disposal raises `Status` and then `IsConstructed` as its last
+   local notifications (§2.3). In C#, whose property-change event never completes,
+   the helper applies rule 2 to each notification and completes after the
+   `IsConstructed` notification raised when `source.Status` is
+   `ConstructionStatus.Disposed`. A subscription made after disposal receives no
+   value and completes at once.
+1. **Detach.** Disposing a subscription detaches it from the §2.1 surface. The
+   helper registers nothing on the VM, and the caller owns the subscription.
+1. **Errors.** In C#, Python and TypeScript, a failing getter or equality ends that
+   subscription with an error. A Swift key path cannot fail. In Rust, a panic at
+   the first read propagates from `subscribe` after the helper detaches. A panic
+   during delivery is caught by the property-change stream, the subscription stays
+   attached, and the old baseline stays.
+
 ## 3. Modeled variant additions (`ComponentVM<M>`)
 
 ```
@@ -159,11 +207,16 @@ The setter for `Model`:
    candidate value or performing any other work. The retained model and
    `ModeledHint` remain unchanged; no callback, local notification, or hub
    message occurs.
-1. If the new value equals the old (`==` semantics per language), no message is
-   emitted and no derived properties update.
-1. Otherwise, the field is replaced, `PropertyChangedMessage("Model")` is emitted,
-   `ModeledHint` (see below) is recomputed. `PropertyChangedMessage("ModeledHint")`
-   is emitted only when the recomputed hint differs from the previous hint.
+1. If the configured model equality reports the new value equal to the old (§3.4),
+   do nothing: no message is emitted and no derived properties update.
+1. Otherwise, the hinter runs on the new value first; a hinter failure propagates
+   and changes nothing. Then the field and `ModeledHint` (see below) are committed
+   together, `PropertyChangedMessage("Model")` is emitted, and
+   `PropertyChangedMessage("ModeledHint")` is emitted only when the committed hint
+   differs from the last hint published (ADR-0396). Then `OnModelChanged` runs (§3.2). A nested assignment that
+   runs during the `"Model"` emission makes the outer call skip its `"ModeledHint"`
+   emission and its `OnModelChanged` call. A local-handler failure is held until those
+   steps have run, and then the first failure is raised (ADR-0282).
 
 ### 3.1 `ModeledHint`
 
@@ -180,7 +233,9 @@ If no `ModeledHinter` is configured, `ModeledHint` returns the empty string.
 
 The builder accepts an `OnModelChanged` callback (`(M) -> void`). When the model
 setter accepts a new value, this callback is invoked AFTER the
-`PropertyChangedMessage` is emitted. Use it to wire model-driven side effects.
+`PropertyChangedMessage` is emitted. A nested assignment during that emission
+supersedes the outer call, which then does not invoke it (ADR-0282). Use it to wire
+model-driven side effects.
 
 ### 3.3 Explicit model republish
 
@@ -214,6 +269,40 @@ operation adds no recursive-delivery or global-order exception.
 Use republish only when state reachable through the retained model changed
 outside ordinary replacement. It MUST NOT conceal a model replacement or
 mutation that should use the normal equality-gated assignment path.
+
+### 3.4 Model equality
+
+A writable modeled leaf accepts an optional model equality, a function
+`equals(current, candidate)` that returns a Boolean for two models. Each flavor
+names the option as follows. Without the option, the default equality in the
+table applies.
+
+| Flavor     | Option                        | Builder step       | Default when absent                                            |
+| ---------- | ----------------------------- | ------------------ | -------------------------------------------------------------- |
+| TypeScript | `modelEquals`                 | `modelEquals(fn)`  | `===`                                                          |
+| C#         | `ModelEquals` (options)       | `ModelEquals(fn)`  | `EqualityComparer<M>.Default`                                  |
+| Python     | `model_equals` (keyword)      | `model_equals(fn)` | `==`                                                           |
+| Swift      | `modelEquals` (init, options) | `modelEquals(_:)`  | `==` for an `Equatable` model, `_defaultModelEquals` otherwise |
+| Rust       | none                          | none               | the model type's `PartialEq`                                   |
+
+The option follows these rules in every flavor.
+
+1. The option is a function of two models returning a Boolean, called as
+   `equals(current, candidate)`.
+1. The setter calls it after the disposal guard (§3 rule 1) and before any
+   assignment, once per admitted assignment. The call precedes the commit of
+   `Model` and `ModeledHint` (§3 rule 3, ADR-0282), so `CVM-013` still holds.
+1. When it returns true, the assignment is silent: the model, `ModeledHint`,
+   notifications and `OnModelChanged` stay as they are.
+1. When it returns false, §3 rule 3 applies unchanged.
+1. Rust has no option. Its equality is the model type's `PartialEq`, which every
+   modeled `ComponentVm` requires.
+1. If the function throws, the exception reaches the caller of the setter, the
+   model stays unchanged, and nothing is announced. Unlike a registered equality
+   (ADR-0234 §2.3), a throw is not treated as "not equal". A Swift closure cannot
+   throw. A panic in a Rust `eq` unwinds before the model changes.
+1. Construction, `RepublishModel` / `republish_model` and the read-only variants
+   never call the option.
 
 ## 4. Readonly variant (`ReadonlyComponentVM<M>`)
 
@@ -371,16 +460,28 @@ toggle + change notification for VMs that want to opt in:
 
 ```
 ExpandableState : IExpandable, ICollapsible, IExpansionTogglable:
-    IsExpanded : bool                       # current state (read-only; mutate via Expand/Collapse/Toggle)
+    IsExpanded : bool                       # current state (read-only; mutate via Expand/Collapse/Toggle/SetExpanded)
     Expand() / Collapse() / ToggleExpansion()
+    SetExpanded(value)                      # true = Expand(), false = Collapse() (spec v3.30, ADR-0339)
     IsExpandedChanged : Observable<bool>    # emits on every change
     ExpandCommand : Command                 # CanExpand() / Expand()            (spec v3.30, ADR-0159)
     CollapseCommand : Command               # CanCollapse() / Collapse()
     ToggleExpansionCommand : Command        # CanToggleExpansion() / ToggleExpansion()
 ```
 
+`SetExpanded(value)` sets the state from a Boolean (ADR-0339). Its rules are:
+
+1. `SetExpanded(true)` has the same effect as `Expand()`, and `SetExpanded(false)`
+   the same effect as `Collapse()`.
+1. A call with the current value changes nothing: no `IsExpandedChanged`
+   emission and no `CanExecuteChanged` on the §8.1 commands.
+1. An effective call emits the new value once on `IsExpandedChanged`, and the
+   §8.1 commands raise `CanExecuteChanged` once through their trigger.
+1. After `dispose()` the call does nothing, as the verbs do.
+1. `IsExpanded` stays read-only; `SetExpanded` is a method, not a property setter.
+
 Rust exposes `IsExpandedChanged` as `expansion_changes()`, a hot
-`ValueStream<bool>` that sends the new value once per effective change and does
+`ReadOnlyValueStream<bool>` that sends the new value once per effective change and does
 not replay the current value to a new subscriber. Under concurrent changes, an
 older value is skipped when a newer change commits before it publishes, so the
 stream always ends on the current value (ADR-0206). Rust also keeps the
@@ -406,7 +507,9 @@ The helper is composition-friendly: VMs that want expand/collapse hold an
 
 The names follow each flavor's idiom (ADR-0006): C# `ExpandCommand`, Python
 `expand_command`, TypeScript and Swift `expandCommand`, and Rust
-`expand_command()`. The other two commands follow the same pattern.
+`expand_command()`. The other two commands follow the same pattern. A subscriber of
+`IsExpandedChanged` that fails does not stop the triggers; the change stream follows
+the stream-fed rules of chapter 03 §3.6.
 
 1. The predicate of each command is the matching `can*` check, and its task
    calls the matching verb. The task runs only when the predicate is true
@@ -438,19 +541,22 @@ Chapter 12 §7 holds the `CVM` IDs, §22 the `EXP` IDs, and §30 the `DISP` IDs.
 The table maps each ID to the rules of this chapter, and chapter 12 states the
 behavior of each ID.
 
-| IDs                    | Rules                                                               |
-| ---------------------- | ------------------------------------------------------------------- |
-| `CVM-001`              | §7 construction                                                     |
-| `CVM-002`              | §3 modeled variant                                                  |
-| `CVM-003`              | §4 readonly variant                                                 |
-| `CVM-004`              | §3.1 `ModeledHint`                                                  |
-| `CVM-005`              | §2 members                                                          |
-| `CVM-006`              | §5 built-in commands, §6 selection predicates                       |
-| `CVM-007`..`CVM-009`   | §2.3 dual-channel property notification helper                      |
-| `CVM-010`              | §3.3 explicit model republish                                       |
-| `CVM-011`              | §5 built-in commands, §6.1 `Parent` back-reference                  |
-| `CVM-012`              | §5 built-in commands, `ReconstructCommand` failure channel          |
-| `EXP-001`..`EXP-004`   | §8 `IExpandable` integration                                        |
-| `EXP-006`..`EXP-008`   | §8.1 expansion commands                                             |
-| `DISP-007`..`DISP-013` | §2.2 hub exposure and owned-resource registration (chapter 02 §2.3) |
-| `DISP-014`             | §3 modeled assignment after disposal (chapter 02 §7)                |
+| IDs                             | Rules                                                                   |
+| ------------------------------- | ----------------------------------------------------------------------- |
+| `CVM-001`                       | §7 construction                                                         |
+| `CVM-002`                       | §3 modeled variant                                                      |
+| `CVM-003`                       | §4 readonly variant                                                     |
+| `CVM-004`                       | §3.1 `ModeledHint`                                                      |
+| `CVM-005`                       | §2 members                                                              |
+| `CVM-006`                       | §5 built-in commands, §6 selection predicates                           |
+| `CVM-007`..`CVM-009`            | §2.3 dual-channel property notification helper                          |
+| `CVM-010`                       | §3.3 explicit model republish                                           |
+| `CVM-011`                       | §5 built-in commands, §6.1 `Parent` back-reference                      |
+| `CVM-012`                       | §5 built-in commands, `ReconstructCommand` failure channel              |
+| `CVM-013`                       | §3 modeled setter commits `Model` and `ModeledHint` together (ADR-0282) |
+| `CVM-014`..`CVM-016`            | §2.4 typed property stream                                              |
+| `CVM-017`                       | §3 and §3.4 model equality (ADR-0338)                                   |
+| `EXP-001`..`EXP-004`, `EXP-010` | §8 `IExpandable` integration, `SetExpanded` (ADR-0339)                  |
+| `EXP-006`..`EXP-009`            | §8.1 expansion commands                                                 |
+| `DISP-007`..`DISP-013`          | §2.2 hub exposure and owned-resource registration (chapter 02 §2.3)     |
+| `DISP-014`                      | §3 modeled assignment after disposal (chapter 02 §7)                    |

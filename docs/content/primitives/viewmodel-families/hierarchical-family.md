@@ -106,15 +106,13 @@ To dispose a node with its materialized descendants, walk the subtree
 depth-first. The recipe below disposes children before their parent, keeps
 going after a failed node, and rethrows the first failure, as spec 02 §7
 requires of a container. It is TypeScript; the same walk applies in every
-flavor. A Swift or Rust port reads `tryChildren()` or `try_children()` in place
-of `children`, so an invalid factory result returns an error instead of
-stopping the process.
+flavor.
 
 <!-- checked-snippet: langs/typescript/tests/unit/hierarchicalSubtreeDisposalRecipe.test.ts#dispose-subtree -->
 
 ```typescript
 interface DisposableTreeNode {
-  readonly children: readonly DisposableTreeNode[];
+  materializedSubtree(): readonly DisposableTreeNode[];
   dispose(): void;
 }
 
@@ -132,18 +130,19 @@ function disposeSubtree(node: DisposableTreeNode): void {
       }
     }
   };
-  for (const child of [...node.children]) attempt(() => disposeSubtree(child));
-  attempt(() => node.dispose());
+  for (const member of [...node.materializedSubtree()].reverse()) {
+    attempt(() => member.dispose());
+  }
   if (failed) throw firstError;
 }
 ```
 
-Reading `children` builds a lazy level without constructing it. The recipe
-therefore builds children that were never shown, and then disposes them. It
-reaches only the current children. A node that was reparented into another tree
-is no longer in this subtree. A node that `invalidateChildren` drops stays live
-with a null parent. The caller disposes each dropped node. To keep references
-to those nodes, read `children` before you invalidate the cache.
+The recipe reads `materializedSubtree()`, so it never calls a children factory:
+a lazy level that was never shown stays unloaded. It reaches only the current
+children. A node that was reparented into another tree is no longer in this
+subtree. A node that `invalidateChildren` drops stays live with a null parent.
+The caller disposes each dropped node. To keep references to those nodes, read
+`children` before you invalidate the cache.
 
 ## 6.2.7.5. Progressive Batch Hydration
 
@@ -190,9 +189,11 @@ forest roots, alias parent IDs, and creation of registered domain nodes.
 
 ## 6.2.7.6. Tracking A Current Node
 
-A tree node cannot be the `Current` item of a container, so its inherited
-`select()` does nothing. Compose a `TreeSelection` on the tree's root instead
-(spec 18 §10, ADR-0164). It holds one current node:
+A node that only a tree holds has no container, so its inherited `select()`
+does nothing; a node that a composite also holds can be that composite's
+`Current` (spec 18 §10). To track one current node per tree, compose a
+`TreeSelection` on the tree's root (spec 18 §10, ADR-0164). It holds one
+current node:
 
 - Only a node that reaches the root through its parent links can be selected.
   No node on that path may be disposed. The check reads parent links only, so
@@ -239,24 +240,25 @@ hub. So a transfer to a tree on another hub also clears the selection.
 | Parked count          | `ParkedAttachCount`                  | `parked_attach_count`                | `parkedAttachCount`                  | `parkedAttachCount`                     | `parked_attach_count()`                    |
 | Current node          | `TreeSelection<TModel, TVM>`         | `TreeSelection[TVM]`                 | `TreeSelection<TVM>`                 | `TreeSelection<TModel, TVM>`            | `TreeSelection<M, N = ()>`                 |
 | Checked children read | `Children` (throws)                  | `children` (raises)                  | `children` (throws)                  | `tryChildren()`                         | `try_children()`                           |
+| Materialized check    | `IsChildrenMaterialized`             | `is_children_materialized`           | `isChildrenMaterialized`             | `isChildrenMaterialized`                | `is_children_materialized()`               |
+| Materialized subtree  | `MaterializedSubtree()`              | `materialized_subtree()`             | `materializedSubtree()`              | `materializedSubtree()`                 | `materialized_subtree()`                   |
 
 ## 6.2.7.8. Example
 
-The TypeScript React Notes Workspace showcase builds its notebooks tree from
-`HierarchicalVM` nodes. Its `NotebooksRootVM` keeps a hidden root node and a
-`TreeSelection` for the current notebook. The C#, Python, and Swift showcases
-do **not** subclass `HierarchicalVM`: each `NotebooksRootVM` owns a flat
-notebook collection plus `roots` / `childrenOf` / `walk` projections and
-republishes `TreeStructureChangedMessage`. The Rust TUI companion keeps a plain
-`NotebooksVm` list instead.
+The Python Textual and TypeScript React Notes Workspace showcases build their
+notebooks tree from `HierarchicalVM` nodes. Each `NotebooksRootVM` keeps a
+hidden root node and a `TreeSelection` for the current notebook. The C# and
+Swift showcases do **not** subclass `HierarchicalVM`: each `NotebooksRootVM`
+owns a flat notebook collection plus `roots` / `childrenOf` / `walk` projections
+and republishes `TreeStructureChangedMessage`. The Rust TUI companion keeps a
+plain `NotebooksVm` list instead.
 
 Use `HierarchicalVM` when the VM graph should actually be recursive:
 
 These concise examples show the canonical builder path per flavor. C#, Swift,
 and TypeScript use `TestNode`, a minimal `HierarchicalVM` subclass that each
 snippet assumes, as their concrete recursive node;
-Python can build plain `HierarchicalVM` directly and uses `vm_factory(...)` only
-when a subclass is required.
+Python passes `HierarchicalVM` itself to `vm_factory(...)` for plain nodes.
 
 === "C#"
 
@@ -279,6 +281,7 @@ when a subclass is required.
         .model("root")
         .children_factory(lambda _parent: [])
         .services(hub, dispatcher)
+        .vm_factory(HierarchicalVM)
         .build()
     )
     ```
@@ -331,8 +334,8 @@ not simply because the UI displays indentation.
   cycles.
 - Using a mutable or call-dependent batch key selector. Parked nodes are retried
   with the next call's selectors, so key semantics must stay stable.
-- Calling a node's inherited `select()` to make it current. A tree node has no
-  container; use `TreeSelection` (§6.2.7.6).
+- Calling the inherited `select()` of a node that no container holds. It does
+  nothing; use `TreeSelection` (§6.2.7.6).
 - Treating `park` as a general retry queue. Only missing-parent items park;
   duplicates, cycles, and invalid links are terminal results.
 

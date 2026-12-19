@@ -13,6 +13,9 @@ namespace VMx.Commands;
 /// - Task receives a <see cref="CancellationToken"/> linked to both the in-flight
 ///   <see cref="Cancel"/> source and any token supplied to <see cref="ExecuteAsync"/>.
 /// - Predicate null → <see cref="CanExecute"/> returns true when idle.
+/// - Reason function (spec/04 §5.1, ADR-0330): a non-null reason makes <see cref="CanExecute"/>
+///   false and <see cref="BlockedReason"/> returns it; a reason function that throws is treated as
+///   a throwing predicate. <see cref="BlockedReason"/> returns null while disposed or in flight.
 /// - While an execution is in flight, <see cref="CanExecute"/> returns false (so the
 ///   command cannot double-run), and <see cref="CanExecuteChanged"/> fires when the
 ///   in-flight state flips on start and on completion.
@@ -25,10 +28,11 @@ namespace VMx.Commands;
 ///   instead of being swallowed (mirrors ConfirmationDecoratorCommand, ADR-0049).
 /// - Builder is IMMUTABLE (BLD-001): every setter returns a NEW builder instance.
 /// </summary>
-public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
+public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDisposable
 {
     private readonly Func<CancellationToken, Task>? _task;
     private readonly Func<bool>? _predicate;
+    private readonly Func<string?>? _blockedReason;
     private readonly bool _throwOnCancel;
     private readonly List<IDisposable> _triggerSubscriptions = [];
     private readonly Subject<Exception> _errors = new();
@@ -36,6 +40,7 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
     private CancellationTokenSource? _cts;
     private bool _isAdmitting;
     private bool _isExecuting;
+    // Read together with other state under _gate; see ADR-0068.
     private bool _disposed;
     // First cancellation channel to affect the current execution. Interlocked
     // ordering prevents a later command cancel from hiding an external one.
@@ -47,11 +52,13 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
     internal AsyncRelayCommand(
         Func<CancellationToken, Task>? task,
         Func<bool>? predicate,
+        Func<string?>? blockedReason,
         bool throwOnCancel,
         IReadOnlyList<IObservable<Unit>> triggers)
     {
         _task = task;
         _predicate = predicate;
+        _blockedReason = blockedReason;
         _throwOnCancel = throwOnCancel;
         foreach (var t in triggers)
             _triggerSubscriptions.Add(t.Subscribe(_ => RaiseFromTrigger()));
@@ -78,11 +85,12 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
     /// keeps its throw behavior — await it directly to handle the error inline.
     /// Cancellations never reach this channel. Completes on <see cref="Dispose"/>.
     /// </summary>
-    public IObservable<Exception> Errors => _errors.AsObservable();
+    public IObservable<Exception> Errors => _errors.CompletesAfterDispose();
 
     /// <summary>
-    /// Returns false while an execution is in flight; otherwise true if no predicate is
-    /// configured, or the predicate's result. A throwing predicate returns false.
+    /// Returns false while an execution is in flight; otherwise true if neither a predicate nor
+    /// a reason function is configured, or the predicate holds and the reason function returns
+    /// null. A throwing predicate or reason function returns false.
     /// </summary>
     public bool CanExecute(object? parameter)
     {
@@ -90,9 +98,9 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
         {
             if (_disposed || _isAdmitting || _isExecuting) return false;
         }
-        if (_predicate is null) return true;
+        if (_predicate is null && _blockedReason is null) return true;
         bool allowed;
-        try { allowed = _predicate(); }
+        try { allowed = PassesPredicateAndReason(); }
         catch { return false; }
         lock (_gate)
         {
@@ -101,10 +109,41 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
     }
 
     /// <summary>
+    /// Returns the application text that explains why the command is blocked, or null when no
+    /// reason applies. Returns null when no reason function is configured, while the command is
+    /// disposed or in flight (the function is not called), or when the function throws.
+    /// </summary>
+    public string? BlockedReason()
+    {
+        if (_blockedReason is null) return null;
+        lock (_gate)
+        {
+            if (_disposed || _isAdmitting || _isExecuting) return null;
+        }
+        string? reason;
+        try { reason = _blockedReason(); }
+        catch { return null; }
+        lock (_gate)
+        {
+            return _disposed || _isAdmitting || _isExecuting ? null : reason;
+        }
+    }
+
+    /// <summary>Returns <see cref="BlockedReason()"/>.</summary>
+    /// <param name="parameter">Ignored; the reason function takes no argument (spec 04 §10.1).</param>
+    string? IReasonedCommand.BlockedReason(object? parameter) => BlockedReason();
+
+    // The predicate gates first. The reason function runs only once the predicate holds, and a
+    // non-null reason blocks the command (spec/04 §5.1, rule 2). A throw is the caller's to catch.
+    private bool PassesPredicateAndReason() =>
+        (_predicate is null || _predicate()) && (_blockedReason is null || _blockedReason() is null);
+
+    /// <summary>
     /// Fire-and-forget entry-point: starts <see cref="ExecuteAsync"/> and returns
     /// immediately. A faulting task is routed to <see cref="Errors"/> (cancellation is
     /// already swallowed by the non-throwing default).
     /// </summary>
+    /// <param name="parameter">Ignored; the task receives only the cancellation token (spec 04 §10.1).</param>
     public void Execute(object? parameter) =>
         _ = ExecuteAsync(parameter).ContinueWith(
             t => EmitError(t.Exception!.GetBaseException()),
@@ -138,6 +177,8 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
     }
 
     /// <inheritdoc/>
+    /// <param name="parameter">Ignored; the task receives only the cancellation token (spec 04 §10.1).</param>
+    /// <param name="cancellationToken">A caller token linked to the task's token (spec 04 §10.1).</param>
     public async Task ExecuteAsync(object? parameter = null, CancellationToken cancellationToken = default)
     {
         if (_task is null) return;
@@ -147,7 +188,7 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
         ExceptionDispatchInfo? firstError = null;
         try
         {
-            RaiseCanExecuteChanged();
+            RaiseStartNotification();
             try
             {
                 await _task(cts.Token).ConfigureAwait(false);
@@ -218,8 +259,10 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
     }
 
     /// <summary>
-    /// Cancels any in-flight execution, disposes trigger subscriptions, and completes
-    /// the <see cref="Errors"/> channel. Idempotent.
+    /// Cancels any in-flight execution, sends one <see cref="CanExecuteChanged"/>
+    /// notification once the command is inert, disposes trigger subscriptions, and
+    /// completes the <see cref="Errors"/> channel. Idempotent: a repeated disposal
+    /// sends no notification (spec/04 §10.2, ADR-0311).
     /// </summary>
     public void Dispose()
     {
@@ -238,6 +281,10 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
         ExceptionDispatchInfo? firstError = null;
         if (cts is not null)
             FirstFailure.Capture(ref firstError, () => CancelIgnoringDisposed(cts));
+        // Raised directly, not through RaiseCanExecuteChanged, which returns early
+        // once _disposed is set. Mirrors RelayCore.Dispose (ADR-0222, ADR-0311).
+        var raiseError = FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty));
+        firstError ??= raiseError;
         foreach (var subscription in _triggerSubscriptions)
             FirstFailure.Capture(ref firstError, subscription.Dispose);
         FirstFailure.Capture(ref firstError, _errors.OnCompleted);
@@ -257,7 +304,7 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
         }
 
         bool allowed;
-        try { allowed = _predicate?.Invoke() ?? true; }
+        try { allowed = PassesPredicateAndReason(); }
         catch { allowed = false; }
 
         lock (_gate)
@@ -304,8 +351,16 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
         catch { /* stream-fed route: discard (spec/03 §3.6) */ }
     }
 
+    // The execution-start notification is stream-fed: a failing observer is
+    // discarded and the run still starts (spec/03 §3.6, ADR-0276).
+    private void RaiseStartNotification()
+    {
+        try { RaiseCanExecuteChanged(); }
+        catch { /* stream-fed route: discard (spec/03 §3.6, ADR-0276) */ }
+    }
+
     /// <summary>Returns a new immutable builder for <see cref="AsyncRelayCommand"/>.</summary>
-    public static AsyncRelayCommandBuilder Builder() => new();
+    public static AsyncRelayCommandBuilder Builder() => AsyncRelayCommandBuilder.CreateEmpty();
 }
 
 /// <summary>
@@ -316,38 +371,52 @@ public sealed class AsyncRelayCommandBuilder
 {
     private readonly Func<CancellationToken, Task>? _task;
     private readonly Func<bool>? _predicate;
+    private readonly Func<string?>? _blockedReason;
     private readonly bool _throwOnCancel;
     private readonly IReadOnlyList<IObservable<Unit>> _triggers;
 
-    /// <summary>Creates an empty builder (no task, predicate, or triggers).</summary>
+    /// <summary>Creates an empty builder (no task, predicate, reason, or triggers).</summary>
+    [Obsolete("Use AsyncRelayCommand.Builder(). The public constructor is removed in the next major version (#1586).")]
     public AsyncRelayCommandBuilder()
-        : this(null, null, false, Array.Empty<IObservable<Unit>>())
+        : this(null, null, null, false, Array.Empty<IObservable<Unit>>())
     {
     }
+
+    // The static Builder() entry point uses this, not the obsolete public constructor.
+    internal static AsyncRelayCommandBuilder CreateEmpty() => new(null, null, null, false, Array.Empty<IObservable<Unit>>());
 
     private AsyncRelayCommandBuilder(
         Func<CancellationToken, Task>? task,
         Func<bool>? predicate,
+        Func<string?>? blockedReason,
         bool throwOnCancel,
         IReadOnlyList<IObservable<Unit>> triggers)
     {
         _task = task;
         _predicate = predicate;
+        _blockedReason = blockedReason;
         _throwOnCancel = throwOnCancel;
         _triggers = triggers;
     }
 
     /// <summary>Sets the cancellable async task. Returns a new builder.</summary>
     public AsyncRelayCommandBuilder Task(Func<CancellationToken, Task> task)
-        => new(task, _predicate, _throwOnCancel, _triggers);
+        => new(task, _predicate, _blockedReason, _throwOnCancel, _triggers);
 
     /// <summary>Sets the predicate gating <c>CanExecute</c>. Returns a new builder.</summary>
     public AsyncRelayCommandBuilder Predicate(Func<bool> predicate)
-        => new(_task, predicate, _throwOnCancel, _triggers);
+        => new(_task, predicate, _blockedReason, _throwOnCancel, _triggers);
+
+    /// <summary>
+    /// Sets the reason function gating <c>CanExecute</c> and returned by <c>BlockedReason()</c>.
+    /// A non-null result blocks the command (spec/04 §5.1, ADR-0330). Returns a new builder.
+    /// </summary>
+    public AsyncRelayCommandBuilder BlockedReason(Func<string?> blockedReason)
+        => new(_task, _predicate, blockedReason, _throwOnCancel, _triggers);
 
     /// <summary>Adds a trigger observable (additive). Returns a new builder.</summary>
     public AsyncRelayCommandBuilder Triggers(IObservable<Unit> trigger)
-        => new(_task, _predicate, _throwOnCancel, _triggers.Append(trigger).ToArray());
+        => new(_task, _predicate, _blockedReason, _throwOnCancel, _triggers.Append(trigger).ToArray());
 
     /// <summary>
     /// Opts into the throwing-on-cancel mode (default off): when enabled, a cancelled
@@ -355,9 +424,9 @@ public sealed class AsyncRelayCommandBuilder
     /// <c>ExecuteAsync</c> rather than completing normally. Returns a new builder.
     /// </summary>
     public AsyncRelayCommandBuilder ThrowOnCancel(bool throwOnCancel = true)
-        => new(_task, _predicate, throwOnCancel, _triggers);
+        => new(_task, _predicate, _blockedReason, throwOnCancel, _triggers);
 
     /// <summary>Builds the <see cref="AsyncRelayCommand"/> (succeeds even with no task).</summary>
     public AsyncRelayCommand Build()
-        => new(_task, _predicate, _throwOnCancel, _triggers);
+        => new(_task, _predicate, _blockedReason, _throwOnCancel, _triggers);
 }

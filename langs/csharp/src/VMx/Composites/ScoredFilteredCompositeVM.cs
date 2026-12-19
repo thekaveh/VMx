@@ -26,13 +26,20 @@ public sealed class ScoredFilteredCompositeVM<VM> : FilteredCompositeVM<VM>
     }
 
     /// <inheritdoc/>
-    protected override IReadOnlyList<VM> OrderedVisible() =>
-        Source.Select((vm, index) => new { Vm = vm, Index = index, Score = _scorer(vm) })
+    protected override IReadOnlyList<VM> OrderedVisible()
+    {
+        // Descending score, then the comparer (when set), then source order (ADR-0306).
+        var byScore = Source.Select((vm, index) => new { Vm = vm, Index = index, Score = _scorer(vm) })
             .Where(entry => entry.Score is not null)
-            .OrderByDescending(entry => entry.Score!.Value)
+            .OrderByDescending(entry => entry.Score!.Value);
+        var byComparer = Comparer is null
+            ? byScore
+            : byScore.ThenBy(entry => entry.Vm, Comparer);
+        return byComparer
             .ThenBy(entry => entry.Index)
             .Select(entry => entry.Vm)
             .ToArray();
+    }
 
     /// <summary>Recompute scores and ordering.</summary>
     public void RefreshScores() => Recompute();

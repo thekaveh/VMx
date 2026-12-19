@@ -9,8 +9,9 @@
 // terms (issue #1070).
 //
 import Combine
-import XCTest
 import VMx
+import XCTest
+
 @testable import NotesShowcaseCore
 
 /// Repository whose `searchNotes` calls wait while the test holds them.
@@ -114,7 +115,9 @@ private final class HeldSearchRepository: NoteRepository, @unchecked Sendable {
 
     func saveNote(_ note: NoteModel) async throws { try await store.saveNote(note) }
     func deleteNote(id: String) async throws { try await store.deleteNote(id: id) }
-    func addNotebook(_ notebook: NotebookModel) async throws { try await store.addNotebook(notebook) }
+    func addNotebook(_ notebook: NotebookModel) async throws {
+        try await store.addNotebook(notebook)
+    }
     func export(
         notebooks: [NotebookModel],
         notes: [NoteModel],
@@ -131,12 +134,9 @@ final class GlobalSearchVMTests: XCTestCase {
     private func buildVM(repo: any NoteRepository, pageSize: Int = 5) throws -> GlobalSearchVM {
         try GlobalSearchVM.builder()
             .name("global-search")
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             .repository(repo)
             .pageSize(pageSize)
-            // Tests force each search through `searchNow()`; keep the
-            // debounced path idle for the test's lifetime.
-            .searchDebounce(.seconds(3600))
             .build()
     }
 
@@ -232,6 +232,26 @@ final class GlobalSearchVMTests: XCTestCase {
         XCTAssertTrue(vm.results.isEmpty)
     }
 
+    func testSearchTerm_notifiesOnlyOnAChange_andTheFirstFetchUsesIt() async throws {
+        let repo = HeldSearchRepository()
+        repo.release()
+        let vm = try buildVM(repo: repo)
+        defer { vm.dispose() }
+        var notified: [String] = []
+        var cancellables = Set<AnyCancellable>()
+        vm.propertyChanged.sink { notified.append($0) }.store(in: &cancellables)
+
+        vm.searchTerm = "review"
+        vm.searchTerm = "review"
+        XCTAssertEqual(["searchTerm"], notified, "a repeated term notifies nothing")
+
+        vm.searchNow()
+        await settle(vm, repo, fetches: 1)
+        XCTAssertEqual(["review"], repo.terms)
+        XCTAssertFalse(vm.results.isEmpty)
+        XCTAssertTrue(vm.results.allSatisfy { matches($0, "review") })
+    }
+
     private func matches(_ note: NoteVM, _ term: String) -> Bool {
         note.model.matches(searchTerm: term)
     }
@@ -301,7 +321,9 @@ final class GlobalSearchVMTests: XCTestCase {
         try await runLoadMoreThenSearchRace(emptyLaterPages: false)
     }
 
-    func testLoadMore_ofAnEmptyPage_thenASearchBeforeItsTaskStarts_endsOnTheCurrentTerm() async throws {
+    func testLoadMore_ofAnEmptyPage_thenASearchBeforeItsTaskStarts_endsOnTheCurrentTerm()
+        async throws
+    {
         try await runLoadMoreThenSearchRace(emptyLaterPages: true)
     }
 
@@ -413,7 +435,12 @@ final class GlobalSearchVMTests: XCTestCase {
     private final class EventCounter: @unchecked Sendable {
         private let lock = NSLock()
         private var count = 0
-        func next() -> Int { lock.withLock { count += 1; return count } }
+        func next() -> Int {
+            lock.withLock {
+                count += 1
+                return count
+            }
+        }
     }
 
     /// Runs the order in which the load discards the refresh. The second

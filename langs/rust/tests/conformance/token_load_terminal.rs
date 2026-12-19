@@ -13,7 +13,7 @@ use std::{
 };
 use vmx::{
     CollectionChangeAction, ComponentVm, Message, MessageHub, NullDispatcher, Subscription,
-    TokenPagedComposition,
+    TokenPagedComposition, VmxResult,
 };
 
 const BOUND: Duration = Duration::from_secs(5);
@@ -46,22 +46,22 @@ impl Backend {
         }
     }
 
-    fn fetch(&self, token: Option<u8>) -> Page {
+    fn fetch(&self, token: Option<u8>) -> VmxResult<Page> {
         self.calls.lock().unwrap().push(token);
         if token.is_none() && self.hold_first_page.swap(false, Ordering::SeqCst) {
             self.started_tx.lock().unwrap().send(()).unwrap();
-            return self
+            return Ok(self
                 .release_rx
                 .lock()
                 .unwrap()
                 .recv_timeout(BOUND)
-                .expect("the held first-page fetch was released");
+                .expect("the held first-page fetch was released"));
         }
         match token {
             // Page 1. Before the fix a gated-out load refetched it here.
-            None => (vec![1], Some(1)),
-            Some(1) => (vec![101], Some(2)),
-            Some(_) => (vec![999], None),
+            None => Ok((vec![1], Some(1))),
+            Some(1) => Ok((vec![101], Some(2))),
+            Some(_) => Ok((vec![999], None)),
         }
     }
 
@@ -77,8 +77,8 @@ impl Backend {
     fn auto_construct_pager(&self) -> TokenPagedComposition<Vm, u8> {
         let backend = self.clone();
         TokenPagedComposition::with_auto_construct_loader(None, move |token| {
-            let (ids, next) = backend.fetch(token);
-            (ids.into_iter().map(vm).collect(), next)
+            let (ids, next) = backend.fetch(token)?;
+            Ok((ids.into_iter().map(vm).collect(), next))
         })
     }
 }
@@ -132,8 +132,8 @@ fn count_resets<T: Keyed>(
 }
 
 fn load_two_pages<T: Keyed>(pages: &TokenPagedComposition<T, u8>) {
-    pages.load_next();
-    pages.load_next();
+    pages.load_next().unwrap();
+    pages.load_next().unwrap();
     assert_eq!(keys(pages), [1, 101]);
     assert_eq!(pages.current_token(), Some(2));
 }
@@ -154,11 +154,13 @@ fn terminal_commit_after_admission<T: Keyed>(
         .can_execute_changed()
         .subscribe(move |_| {
             if armed.swap(false, Ordering::SeqCst) {
-                writer.load_more(|_| (vec![T::make(555)], None));
+                writer
+                    .load_more(|_| Ok((vec![T::make(555)], None)))
+                    .unwrap();
             }
         });
 
-    pages.load_next();
+    pages.load_next().unwrap();
     drop(hook);
 
     assert_eq!(keys(&pages), [1, 101, 555]);
@@ -206,7 +208,9 @@ fn gated_out_load_keeps_a_later_refresh<T: Keyed>(
             if !armed.swap(false, Ordering::SeqCst) {
                 return;
             }
-            writer.load_more(|_| (vec![T::make(555)], None));
+            writer
+                .load_more(|_| Ok((vec![T::make(555)], None)))
+                .unwrap();
             // A later refresh starts and holds its fetch before the load body.
             backend.hold_first_page.store(true, Ordering::SeqCst);
             writer.refresh_command().execute();
@@ -215,7 +219,7 @@ fn gated_out_load_keeps_a_later_refresh<T: Keyed>(
         }
     });
 
-    pages.load_next();
+    pages.load_next().unwrap();
     drop(hook);
     assert_eq!(*refresh_started.lock().unwrap(), Some(true));
     assert_eq!(keys(&pages), [1, 101, 555]);

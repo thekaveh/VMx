@@ -57,8 +57,11 @@ di_tag="csharp-dependency-injection-v${di_version}"
 ```
 
 Publish core first, then Notifications, then DI after each preceding public
-artifact verifies. Both companions pack with the core dependency floor
-`VMx >= <core_version>` for net8.0 and netstandard2.0. DI is at
+artifact verifies. DI packs with the core dependency floor
+`VMx >= <core_version>` for net8.0 and netstandard2.0. Notifications calls
+`VMx` internals, so it packs with `[<core_version>, <next core major>.0.0)`,
+for example `[3.30.0, 4.0.0)`, and a VMx major release also needs a
+Notifications release built against it (ADR-0411). DI is at
 packaging-only patch 2.1.1 because, before package-specific tags, DI 2.1.0
 would have reused the immutable core tag `csharp-v2.1.0`. Never rewind the DI
 version or reuse that tag.
@@ -72,6 +75,10 @@ version or reuse that tag.
    `VMx`, `## [<package> X.Y.Z]` for a companion) with the release date,
    immediately before its tag, so the heading date equals the tag date
    (`CONTRIBUTING.md` §4.3).
+      For the first NuGet release of a package, the same PR checks that its
+      section starts with a note, above the first `###` subheading or the first
+      bullet, that names the earlier sections the package also contains. The
+      `VMx` note names the 1.0.0 to 3.29.0 sections.
 2. From a clean current `origin/main`, confirm the tag and NuGet version are
    absent. For example:
 
@@ -101,8 +108,8 @@ checks versions, tags, and release notes. CI also verifies main ancestry and
 exact tag/project selection, locked restore, the transitive vulnerability
 listing, Release format/build/tests, every public project pack, exact `.nupkg`
 and `.snupkg` allowlists, metadata, repository SHA, framework assets,
-dependency floors, and clean local net8.0 and netstandard2.0 consumers. Only
-the tag-selected main/symbol pairs enter the publish artifact.
+dependency floors and ranges, and clean local net8.0 and netstandard2.0
+consumers. Only the tag-selected main/symbol pairs enter the publish artifact.
 
 Each main package ships its own README from `langs/csharp/packaging/<package>/`,
 not the repository README, because a `.nupkg` carries none of the repository
@@ -177,6 +184,13 @@ necessary, unlist the broken version from its NuGet
 management page and explain the replacement in release notes. Never silently
 replace a package or reuse its tag.
 
+### 5.4 GitHub Release failed
+
+`csharp-release-notes` failed after NuGet accepted the package and both consumer
+jobs passed. Follow [CONTRIBUTING
+§4.6](../../CONTRIBUTING.md#46-failed-github-release-step); the release title is
+`C# NuGet <package id> X.Y.Z`.
+
 ## 6. Documentation and compatibility
 
 `MinSpecVersion` declares the feature/spec level while companion package
@@ -184,3 +198,36 @@ versions remain independent.
 
 After the selected package's artifact, symbols, consumers, and GitHub Release
 verify, update the documentation as the release invariants describe.
+
+In the same follow-up PR, move the public-API baseline of each released
+package to the release
+([CONTRIBUTING §2.8](../../CONTRIBUTING.md#28-public-api-baselines)). Run the
+block below from the repository root once per released project: set `project`
+to `langs/csharp/src/VMx`, `langs/csharp/src/VMx.Notifications` or
+`langs/csharp/src/VMx.Extensions.DependencyInjection`. It moves every member
+line of `PublicAPI.Unshipped.txt` into `PublicAPI.Shipped.txt` in ordinal
+order, deletes the member of each `*REMOVED*` line from
+`PublicAPI.Shipped.txt`, and keeps `#nullable enable` as the first line of both
+files. `langs/csharp/src/VMx/PublicAPI/net8.0/PublicAPI.Shipped.txt` has no
+`Unshipped` file and does not change.
+
+```bash
+project=langs/csharp/src/VMx
+python3 - "$project" <<'EOF'
+import sys
+from pathlib import Path
+
+HEADER = "#nullable enable"
+project = Path(sys.argv[1])
+shipped_file = project / "PublicAPI.Shipped.txt"
+unshipped_file = project / "PublicAPI.Unshipped.txt"
+shipped = [line for line in shipped_file.read_text(encoding="utf-8").splitlines() if line and line != HEADER]
+unshipped = [line for line in unshipped_file.read_text(encoding="utf-8").splitlines() if line and line != HEADER]
+removed = {line.removeprefix("*REMOVED*") for line in unshipped if line.startswith("*REMOVED*")}
+added = {line for line in unshipped if not line.startswith("*REMOVED*")}
+merged = sorted((set(shipped) - removed) | added)
+shipped_file.write_text("\n".join([HEADER, *merged]) + "\n", encoding="utf-8")
+unshipped_file.write_text(HEADER + "\n", encoding="utf-8")
+EOF
+(cd langs/csharp && dotnet build VMx.sln -c Release)
+```

@@ -3,9 +3,9 @@
 This page pairs each misuse with the shipped primitive that replaces it.
 Entries 1 to 12 are anti-patterns. Each gives the code shape, the cost with a
 citation, the replacement in every flavor and a corrected snippet. Entries 13 to
-19 are patterns: each gives when to use the shape and a snippet. A snippet
-marked `checked-snippet` is compared with a tested source by `make docs-check`.
-Code shapes are illustrations and are not checked.
+21 are patterns: each gives when to use the shape and a snippet or a rule list.
+A snippet marked `checked-snippet` is compared with a tested source by
+`make docs-check`. Code shapes are illustrations and are not checked.
 
 Counts are scoped observations. Each names its repository, and a revision where
 the study gives one. Each comes from one study that used a prototype scanner or a
@@ -350,7 +350,7 @@ const saveCommand = RelayCommand.builder()
 
 **Cost.** Several booleans can hold two true values, or none. The one-key
 semantics and the modal stack must then be copied by hand. Spec 22 §3 defines
-both, and the discriminator page names the same pitfall (docs §6.2.9.3.6). That
+both, and the discriminator page names the same pitfall (docs §6.2.9.3.8). That
 a hand-written copy drifts is an inference. A study found 4 classes in aws-tui that
 keep a mode this way. The count needs type information, so it is a
 study count, not a scanner count.
@@ -433,8 +433,8 @@ a no-op (spec 02 §4), and the teardown section says not to add a consumer-side
 disposed flag to serialize teardown paths (docs §6.8.6). All four VMx starters
 keep such a flag, a count from a text search at this revision.
 
-**Replacement.** Read the base `Status`. Until #1614 decides a disposed predicate,
-the `Status` check is the replacement.
+**Replacement.** Read the base `Status`. VMx adds no disposed predicate
+(ADR-0418), so the `Status` check is the replacement.
 
 | Flavor     | Spelling                                   |
 | ---------- | ------------------------------------------ |
@@ -560,7 +560,7 @@ each child. Where a VM must send nothing, use the null hub.
 | C#         | `NullMessageHub.Instance` |
 | Python     | `NullMessageHub()`        |
 | TypeScript | `NullMessageHub.INSTANCE` |
-| Swift      | `NullMessageHub.INSTANCE` |
+| Swift      | `NullMessageHub.shared`   |
 | Rust       | `NullMessageHub::hub()`   |
 
 A private hub is correct when the tree is deliberately isolated: its messages
@@ -724,6 +724,19 @@ const visible = new FilteredCompositeVM(tabs, {
 });
 ```
 
+Map Home and End to `moveToFirstVisible()` and `moveToLastVisible()`. Set
+`wrap` to `true` for a menu whose arrows wrap at the ends.
+
+The view can also order its visible items. Each flavor takes an optional comparer
+at construction (Rust sets it after `new`) and through a setter: `SetComparer` in
+C#, `set_key` in Python, `setComparer` in TypeScript, `setOrder` in Swift and
+`set_order` in Rust. The comparer orders the items that pass the predicate, and
+equal items keep source order. On a scored view, the order is descending score,
+then the comparer, then source order. Setting or clearing the comparer recomputes
+the view and publishes one collection `Reset` and one `Changed`. Ordering runs
+after the filter and before the pager, so a pager pages the sorted items (spec 06
+§9, ADR-0306).
+
 ## 6.10.18. AsyncResourceVM With A Retained Previous Value
 
 **Use it when** a reload must keep the last value on screen. Set the retention
@@ -808,3 +821,99 @@ expect(__version__).toMatch(/^\d+\.\d+\.\d+$/);
 expect(__minSpecVersion__).toMatch(/^\d+\.\d+\.\d+$/);
 expect(ComponentVMBase).toBeTypeOf("function");
 ```
+
+## 6.10.20. An Optimistic Change With A Checked Rollback
+
+**Use it when** a view must show a change before the server confirms it.
+Apply the change at once, then send it. On failure, roll back only when no
+later change replaced the value: a revision counter that advances with
+every change tells. The error still reaches the command's error stream.
+VMx ships no optimistic-mutation adapter, and `FormVM` approval keeps
+saving first
+([ADR-0369](../../../spec/ADRs/0369-optimistic-change-is-a-recipe.md)).
+
+<!-- checked-snippet: langs/typescript/tests/unit/optimisticChangeRecipe.test.ts#optimistic-change -->
+
+```typescript
+class NoteRowVM extends ComponentVMBase {
+  readonly toggleStarCommand: AsyncRelayCommand;
+  readonly #id: string;
+  readonly #api: NotesApi;
+  #starred: boolean;
+  #revision = 0; // advances with every change of `starred`
+
+  constructor(
+    id: string,
+    starred: boolean,
+    api: NotesApi,
+    hub: IMessageHub,
+    dispatcher: IDispatcher,
+  ) {
+    super({ name: `note-row:${id}`, hub, dispatcher });
+    this.#id = id;
+    this.#api = api;
+    this.#starred = starred;
+    this.toggleStarCommand = this.own(
+      AsyncRelayCommand.builder()
+        .task(() => this.#toggleStar())
+        .build(),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  get starred(): boolean {
+    return this.#starred;
+  }
+
+  /** A value pushed by the server replaces any optimistic value. */
+  applyServerValue(starred: boolean): void {
+    this.#set(starred);
+  }
+
+  async #toggleStar(): Promise<void> {
+    const previous = this.#starred;
+    const mine = this.#set(!previous); // show the change at once
+    try {
+      await this.#api.setStarred(this.#id, !previous);
+    } catch (error) {
+      // Roll back only when no later change replaced this one.
+      if (this.#revision === mine && this.status !== ConstructionStatus.Disposed) {
+        this.#set(previous);
+      }
+      throw error; // reaches toggleStarCommand.errors
+    }
+  }
+
+  #set(starred: boolean): number {
+    this.#revision += 1;
+    if (starred !== this.#starred) {
+      this.#starred = starred;
+      this._notifyPropertyChanged("starred");
+    }
+    return this.#revision;
+  }
+}
+```
+
+## 6.10.21. View State Across Sessions
+
+**Use it when** a user expects the last selection, tab or navigation target
+back after a restart. VMx ships no store or capture contract (ADR-0426); the
+host owns both. Follow these rules:
+
+1. Capture plain data from public members: ids, keys and paths, never
+   view-model references or indices.
+1. Version the stored value. On a missing value, an unknown version or a parse
+   failure, start from the defaults and log once.
+1. Restore before you subscribe the writer that saves changes, so the restore
+   does not write the same value back.
+1. Resolve each saved id against the current data. Drop an id that no longer
+   exists and keep the default for it.
+1. Restore after the view-model is constructed, through the same members a
+   user action uses, so its rules and messages apply.
+1. A storage failure never breaks the view: catch it, log it and continue.
+1. Throttle frequent writes with a `DelayedTask` (chapter 11 §6.3), as the
+   draft-autosave recipe of the FormVM page does.

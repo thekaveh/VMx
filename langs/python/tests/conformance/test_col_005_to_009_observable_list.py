@@ -152,17 +152,17 @@ def test_COL_023_batch_end_count_notification_when_count_changes() -> None:
     count_at_reset: list[int] = []
     count_at_prop_changed: list[int] = []
 
-    sut.on_reset.subscribe(lambda _: (call_order.append("reset"), count_at_reset.append(sut.count)))
-    sut.on_property_changed.subscribe(
-        lambda name: (
-            (
-                call_order.append(f"property_changed:{name}"),
-                count_at_prop_changed.append(sut.count),
-            )
-            if name == "Count"
-            else None
-        )
-    )
+    def on_reset(_: None) -> None:
+        call_order.append("reset")
+        count_at_reset.append(sut.count)
+
+    def on_property_changed(name: str) -> None:
+        if name == "Count":
+            call_order.append(f"property_changed:{name}")
+            count_at_prop_changed.append(sut.count)
+
+    sut.on_reset.subscribe(on_reset)
+    sut.on_property_changed.subscribe(on_property_changed)
 
     # Add two items — count goes from 1 to 3
     with sut.batch_update():

@@ -104,6 +104,8 @@ hook with a closure returning `VmxResult<()>`. `HierarchicalVm`,
   terminal work. Long-lived resources SHOULD use the owned-resource helper in
   §2.3 when their cleanup fits an accepted resource shape.
 
+A Rust view-model releases its stored hooks, and a Rust `CompositeVm` its current selector and current-changed callback, when disposal completes; a closure set after that is dropped. A hook may therefore capture a clone of its own view-model: `dispose()` breaks the reference cycle (ADR-0289).
+
 The hooks preserve the per-construct vs. long-lived cleanup split without two
 public bags (ADR-0041, refined by ADR-0090). The container VMs of §6 and §7 use
 them to drive their child construct/destruct/dispose cascades. A leaf
@@ -259,8 +261,8 @@ emission is marshalled onto `IDispatcher.Foreground` (`11-threading.md §4`). C#
 async callers receive the original exception through the returned `Task` after
 rollback; a caller that used the synchronous fire-and-forget entry point has no
 returned outcome surface. Non-C# flavors expose no async lifecycle waiter, and
-Swift's non-throwing scheduler closure cannot redeliver a background hook error
-to the already-returned caller (ADR-0053, ADR-0109). `OnDispose` is **not**
+Swift sends a background hook error on the VM's `backgroundErrors` publisher
+after rollback (ADR-0409). `OnDispose` is **not**
 subject to rollback — `dispose()` is terminal and idempotent.
 
 This behavior is verified by `LIFE-014`. Coordination between an admitted hook
@@ -374,10 +376,9 @@ respect to other lifecycle operations on the same VM.
   covers the child-transition helper of §6.1.
 - The order in which children are constructed/destructed is unspecified,
   except as the next item says. Implementations MAY drive them sequentially or
-  concurrently. The reference implementations drive aggregates and the Rust
-  composites and groups sequentially. The C#, Python, TypeScript, and Swift
-  composites and groups start factory-populated children during population,
-  so background children in those containers can run concurrently. The parent
+  concurrently. The reference implementations drive aggregates sequentially. Every flavor's
+  composites and groups start factory-populated children during population, so
+  background children in those containers can run concurrently (ADR-0299). The parent
   observes its children's `ConstructionStatusChangedMessage` emissions to know
   when to finalize its own state. Because the default order is unspecified,
   subscribers MUST NOT rely on a particular child visitation order (VMX-046).
@@ -570,15 +571,26 @@ The member-disposal rules are:
    `InvalidOperationException` in C#, `RuntimeError` in Python, `Error` in
    TypeScript, a trap in Swift (ADR-0009), and `VmxError::OwnershipCycle` in
    Rust.
+1. **Owned members.** Registering a view-model that has a composite, group or
+   aggregate parent, or that another view-model registered, is a usage error and
+   registers nothing: `InvalidOperationException` in C#, `ValueError` in
+   Python, `Error` in TypeScript, a trap in Swift, and
+   `VmxError::InconsistentParent` in Rust.
+   Registering an owner above the view-model is a usage error with the error of
+   self-registration. The walk to find it goes up through container parents and,
+   where a view-model has none, through the view-model that registered it.
+   Registering a member again with the same view-model keeps one registration.
 1. **Lifecycle calls.** Member disposal follows the cascade rule of §7.2. A
    member dispose hook can call `construct()` or `destruct()` on its leaf.
    That call gets the lifecycle error, and the leaf commits no status other
    than `Disposed` (`LIFE-021`).
 
 A member is not a container child. It has no parent link and no selection
-state, and registration does not construct it. A leaf that wants reverse
-teardown registers its members in reverse order. Resources registered with
-`own` (§2.3) are still released after the parent publishes `Disposed`.
+state, and registration does not construct it. It records the view-model that
+registered it until that view-model takes its members for disposal. A leaf that
+wants reverse teardown registers its members in reverse order. Resources
+registered with `own` (§2.3) are still released after the parent publishes
+`Disposed`.
 
 ### 7.2 Lifecycle calls during the inline cascade
 
@@ -645,9 +657,11 @@ of each ID.
 | `LIFE-016`, `LIFE-017`, `LIFE-019`, `LIFE-020` | §6.1 child-transition helper                               |
 | `LIFE-023`, `LIFE-024`                         | §6.1 walk that waits on itself (ADR-0255)                  |
 | `LIFE-018`                                     | §7.1 depth-first member disposal                           |
+| `LIFE-025`                                     | §7.1 member registration refusals (ADR-0403)               |
 | `LIFE-021`                                     | §7.2 lifecycle calls during the inline cascade             |
 | `LIFE-022`                                     | §6 container walks and a `Disposed` child                  |
 | `DISP-001`                                     | §7 repeated parent disposal (chapter 01 §4, ADR-0084)      |
 | `DISP-007`..`DISP-011`                         | §2.3 owned resources                                       |
 | `DISP-012`, `DISP-013`                         | §2.3 shared hub; chapter 05 §2.2 hub exposure              |
 | `DISP-014`                                     | §7 modeled assignment after disposal                       |
+| `DISP-015`                                     | §7 late subscription after disposal (ADR-0310)             |

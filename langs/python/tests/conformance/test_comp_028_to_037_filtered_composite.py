@@ -135,6 +135,112 @@ def test_COMP_037_scored_filter_recomputes_order_when_scores_change() -> None:
     assert [vm.name for vm in sut.visible] == ["alpha", "bee"]
 
 
+@pytest.mark.conformance("COMP-062")
+def test_COMP_062_visible_move_without_current_starts_at_first() -> None:
+    src = source("alpha", "bee", "gamma")
+    clear = FilteredCompositeVM(
+        src,
+        predicate=lambda vm: True,
+        cursor_policy=FilteredCursorPolicy.CLEAR,
+    )
+    assert clear.current is None
+    clear.move_to_next_visible()
+    assert clear.current is src[0]
+
+    fresh = FilteredCompositeVM(src, predicate=lambda vm: True)
+    fresh.move_to_previous_visible()
+    assert fresh.current is src[0]
+
+    # On an empty projection every move leaves Current null.
+    empty = FilteredCompositeVM(source("alpha"), predicate=lambda _vm: False)
+    empty.move_to_next_visible()
+    assert empty.current is None
+    empty.move_to_previous_visible()
+    assert empty.current is None
+    empty.move_to_first_visible()
+    assert empty.current is None
+    empty.move_to_last_visible()
+    assert empty.current is None
+
+
+@pytest.mark.conformance("COMP-063")
+def test_COMP_063_first_and_last_visible_moves() -> None:
+    src = source("alpha", "bee", "amy", "gamma")
+    sut = FilteredCompositeVM(src, predicate=lambda vm: "a" in vm.name)
+    # Visible order: alpha, amy, gamma.
+    sut.current = sut.visible[1]
+    sut.move_to_last_visible()
+    assert sut.current is src[3]
+    sut.move_to_first_visible()
+    assert sut.current is src[0]
+    sut.move_to_first_visible()
+    assert sut.current is src[0]
+
+    # First and last follow the comparer order of Visible.
+    ordered = FilteredCompositeVM(
+        src,
+        predicate=lambda vm: "a" in vm.name,
+        key=lambda vm: vm.name,
+        reverse=True,
+    )
+    ordered.move_to_first_visible()
+    assert ordered.current is src[3]
+    ordered.move_to_last_visible()
+    assert ordered.current is src[0]
+
+
+@pytest.mark.conformance("COMP-064")
+def test_COMP_064_wrap_at_the_ends() -> None:
+    src = source("alpha", "bee", "gamma")
+    sut = FilteredCompositeVM(src, predicate=lambda vm: "a" in vm.name)
+    assert sut.wrap is False
+
+    # Without Wrap, both ends clamp.
+    sut.move_to_last_visible()
+    sut.move_to_next_visible()
+    assert sut.current is sut.visible[1]
+    sut.move_to_first_visible()
+    sut.move_to_previous_visible()
+    assert sut.current is sut.visible[0]
+
+    # With Wrap, next on the last selects the first and previous on the first selects the last.
+    sut.wrap = True
+    sut.move_to_last_visible()
+    sut.move_to_next_visible()
+    assert sut.current is sut.visible[0]
+    sut.move_to_previous_visible()
+    assert sut.current is sut.visible[-1]
+
+    # With one visible item that is current, Wrap changes nothing.
+    single = FilteredCompositeVM(source("alpha", "bee"), predicate=lambda vm: "a" in vm.name)
+    single.wrap = True
+    single.move_to_first_visible()
+    single.move_to_next_visible()
+    assert single.current is single.visible[0]
+    single.move_to_previous_visible()
+    assert single.current is single.visible[0]
+
+
+@pytest.mark.conformance("COMP-065")
+def test_COMP_065_move_fires_changed_once_per_effective_change() -> None:
+    src = source("alpha", "bee", "gamma")
+    sut = FilteredCompositeVM(src, predicate=lambda vm: "a" in vm.name)
+    sut.move_to_first_visible()
+    fired: list[None] = []
+    sut.on_changed.subscribe(lambda _: fired.append(None))
+
+    sut.move_to_next_visible()  # alpha -> gamma
+    assert len(fired) == 1
+    sut.move_to_next_visible()  # last item, no Wrap: no change
+    assert len(fired) == 1
+    sut.move_to_first_visible()  # gamma -> alpha
+    assert len(fired) == 2
+    sut.move_to_first_visible()  # already first: no change
+    assert len(fired) == 2
+    sut.wrap = True  # setting Wrap never fires Changed
+    assert len(fired) == 2
+
+
 def test_throwing_predicate_leaves_the_previous_projection_in_place() -> None:
     src = source("alpha", "beta")
     sut = FilteredCompositeVM(src, predicate=lambda _vm: True)

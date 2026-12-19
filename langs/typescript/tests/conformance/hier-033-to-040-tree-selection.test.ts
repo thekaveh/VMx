@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  CompositeVM,
   ConstructionStatus,
   HierarchicalVM,
   MessageHub,
@@ -9,6 +10,7 @@ import {
   ViewModelType,
 } from "../../src/index.js";
 import type { IMessage } from "../../src/index.js";
+import { withUnhandledErrors } from "../support/helpers.js";
 
 let factoryCalls = 0;
 
@@ -277,5 +279,84 @@ describe("HIER-040", () => {
     }).not.toThrow();
     expect(selection.current).toBeNull();
     expect(values).toEqual([]);
+  });
+});
+
+describe("HIER-046", () => {
+  it("a failing currentChanged subscriber stops no other subscriber", async () => {
+    const { root, a, aa } = buildTree();
+    const selection = new TreeSelection(root);
+    const label = (node: Node | null): string =>
+      node === null ? "nil" : node === a ? "A" : node === aa ? "AA" : "other";
+    const failing: string[] = [];
+    selection.currentChanged.subscribe({
+      next: (node) => {
+        failing.push(label(node));
+        throw new Error("subscriber failed");
+      },
+      complete: () => {
+        throw new Error("completion failed");
+      },
+    });
+    const values: string[] = [];
+    let completed = false;
+    selection.currentChanged.subscribe({
+      next: (node) => values.push(label(node)),
+      complete: () => {
+        completed = true;
+      },
+    });
+
+    // rxjs reports each subscriber failure; every call returns normally.
+    const unhandled = await withUnhandledErrors(() => {
+      expect(() => selection.select(a)).not.toThrow();
+      expect(() => selection.clear()).not.toThrow();
+      expect(() => selection.select(aa)).not.toThrow();
+      expect(() => root.removeChild(a)).not.toThrow();
+      expect(() => selection.dispose()).not.toThrow();
+    });
+
+    expect(unhandled).toHaveLength(5);
+    expect(failing).toEqual(["A", "nil", "AA", "nil"]);
+    expect(values).toEqual(["A", "nil", "AA", "nil"]);
+    expect(completed).toBe(true);
+    expect(selection.current).toBeNull();
+  });
+});
+
+describe("HIER-052", () => {
+  it("a tree node can also be a composite child and its current", () => {
+    const { hub, root, a } = buildTree();
+    const favorites = CompositeVM.builder<Node>()
+      .name("favorites")
+      .services(hub, RxDispatcher.immediate())
+      .children(() => [])
+      .build();
+    favorites.construct();
+    expect(a.canSelect()).toBe(false);
+
+    favorites.add(a);
+    a.construct();
+    a.select();
+
+    // Identity checks only: a deep equality on a node iterates its children.
+    expect(favorites.current).toBe(a);
+    expect(a.isCurrent).toBe(true);
+    expect(a.parent).toBe(root);
+
+    favorites.remove(a);
+
+    expect(favorites.current).toBeNull();
+    expect(a.isCurrent).toBe(false);
+    expect(a.status).not.toBe(ConstructionStatus.Disposed);
+    expect(root.children.includes(a)).toBe(true);
+    expect(a.parent).toBe(root);
+
+    favorites.add(a);
+    favorites.dispose();
+
+    expect(a.status).toBe(ConstructionStatus.Disposed);
+    expect(root.children.includes(a)).toBe(true);
+    expect(a.parent).toBe(root);
   });
 });

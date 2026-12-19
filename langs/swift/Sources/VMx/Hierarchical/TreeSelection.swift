@@ -1,11 +1,12 @@
+import Combine
 //
 // TreeSelection<TModel, TVM> — opt-in "one current node per tree" helper.
 //
-// A tree node cannot be the current item of a container: its inherited
-// `select()` delegates to the container back-reference, which tree nodes never
-// set. A consumer that needs one current node per tree composes this helper on
-// the tree's root (ADR-0164). The helper adds no `HierarchicalVM` member and
-// implements no capability on the nodes.
+// A node that only a tree holds cannot be a container's current item: tree
+// attachment does not set the container back-reference that its inherited
+// `select()` reads. A consumer that needs one current node per tree composes
+// this helper on the tree's root (ADR-0164). The helper adds no
+// `HierarchicalVM` member and implements no capability on the nodes.
 //
 // Leave-tree detection (spec/18 §10.2): while a node is current, the helper
 // subscribes to the hub of every node on the path current..root (one
@@ -22,7 +23,7 @@
 //
 // See spec/18-hierarchical-vm.md §10 and ADR-0164.
 //
-import Combine
+import Foundation
 
 /// Errors from `TreeSelection`.
 ///
@@ -32,6 +33,16 @@ import Combine
 ///   invalid-operation error the other flavors raise (ADR-0053).
 public enum TreeSelectionError: Error, Equatable {
     case notInTree
+}
+
+extension TreeSelectionError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .notInTree:
+            return "The node cannot be selected: it is not in the root's materialized tree, "
+                + "or it or one of its ancestors is disposed."
+        }
+    }
 }
 
 /// Tracks one current node in the materialized tree under a root node
@@ -168,7 +179,8 @@ public final class TreeSelection<TModel, TVM: AnyObject> {
             // Every TVM is a HierarchicalVM<TModel, TVM> (see HierarchicalVM's
             // header); the conditional cast keeps a foreign object non-fatal.
             guard let treeNode = vm as? Node,
-                  treeNode.status != .disposed else { return nil }
+                treeNode.status != .disposed
+            else { return nil }
             path.append(treeNode)
             if treeNode === root { return path }
             cursor = treeNode.parent

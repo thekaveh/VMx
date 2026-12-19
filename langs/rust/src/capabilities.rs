@@ -6,6 +6,7 @@ use super::{
     finish_with_first_failure, lock, retain_first_failure, Arc, AtomicBool, AtomicU64,
     ConstructionStatus, Message, MessageHub, Mutex, Ordering, RelayCommand, ValueStream, VmNode,
 };
+use crate::{MessageStream, ReadOnlyValueStream};
 
 /// Opt-in selection capability.
 pub trait Selectable {
@@ -336,7 +337,7 @@ impl ExpansionCore {
             });
             self.expanded_changed.send(Message::Custom {
                 sender_id: 0,
-                sender_name: "ExpandableState".to_string(),
+                sender_name: "ExpandableState".into(),
                 name: expanded.to_string(),
             });
         }
@@ -392,6 +393,25 @@ impl ExpandableState {
         self.core.set_expanded(false);
     }
 
+    /// Sets the state from a `bool`: `true` behaves as [`ExpandableState::expand`]
+    /// and `false` as [`ExpandableState::collapse`]. A call with the current
+    /// value publishes nothing, and a call after [`ExpandableState::dispose`]
+    /// does nothing.
+    ///
+    /// ```
+    /// use vmx::ExpandableState;
+    ///
+    /// let state = ExpandableState::new();
+    /// state.set_expanded(true);
+    /// assert!(state.is_expanded());
+    ///
+    /// state.set_expanded(false);
+    /// assert!(!state.is_expanded());
+    /// ```
+    pub fn set_expanded(&self, expanded: bool) {
+        self.core.set_expanded(expanded);
+    }
+
     /// Toggles the expansion state.
     pub fn toggle_expansion(&self) {
         self.core.toggle_expansion();
@@ -403,8 +423,8 @@ impl ExpandableState {
     /// message name; use [`expansion_changes`](Self::expansion_changes) to
     /// receive the new value as a `bool`. The expansion commands use this hub
     /// as their trigger.
-    pub fn expanded_changed(&self) -> MessageHub {
-        self.core.expanded_changed.clone()
+    pub fn expanded_changed(&self) -> MessageStream {
+        self.core.expanded_changed.clone().into()
     }
 
     /// Returns a typed stream of the new expansion value, one value per
@@ -416,11 +436,11 @@ impl ExpandableState {
     /// publishes, the older value is skipped, so the stream ends on the
     /// current value.
     ///
-    /// The returned handle shares the state's stream. Callers subscribe to
-    /// it and must not call `send` on it: only this state sends, so that
-    /// every value matches [`is_expanded`](Self::is_expanded).
-    pub fn expansion_changes(&self) -> ValueStream<bool> {
-        self.core.expansion_changes.clone()
+    /// The returned handle shares the state's stream and is subscribe-only
+    /// (ADR-0399): only this state sends, so that every value matches
+    /// [`is_expanded`](Self::is_expanded).
+    pub fn expansion_changes(&self) -> ReadOnlyValueStream<bool> {
+        self.core.expansion_changes.clone().into()
     }
 
     /// Returns the command that runs [`ExpandableState::expand`] when

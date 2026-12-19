@@ -2,6 +2,7 @@
 //!
 //! Spec: `spec/18-hierarchical-vm.md` §10; ADR-0164.
 
+use crate::ReadOnlyValueStream;
 use crate::{
     finish_with_first_failure, lock, retain_first_failure, Arc, AtomicU64, AtomicUsize,
     ConstructionStatus, HashMap, HashSet, HierarchicalVm, MessageHub, Mutex, Ordering,
@@ -13,9 +14,9 @@ type HubSubscriptions = HashMap<usize, Subscription>;
 
 /// One current node for the tree under a root [`HierarchicalVm`].
 ///
-/// A tree node cannot be the current item of a container, so a consumer that
-/// needs one current node per tree composes this helper on a tree node, its
-/// *root* (spec/18 §10, ADR-0164). The helper adds no member to
+/// A node that only a tree holds has no container that can make it current, so
+/// a consumer that needs one current node per tree composes this helper on a
+/// tree node, its *root* (spec/18 §10, ADR-0164). The helper adds no member to
 /// [`HierarchicalVm`] and implements no capability on the nodes.
 /// `TreeSelection<M, N>` follows the node type `HierarchicalVm<M, N>`, so the
 /// current node keeps its node data `N` (ADR-0202). `N` defaults to `()`.
@@ -309,8 +310,8 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Tre
     /// selection.select(&root).unwrap();
     /// assert_eq!(*names.lock().unwrap(), vec!["selected_node".to_string()]);
     /// ```
-    pub fn current_changed(&self) -> ValueStream<Option<HierarchicalVm<M, N>>> {
-        self.shared.changed.clone()
+    pub fn current_changed(&self) -> ReadOnlyValueStream<Option<HierarchicalVm<M, N>>> {
+        self.shared.changed.clone().into()
     }
 
     /// Releases the hub subscriptions, clears the selection without emitting,

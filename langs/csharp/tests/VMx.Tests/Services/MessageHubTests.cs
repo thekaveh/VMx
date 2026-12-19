@@ -679,10 +679,54 @@ public class MessageHubTests
     }
 
     [Fact]
-    public void Development_Drain_Diagnostic_Names_Message_Type()
+    public void LateSubscribeAfterDispose_Completes()
     {
-#if DEBUG
-        using var hub = new MessageHub();
+        var hub = new MessageHub();
+        hub.Dispose();
+        Exception? error = null;
+        var completed = false;
+
+        var act = () => hub.Messages.Subscribe(_ => { }, e => error = e, () => completed = true);
+
+        act.Should().NotThrow();
+        completed.Should().BeTrue();
+        error.Should().BeNull();
+    }
+
+    [Fact]
+    public void Failing_Raw_Completion_Still_Completes_Every_Later_Subscriber()
+    {
+        var hub = new MessageHub();
+        var completed = new List<string>();
+        hub.Messages.Subscribe(_ => { }, () => throw new InvalidOperationException("completion handler failed"));
+        hub.Messages.Subscribe(_ => { }, () => completed.Add("raw later"));
+        hub.MessagesFrom(new object()).Subscribe(_ => { }, () => completed.Add("keyed later"));
+
+        var act = () => hub.Dispose();
+
+        act.Should().NotThrow();
+        completed.Should().HaveCount(2).And.Contain("raw later").And.Contain("keyed later");
+    }
+
+    [Fact]
+    public void Failing_Keyed_Completion_Still_Completes_Every_Later_Subscriber()
+    {
+        var hub = new MessageHub();
+        var completed = new List<string>();
+        hub.MessagesFrom(new object()).Subscribe(_ => { }, () => throw new InvalidOperationException("completion handler failed"));
+        hub.MessagesFrom(new object()).Subscribe(_ => { }, () => completed.Add("keyed later"));
+        hub.Messages.Subscribe(_ => { }, () => completed.Add("raw later"));
+
+        var act = () => hub.Dispose();
+
+        act.Should().NotThrow();
+        completed.Should().HaveCount(2).And.Contain("keyed later").And.Contain("raw later");
+    }
+
+    [Fact]
+    public void Enabled_Development_Diagnostics_Bound_A_Cycle_In_Any_Build()
+    {
+        using var hub = new MessageHub(developmentDiagnostics: true);
         using var subscription = hub.Messages.OfType<Stub>()
             .Subscribe(message => hub.Send(new Stub(message.Tag)));
 
@@ -690,19 +734,45 @@ public class MessageHubTests
 
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*possible publish cycle involving: Stub*");
-#endif
+    }
+
+    private sealed record KeyedNote(object Sender) : IMessage
+    {
+        public string SenderName => "note";
+
+        public object SenderObject => Sender;
     }
 
     [Fact]
-    public void LateSubscribeAfterDispose_DeliversObjectDisposedToOnError()
+    public void A_Keyed_Subscriber_Gets_Each_Message_Once_While_The_Router_Reattaches()
     {
-        var hub = new MessageHub();
-        hub.Dispose();
-        Exception? error = null;
-
-        var act = () => hub.Messages.Subscribe(_ => { }, e => error = e, () => { });
-
-        act.Should().NotThrow();
-        error.Should().BeOfType<ObjectDisposedException>();
+        // Three threads attach and release the router over and over (#2785). A keyed
+        // subscriber of another sender must still receive each message exactly once.
+        using var hub = new MessageHub();
+        var a = new object();
+        var b = new object();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var churners = Enumerable.Range(0, 3).Select(_ => new Thread(() =>
+        {
+            while (!stop.IsCancellationRequested)
+                hub.MessagesFrom(a).Subscribe(_ => { }).Dispose();
+        })).ToList();
+        churners.ForEach(thread => thread.Start());
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(4);
+        try
+        {
+            while (DateTime.UtcNow < deadline && !stop.IsCancellationRequested)
+            {
+                var count = 0;
+                using (hub.MessagesFrom(b).Subscribe(_ => Interlocked.Increment(ref count)))
+                    hub.Send(new KeyedNote(b));
+                Volatile.Read(ref count).Should().Be(1, "one message reaches a keyed subscriber once");
+            }
+        }
+        finally
+        {
+            stop.Cancel();
+            churners.ForEach(thread => thread.Join());
+        }
     }
 }

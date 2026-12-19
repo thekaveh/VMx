@@ -143,7 +143,7 @@ struct TabModel: Equatable {
 }
 
 let hub = MessageHub()
-let dispatcher = ImmediateDispatcher.INSTANCE
+let dispatcher = ImmediateDispatcher.shared
 
 let homeTab = try ComponentVMOf<TabModel>.builder()
     .name("home-tab")

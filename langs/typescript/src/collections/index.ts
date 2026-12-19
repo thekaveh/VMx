@@ -25,6 +25,8 @@ export {
   type ItemReplacedEvent,
 } from "./observableList.js";
 export { ReadOnlyObservableList } from "./readOnlyObservableList.js";
+export { ChangeSet, type ChangeSetDiff } from "./changeSet.js";
+export { SelectionSet } from "./selectionSet.js";
 export {
   ObservableDictionary,
   type DictionaryEntry,

@@ -28,9 +28,13 @@ def test_COL_071_duplicate_add_raises_value_error_and_changes_nothing() -> None:
     dictionary.on_item_replaced.subscribe(lambda _e: events.append("replaced"))
     dictionary.on_reset.subscribe(lambda _e: events.append("reset"))
     for channel, view in (("keys1", dictionary.keys1), ("keys2", dictionary.keys2)):
-        view.on_item_added.subscribe(lambda _e, c=channel: events.append(c))
-        view.on_item_removed.subscribe(lambda _e, c=channel: events.append(c))
-        view.on_reset.subscribe(lambda _e, c=channel: events.append(c))
+
+        def record(_e: object, c: str = channel) -> None:
+            events.append(c)
+
+        view.on_item_added.subscribe(record)
+        view.on_item_removed.subscribe(record)
+        view.on_reset.subscribe(record)
 
     with pytest.raises(ValueError) as caught:
         dictionary.add("a", 1, "uno")

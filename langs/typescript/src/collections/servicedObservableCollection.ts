@@ -1,3 +1,13 @@
+import { Observable, Subject } from "rxjs";
+import type { Subscription } from "rxjs";
+import type { IMessageHub } from "../services/messageHub.js";
+import { CollectionChangedMessage } from "../messages/collectionChanged.js";
+import type { ObservableMembershipSource } from "./observableMembership.js";
+import { emittedIndex, indexOutOfRange } from "./emittedIndex.js";
+import { resolveSpliceStart } from "./spliceStart.js";
+
+export { CollectionChangedMessage };
+
 /**
  * ServicedObservableCollection<T> — observable array that optionally publishes
  * CollectionChangedMessage events to an IMessageHub.
@@ -10,17 +20,6 @@
  *
  * See spec/21-collections.md §2, ADR-0024, and ADR-0096.
  */
-import { Observable, Subject } from "rxjs";
-import type { Subscription } from "rxjs";
-import type { IMessageHub } from "../services/messageHub.js";
-import { CollectionChangedMessage } from "../messages/collectionChanged.js";
-import type { ObservableMembershipSource } from "./observableMembership.js";
-import { emittedIndex } from "./emittedIndex.js";
-import { resolveSpliceStart } from "./spliceStart.js";
-import { itemAt } from "./itemAt.js";
-
-export { CollectionChangedMessage };
-
 export class ServicedObservableCollection<T>
   implements ObservableMembershipSource<T>
 {
@@ -45,7 +44,7 @@ export class ServicedObservableCollection<T>
 
   /** Return the item at *index*. */
   at(index: number): T | undefined {
-    return itemAt(this.#items, index);
+    return this.#items.at(index);
   }
 
   /** Return a shallow copy of the backing array. */
@@ -191,7 +190,7 @@ export class ServicedObservableCollection<T>
       index < 0 ||
       index >= this.#items.length
     ) {
-      throw new RangeError(`Index ${String(index)} out of bounds`);
+      throw indexOutOfRange(index);
     }
     return emittedIndex(index);
   }

@@ -18,6 +18,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
+
 @testable import VMx
 
 // ── Decorator subclasses under test (file scope, matching the codebase test
@@ -50,16 +51,12 @@ final class ForwardingTests: XCTestCase {
             .build()
     }
 
-    private func leaf(_ name: String) -> ComponentVM {
-        try! ComponentVM.builder().name(name).withNullServices().build()
-    }
-
     // ── FWD-001 ─────────────────────────────────────────────────────────
 
     /// FWD-001 — ForwardingComponentVM delegates every overridable member to
     /// the wrapped instance (transparent decorator). Mirrors forwarding.test.ts
     /// FWD-001.
-    func testFWD001DelegatesEveryMemberToWrapped() throws {
+    func testFwd001DelegatesEveryMemberToWrapped() throws {
         let inner = makeInner()
         let fwd = NoopForwardingComponent(inner)
 
@@ -105,7 +102,7 @@ final class ForwardingTests: XCTestCase {
 
     /// FWD-001 — model write-through: setting the decorator's `model` mutates
     /// the wrapped instance (the setter delegates too).
-    func testFWD001ModelWriteThrough() throws {
+    func testFwd001ModelWriteThrough() throws {
         let inner = makeInner(model: "before")
         let fwd = NoopForwardingComponent(inner)
 
@@ -116,7 +113,7 @@ final class ForwardingTests: XCTestCase {
 
     /// FWD-001 — ownership registration is delegated, so disposing the wrapped
     /// instance runs cleanup registered through the decorator exactly once.
-    func testFWD001ForwardsOwnedCleanup() {
+    func testFwd001ForwardsOwnedCleanup() {
         let inner = makeInner()
         let fwd = NoopForwardingComponent(inner)
         var cleanupCount = 0
@@ -131,7 +128,7 @@ final class ForwardingTests: XCTestCase {
     /// FWD-005 — decorators register owned resources on the wrapped component:
     /// nested decorators share its LIFO order, registration after disposal
     /// releases at once, and repeated disposal releases nothing more.
-    func testFWD005DecoratorsRegisterOwnedResourcesOnTheWrappedComponent() throws {
+    func testFwd005DecoratorsRegisterOwnedResourcesOnTheWrappedComponent() throws {
         let inner = makeInner()
         let first = NoopForwardingComponent(inner)
         let second = NoopForwardingComponent(first)
@@ -156,7 +153,7 @@ final class ForwardingTests: XCTestCase {
 
     /// FWD-005 — disposing the wrapped component directly releases resources
     /// registered through its decorators.
-    func testFWD005DisposingTheWrappedComponentReleasesDecoratorResources() {
+    func testFwd005DisposingTheWrappedComponentReleasesDecoratorResources() {
         let inner = makeInner()
         let first = NoopForwardingComponent(inner)
         let second = NoopForwardingComponent(first)
@@ -192,7 +189,7 @@ final class ForwardingTests: XCTestCase {
     /// FWD-004 — attaching a decorator around an already-owned component moves
     /// that one underlying identity, including through a group and a later
     /// decorator reparenting operation.
-    func testFWD004ForwardingComponentTransfersOneUnderlyingOwner() throws {
+    func testFwd004ForwardingComponentTransfersOneUnderlyingOwner() throws {
         let inner = makeInner()
         let oldParent = try CompositeVM<ComponentVMOf<String>>.builder()
             .name("old").withNullServices().children { [] }.build()
@@ -261,12 +258,12 @@ final class ForwardingTests: XCTestCase {
     /// targets `modeledHint` (the overridable computed analog of the TS `hint`
     /// override — `hint` is a non-overridable `let` in Swift). Mirrors the
     /// intent of forwarding.test.ts FWD-002.
-    func testFWD002SelectiveOverrideReplacesSingleBehavior() throws {
+    func testFwd002SelectiveOverrideReplacesSingleBehavior() throws {
         let inner = try ComponentVMOf<String>.builder()
             .name("inner")
             .hint("inner-hint")
             .model("m")
-            .modeledHinter { $0.uppercased() }   // inner.modeledHint == "M"
+            .modeledHinter { $0.uppercased() }  // inner.modeledHint == "M"
             .withNullServices()
             .build()
 
@@ -298,7 +295,7 @@ final class ForwardingTests: XCTestCase {
     /// FWD-003 — ForwardingCompositeVM forwards iteration: iterating the
     /// decorator yields the wrapped composite's children in order, and
     /// `count`/`at(_:)` forward too. Mirrors forwarding.test.ts FWD-003.
-    func testFWD003ForwardsIteration() throws {
+    func testFwd003ForwardsIteration() throws {
         let vm1 = leaf("vm1")
         let vm2 = leaf("vm2")
         let composite = try CompositeVM<ComponentVM>.builder()
@@ -339,8 +336,9 @@ final class ForwardingTests: XCTestCase {
 
         let fwd = NoopForwardingComposite(composite)
 
-        XCTAssertTrue(fwd.canSelectComponent(vm1),
-                      "a constructed wrapped child is selectable through the decorator")
+        XCTAssertTrue(
+            fwd.canSelectComponent(vm1),
+            "a constructed wrapped child is selectable through the decorator")
         try fwd.selectComponent(vm1)
         XCTAssertTrue(composite.current === vm1, "selectComponent forwards to the wrapped")
         XCTAssertTrue(fwd.current === vm1)
@@ -351,7 +349,7 @@ final class ForwardingTests: XCTestCase {
 
     /// FWD-003 — membership subscriptions and batch coalescing observe the
     /// wrapped collection rather than the decorator's empty inherited storage.
-    func testForwardingCompositeForwardsMembershipAndBatching() throws {
+    func testFwd003ForwardingCompositeForwardsMembershipAndBatching() throws {
         let vm1 = leaf("vm1")
         let vm2 = leaf("vm2")
         let composite = try CompositeVM<ComponentVM>.builder()
@@ -379,7 +377,7 @@ final class ForwardingTests: XCTestCase {
     /// FWD-001 — a disposed wrapper does not change its parent's selection.
     /// Disposing the current wrapper clears the parent's `current` once
     /// (spec/06 §4.3 rule 9, ADR-0189); later selection calls stay inert.
-    func testFWD001DisposedWrapperSelectionIsInert() throws {
+    func testFwd001DisposedWrapperSelectionIsInert() throws {
         func inner(_ name: String) throws -> ComponentVMOf<String> {
             try ComponentVMOf<String>.builder().name(name).model("").withNullServices().build()
         }
@@ -406,8 +404,9 @@ final class ForwardingTests: XCTestCase {
     /// FWD-001 — a selected, destructed forwarding child can still be
     /// deselected: `canDeselect()` follows spec/05 §6 (not disposed, parented,
     /// current) and agrees with `deselect()` and `deselectCommand`.
-    func testFWD001DestructedSelectedWrapperCanDeselect() throws {
-        let inner = try ComponentVMOf<String>.builder().name("w").model("").withNullServices().build()
+    func testFwd001DestructedSelectedWrapperCanDeselect() throws {
+        let inner = try ComponentVMOf<String>.builder().name("w").model("").withNullServices()
+            .build()
         let wrapper = ForwardingComponentVM(inner)
         let parent = try CompositeVM<ForwardingComponentVM<String>>.builder()
             .name("c").withNullServices().children { [] }.build()
@@ -438,7 +437,7 @@ final class ForwardingTests: XCTestCase {
 
     /// FWD-004 — a parent selecting a forwarding composite marks the decorator
     /// current, and deselecting clears it.
-    func testForwardingCompositeSelectedByParentIsCurrent() throws {
+    func testFwd004ForwardingCompositeSelectedByParentIsCurrent() throws {
         let parent = emptyParent("parent")
         let decorator = NoopForwardingComposite(emptyComposite("inner"))
         try parent.construct()
@@ -461,7 +460,7 @@ final class ForwardingTests: XCTestCase {
     }
 
     /// FWD-004 — adding a forwarding composite to a second parent moves it.
-    func testForwardingCompositeAddedToSecondParentMoves() throws {
+    func testFwd004ForwardingCompositeAddedToSecondParentMoves() throws {
         let first = emptyParent("first")
         let second = emptyParent("second")
         let decorator = NoopForwardingComposite(emptyComposite("inner"))
@@ -475,7 +474,7 @@ final class ForwardingTests: XCTestCase {
 
     /// FWD-004 — the decorator and its wrapped composite are one ownership
     /// identity: adding the wrapped composite elsewhere moves the decorator out.
-    func testForwardingCompositeAndWrappedAreOneOwnershipIdentity() throws {
+    func testFwd004ForwardingCompositeAndWrappedAreOneOwnershipIdentity() throws {
         let first = emptyParent("first")
         let second = emptyParent("second")
         let inner = emptyComposite("inner")
@@ -491,7 +490,7 @@ final class ForwardingTests: XCTestCase {
 
     /// FWD-001 — destructing and disposing a parent cascade once through the
     /// forwarding composite to the wrapped composite.
-    func testForwardingCompositeParentCascadesOnce() throws {
+    func testFwd001ForwardingCompositeParentCascadesOnce() throws {
         let parent = emptyParent("parent")
         let inner = emptyComposite("inner")
         let decorator = NoopForwardingComposite(inner)
@@ -545,17 +544,17 @@ final class ForwardingTests: XCTestCase {
         XCTAssertNil(parent.current, file: file, line: line)
     }
 
-    func testFWD001WrappedComponentSelectsThroughParentedDecorator() throws {
+    func testFwd001WrappedComponentSelectsThroughParentedDecorator() throws {
         let inner = makeInner()
         try assertWrappedSelectionRoutes(child: NoopForwardingComponent(inner), inner: inner)
     }
 
-    func testFWD001WrappedCompositeSelectsThroughParentedDecorator() throws {
+    func testFwd001WrappedCompositeSelectsThroughParentedDecorator() throws {
         let inner = emptyComposite("inner")
         try assertWrappedSelectionRoutes(child: NoopForwardingComposite(inner), inner: inner)
     }
 
-    func testFWD001DecoratorOfDecoratorRoutesWrappedSelection() throws {
+    func testFwd001DecoratorOfDecoratorRoutesWrappedSelection() throws {
         let inner = makeInner()
         let middle = NoopForwardingComponent(inner)
         let outer = ForwardingComponentVM<String>(middle)
@@ -570,7 +569,7 @@ final class ForwardingTests: XCTestCase {
     /// FWD-001 — under a group parent (no selection slot) the wrapped VM stays
     /// unselectable, and an unparented decorator leaves the wrapped VM's own
     /// (parentless) selection behavior unchanged.
-    func testFWD001WrappedSelectionUnderGroupAndUnparented() throws {
+    func testFwd001WrappedSelectionUnderGroupAndUnparented() throws {
         let inner = makeInner()
         let decorator = NoopForwardingComponent(inner)
         let group = try GroupVM<ComponentVMBase>.builder()
@@ -630,12 +629,12 @@ final class ForwardingTests: XCTestCase {
     /// wrapped VM (#1352, ADR-0221): one hub message with the wrapped VM as
     /// sender, one `propertyChanged` emission, nothing after the wrapped VM is
     /// disposed.
-    func testComponentDecoratorHelpersPublishThroughWrapped() throws {
+    func testFwd006ComponentDecoratorHelpersPublishThroughWrapped() throws {
         let hub = MessageHub()
         let inner = try ComponentVMOf<String>.builder()
             .name("inner")
             .model("m")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()
         let decorator = NoopForwardingComponent(inner)
         assertHelpersPublishThroughWrapped(inner: inner, decorator: decorator, hub: hub)
@@ -643,11 +642,11 @@ final class ForwardingTests: XCTestCase {
 
     /// FWD-006 — The composite decorator follows the same rule (#1352,
     /// ADR-0221).
-    func testCompositeDecoratorHelpersPublishThroughWrapped() throws {
+    func testFwd006CompositeDecoratorHelpersPublishThroughWrapped() throws {
         let hub = MessageHub()
         let inner = try CompositeVM<ComponentVM>.builder()
             .name("inner")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .children { [] }
             .build()
         let decorator = NoopForwardingComposite(inner)
@@ -656,12 +655,12 @@ final class ForwardingTests: XCTestCase {
 
     /// FWD-007 — `whenPropertyChanged` given a two-layer decorator emits the
     /// wrapped VM's write, with the wrapped VM as sender (ADR-0233, ADR-0221).
-    func testFWD007WhenPropertyChangedMatchesTwoLayerDecorator() throws {
+    func testFwd007WhenPropertyChangedMatchesTwoLayerDecorator() throws {
         let hub = MessageHub()
         let inner = try ComponentVMOf<String>.builder()
             .name("inner")
             .model("m")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()
         let outer = NoopForwardingComponent(NoopForwardingComponent(inner))
         var messages: [PropertyChangedMessage] = []
@@ -677,12 +676,12 @@ final class ForwardingTests: XCTestCase {
 
     /// FWD-007 — `propertyValueChangedMessagesFor` given a two-layer decorator
     /// emits the wrapped VM's new value (ADR-0233, ADR-0221).
-    func testFWD007PropertyValueChangedMatchesTwoLayerDecorator() throws {
+    func testFwd007PropertyValueChangedMatchesTwoLayerDecorator() throws {
         let hub = MessageHub()
         let inner = try ComponentVMOf<String>.builder()
             .name("inner")
             .model("m")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()
         let outer = NoopForwardingComponent(NoopForwardingComponent(inner))
         var values: [String] = []
@@ -698,12 +697,12 @@ final class ForwardingTests: XCTestCase {
 
     /// FWD-007 — `subscribeValue` given a two-layer decorator calls back once for
     /// the wrapped VM's write, with the selected value (ADR-0233, ADR-0221).
-    func testFWD007SubscribeValueMatchesTwoLayerDecorator() throws {
+    func testFwd007SubscribeValueMatchesTwoLayerDecorator() throws {
         let hub = MessageHub()
         let inner = try ComponentVMOf<String>.builder()
             .name("inner")
             .model("m")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()
         let outer = NoopForwardingComponent(NoopForwardingComponent(inner))
         var selected: [(String, String)] = []
@@ -723,17 +722,17 @@ final class ForwardingTests: XCTestCase {
 
     /// FWD-007 — The same helpers given a two-layer decorator ignore a write by
     /// another VM on the same hub (ADR-0233).
-    func testSenderFilterHelpersIgnoreOtherVMsForTwoLayerDecorator() throws {
+    func testFwd007SenderFilterHelpersIgnoreOtherVMsForTwoLayerDecorator() throws {
         let hub = MessageHub()
         let inner = try ComponentVMOf<String>.builder()
             .name("inner")
             .model("m")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()
         let other = try ComponentVMOf<String>.builder()
             .name("other")
             .model("m")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()
         let outer = NoopForwardingComponent(NoopForwardingComponent(inner))
         var messages: [PropertyChangedMessage] = []

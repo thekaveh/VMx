@@ -58,8 +58,9 @@ public sealed class ComponentVM<M> : ComponentVMBaseOfM<M>, IComponentVM<M>
     }
 
     internal ComponentVM(ComponentVMBuilder<M>.State state)
-        : base(state.Name!, state.Hint, state.Model!, state.ModeledHinter, state.OnModelChanged,
-            state.Hub!, state.Dispatcher!, state.OnConstruct, state.OnDestruct, state.Background)
+        : base(state.Name!, state.Hint, state.Model!, state.ModeledHinter, state.ModelEquals,
+            state.OnModelChanged, state.Hub!, state.Dispatcher!, state.OnConstruct, state.OnDestruct,
+            state.Background)
     {
         _type = state.Type;
     }
@@ -87,6 +88,7 @@ public sealed class ComponentVM<M> : ComponentVMBaseOfM<M>, IComponentVM<M>
             Hint = options.Hint ?? "",
             Type = options.Type,
             ModeledHinter = options.ModeledHinter ?? (_ => ""),
+            ModelEquals = options.ModelEquals,
             OnModelChanged = options.OnModelChanged,
             OnConstruct = options.OnConstruct,
             OnDestruct = options.OnDestruct,

@@ -1,5 +1,4 @@
 using System.Reactive;
-using System.Runtime.ExceptionServices;
 using System.Windows.Input;
 using VMx.Internal;
 
@@ -10,14 +9,21 @@ namespace VMx.Commands;
 /// receive a typed parameter.
 ///
 /// Spec: spec/04-commands.md (same rules as <see cref="RelayCommand"/>, parameterized by T).
-/// - Parameter not assignable to T (including a <see langword="null"/> for a value-type
-///   or non-nullable reference T) → CanExecute returns false and Execute is a no-op.
-///   The command never fabricates a <c>default(T)</c> to hand to the user's delegate.
+/// - Parameter that is not a T → CanExecute returns false and Execute is a no-op.
+///   A <see langword="null"/> is a T only when T is a <see cref="Nullable{T}"/> value
+///   type, such as <c>int?</c>; the delegates then receive <see langword="null"/>.
+///   For any other T, including a reference type written <c>string?</c>, a
+///   <see langword="null"/> is rejected, because a nullable reference annotation does
+///   not exist at run time (ADR-0312; ADR-0009 §2.41). The command never fabricates a
+///   <c>default(T)</c> to hand to the user's delegate.
 /// - Predicate null → CanExecute returns true for any T-typed parameter.
 /// - Task null → Execute is a no-op (no exception raised).
 /// - Execute is GATED on CanExecute: if CanExecute(parameter) returns false, Execute
 ///   returns immediately without invoking the task.
 /// - Predicate that throws → treated as false (exception does NOT propagate).
+/// - Reason function (spec/04 §5.1, ADR-0330) receives the same typed parameter as the predicate.
+///   A non-null reason makes CanExecute false; a reason function that throws is treated as a
+///   throwing predicate.
 /// - Task that throws → exception propagates to the caller of Execute.
 /// - Trigger emissions fire CanExecuteChanged.
 /// - RaiseCanExecuteChanged emits one imperative re-evaluation notification.
@@ -26,19 +32,24 @@ namespace VMx.Commands;
 /// - Triggers are additive: multiple .Triggers(...) calls combine into the trigger set.
 /// </summary>
 /// <typeparam name="T">The parameter type threaded through Execute and CanExecute.</typeparam>
-public sealed class RelayCommand<T> : ICommand, IDisposable
+public sealed class RelayCommand<T> : ICommand, IReasonedCommand<T>, IDisposable
 {
-    private readonly Action<T>? _task;
-    private readonly Func<T, bool>? _predicate;
-    private readonly List<IDisposable> _triggerSubscriptions = [];
-    private bool _disposed;
+    private readonly RelayCore<T> _core;
+    // A null is a real value of T only for a Nullable<V> type argument (ADR-0312).
+    private static readonly bool AcceptsNull = Nullable.GetUnderlyingType(typeof(T)) is not null;
 
-    internal RelayCommand(Action<T>? task, Func<T, bool>? predicate, IReadOnlyList<IObservable<Unit>> triggers)
+    internal RelayCommand(
+        Action<T>? task,
+        Func<T, bool>? predicate,
+        Func<T, string?>? blockedReason,
+        IReadOnlyList<IObservable<Unit>> triggers)
     {
-        _task = task;
-        _predicate = predicate;
-        foreach (var t in triggers)
-            _triggerSubscriptions.Add(t.Subscribe(_ => RaiseFromTrigger()));
+        _core = new RelayCore<T>(
+            task,
+            predicate,
+            blockedReason,
+            triggers,
+            () => FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty)));
     }
 
     /// <inheritdoc/>
@@ -50,37 +61,29 @@ public sealed class RelayCommand<T> : ICommand, IDisposable
     /// Every handler runs, even when an earlier one throws; the first failure
     /// is then rethrown (spec/03 §3.6, ADR-0191).
     /// </summary>
-    public void RaiseCanExecuteChanged()
-    {
-        if (_disposed) return;
-        RaiseToHandlers()?.Throw();
-    }
-
-    // A trigger emission is stream-fed: a handler failure is discarded so it
-    // never reaches the trigger publisher (spec/03 §3.6, ADR-0191).
-    private void RaiseFromTrigger()
-    {
-        if (_disposed) return;
-        _ = RaiseToHandlers();
-    }
-
-    private ExceptionDispatchInfo? RaiseToHandlers()
-        => FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty));
+    public void RaiseCanExecuteChanged() => _core.Raise()?.Throw();
 
     /// <summary>
     /// Returns false when <paramref name="parameter"/> is not a T (a non-T command
-    /// cannot act on a foreign parameter). Otherwise returns true when no predicate
-    /// is configured, or the predicate result for the typed parameter. A predicate
-    /// that throws is treated as false (defensive).
+    /// cannot act on a foreign parameter). Otherwise returns true when no predicate or reason
+    /// function is configured, or when the predicate holds for the typed parameter and the
+    /// reason function returns null. A predicate or reason function that throws is treated as
+    /// false (defensive).
     /// </summary>
-    public bool CanExecute(object? parameter)
-    {
-        if (_disposed) return false;
-        if (parameter is not T typed) return false;
-        if (_predicate is null) return true;
-        try { return _predicate(typed) && !_disposed; }
-        catch { return false; }
-    }
+    public bool CanExecute(object? parameter) => TryGetParameter(parameter, out T typed) && _core.CanExecute(typed);
+
+    /// <summary>
+    /// Returns the application text that explains why the command is blocked for
+    /// <paramref name="parameter"/>, or null when no reason applies. A non-null reason makes
+    /// <see cref="CanExecute"/> false. Returns null when no reason function is configured, when
+    /// the command is disposed (the function is not called), or when the function throws.
+    /// </summary>
+    /// <param name="parameter">The parameter that the reason function receives.</param>
+    public string? BlockedReason(T parameter) => _core.BlockedReason(parameter);
+
+    // A parameter that is not a T has no reason; CanExecute is already false for it.
+    string? IReasonedCommand.BlockedReason(object? parameter) =>
+        TryGetParameter(parameter, out T typed) ? _core.BlockedReason(typed) : null;
 
     /// <summary>
     /// Invokes the configured task with the typed parameter if (and only if) CanExecute
@@ -89,23 +92,26 @@ public sealed class RelayCommand<T> : ICommand, IDisposable
     /// </summary>
     public void Execute(object? parameter)
     {
-        if (_disposed) return;
-        if (parameter is not T typed) return;
-        if (!CanExecute(parameter)) return;
-        _task?.Invoke(typed);
+        if (TryGetParameter(parameter, out T typed)) _core.Execute(typed);
+    }
+
+    // Returns true when parameter is a T. A null is a T only when AcceptsNull holds.
+    private static bool TryGetParameter(object? parameter, out T typed)
+    {
+        if (parameter is T value)
+        {
+            typed = value;
+            return true;
+        }
+        typed = default!;
+        return parameter is null && AcceptsNull;
     }
 
     /// <summary>Disposes all trigger subscriptions.</summary>
-    public void Dispose()
-    {
-        if (_disposed) return;
-        _disposed = true;
-        ExceptionDispatchInfo? firstError = RaiseToHandlers();
-        foreach (var subscription in _triggerSubscriptions)
-            FirstFailure.Capture(ref firstError, subscription.Dispose);
-        firstError?.Throw();
-    }
+    public void Dispose() => _core.Dispose();
 
     /// <summary>Returns a new immutable builder for <see cref="RelayCommand{T}"/>.</summary>
-    public static RelayCommandBuilder<T> Builder() => new();
+    public static RelayCommandBuilder<T> Builder() => RelayCommandBuilder<T>.CreateEmpty();
+
+    internal bool IsDisposed => _core.IsDisposed;
 }

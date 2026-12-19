@@ -22,17 +22,18 @@ Key properties:
   semantics for struct/enum models (ADR-0077). The snapshot mechanism is
   injectable in every flavor (Rust: `FormVmBuilder::snapshotter`).
 - **`IsDirty`** is derived automatically from structural inequality of `Model` vs
-  `Snapshot`, using an **injectable equality function** (default: a structural
-  deep-equal — §4).
+  `Snapshot` (§4). TypeScript and Swift accept an injected `equals` predicate;
+  C#, Python, and Rust use the model type's own equality (§2).
 - **`DenyCommand`** (Cancel) reverts `Model` to `Snapshot` and publishes hub
   messages.
 - **`ApproveCommand`** (Save) invokes the persister; on success updates `Snapshot`
-  and raises `OnApproved`. A persister failure on the fire-and-forget command path
-  is surfaced on `ApproveErrors` (§8). One approval runs at a time; a second
+  and raises `OnApproved`. An approval failure on the fire-and-forget command path
+  is surfaced on `ApproveErrors` (§8.2). One approval runs at a time; a second
   approve while one is in flight does nothing (§5.3).
 - **Validation** (opt-in): field/model validators produce `Errors`; approval is
   disabled while invalid (§5).
-- **Strict mode** (opt-in): `ApproveCommand.CanExecute = IsValid && IsDirty`.
+- **Strict mode** (opt-in): `ApproveCommand.CanExecute = IsValid && IsDirty`, and
+  `false` while an approval is in flight (§5.3, §9).
 
 ### 1.1 Relationship to `ComponentVM<M>`, validation, and persistence
 
@@ -59,10 +60,11 @@ delegate or `IFormPersister<TM>` collaborator (§2) — this seam *is* the frame
 persistence integration point. Per `00-overview.md` §2, navigation routing,
 persistence, and serialization are explicitly out of scope as framework
 concerns; a flagship owning its own `INoteRepository` is by design, not a gap. A
-generalized `IRepository<T>` port and a command-level **undo/redo** stack (the
-inverse of the fire-only commands of chapter 04) are likewise recorded as
-**deferred future work** in ADR-0051: both would be new opt-in sub-packages, not
-clarifications, and neither is introduced here.
+generalized `IRepository<T>` port is likewise recorded as **deferred future
+work** in ADR-0051: it would be a new opt-in sub-package, not a clarification,
+and is not introduced here. VMx ships no command-level **undo/redo** stack
+(ADR-0368): the commands of chapter 04 stay fire-only, and an editor keeps its
+own history of models.
 
 ## 2. Shape
 
@@ -74,13 +76,16 @@ FormVM<TM>:
     DenyCommand    : ICommand      # reverts Model to Snapshot; publishes hub messages
     ApproveCommand : ICommand      # invokes persister; updates Snapshot on success
     OnApproved     : event/obs     # fires the persisted value after successful persist
-    ApproveErrors  : observable    # surfaces a persister failure from the command path
+    ApproveErrors  : observable    # surfaces an approval failure from the command path (§8.2)
     Errors         : map<string,string> # current field-name validation errors
     IsValid        : bool          # Errors is empty
+    IsApproving    : bool          # an admitted approval has not settled
     ErrorsChanged  : observable    # fires only when the effective error map changes
 
     SetModel(newModel : TM) -> void   # mutator (per-flavor idiomatic name)
+    Reset(initial : TM) -> void       # replaces Model and Snapshot; never persists (§5.6)
     ApproveAsync() -> Task            # awaitable entry-point for the persist flow
+    TryApproveAsync() -> Task<bool>   # ApproveAsync that reports whether this call committed
     FieldError(field : string) -> string? # current error for a single field
 ```
 
@@ -129,6 +134,8 @@ designated initializer takes an `equals:` argument, because its unconstrained
 generic `Model` has no default equality; the `Equatable` convenience
 initializer and the builder default it to `==` (§4). Rust bounds the model type by `PartialEq` and uses it
 for dirty tracking, with no separate equality hook.
+
+Rust names `Errors` `error_map()`, `ErrorsChanged` `error_map_changes()` and `ApproveErrors` `approve_error_stream()` (ADR-0315).
 
 ## 3. Snapshot policy
 
@@ -184,6 +191,8 @@ Each flavor uses its idiomatic value-equality, which is overridable:
 - Swift: `==` for `Equatable` models through the constrained initializer/build
   path. Non-`Equatable` class models default to reference identity; non-`Equatable`
   value models default to "changed" unless the consumer injects `equals`.
+- Rust: the model type's `PartialEq` (`FormVm<M>` requires `M: PartialEq`).
+  Override it by implementing `PartialEq` for the model.
 
 The TypeScript default deep-equal is the dirty-tracking counterpart of the
 default `structuredClone` snapshotter — it compares to the same depth the
@@ -257,11 +266,14 @@ entry from that map. `ErrorsChanged` emits a fresh error map only when validatio
 changes the effective map; a model mutation that leaves errors identical emits
 nothing.
 
-Validation runs at construction, on an accepted unequal `SetModel`, and after
-`DenyCommand` reverts the model. An equal candidate is rejected before validation
+Validation runs at construction, on an accepted unequal `SetModel`, on a deny,
+on a `Reset` (§5.6), in an approval's post-persist commit when `resetOnApproved` is configured
+(§5.1), and, in Rust, when a validator is registered on a live form (§5.5). A
+deny validates the reverted model during its preparation, before it commits
+(§5.4). An equal candidate is rejected before validation
 under §5.2. `ApproveCommand.CanExecute` returns `false` while invalid, regardless
 of strict mode. `ApproveAsync` is a no-op while invalid and does not invoke the
-persister. It is likewise a no-op while another approval is in flight (§5.3).
+persister. Strict mode does not gate `ApproveAsync` (§9). It is likewise a no-op while another approval is in flight (§5.3).
 
 `SetModel` first applies the lifecycle admission rule from chapter 02 §7. If the
 form is already disposed, it returns before null checks or equality, model or
@@ -302,7 +314,9 @@ persisted value. A `SetModel` or deny from another thread while the commit's
 callbacks run also races the persistence, and the reset overwrites it (§5.3,
 ADR-0215).
 
-A `SetModel` or deny called from `resetOnApproved` itself, or from another
+A `Reset` that commits while the approval is in flight supersedes the reset and the snapshot advance (§5.6).
+
+A `SetModel`, deny, or `Reset` called from `resetOnApproved` itself, or from another
 callback of the post-persist commit, does not race the reset. It is queued and
 replayed after `OnApproved` (§5.3, *Updates during approval publication*,
 ADR-0174). It publishes nothing while the commit runs. `OnApproved` observers
@@ -343,13 +357,19 @@ option is absent, existing approval semantics remain unchanged.
    `IsValid`, or `IsDirty` in strict mode, as defined below; and
 1. publish exactly one model `PropertyChangedMessage` on the configured hub.
 
+The same transaction governs `SetModel`, deny, or `Reset`, with these
+differences: a deny publishes in the order of §8, and a `Reset` never
+short-circuits at step 4 and also installs its snapshot in step 7 (§5.6).
+
 **Dirty comparisons (spec v3.30, ADR-0216).** Only strict mode reads dirty
 state during an update (§9). A strict `SetModel` runs three equality
 comparisons: the candidate with the live `Model`, the live `Model` with
 `Snapshot`, and the candidate with `Snapshot`. A strict deny runs the last
-two, with the reverted model as the candidate. A non-strict `SetModel` runs
-only the first comparison, and a non-strict deny runs none. Each comparison
-runs at most once per preparation. `IsDirty` and strict
+two, with the reverted model as the candidate. A strict `Reset` also runs
+two: the live `Model` with `Snapshot`, and the reset model with the new
+snapshot. A non-strict `SetModel` runs only the first comparison, and a
+non-strict deny or `Reset` runs none. Each comparison runs at most once per
+preparation. `IsDirty` and strict
 `ApproveCommand.CanExecute()` still compare `Model` with `Snapshot` when they
 are read.
 
@@ -362,11 +382,11 @@ model, errors, validity, dirty state, and approve-command state as one settled
 form state. If that subscriber re-enters `SetModel` with another unequal value,
 the nested call completes its own state work and publishes once; the outer call
 performs no state work after its send returns. One message is published for each
-accepted unequal assignment.
+accepted unequal assignment and for each `Reset`.
 
 **Approve-command notification for updates (spec v3.30, ADR-0196).** An
-accepted unequal `SetModel`, a deny, and a Rust validator registration's
-revalidation each raise `ApproveCommand.CanExecuteChanged` exactly once when
+accepted unequal `SetModel`, a deny, a `Reset`, and a Rust validator
+registration's revalidation each raise `ApproveCommand.CanExecuteChanged` exactly once when
 the update changes `IsValid`. In strict mode they also raise it exactly once
 when the update changes `IsDirty`. An update that changes both raises it once.
 An update that changes neither raises nothing. The rule compares these two
@@ -391,7 +411,8 @@ A form runs at most one approval at a time. An approve call (`ApproveAsync` or
 `ApproveCommand.Execute`) is **admitted** when the form is not disposed, is
 valid, and has no approval in flight. Admission is synchronous and runs in
 this order: mark the approval in flight, capture the model, raise
-`ApproveCommand.CanExecuteChanged` once, and only then invoke the persister. An
+`ApproveCommand.CanExecuteChanged` once, and only then invoke the persister. A failing
+admission observer does not prevent the persister call (chapter 03 §3.6). An
 edit made by an admission observer therefore races the persistence like any
 other edit, and an admission observer that disposes the form prevents the
 persister call. A nested approve call (§5.4) is admitted at once, but its
@@ -409,14 +430,15 @@ While an approval is in flight:
   nothing. A refused call is observably the same as approving an invalid form.
   This holds for a call made from the persister, from a `CanExecuteChanged`
   handler, or from another thread.
-- `SetModel` and `DenyCommand` are not blocked. They behave as a model edit
+- `SetModel`, deny, or `Reset` is not blocked. They behave as a model edit
   racing the persistence: the approval still commits its captured value
   (§8.2), and a configured reset remains authoritative (§5.1). This also
   holds for a call from another thread after the persister succeeds and
   before settlement step 1, while the post-persist commit runs its callbacks.
   The call commits at once and publishes. A configured reset then overwrites
   it. Without a reset, its model stands, and the snapshot advances to the
-  captured value (ADR-0215).
+  captured value (ADR-0215). A `Reset` is the exception: it supersedes the
+  post-persist commit instead of being overwritten by it (§5.6).
 
 An admitted approval **settles** when its outcome is known: after the persister
 succeeds and the post-persist commit (snapshot advance or reset, §5.1)
@@ -449,7 +471,7 @@ When the post-persist commit fails, the window ends with that failure. The
 *publication scope* runs from settlement step 1 until the `OnApproved`
 delivery returns. These rules apply:
 
-1. **Queue.** A `SetModel` or `DenyCommand.Execute()` that the approving thread
+1. **Queue.** A `SetModel`, `DenyCommand.Execute()`, or `Reset` that the approving thread
    makes inside the pre-publication window is queued and does not commit. A
    call made from an `OnApproved` subscriber is outside that approval's window
    and runs as an ordinary update, also when the approval is nested (§5.5).
@@ -458,7 +480,7 @@ delivery returns. These rules apply:
 1. **Call-time preparation.** Before a call is queued, it applies the disposal
    admission rule and the null check (§5.2). Then it runs its §5.4 preparation
    against the current form state: the equality comparisons, the validators,
-   and, for deny, the snapshotter. A failure propagates to the caller, as in
+   and, for deny and `Reset`, the snapshotter. A failure propagates to the caller, as in
    §5.4, and nothing is queued. The preparation never skips the enqueue: a
    candidate equal to the live model is still queued, because earlier queued
    calls can change the live model before this call replays. The prepared
@@ -497,11 +519,11 @@ delivery returns. These rules apply:
    `CanExecuteChanged`, or `OnApproved` observer propagates from the
    settlement notifications.
 1. **Other threads.** During the publication scope, a `SetModel`, deny,
-   approve call, or `Dispose()` from another thread waits until the scope
+   `Reset`, approve call, or `Dispose()` from another thread waits until the scope
    ends (§5.5). The replay runs after the scope ends, so a waiting call from
    another thread can proceed during the replay. Updates stay serialized
    (§5.4), in either order. Only a wait that would close a wait-for cycle does
-   not wait. Such a `SetModel` or deny is queued like the approving thread's
+   not wait. Such a `SetModel`, deny, or `Reset` is queued like the approving thread's
    calls, and §5.5 states what the other calls do (ADR-0176).
 
 Flavor notes:
@@ -526,12 +548,20 @@ outcome on `OnApproved` or `ApproveErrors`. The disposed form is inert, so later
 approve calls do nothing. What the awaiter of the admitted call observes is
 unchanged by this section.
 
-This section adds no public member. A bindable submission state is left to
-future work.
+`IsApproving` is true from admission until settlement and false after disposal.
+It reads the in-flight mark under the lock that the approve predicate uses. Its
+changes are announced by the `ApproveCommand.CanExecuteChanged` notifications of
+admission and settlement. `TryApproveAsync` runs `ApproveAsync` and resolves
+`true` only when this call's persister completed and its commit was applied. It
+resolves `false` otherwise: when the call is refused, when it is released before
+its persister starts, when disposal suppresses the commit, or when a `Reset`
+supersedes this call's commit (§5.6), which leaves the commit unapplied. Its
+failures are those of `ApproveAsync`. In Rust, a nested call is queued for the
+outermost update and returns false (ADR-0009, ADR-0334).
 
 ### 5.4 Failure-atomic model updates (spec v3.28, ADR-0144)
 
-`SetModel` and `DenyCommand` prepare before they commit. Preparation runs every
+`SetModel`, deny, and `Reset` prepare before they commit. Preparation runs every
 consumer callback the update needs. These are the equality comparisons (§4,
 §5.2), the field and model validators (§5), and, for deny, the snapshotter
 that copies `Snapshot` (§3). It computes the next model,
@@ -563,8 +593,8 @@ the call-time preparation of a queued call (§5.3), a Rust revalidation
 `ApproveCommand.CanExecute()` therefore never waits for a callback. It
 returns the committed state. `IsDirty` and strict `CanExecute()` run their
 comparison after they release the lock. Another thread's `SetModel`, deny,
-approve call, or `Dispose()` does not wait for a preparation either. It waits
-only for a publication scope (§5.5).
+`Reset`, approve call, or `Dispose()` does not wait for a preparation either.
+It waits only for a publication scope (§5.5).
 
 Commits stay serialized. Each commit installs one completed preparation in one
 step, and an update's `ErrorsChanged` delivery runs in its publication scope
@@ -594,7 +624,7 @@ replay runs the whole update again, preparation included.
 A callback may still re-enter the form from the thread that is preparing. If,
 by the time preparation completes, that re-entry has disposed the form, or has
 committed or queued another update, the prepared result is stale. Such an
-update is a nested `SetModel`, deny, or Rust validator registration. The outer
+update is a nested `SetModel`, deny, `Reset`, or Rust validator registration. The outer
 call then returns without committing or publishing, and the newest committed
 state stands. A nested update therefore
 never overwrites or is overwritten by the outer one it interrupted. Disposal's
@@ -605,17 +635,17 @@ A nested approve call only admits the approval. Its persister starts after the
 outermost update, so its commit never interrupts a preparation.
 
 **Nested updates (spec v3.30, ADR-0180).** A call is *nested* when its thread
-is running a `SetModel` or deny and the call comes from a preparation callback
-of that update (an equality comparison, a validator, or the snapshotter of
-deny), or from an `ErrorsChanged` observer that the outermost update is
-delivering. Nested calls are `SetModel`, deny, `ApproveAsync`,
-`ApproveCommand.Execute()`, and, in Rust, a validator registration on a live
-form (§5.5, ADR-0216). The first `SetModel` or deny on the thread is the
-*outermost update*. A call from a `CanExecuteChanged` observer or a hub
+is running a `SetModel`, deny, or `Reset` and the call comes from a preparation
+callback of that update (an equality comparison, a validator, or the
+snapshotter of deny or `Reset`), or from an `ErrorsChanged` observer that the
+outermost update is delivering. Nested calls are `SetModel`, deny, `Reset`,
+`ApproveAsync`, `ApproveCommand.Execute()`, and, in Rust, a validator
+registration on a live form (§5.5, ADR-0216). The first `SetModel`, deny, or
+`Reset` on the thread is the *outermost update*. A call from a `CanExecuteChanged` observer or a hub
 subscriber is not nested; it notifies at once (§5.2). A call from a settlement
 notification follows §5.3 and is not nested either. These rules apply:
 
-1. **State work at once.** A nested `SetModel`, deny, or Rust revalidation
+1. **State work at once.** A nested `SetModel`, deny, `Reset`, or Rust revalidation
    prepares and commits at once, under the rules above. A nested approve call is admitted or refused at
    once (§5.3). A nested call inside a pre-publication window (§5.3), or one
    that takes a refused-wait result (§5.5), is queued as a call and has no
@@ -628,7 +658,8 @@ notification follows §5.3 and is not nested either. These rules apply:
    form lock held. First it sends each `ErrorsChanged`, in commit order, inside
    the update scope of its commit (§5.5). Then it sends the other
    notifications in the order the calls committed or were admitted. Each
-   update keeps its §5.2 order.
+   update keeps its own order: a deny the order of §8, and any other update
+   the order of §5.2.
 1. **Persister start.** The persister of a nested approval starts after the
    outermost update sends the queue, and before that update returns, unless
    a send failed (rule 7). A flavor
@@ -683,7 +714,7 @@ Flavor notes:
   throw, so rule 7 does not apply to Swift.
 
 The approval reset of §5.1 already prepares before it commits and is unchanged.
-A `SetModel` or deny that one of its callbacks makes is queued (§5.3). This
+A `SetModel`, deny, or `Reset` that one of its callbacks makes is queued (§5.3). This
 section adds no public member.
 
 ### 5.5 Publication scopes and cross-thread waits (spec v3.30, ADR-0176)
@@ -701,11 +732,11 @@ the *publisher*, delivers form notifications while other threads' form calls
 wait. Scopes nest on the publisher's thread, and a call never waits for a scope
 that its own thread holds. There are two kinds:
 
-1. **Update scope.** A `SetModel`, deny, or Rust revalidation whose commit
+1. **Update scope.** A `SetModel`, deny, `Reset`, or Rust revalidation whose commit
    changes the effective error map opens a scope at its commit. It releases
    the state lock, delivers its `ErrorsChanged`, and closes the scope. An
    update that leaves the error map unchanged opens no scope (ADR-0215). Its `CanExecuteChanged` and hub messages follow after the
-   scope, in the order of §5.2. Error maps therefore reach observers in commit
+   scope, in the order of §5.2, or of §8 for a deny. Error maps therefore reach observers in commit
    order.
 1. **Settlement scope.** An approval's settlement opens a scope at settlement
    step 1 (§5.3). A successful settlement closes it when the `OnApproved`
@@ -719,11 +750,11 @@ disposed and returns. The §10 teardown runs when that delivery returns, so no
 channel completes while the delivery runs. This also applies to a `Dispose()`
 from that delivery's own observer.
 
-**Waits.** Five calls wait while another thread holds a scope on the form. They
-are `SetModel`, deny, an approve call before its admission, a settlement before
-its step 1, and `Dispose()`. Each waits until no other thread holds a scope.
+**Waits.** Six calls wait while another thread holds a scope on the form. They
+are `SetModel`, deny, `Reset`, an approve call before its admission, a
+settlement before its step 1, and `Dispose()`. Each waits until no other thread holds a scope.
 Two kinds of call never wait. A nested call takes the refused-wait result
-(§5.4). A `SetModel` or deny in its own thread's pre-publication window joins
+(§5.4). A `SetModel`, deny, or `Reset` in its own thread's pre-publication window joins
 that thread's queue at once, because it changes nothing until it replays
 (ADR-0215).
 Each wait records an edge in the flavor's one wait-for graph (chapter 03 §4.1).
@@ -747,7 +778,7 @@ scope.
 **Refused waits.** A wait that would close a live cycle is refused, and the
 call does not wait. No call is lost:
 
-1. **`SetModel` and deny** run their call-time preparation (§5.3 rule 2). A
+1. **`SetModel`, deny, and `Reset`** run their call-time preparation (§5.3 rule 2). A
    failure reaches the caller, and nothing is queued. Otherwise the call joins
    the queue of the publisher that its edge names, and returns without
    changing the form. It returns before it takes effect: code that reads
@@ -769,7 +800,7 @@ call does not wait. No call is lost:
 
 **Queue and replay.** Each publisher has its own queue. It holds the calls of
 its pre-publication window (§5.3 rule 1) and other threads' refused calls, in
-the order they joined it. Refused calls are `SetModel`, deny, and Rust
+the order they joined it. Refused calls are `SetModel`, deny, `Reset`, and Rust
 revalidation calls. The publisher replays its queue
 after its outermost scope ends. A settlement replays as §5.3 rule 4 states. An
 update replays after its last notification and before it returns. Each item
@@ -794,24 +825,92 @@ callback's wait is consumer code, so the wait-for graph cannot see the cycle
 
 This section adds no public member.
 
+### 5.6 Reset without persisting (spec v3.30, ADR-0332)
+
+`Reset(initial)` gives a form a new target, for example when the user selects
+another record. It replaces `Model` and `Snapshot` together with `initial`,
+revalidates the form, and never persists. It is a model update like `SetModel`
+and deny, so §5.2 to §5.5 apply to it with the rules below. A `Reset` always
+commits and is never a no-op, like a deny. These rules apply:
+
+1. **Admission.** A disposed form ignores `Reset` before any callback (§10). A
+   flavor whose `SetModel` has a null guard rejects a null `initial` the same
+   way (§5.2 step 2).
+1. **Preparation.** The snapshotter (§3) runs twice on `initial`, giving an
+   independent live model and snapshot, as §5.1 step 4 does. The validators run
+   on the live model. In strict mode the update computes the previous dirty state
+   (`Model` with `Snapshot`) and the next one (the live model with the new
+   snapshot): two equality comparisons, as in a strict deny. Non-strict mode runs
+   none (ADR-0216). No form state changes.
+1. **Failure atomicity.** A failing callback propagates to the caller unchanged,
+   and nothing is committed or published (§5.4). Swift callbacks cannot throw,
+   so only the other rules apply there.
+1. **Commit.** The live model, the snapshot and the error map are installed in one
+   step. There is no equality short-circuit: a reset to a model equal to the
+   current one still commits.
+1. **Publication.** A reset publishes in the §5.2 order of any other update, not
+   in the §8 deny order (ADR-0290, §5.4 rule 3). It sends, in this order:
+   `ErrorsChanged`, when the error map changed (§5); `ApproveCommand.CanExecuteChanged`
+   once, when the reset changed `IsValid` or, in strict mode, `IsDirty` (§5.2,
+   ADR-0196); and one model `PropertyChangedMessage`. It publishes no
+   `FormRevertedMessage`, makes no persister call, and sends nothing on
+   `OnApproved` or `ApproveErrors`.
+1. **Nesting and queues.** `Reset` is an update for §5.3 *Updates during approval
+   publication*, §5.4 *Nested updates* and §5.5, exactly like `SetModel`. A reset
+   called from `resetOnApproved`, or from another callback of the post-persist
+   commit, is queued and replays after `OnApproved` (§5.3). A reset called from
+   an `OnApproved` subscriber runs at once as an ordinary update. A reset called
+   from a preparation callback of another update commits at once; its
+   notifications join the outermost update's queue, and the interrupted update
+   commits nothing (§5.4, stale).
+1. **In-flight approval.** `Reset` is not blocked by an approval in flight
+   (§5.3). A reset that commits after an approval's admission and before that
+   approval's settlement step 1 supersedes the post-persist commit. The approval
+   then skips `resetOnApproved` and the snapshot advance, and leaves `Model`,
+   `Snapshot` and the errors as the reset left them. The approval checks for the
+   superseding reset before it calls `resetOnApproved`, and again under the state
+   lock at settlement step 1, because a reset from another thread can commit
+   while the commit's callbacks run; a prepared post-persist commit that a reset
+   overtook is then discarded. The approval still settles (§5.3): it clears the
+   in-flight mark, raises `ApproveCommand.CanExecuteChanged` once, and publishes
+   `OnApproved(captured)` on success or routes a failure as §5.3 states. A queued
+   reset does not supersede the commit, because it commits only after settlement.
+   A `TryApproveAsync` call for an approval that a reset supersedes resolves
+   `false` (§5.3).
+1. **Disposal.** Disposal during an approval keeps §10: settlement is suppressed
+   whether or not a reset happened.
+
+Flavor notes:
+
+- Rust's failure is a panic, as for `set_model`.
+- Swift's `Reset` has no failure path, since its callbacks cannot throw. Its
+  tests cover the disposal clause of `FORM-048` only.
+
+This section adds the `Reset` member of §2 and no other public member.
+
 ## 6. Lifecycle state diagram
 
 ```mermaid
 stateDiagram-v2
     [*] --> Pristine : construct
     Pristine --> Dirty : mutate Model
+    Pristine --> Approved : ApproveCommand (default mode, §9)
     Dirty --> Approved : ApproveCommand (persist success)
+    Dirty --> Dirty : ApproveCommand (SetModel raced the persist, §8.2)
     Dirty --> Pristine : DenyCommand (revert)
     Approved --> Dirty : mutate Model (again)
     Approved --> [*] : dispose
     Pristine --> [*] : dispose
+    Dirty --> [*] : dispose
 ```
 
 Notes:
 
 - `Pristine` means `IsDirty == false`; `Dirty` means `IsDirty == true`.
-- `Approved` is a transient state: `Snapshot` advances to equal `Model`, so
-  `IsDirty` becomes `false` immediately after `OnApproved`.
+- `Approved` is a transient state. The post-persist commit advances `Snapshot`
+  to the persisted value, or applies the reset (§5.1), before `OnApproved`
+  fires, so an `OnApproved` observer reads `IsDirty == false` unless a
+  `SetModel` raced the persist without a reset (§8.2).
 - After approval, a subsequent mutation transitions back to `Dirty`.
 
 ## 7. `IDialogService` integration
@@ -832,7 +931,8 @@ This is a **documented composition pattern** only — `FormVM` does not depend o
 
 An accepted unequal `SetModel` publishes one model `PropertyChangedMessage` after
 the edit transaction is settled (§5.2). Equal and disposed assignments publish
-nothing.
+nothing. A `Reset` publishes one model `PropertyChangedMessage` and no
+`FormRevertedMessage` (§5.6).
 
 `DenyCommand` publishes two messages on the message hub (chapter 03) after
 reverting and revalidating:
@@ -841,6 +941,19 @@ reverting and revalidating:
    reverted to its snapshot.
 1. **`PropertyChangedMessage("Model" / "model")`** — one standard property-change
    notification for `Model`, using the flavor idiom per chapter 03 §2 rules.
+
+**Deny notification order (ADR-0290, `FORM-046`).** A deny that commits sends
+its notifications in this order in every flavor:
+
+1. `ErrorsChanged`, when the revert changed the effective error map (§5);
+1. `FormRevertedMessage`;
+1. the model `PropertyChangedMessage`; and
+1. `ApproveCommand.CanExecuteChanged`, when the deny changed `IsValid`, or
+   `IsDirty` in strict mode (§5.2, ADR-0196).
+
+Unlike `SetModel` (§5.2), a deny raises `CanExecuteChanged` after its hub
+messages. It commits its state before it sends any notification (§5.4), so a
+hub subscriber already reads the settled `ApproveCommand.CanExecute()`.
 
 `ApproveCommand` does not publish hub messages directly; two observables carry the
 approve outcome instead (see *Approve signals* below). A configured
@@ -852,12 +965,12 @@ publish a model property message.
 ```
 FormRevertedMessage:
     sender      : FormVM          # the FormVM that was reverted
-    sender_name : string          # per-flavor: type name of sender
+    sender_name : string          # per-flavor: type name of sender; Rust: component name (ADR-0315)
 ```
 
 ### 8.2 Approve signals: `OnApproved` and `ApproveErrors`
 
-- **`OnApproved`** — fires exactly once after a *successful* persist. It carries
+- **`OnApproved`** — fires exactly once after a *successful* persist and post-persist commit (§5.1). It carries
   the value that was **actually persisted**: the `Model` captured at the start of
   the approve flow, *before* the persister await. If `SetModel` is called while a
   persist is in flight, the snapshot still advances to the persisted value (leaving
@@ -870,42 +983,52 @@ FormRevertedMessage:
   `OnApproved`). With `resetOnApproved`, the authoritative reset replaces the
   racing model before this event and the observer sees the pristine reset state
   while still receiving the captured persisted value (§5.1, ADR-0087).
+  When the post-persist commit fails, `OnApproved` does not fire (§5.1).
 - **`ApproveErrors`** (`ApproveErrors` / `approve_errors` / `approveErrors`) — an
-  observable that surfaces the persister exception when the **fire-and-forget
-  command path** (`ApproveCommand.Execute()`) fails (§2). Because `Execute` returns
+  observable that surfaces an approval failure on the **fire-and-forget
+  command path** (`ApproveCommand.Execute()`, §2): a persister failure, a failed
+  post-persist commit (a reset or snapshot preparation failure, §5.1), or a
+  failure that §5.3 routes to the approval, such as the first replay failure
+  (§5.3 rule 6). Rust `approve_errors` carries only the `Err` that `approve()`
+  returns, so a replay panic does not reach it (§5.3 flavor notes). Because `Execute` returns
   `void`, the failure cannot propagate to the caller, so it is emitted here rather
   than swallowed with the discarded faulted task. It emits **only** on the command
   path; the awaitable `ApproveAsync()` path instead throws to its awaiter and emits
   nothing on this channel. The observable **completes on `Dispose()`**, and a
   persister failure that lands *after* `Dispose()` is dropped (not emitted). A
-  successful persist emits nothing on `ApproveErrors`.
+  successful approval emits nothing on `ApproveErrors`.
 
 ## 9. Strict mode
 
 Strict mode (opt-in via `strict = true` at construction):
 
-- `ApproveCommand.CanExecute` returns `false` when `IsValid == false` or
-  `IsDirty == false`.
-- Prevents saving an unchanged form.
+- `ApproveCommand.CanExecute` returns `false` when `IsValid == false`,
+  `IsDirty == false`, or an approval is in flight (§5.3).
+- Disables the Save command for an unchanged form. It does not gate `ApproveAsync`:
+  a direct call on a valid, unchanged form is admitted (§5.3) and invokes the persister.
 
 Default mode (strict = false):
 
-- `ApproveCommand.CanExecute` returns `false` only while `IsValid == false`.
+- `ApproveCommand.CanExecute` returns `false` while `IsValid == false` or while
+  an approval is in flight (§5.3).
 - Allows re-saving without a change (e.g., triggering a re-sync).
 
 ## 10. Disposal
 
-`Dispose()` completes and disposes the `OnApproved` and `ApproveErrors`
-observables and the command surface. A disposed form is **inert** (added in
+`Dispose()` completes and disposes the `OnApproved`, `ApproveErrors`, and
+`ErrorsChanged` observables and the command surface. Rust disposes the
+`errors_changed` and `approve_errors` hubs, which completes each
+`subscribe_with_completion` subscriber, and completes its approval
+subscribers (ADR-0210). A disposed form is **inert** (added in
 v2.5.0 via ADR-0038; the guards shipped in all flavors as v2.5.0 maintenance):
 
 - `ApproveCommand.Execute()` / the awaitable approve entry point are full
   no-ops — in particular the **persister delegate is never invoked**, since
   it is an external side effect.
 - `DenyCommand.Execute()` is a full no-op: no model revert, no hub messages.
-- `SetModel(...)` is a full no-op before candidate validation or equality: no
-  model/snapshot/error mutation, validator call, dirty/command recomputation, or
-  signal emission.
+- `SetModel(...)` and `Reset(...)` are full no-ops before candidate validation or
+  equality: no model/snapshot/error mutation, validator call, dirty/command
+  recomputation, or signal emission.
 - A `Dispose()` that lands *during* an in-flight persist suppresses the
   post-await state mutation and emissions (the persister itself, already
   running, completes normally), including the settlement notifications of
@@ -944,8 +1067,10 @@ of each ID.
 | `FORM-016`..`FORM-023`                                     | §5 validation                                                    |
 | `FORM-024`..`FORM-029`                                     | §5.1 declarative reset after approval (ADR-0087)                 |
 | `FORM-030`, `FORM-043`, `FORM-045`                         | §5.2 model assignment transaction (ADR-0092, ADR-0196, ADR-0216) |
-| `FORM-031`..`FORM-034`                                     | §5.3 approval admission (ADR-0143)                               |
+| `FORM-031`..`FORM-034`, `FORM-051`, `FORM-052`             | §5.3 approval admission (ADR-0143, ADR-0334)                     |
 | `FORM-035`..`FORM-038`, `FORM-041`, `FORM-042`, `FORM-044` | §5.4 failure-atomic model updates (ADR-0144, ADR-0216)           |
 | `FORM-039`, `FORM-040`                                     | §5.1, §5.3 and §5.4 queued updates                               |
+| `FORM-046`                                                 | §8 deny notification order (ADR-0290)                            |
+| `FORM-047`..`FORM-050`                                     | §5.6 reset without persisting (ADR-0332)                         |
 | `DISP-004`                                                 | §10 repeated disposal                                            |
 | `DISP-014`                                                 | §10 modeled assignment after disposal                            |

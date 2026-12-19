@@ -11,6 +11,7 @@
 
 import Foundation
 import XCTest
+
 @testable import VMx
 
 /// Counts the calls of a form's injected `equals`.
@@ -55,7 +56,8 @@ final class FormStrictOnlyDirtyComparisonTests: XCTestCase {
         _ = counter.take()
 
         form.setModel("y")
-        XCTAssertEqual(counter.take(), 3, "candidate vs model, model vs snapshot, candidate vs snapshot")
+        XCTAssertEqual(
+            counter.take(), 3, "candidate vs model, model vs snapshot, candidate vs snapshot")
 
         form.denyCommand.execute()
         XCTAssertEqual(counter.take(), 2, "model vs snapshot, reverted model vs snapshot")

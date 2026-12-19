@@ -9,8 +9,18 @@ VMx.Collections.ReadOnlyObservableList<T>.ItemAdded -> System.EventHandler<VMx.C
 VMx.Collections.ReadOnlyObservableList<T>.ItemRemoved -> System.EventHandler<VMx.Collections.ItemRemovedEventArgs<T>!>?
 VMx.Collections.ReadOnlyObservableList<T>.ItemReplaced -> System.EventHandler<VMx.Collections.ItemReplacedEventArgs<T>!>?
 VMx.Collections.ReadOnlyObservableList<T>.PropertyChanged -> System.ComponentModel.PropertyChangedEventHandler?
+VMx.Collections.ReadOnlyObservableList<T>.ReadOnlyObservableList(VMx.Collections.ObservableList<T>! source) -> void
 VMx.Collections.ReadOnlyObservableList<T>.Reset -> System.EventHandler?
 VMx.Collections.ReadOnlyObservableList<T>.this[int index].get -> T
+VMx.Composites.FilteredCompositeVM<VM>.CollectionChanged -> System.Collections.Specialized.NotifyCollectionChangedEventHandler?
+VMx.Composites.FilteredCompositeVM<VM>.Comparer.get -> System.Collections.Generic.IComparer<VM!>?
+VMx.Composites.FilteredCompositeVM<VM>.GetEnumerator() -> System.Collections.Generic.IEnumerator<VM!>!
+VMx.Composites.FilteredCompositeVM<VM>.MoveToFirstVisible() -> void
+VMx.Composites.FilteredCompositeVM<VM>.MoveToLastVisible() -> void
+VMx.Composites.FilteredCompositeVM<VM>.Refresh() -> void
+VMx.Composites.FilteredCompositeVM<VM>.SetComparer(System.Collections.Generic.IComparer<VM!>? comparer) -> void
+VMx.Composites.FilteredCompositeVM<VM>.Wrap.get -> bool
+VMx.Composites.FilteredCompositeVM<VM>.Wrap.set -> void
 VMx.Messages.CollectionChangedMessage<T>.SenderName.init -> void
 override VMx.Collections.ServicedObservableCollection<T>.CollectionChanged -> System.Collections.Specialized.NotifyCollectionChangedEventHandler?
 VMx.Services.DelayedTask
@@ -29,3 +39,75 @@ VMx.Forwarding.ForwardingComponentVM<M>.RaisePropertyChanged(string! propertyNam
 VMx.Forwarding.ForwardingCompositeVM<VM>.NotifyPropertyChanged(string! propertyName) -> void
 VMx.Forwarding.ForwardingCompositeVM<VM>.RaisePropertyChanged(string! propertyName) -> void
 VMx.Components.ComponentVMBase.Dispatcher.get -> VMx.Services.IDispatcher!
+VMx.Forms.FormVMBuilder<TM>.BuildWithSnapshotter() -> VMx.Forms.FormVM<TM>!
+VMx.State.AsyncResourceVM<T>.EnsureLoadedAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+VMx.State.AsyncResourceVM<T>.RefreshAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+VMx.State.AsyncResourceVM<T>.Reset() -> void
+VMx.State.AsyncResourceVM<T>.AsyncResourceVM(string! name, T initialValue, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<T>!>! loader, VMx.Services.IMessageHub! hub, VMx.Services.IDispatcher! dispatcher, string! hint = "", VMx.State.AsyncResourceRetention retention = VMx.State.AsyncResourceRetention.DiscardPrevious, System.Action<T>? cleanupValue = null) -> void
+VMx.Collections.PagedComposition<TVM>.MoveToFirstPageCommand.get -> VMx.Commands.RelayCommand!
+VMx.Collections.PagedComposition<TVM>.MoveToLastPageCommand.get -> VMx.Commands.RelayCommand!
+VMx.Collections.PagedComposition<TVM>.MoveToNextPageCommand.get -> VMx.Commands.RelayCommand!
+VMx.Collections.PagedComposition<TVM>.MoveToPreviousPageCommand.get -> VMx.Commands.RelayCommand!
+VMx.Collections.PagedComposition<TVM>.Refresh() -> void
+VMx.Collections.ChangeSet<TKey>
+VMx.Collections.ChangeSet<TKey>.ChangeSet() -> void
+VMx.Collections.ChangeSet<TKey>.Count.get -> int
+VMx.Collections.ChangeSet<TKey>.Dispose() -> void
+VMx.Collections.ChangeSet<TKey>.IsEmpty.get -> bool
+VMx.Collections.ChangeSet<TKey>.MarkAdded(TKey key) -> void
+VMx.Collections.ChangeSet<TKey>.MarkChanged(TKey key) -> void
+VMx.Collections.ChangeSet<TKey>.MarkRemoved(TKey key) -> void
+VMx.Collections.ChangeSet<TKey>.Pending.get -> System.IObservable<System.Reactive.Unit>!
+VMx.Collections.ChangeSet<TKey>.Take() -> VMx.Collections.ChangeSetDiff<TKey>!
+VMx.Collections.ChangeSetDiff<TKey>
+VMx.Collections.ChangeSetDiff<TKey>.Added.get -> System.Collections.Generic.IReadOnlyList<TKey>!
+VMx.Collections.ChangeSetDiff<TKey>.Changed.get -> System.Collections.Generic.IReadOnlyList<TKey>!
+VMx.Collections.ChangeSetDiff<TKey>.Removed.get -> System.Collections.Generic.IReadOnlyList<TKey>!
+VMx.Collections.SelectionSet<TKey>
+VMx.Collections.SelectionSet<TKey>.Add(TKey key) -> bool
+VMx.Collections.SelectionSet<TKey>.AddRange(System.Collections.Generic.IEnumerable<TKey>! keys) -> void
+VMx.Collections.SelectionSet<TKey>.Changed.get -> System.IObservable<System.Collections.Generic.IReadOnlyList<TKey>!>!
+VMx.Collections.SelectionSet<TKey>.Clear() -> void
+VMx.Collections.SelectionSet<TKey>.Contains(TKey key) -> bool
+VMx.Collections.SelectionSet<TKey>.Count.get -> int
+VMx.Collections.SelectionSet<TKey>.Dispose() -> void
+VMx.Collections.SelectionSet<TKey>.Items.get -> System.Collections.Generic.IReadOnlyList<TKey>!
+VMx.Collections.SelectionSet<TKey>.Remove(TKey key) -> bool
+VMx.Collections.SelectionSet<TKey>.Replace(System.Collections.Generic.IEnumerable<TKey>! keys) -> void
+VMx.Collections.SelectionSet<TKey>.Retain(System.Func<TKey, bool>! keep) -> void
+VMx.Collections.SelectionSet<TKey>.SelectionSet() -> void
+VMx.Collections.SelectionSet<TKey>.Toggle(TKey key) -> bool
+VMx.Commands.ConfirmationDecoratorCommand.ExecuteAsync(object? parameter = null) -> System.Threading.Tasks.Task!
+VMx.Services.MessageHub.MessageHub(bool developmentDiagnostics) -> void
+VMx.Dialogs.IDismissalNotifyingModalVM<T>
+VMx.Dialogs.IDismissalNotifyingModalVM<T>.Dismissed.get -> System.IObservable<T>!
+VMx.Dialogs.ModalVM<T>.Dismissed.get -> System.IObservable<T>!
+static VMx.Services.MessageHubExtensions.MessagesFrom(this VMx.Services.IMessageHub! hub, object! sender) -> System.IObservable<VMx.Messages.IMessage!>!
+static VMx.Properties.DerivedProperty.FromSources<TValue>(System.Collections.Generic.IReadOnlyList<System.IObservable<object?>!>! sources, System.Func<System.Collections.Generic.IReadOnlyList<object?>!, TValue>! transform, System.Func<TValue, bool>? canSet = null, System.Action<TValue>? setAction = null) -> VMx.Properties.DerivedProperty<TValue>!
+static VMx.Commands.FluentCommandExtensions.WithParameter<T>(this VMx.Commands.RelayCommand<T>! command, System.Func<T>! parameter, System.Collections.Generic.ICollection<System.IDisposable!>? track = null) -> System.Windows.Input.ICommand!
+VMx.Commands.AsyncRelayCommand.BlockedReason() -> string?
+VMx.Commands.AsyncRelayCommandBuilder.BlockedReason(System.Func<string?>! blockedReason) -> VMx.Commands.AsyncRelayCommandBuilder!
+VMx.Commands.IReasonedCommand
+VMx.Commands.IReasonedCommand.BlockedReason(object? parameter) -> string?
+VMx.Commands.IReasonedCommand<T>
+VMx.Commands.IReasonedCommand<T>.BlockedReason(T parameter) -> string?
+VMx.Commands.RelayCommand.BlockedReason() -> string?
+VMx.Commands.RelayCommand<T>.BlockedReason(T parameter) -> string?
+VMx.Commands.RelayCommandBuilder.BlockedReason(System.Func<string?>! blockedReason) -> VMx.Commands.RelayCommandBuilder!
+VMx.Commands.RelayCommandBuilder<T>.BlockedReason(System.Func<T, string?>! blockedReason) -> VMx.Commands.RelayCommandBuilder<T>!
+VMx.Commands.CompositeCommand.BlockedReason(object? parameter) -> string?
+VMx.Commands.ConfirmationDecoratorCommand.BlockedReason(object? parameter) -> string?
+VMx.Commands.DecoratorCommand.BlockedReason(object? parameter) -> string?
+VMx.Forms.FormVM<TM>.Reset(TM initial) -> void
+VMx.Forms.FormVM<TM>.IsApproving.get -> bool
+VMx.Forms.FormVM<TM>.TryApproveAsync() -> System.Threading.Tasks.Task<bool>!
+VMx.Components.ObservePropertyExtensions
+static VMx.Components.ObservePropertyExtensions.ObserveProperty<TSource, TProperty>(this TSource! source, System.Linq.Expressions.Expression<System.Func<TSource!, TProperty>!>! property, System.Collections.Generic.IEqualityComparer<TProperty>? equalityComparer = null) -> System.IObservable<TProperty>!
+VMx.Hierarchical.HierarchicalVM<TModel, TVM>.IsChildrenMaterialized.get -> bool
+VMx.Hierarchical.HierarchicalVM<TModel, TVM>.MaterializedSubtree() -> System.Collections.Generic.IReadOnlyList<TVM!>!
+VMx.Components.ComponentVMBaseOfM<M>.ComponentVMBaseOfM(string! name, string! hint, M initialModel, System.Func<M, string!>! modeledHinter, System.Func<M, M, bool>? modelEquals, System.Action<M>? onModelChanged, VMx.Services.IMessageHub! hub, VMx.Services.IDispatcher! dispatcher, System.Action? onConstruct, System.Action? onDestruct, bool background) -> void
+VMx.Components.ComponentVMOptions<M>.ModelEquals.get -> System.Func<M, M, bool>?
+VMx.Components.ComponentVMOptions<M>.ModelEquals.init -> void
+VMx.Components.ComponentVMBuilder<M>.ModelEquals(System.Func<M, M, bool>! equals) -> VMx.Components.ComponentVMBuilder<M>!
+VMx.Capabilities.ExpandableState.SetExpanded(bool expanded) -> void
+VMx.State.AsyncResourceState<T>.ValueOr(T fallback) -> T

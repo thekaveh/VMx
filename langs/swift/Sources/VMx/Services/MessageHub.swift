@@ -1,3 +1,4 @@
+import Combine
 //
 // MessageHub — Combine-backed pub/sub stream for hub envelopes.
 //
@@ -19,7 +20,6 @@
 //      subscribers guard their own preconditions. Documented divergence.
 //
 import Foundation
-import Combine
 
 /// Pub/sub hub protocol. Mirrors `IMessageHub` in the C# / Python / TS
 /// flavors. Publishes a stream of `Message`-conforming envelopes.
@@ -41,6 +41,15 @@ public protocol TransactionalMessageHubProtocol: MessageHubProtocol {
     func batch(_ transaction: () throws -> Void) throws
 }
 
+/// A hub that routes one sender's messages through a sender-keyed route
+/// (spec/03 §3.7) instead of filtering the whole stream. Only `MessageHub`
+/// conforms, so `MessageHubProtocol` gains no requirement and custom hubs keep
+/// the filtering fallback of `messages(from:)`.
+internal protocol SenderRoutedMessageHub: AnyObject {
+    /// The messages whose sender is `identity`, already canonical (ADR-0233).
+    func routedMessages(from identity: AnyObject) -> AnyPublisher<any Message, Never>
+}
+
 /// Development-only overflow diagnostic for a suspected publish cycle.
 public struct MessageHubOverflowError: Error, CustomStringConvertible {
     public let limit: Int
@@ -54,6 +63,26 @@ public struct MessageHubOverflowError: Error, CustomStringConvertible {
 
 extension MessageHubOverflowError: LocalizedError {
     public var errorDescription: String? { description }
+}
+
+/// One sender's entry in the sender-keyed route. `identity` keeps the sender
+/// alive while the entry exists, so its `ObjectIdentifier` key cannot be reused.
+private final class SenderRoute {
+    let identity: AnyObject
+    /// Each message with the number of the delivery that carries it, so a
+    /// keyed subscription skips the delivery it joined during (§3.7 rule 4).
+    let subject = PassthroughSubject<(UInt64, any Message), Never>()
+    var subscriptions = 0
+
+    init(identity: AnyObject) {
+        self.identity = identity
+    }
+}
+
+/// One keyed subscription's claim on its sender's entry. The first of
+/// completion and cancellation releases the claim; the other does nothing.
+private final class SenderRouteLease {
+    var isHeld = true
 }
 
 extension MessageHubProtocol {
@@ -82,17 +111,57 @@ extension MessageHubProtocol {
             }
         }
     }
+
+    /// The messages that `sender` publishes on this hub, in hub order. Each
+    /// subscriber receives each of them once (spec/03 §7, §3.7). The sender is
+    /// resolved to its canonical ownership identity (ADR-0233) once, when this
+    /// is called.
+    ///
+    /// A `MessageHub` routes the messages through its sender-keyed route, so a
+    /// send does not run one filter per subscribed sender. Any other hub filters
+    /// `messages`. Subscribing does not replay earlier messages.
+    public func messages(from sender: AnyObject) -> AnyPublisher<any Message, Never> {
+        let identity = canonicalSenderIdentity(sender)
+        if let routed = self as? SenderRoutedMessageHub {
+            return routed.routedMessages(from: identity)
+        }
+        return
+            messages
+            .filter { $0.senderObject === identity }
+            .eraseToAnyPublisher()
+    }
 }
 
 /// Default Combine-backed `MessageHubProtocol`. Uses a
 /// `PassthroughSubject` for hot, multicast delivery.
-public final class MessageHub: TransactionalMessageHubProtocol {
-#if DEBUG
+public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMessageHub {
     private static let developmentDrainLimit = 10_000
-#endif
+    /// The default for `developmentDiagnostics`: on in a DEBUG build only.
+    #if DEBUG
+        private static let defaultDevelopmentDiagnostics = true
+    #else
+        private static let defaultDevelopmentDiagnostics = false
+    #endif
     private let subject = PassthroughSubject<any Message, Never>()
+    // Sender-keyed route (spec/03 §3.7). `routeLock` guards `routes`,
+    // `routeCancellable`, `routesEnded`, `routedDelivery` and `routerToken`.
+    // No subscriber callback runs under it, and no removed entry is released
+    // under it: a deinit may send on this hub. `subject` is subscribed under it
+    // only while `routesEnded` is false, so `subject` is not completing then.
+    private let routeLock = NSLock()
+    private var routes: [ObjectIdentifier: SenderRoute] = [:]
+    private var routeCancellable: AnyCancellable?
+    private var routesEnded = false
+    /// The number of the delivery in progress; a keyed subscription skips the
+    /// delivery it joined during (spec/03 §3.1, §3.7 rule 4).
+    private var routedDelivery: UInt64 = 0
+    /// The attached router's identity. A router whose token is no longer the
+    /// current one delivers nothing, so one message never reaches two routers.
+    private var routerToken: AnyObject?
     private let gate = NSCondition()
     private let diagnosticHandler: ((MessageHubOverflowError) -> Void)?
+    /// Whether a drain applies the development drain bound (spec/03 §3.3).
+    private let developmentDiagnostics: Bool
     private var pending: [any Message] = []
     private var pendingHead = 0
     private var disposed = false
@@ -105,26 +174,42 @@ public final class MessageHub: TransactionalMessageHubProtocol {
     private var completionStarted = false
     // Wait edges registered on this hub since the last release; guarded by `gate`.
     private var registeredWaits = 0
-    // Test-only synchronization seam: tests install a non-blocking callback to
-    // observe the exact point at which a foreign-owner wait edge is registered.
-    internal var onWaitRegisteredForTesting: (() -> Void)?
-    // Test-only seam: runs on a woken `send` waiter once no foreign owner
-    // remains, before the waiter ends its own edge. Called under `gate`.
-    internal var onWaitEndedForTesting: (() -> Void)?
+    #if DEBUG
+        // Test-only synchronization seam: tests install a non-blocking callback to
+        // observe the exact point at which a foreign-owner wait edge is registered.
+        internal var onWaitRegisteredForTesting: (() -> Void)?
+        // Test-only seam: runs on a woken `send` waiter once no foreign owner
+        // remains, before the waiter ends its own edge. Called under `gate`.
+        internal var onWaitEndedForTesting: (() -> Void)?
 
-    /// Test-only seam: the number of open borrowed batch scopes on this hub.
-    internal var borrowedScopeDepthForTesting: Int {
-        gate.lock()
-        defer { gate.unlock() }
-        return borrowedBatchDepth
-    }
+        /// Test-only seam: the number of open borrowed batch scopes on this hub.
+        internal var borrowedScopeDepthForTesting: Int {
+            return gate.withLock {
+                return borrowedBatchDepth
+            }
+        }
+    #endif
 
     public init() {
         self.diagnosticHandler = nil
+        self.developmentDiagnostics = Self.defaultDevelopmentDiagnostics
     }
 
     public init(diagnosticHandler: @escaping (MessageHubOverflowError) -> Void) {
         self.diagnosticHandler = diagnosticHandler
+        self.developmentDiagnostics = Self.defaultDevelopmentDiagnostics
+    }
+
+    /// Creates a hub that applies the development drain bound when
+    /// `developmentDiagnostics` is true, in any build (spec/03 §3.3). With no
+    /// `diagnosticHandler`, an overflow calls `preconditionFailure`, which traps
+    /// in every build, so an explicit opt-in is never silent.
+    public init(
+        developmentDiagnostics: Bool,
+        diagnosticHandler: ((MessageHubOverflowError) -> Void)? = nil
+    ) {
+        self.diagnosticHandler = diagnosticHandler
+        self.developmentDiagnostics = developmentDiagnostics
     }
 
     public var messages: AnyPublisher<any Message, Never> {
@@ -132,7 +217,7 @@ public final class MessageHub: TransactionalMessageHubProtocol {
     }
 
     public func send(_ message: any Message) {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         var shouldDrain = false
         gate.lock()
         // A borrower's own send enqueues for the drain at its borrowed scope's
@@ -143,9 +228,13 @@ public final class MessageHub: TransactionalMessageHubProtocol {
                 // caller. Enqueue and return so that owner can finish its drain.
                 break
             }
-            onWaitRegisteredForTesting?()
+            #if DEBUG
+                onWaitRegisteredForTesting?()
+            #endif
             gate.wait()
-            if let hook = onWaitEndedForTesting, foreignOwner(for: caller) == nil { hook() }
+            #if DEBUG
+                if let hook = onWaitEndedForTesting, foreignOwner(for: caller) == nil { hook() }
+            #endif
             ThreadWaitGraph.shared.endWait(caller: caller)
         }
         guard !disposed else {
@@ -165,7 +254,7 @@ public final class MessageHub: TransactionalMessageHubProtocol {
     }
 
     public func batch(_ transaction: () throws -> Void) throws {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         var entered = false
         var borrowed = false
         gate.lock()
@@ -220,11 +309,13 @@ public final class MessageHub: TransactionalMessageHubProtocol {
                 wakeWaitersLocked()
             } else if borrowedBatchDepth == 0 {
                 if !disposed && pendingHead < pending.count
-                    && batchOwnerThread == nil && drainerThread == nil {
+                    && batchOwnerThread == nil && drainerThread == nil
+                {
                     drainerThread = caller
                     shouldDrain = true
                 } else if disposed && completionRequested && !completionStarted
-                    && batchOwnerThread == nil && drainerThread == nil {
+                    && batchOwnerThread == nil && drainerThread == nil
+                {
                     completionStarted = true
                     shouldComplete = true
                 }
@@ -238,11 +329,13 @@ public final class MessageHub: TransactionalMessageHubProtocol {
                 batchOwnerThread = nil
                 // With a borrowed scope open, the exit of the last one drains.
                 if !disposed && pendingHead < pending.count && drainerThread == nil
-                    && borrowedBatchDepth == 0 {
+                    && borrowedBatchDepth == 0
+                {
                     drainerThread = caller
                     shouldDrain = true
                 } else if disposed && completionRequested && !completionStarted
-                    && borrowedBatchDepth == 0 && drainerThread == nil {
+                    && borrowedBatchDepth == 0 && drainerThread == nil
+                {
                     completionStarted = true
                     shouldComplete = true
                 }
@@ -262,10 +355,8 @@ public final class MessageHub: TransactionalMessageHubProtocol {
     }
 
     private func drain() {
-#if DEBUG
         var delivered = 0
         var messageTypes = Set<String>()
-#endif
 
         while true {
             var shouldComplete = false
@@ -277,9 +368,10 @@ public final class MessageHub: TransactionalMessageHubProtocol {
             // to the last borrowed-scope exit when that wait would close a
             // cycle (rule 5).
             while !disposed && borrowedBatchDepth > 0 && pendingHead < pending.count {
-                let caller = Self.currentThread
+                let caller = ThreadWaitGraph.currentThread
                 guard let owner = foreignOwner(for: caller),
-                      registerWaitLocked(caller: caller, owner: owner) else {
+                    registerWaitLocked(caller: caller, owner: owner)
+                else {
                     drainerThread = nil
                     wakeWaitersLocked()
                     gate.unlock()
@@ -298,7 +390,8 @@ public final class MessageHub: TransactionalMessageHubProtocol {
                 // With a borrowed scope open, the exit of the last one
                 // completes the disposal.
                 if disposed && completionRequested && !completionStarted
-                    && borrowedBatchDepth == 0 {
+                    && borrowedBatchDepth == 0
+                {
                     completionStarted = true
                     shouldComplete = true
                 }
@@ -315,11 +408,14 @@ public final class MessageHub: TransactionalMessageHubProtocol {
             let message = pending[pendingHead]
             pendingHead += 1
             gate.unlock()
-#if DEBUG
-            messageTypes.insert(String(describing: type(of: message)))
-#endif
+            if developmentDiagnostics {
+                messageTypes.insert(String(describing: type(of: message)))
+            }
+            routeLock.lock()
+            routedDelivery &+= 1
+            routeLock.unlock()
             subject.send(message)
-#if DEBUG
+            guard developmentDiagnostics else { continue }
             delivered += 1
             gate.lock()
             if delivered >= Self.developmentDrainLimit && pendingHead < pending.count && !disposed {
@@ -340,20 +436,21 @@ public final class MessageHub: TransactionalMessageHubProtocol {
                 if let diagnosticHandler {
                     diagnosticHandler(diagnostic)
                 } else {
-                    assertionFailure(diagnostic.description)
+                    preconditionFailure(diagnostic.description)
                 }
                 return
             }
             gate.unlock()
-#endif
         }
     }
 
     /// Records `caller -> owner` on this hub in the shared wait graph.
     private func registerWaitLocked(caller: UInt64, owner: UInt64) -> Bool {
-        guard ThreadWaitGraph.shared.beginWait(
-            caller: caller, owner: owner, resource: ObjectIdentifier(self)
-        ) else { return false }
+        guard
+            ThreadWaitGraph.shared.beginWait(
+                caller: caller, owner: owner, resource: ObjectIdentifier(self)
+            )
+        else { return false }
         registeredWaits += 1
         return true
     }
@@ -376,18 +473,137 @@ public final class MessageHub: TransactionalMessageHubProtocol {
         return nil
     }
 
-    private static var currentThread: UInt64 {
-        ThreadWaitGraph.currentThread
+    private func completeSubject() {
+        let keyed = endSenderRoutes()
+        subject.send(completion: .finished)
+        for route in keyed {
+            route.subject.send(completion: .finished)
+        }
     }
 
-    private func completeSubject() {
-        subject.send(completion: .finished)
+    #if DEBUG
+        /// Test-only seam: the number of senders with at least one keyed subscription.
+        internal var keyedSenderCountForTesting: Int {
+            return routeLock.withLock {
+                return routes.count
+            }
+        }
+
+        /// Test-only seam: whether the route is attached to `subject`.
+        internal var isRouteAttachedForTesting: Bool {
+            return routeLock.withLock {
+                return routeCancellable != nil
+            }
+        }
+    #endif
+
+    func routedMessages(from identity: AnyObject) -> AnyPublisher<any Message, Never> {
+        // Deferred: each subscription joins the route when it subscribes and
+        // leaves it when it completes or is cancelled (spec/03 §3.7, rule 5).
+        Deferred { [weak self] () -> AnyPublisher<any Message, Never> in
+            guard let self else {
+                return Empty<any Message, Never>(completeImmediately: true).eraseToAnyPublisher()
+            }
+            return self.joinSenderRoute(identity)
+        }
+        .eraseToAnyPublisher()
+    }
+
+    /// Adds one keyed subscription for `identity` and returns its stream. The
+    /// router attaches to `subject` when the route is detached.
+    private func joinSenderRoute(_ identity: AnyObject) -> AnyPublisher<any Message, Never> {
+        let key = ObjectIdentifier(identity)
+        let lease = SenderRouteLease()
+        routeLock.lock()
+        guard !routesEnded else {
+            routeLock.unlock()
+            return Empty<any Message, Never>(completeImmediately: true).eraseToAnyPublisher()
+        }
+        let route = routes[key] ?? SenderRoute(identity: identity)
+        routes[key] = route
+        route.subscriptions += 1
+        // A subscription made during a delivery skips that delivery.
+        let joinedAt = routedDelivery
+        if routeCancellable == nil {
+            // `routesEnded` is false, so `completeSubject` has not begun to
+            // complete `subject`: the router receives no completion here.
+            let token = NSObject()
+            routerToken = token
+            routeCancellable = subject.sink { [weak self] message in
+                self?.deliverToSenderRoute(message, router: token)
+            }
+        }
+        routeLock.unlock()
+        return route.subject
+            .filter { $0.0 > joinedAt }
+            .map { $0.1 }
+            .handleEvents(
+                receiveCompletion: { [weak self] _ in self?.leaveSenderRoute(key, lease) },
+                receiveCancel: { [weak self] in self?.leaveSenderRoute(key, lease) }
+            ).eraseToAnyPublisher()
+    }
+
+    /// Releases one keyed subscription. Its sender's entry goes with the
+    /// sender's last subscription, and the router detaches with the route's last
+    /// entry. The removed entry and the router are released after `routeLock`
+    /// unlocks, because releasing the sender may run its `deinit`.
+    private func leaveSenderRoute(_ key: ObjectIdentifier, _ lease: SenderRouteLease) {
+        var removed: SenderRoute?
+        var detached: AnyCancellable?
+        routeLock.lock()
+        if lease.isHeld, let route = routes[key] {
+            lease.isHeld = false
+            route.subscriptions -= 1
+            if route.subscriptions == 0 {
+                removed = routes.removeValue(forKey: key)
+            }
+            if routes.isEmpty {
+                detached = routeCancellable
+                routeCancellable = nil
+                routerToken = nil
+            }
+        }
+        routeLock.unlock()
+        detached?.cancel()
+        withExtendedLifetime(removed) {}
+    }
+
+    /// Hands `message` to the keyed subscribers of its sender. It runs inside
+    /// the delivery of `message` on `subject`; `routeLock` covers only the lookup.
+    /// A router that is no longer the attached one delivers nothing, so a router
+    /// still being cancelled cannot deliver a message a second time.
+    private func deliverToSenderRoute(_ message: any Message, router: AnyObject) {
+        let key = ObjectIdentifier(message.senderObject)
+        routeLock.lock()
+        guard routerToken === router else {
+            routeLock.unlock()
+            return
+        }
+        let route = routes[key]
+        let delivery = routedDelivery
+        routeLock.unlock()
+        route?.subject.send((delivery, message))
+    }
+
+    /// Ends the route before `subject` completes. Returns the entries whose
+    /// keyed subscribers still have to complete.
+    private func endSenderRoutes() -> [SenderRoute] {
+        routeLock.lock()
+        routesEnded = true
+        let ended = Array(routes.values)
+        routes.removeAll()
+        let detached = routeCancellable
+        routeCancellable = nil
+        routerToken = nil
+        routeLock.unlock()
+        detached?.cancel()
+        return ended
     }
 
     /// Complete the underlying subject and stop accepting new sends.
     /// Idempotent.
     public func dispose() {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         var shouldComplete = false
         gate.lock()
         while !disposed, let owner = foreignOwner(for: caller) {
@@ -395,7 +611,9 @@ public final class MessageHub: TransactionalMessageHubProtocol {
             // the last borrowed scope finishes the disposal (spec/03 §4.2
             // rule 3). A wait that would close a cycle does the same for the
             // owner it would have waited for.
-            if borrowedBatchOwners[caller] != nil || !registerWaitLocked(caller: caller, owner: owner) {
+            if borrowedBatchOwners[caller] != nil
+                || !registerWaitLocked(caller: caller, owner: owner)
+            {
                 // The owner already waits (possibly transitively) on this
                 // caller. Mark the hub disposed and let that owner claim
                 // completion when it releases its batch/drain boundary.
@@ -409,7 +627,9 @@ public final class MessageHub: TransactionalMessageHubProtocol {
                 withExtendedLifetime(released) {}
                 return
             }
-            onWaitRegisteredForTesting?()
+            #if DEBUG
+                onWaitRegisteredForTesting?()
+            #endif
             gate.wait()
             ThreadWaitGraph.shared.endWait(caller: caller)
         }

@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import VMx
 
 private struct BatchModel {
@@ -8,13 +9,16 @@ private struct BatchModel {
 
 private final class BatchNode: HierarchicalVM<BatchModel, BatchNode> {}
 
+/// The failure a test key selector throws.
+private struct BatchSelectorFailure: Error {}
+
 final class HierarchicalBatchAttachTests: XCTestCase {
     private func node(_ key: String, parent: String? = nil) -> BatchNode {
         BatchNode(
             model: BatchModel(key: key, parentKey: parent),
             childrenFactory: { _ in [] },
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             name: key
         )
     }
@@ -88,7 +92,8 @@ final class HierarchicalBatchAttachTests: XCTestCase {
 
         XCTAssertEqual(result.added.map(\.name), ["new"])
         XCTAssertEqual(result.duplicates.count, 2)
-        XCTAssertEqual(result.rejections.map(\.reason), [.duplicateExistingKey, .duplicateBatchKey])
+        XCTAssertEqual(
+            result.rejections.map(\.reason), [.duplicateExistingKey, .duplicateBatchKey])
         XCTAssertTrue(root.children[0] === existing)
         XCTAssertTrue(root.children[1] === first)
         XCTAssertEqual(attach(root, [first]).duplicates.count, 1)
@@ -163,7 +168,7 @@ final class HierarchicalBatchAttachTests: XCTestCase {
             model: BatchModel(key: "root", parentKey: nil),
             childrenFactory: { _ in [duplicate, duplicate] },
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             name: "root"
         )
         let first = node("first")
@@ -178,6 +183,51 @@ final class HierarchicalBatchAttachTests: XCTestCase {
         XCTAssertNil(second.parent)
     }
 
+    /// HIER-029 — a resent parked item whose selector fails is rejected once.
+    func testHier029ResentParkedItemWhoseSelectorFailsIsRejectedOnce() {
+        let root = node("root")
+        let parked = node("X", parent: "P")
+        _ = attach(root, [parked])
+        XCTAssertEqual(root.parkedAttachCount, 1)
+
+        let result = root.attachMany(
+            [parked],
+            keyOf: { item in
+                if item === parked { throw BatchSelectorFailure() }
+                return item.model.key
+            },
+            parentKeyOf: { $0.model.parentKey },
+            onMissingParent: .park
+        )
+
+        XCTAssertEqual(result.rejections.count, 1)
+        XCTAssertTrue(result.rejections.first?.item === parked)
+        XCTAssertEqual(result.rejections.map(\.reason), [.selectorFailed])
+        XCTAssertEqual(root.parkedAttachCount, 1)
+    }
+
+    /// HIER-029 — an index-phase selector failure rejects a resent parked item once.
+    func testHier029IndexFailureRejectsResentParkedItemOnce() {
+        let root = node("root")
+        let parked = node("X", parent: "P")
+        _ = attach(root, [parked])
+
+        let result = root.attachMany(
+            [parked],
+            keyOf: { item in
+                if item === root { throw BatchSelectorFailure() }
+                return item.model.key
+            },
+            parentKeyOf: { $0.model.parentKey },
+            onMissingParent: .park
+        )
+
+        XCTAssertEqual(result.rejections.count, 1)
+        XCTAssertTrue(result.rejections.first?.item === parked)
+        XCTAssertEqual(result.rejections.map(\.reason), [.selectorFailed])
+        XCTAssertEqual(root.parkedAttachCount, 1)
+    }
+
     /// HIER-030 — disposal clears root-owned parked state.
     func testHier030DisposeClearsParkedItems() {
         let root = node("root")
@@ -186,6 +236,7 @@ final class HierarchicalBatchAttachTests: XCTestCase {
         root.dispose()
         XCTAssertEqual(root.parkedAttachCount, 0)
         root.dispose()
-        XCTAssertEqual(root.parkedAttachCount, 0, "HIER-030: repeated disposal keeps the parked count at zero")
+        XCTAssertEqual(
+            root.parkedAttachCount, 0, "HIER-030: repeated disposal keeps the parked count at zero")
     }
 }

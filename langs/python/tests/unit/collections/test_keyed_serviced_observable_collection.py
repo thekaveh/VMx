@@ -62,7 +62,7 @@ def test_extended_slice_shape_failure_and_unhashable_keys_are_atomic() -> None:
     assert list(sut) == [a, b, c]
     assert events == []
 
-    bad = KeyedServicedObservableCollection[list[str], _Item](lambda candidate: [candidate.key])
+    bad = KeyedServicedObservableCollection[list[str], _Item](lambda candidate: [candidate.key])  # type: ignore[type-var]
     with pytest.raises(TypeError):
         bad.append(a)
     assert list(bad) == []
@@ -225,7 +225,8 @@ def _int_keyed(
 ) -> tuple[KeyedServicedObservableCollection[int, int], list[CollectionChangedMessage[int]], _Hub]:
     hub = _Hub()
     sut: KeyedServicedObservableCollection[int, int] = KeyedServicedObservableCollection(
-        key_of, hub=hub
+        key_of,
+        hub=hub,  # type: ignore[arg-type]
     )
     sut.append(1)
     sut.append(3)

@@ -22,7 +22,7 @@ fn disposed_order(recorder: &vmx::MessageRecorder) -> Vec<String> {
             Message::ConstructionStatusChanged(change)
                 if change.status == ConstructionStatus::Disposed =>
             {
-                Some(change.sender_name)
+                Some(change.sender_name.to_string())
             }
             _ => None,
         })
@@ -174,30 +174,32 @@ fn forwarding_component_forwards_background_failures_to_its_caller() {
 }
 
 /// All fifteen family types, the nine view-model families and the six
-/// aggregate arities, expose each baseline member. Each one registers the
-/// same member, so a missing member fails to compile.
+/// aggregate arities, expose each baseline member. Each one registers its
+/// own member, so a missing member fails to compile.
 #[test]
 fn every_family_exposes_the_baseline_members() {
     let hub = MessageHub::new();
-    let member = leaf("member", &hub);
 
-    exercise_baseline!(leaf("component", &hub), member);
+    exercise_baseline!(leaf("component", &hub), leaf("member", &hub));
     exercise_baseline!(
         ReadonlyComponentVm::new("readonly", (), hub.clone(), NullDispatcher::new()),
-        member
+        leaf("member", &hub)
     );
-    exercise_baseline!(ForwardingComponentVm::new(leaf("forwarding", &hub)), member);
+    exercise_baseline!(
+        ForwardingComponentVm::new(leaf("forwarding", &hub)),
+        leaf("member", &hub)
+    );
     exercise_baseline!(
         ForwardingCompositeVm::new(CompositeVm::<ComponentVm>::with_services(
             "forwarding-composite",
             hub.clone(),
             NullDispatcher::new(),
         )),
-        member
+        leaf("member", &hub)
     );
     exercise_baseline!(
         CompositeVm::<ComponentVm>::with_services("composite", hub.clone(), NullDispatcher::new()),
-        member
+        leaf("member", &hub)
     );
     exercise_baseline!(
         ModeledCompositeVm::<u8, ComponentVm>::new(
@@ -207,25 +209,31 @@ fn every_family_exposes_the_baseline_members() {
             Vec::new,
             |_| ComponentVm::new("unused"),
         ),
-        member
+        leaf("member", &hub)
     );
     exercise_baseline!(
         GroupVm::<ComponentVm>::with_services("group", hub.clone(), NullDispatcher::new()),
-        member
+        leaf("member", &hub)
     );
     exercise_baseline!(
         AsyncResourceVm::with_services("async", hub.clone(), NullDispatcher::new(), |_| Ok(0_u8)),
-        member
+        leaf("member", &hub)
     );
-    exercise_baseline!(HierarchicalVm::new("hierarchical", ()), member);
-    exercise_baseline!(AggregateVm1::new("a1", leaf("x", &hub)), member);
+    exercise_baseline!(
+        HierarchicalVm::new("hierarchical", ()),
+        leaf("member", &hub)
+    );
+    exercise_baseline!(
+        AggregateVm1::new("a1", leaf("x", &hub)),
+        leaf("member", &hub)
+    );
     exercise_baseline!(
         AggregateVm2::new("a2", leaf("x", &hub), leaf("y", &hub)),
-        member
+        leaf("member", &hub)
     );
     exercise_baseline!(
         AggregateVm3::new("a3", leaf("1", &hub), leaf("2", &hub), leaf("3", &hub),),
-        member
+        leaf("member", &hub)
     );
     exercise_baseline!(
         AggregateVm4::new(
@@ -235,7 +243,7 @@ fn every_family_exposes_the_baseline_members() {
             leaf("3", &hub),
             leaf("4", &hub),
         ),
-        member
+        leaf("member", &hub)
     );
     exercise_baseline!(
         AggregateVm5::new(
@@ -246,7 +254,7 @@ fn every_family_exposes_the_baseline_members() {
             leaf("4", &hub),
             leaf("5", &hub),
         ),
-        member
+        leaf("member", &hub)
     );
     exercise_baseline!(
         AggregateVm6::new(
@@ -258,6 +266,6 @@ fn every_family_exposes_the_baseline_members() {
             leaf("5", &hub),
             leaf("6", &hub),
         ),
-        member
+        leaf("member", &hub)
     );
 }

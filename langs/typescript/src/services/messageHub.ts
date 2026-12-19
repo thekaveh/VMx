@@ -1,18 +1,15 @@
-/**
- * MessageHub — hot Subject-backed pub/sub stream for IMessage events.
- *
- * See spec/03-messages.md for the hub contract (HUB-001..HUB-013).
- *
- * HUB-007: a subscriber throwing in its next handler must not break other
- * subscribers or stop the hub. rxjs v7 isolates observer failures and reports
- * them through config.onUnhandledError asynchronously; tests that intentionally
- * throw opt into scoped suppression in tests/setup.ts.
- */
 import { Subject, Observable } from "rxjs";
+import { canonicalSender } from "../messages/canonicalSender.js";
 import type { IMessage } from "../messages/types.js";
 
 export interface IMessageHub {
   readonly messages: Observable<IMessage>;
+  /**
+   * Sender-keyed route (spec/03-messages.md §3.7): the messages whose sender is
+   * the canonical identity of `sender`. Optional, so a released custom hub stays
+   * source-compatible; the sender-scoped helpers filter `messages` when it is absent.
+   */
+  messagesFrom?(sender: object): Observable<IMessage>;
   send(message: IMessage): void;
 }
 
@@ -34,14 +31,36 @@ const DEVELOPMENT_DRAIN_LIMIT = 10_000;
 const NODE_ENV = typeof process === "undefined" ? undefined : process.env.NODE_ENV;
 const NODE_DEVELOPMENT_DIAGNOSTICS = NODE_ENV === "development" || NODE_ENV === "test";
 
+/** Test seam: reads a hub's sender-keyed route. Set by the class static block below. */
+let readRouteForTesting: ((hub: MessageHub) => ReadonlyMap<unknown, unknown>) | undefined;
+
+/**
+ * MessageHub — hot Subject-backed pub/sub stream for IMessage events.
+ *
+ * See spec/03-messages.md for the hub contract (HUB-001..HUB-013).
+ *
+ * HUB-007: a subscriber throwing in its next handler must not break other
+ * subscribers or stop the hub. rxjs v7 isolates observer failures and reports
+ * them through config.onUnhandledError asynchronously; tests that intentionally
+ * throw opt into scoped suppression in tests/setup.ts.
+ */
 export class MessageHub implements ITransactionalMessageHub {
+  static {
+    readRouteForTesting = (hub) => hub.#route;
+  }
+
   readonly #subject = new Subject<IMessage>();
+  readonly #messages: Observable<IMessage> = this.#subject.asObservable();
+  /** Keyed by canonical sender identity; an entry exists only while it has subscribers. */
+  readonly #route = new Map<unknown, Subject<IMessage>>();
   readonly #pending: IMessage[] = [];
   readonly #developmentDiagnostics: boolean;
   #pendingHead = 0;
   #disposed = false;
   #draining = false;
   #batchDepth = 0;
+  /** Counts deliveries; a keyed subscription skips the delivery it joined during. */
+  #deliverySeq = 0;
 
   constructor(options: MessageHubOptions = {}) {
     this.#developmentDiagnostics =
@@ -50,13 +69,42 @@ export class MessageHub implements ITransactionalMessageHub {
 
   get messages(): Observable<IMessage> {
     // Per HUB-007: each subscriber is isolated by rxjs observer boundaries.
+    return this.#messages;
+  }
+
+  /**
+   * Sender-keyed route (spec/03-messages.md §3.7). The sender is resolved to its
+   * canonical identity once, here; each delivery then reaches only the subscribers
+   * of that identity. A subscriber added during a delivery does not receive it.
+   */
+  messagesFrom(sender: object): Observable<IMessage> {
+    const identity = canonicalSender(sender);
     return new Observable<IMessage>((subscriber) => {
-      const sub = this.#subject.subscribe({
-        next: (msg) => subscriber.next(msg),
-        error: (err: unknown) => subscriber.error(err),
+      if (this.#disposed) {
+        subscriber.complete();
+        return undefined;
+      }
+      let entry = this.#route.get(identity);
+      if (entry === undefined) {
+        entry = new Subject<IMessage>();
+        this.#route.set(identity, entry);
+      }
+      const routed = entry;
+      const joinedAt = this.#deliverySeq;
+      // The keyed subject is the rxjs boundary, so a throwing subscriber is
+      // isolated exactly as it is on the `messages` stream (HUB-007).
+      const subscription = routed.subscribe({
+        next: (message) => {
+          if (this.#deliverySeq !== joinedAt) subscriber.next(message);
+        },
         complete: () => subscriber.complete(),
       });
-      return () => sub.unsubscribe();
+      return () => {
+        subscription.unsubscribe();
+        if (!routed.observed && this.#route.get(identity) === routed) {
+          this.#route.delete(identity);
+        }
+      };
     });
   }
 
@@ -93,6 +141,20 @@ export class MessageHub implements ITransactionalMessageHub {
     if (drainFailed) throw drainError;
   }
 
+  /**
+   * Delivers one message to the `messages` stream, then to the keyed route.
+   * `messages` subscribers run first, so a `messages` subscriber that a keyed
+   * subscriber adds during this delivery is not in the rxjs snapshot. A keyed
+   * subscription made during this delivery, by either kind of subscriber,
+   * skips it because of the delivery stamp (spec/03-messages.md §3.1, §3.7
+   * rule 4). The order between the two is not fixed (§3.7 rule 3).
+   */
+  #deliver(message: IMessage): void {
+    this.#deliverySeq++;
+    this.#subject.next(message);
+    if (this.#route.size > 0) this.#route.get(message.sender)?.next(message);
+  }
+
   #drain(): void {
     this.#draining = true;
     let delivered = 0;
@@ -104,7 +166,7 @@ export class MessageHub implements ITransactionalMessageHub {
         if (this.#developmentDiagnostics) {
           messageTypes.add(message.constructor.name || "IMessage");
         }
-        this.#subject.next(message);
+        this.#deliver(message);
         if (this.#developmentDiagnostics) {
           delivered++;
           if (delivered >= DEVELOPMENT_DRAIN_LIMIT && this.#pendingHead < this.#pending.length) {
@@ -136,6 +198,27 @@ export class MessageHub implements ITransactionalMessageHub {
       this.#pending.length = 0;
       this.#pendingHead = 0;
       this.#subject.complete();
+      const routed = [...this.#route.values()];
+      this.#route.clear();
+      for (const entry of routed) entry.complete();
     }
   }
+}
+
+/**
+ * Test seam (not exported from the package index): the number of senders that
+ * hold a keyed entry on `hub`.
+ * @internal
+ */
+export function keyedSenderCountForTesting(hub: MessageHub): number {
+  return readRouteForTesting?.(hub).size ?? 0;
+}
+
+/**
+ * Test seam (not exported from the package index): whether the sender-keyed route
+ * of `hub` is attached, that is, holds at least one keyed entry (spec/03 §3.7 rule 5).
+ * @internal
+ */
+export function isRouteAttachedForTesting(hub: MessageHub): boolean {
+  return keyedSenderCountForTesting(hub) > 0;
 }

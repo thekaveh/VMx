@@ -1,14 +1,14 @@
-// Conformance tests: DPROP-001..013 — derived properties.
+// Conformance tests: DPROP-001..014 — derived properties.
 // See spec/15-derived-properties.md, ADR-0011 and ADR-0191.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { BehaviorSubject } from "rxjs";
+import { BehaviorSubject, Subject } from "rxjs";
 import { describe, expect, it } from "vitest";
 
-import { fromSources } from "../../src/properties/index.js";
+import { type DerivedProperty, fromOne, fromSources } from "../../src/properties/index.js";
 import { withUnhandledErrors } from "../support/helpers.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -132,6 +132,26 @@ describe("DPROP-009", () => {
     s1.next(2);
     s1.next(3);
     expect(observed).toEqual([2, 3]);
+    sub.unsubscribe();
+    dp.dispose();
+  });
+});
+
+describe("DPROP-014", () => {
+  it("value raises until every source emits, and the first value is silent", () => {
+    const s1 = new Subject<number>();
+    const s2 = new Subject<number>();
+    const dp = fromSources<number>(
+      [s1, s2],
+      (...vs) => (vs[0] as number) + (vs[1] as number),
+    );
+    const observed: number[] = [];
+    const sub = dp.valueChanged.subscribe((v) => observed.push(v));
+    s1.next(1);
+    expect(() => dp.value).toThrow(Error);
+    s2.next(2);
+    expect(dp.value).toBe(3);
+    expect(observed).toEqual([]);
     sub.unsubscribe();
     dp.dispose();
   });
@@ -279,6 +299,115 @@ describe("DPROP-013", () => {
     expect(a).toEqual([12, 30]);
     expect(b).toEqual([12, 30]);
     expect(unhandled).toHaveLength(2);
+    dp.dispose();
+  });
+});
+
+describe("DPROP-015", () => {
+  it("a failing transform stops one recompute, and the property recovers (one source)", async () => {
+    const s = new Subject<number>();
+    const dp = fromOne(s, (v) => {
+      if (v === 2) throw new Error("bad input");
+      return v * 10;
+    });
+    const changes: number[] = [];
+    dp.valueChanged.subscribe((v) => changes.push(v));
+
+    s.next(1);
+    const unhandled = await withUnhandledErrors(() => {
+      expect(() => s.next(2)).not.toThrow();
+    });
+    expect(dp.value).toBe(10);
+    expect(changes).toEqual([]);
+    expect(unhandled).toHaveLength(1);
+
+    s.next(3);
+    expect(dp.value).toBe(30);
+    expect(changes).toEqual([30]);
+    dp.dispose();
+  });
+
+  it("a failing first computation leaves no value, and a later valid one stores it silently", async () => {
+    const first = new BehaviorSubject<number>(2);
+    const second = new BehaviorSubject<number>(0);
+    let dp!: DerivedProperty<number>;
+    const unhandled = await withUnhandledErrors(() => {
+      dp = fromSources<number>([first, second], (...vs) => {
+        const head = vs[0] as number;
+        if (head === 2) throw new Error("bad input");
+        return head * 10 + (vs[1] as number);
+      });
+    });
+    expect(unhandled).toHaveLength(1);
+    expect(() => dp.value).toThrow();
+
+    const changes: number[] = [];
+    dp.valueChanged.subscribe((v) => changes.push(v));
+    first.next(1);
+    expect(dp.value).toBe(10);
+    expect(changes).toEqual([]);
+    dp.dispose();
+  });
+});
+
+describe("DPROP-016", () => {
+  it("a failing source keeps the last value and does not complete valueChanged", async () => {
+    const s = new Subject<number>();
+    const dp = fromOne(s, (v) => v * 10);
+    let completed = false;
+    dp.valueChanged.subscribe({ complete: () => (completed = true) });
+    s.next(1);
+
+    const unhandled = await withUnhandledErrors(() => {
+      expect(() => s.error(new Error("source failed"))).not.toThrow();
+    });
+    expect(dp.value).toBe(10);
+    expect(completed).toBe(false);
+    expect(unhandled).toHaveLength(1);
+
+    dp.dispose();
+    expect(completed).toBe(true);
+  });
+
+  it("a completing source keeps the last value; valueChanged completes only at dispose", () => {
+    const s = new Subject<number>();
+    const dp = fromOne(s, (v) => v * 10);
+    let completed = false;
+    dp.valueChanged.subscribe({ complete: () => (completed = true) });
+    s.next(1);
+
+    s.complete();
+    expect(dp.value).toBe(10);
+    expect(completed).toBe(false);
+
+    dp.dispose();
+    expect(completed).toBe(true);
+  });
+});
+
+describe("DPROP-017", () => {
+  it("equality follows Object.is: NaN is not republished, -0 differs from 0", () => {
+    const s = new Subject<number>();
+    const dp = fromOne(s, (v) => v);
+    const changes: number[] = [];
+    dp.valueChanged.subscribe((v) => changes.push(v));
+
+    for (const v of [1, NaN, NaN, 0, -0]) s.next(v);
+
+    expect(changes.map((x) => (Object.is(x, -0) ? "-0" : String(x)))).toEqual(["NaN", "0", "-0"]);
+    dp.dispose();
+  });
+
+  it("a value-equal new instance is published, since TypeScript compares by identity", () => {
+    const s = new Subject<{ x: number }>();
+    const dp = fromOne(s, (v) => v);
+    const changes: { x: number }[] = [];
+    dp.valueChanged.subscribe((v) => changes.push(v));
+
+    s.next({ x: 1 });
+    s.next({ x: 1 });
+
+    expect(changes).toHaveLength(1);
     dp.dispose();
   });
 });

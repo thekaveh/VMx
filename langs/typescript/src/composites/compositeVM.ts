@@ -1,8 +1,3 @@
-/**
- * CompositeVM<VM> — non-modeled composite viewmodel.
- *
- * See spec/06-composite-vm.md.
- */
 import { CompositeVMBase } from "./compositeVMBase.js";
 import { ComponentVMBase } from "../components/componentVMBase.js";
 import type { IMessageHub } from "../services/messageHub.js";
@@ -16,26 +11,60 @@ import { requireChildOrder } from "../components/vmContainer.js";
 const optionHub = Symbol("optionHub");
 const optionDispatcher = Symbol("optionDispatcher");
 
+/** Constructor options that do not change with the option vocabulary (#1593). */
+export interface CompositeVMInit<VM extends ComponentVMBase> {
+  name: string;
+  /** Defaults to `""`. */
+  hint?: string;
+  hub: IMessageHub;
+  dispatcher: IDispatcher;
+  asyncSelection?: boolean;
+  autoConstructOnAdd?: boolean;
+  destructOrder?: ChildOrder;
+  onConstruct?: (() => void) | null;
+  onDestruct?: (() => void) | null;
+  onCurrentChanged?: ((vm: VM | null) => void) | null;
+}
+
+/**
+ * CompositeVM<VM> — non-modeled composite viewmodel.
+ *
+ * See spec/06-composite-vm.md.
+ */
 export class CompositeVM<VM extends ComponentVMBase> extends CompositeVMBase<VM> {
   readonly #childrenFactory: (() => Iterable<VM>) | null;
 
-  constructor(opts: {
-    name: string;
-    /** Defaults to `""`. */
-    hint?: string;
-    hub: IMessageHub;
-    dispatcher: IDispatcher;
-    asyncSelection?: boolean;
-    autoConstructOnAdd?: boolean;
-    destructOrder?: ChildOrder;
-    childrenFactory?: (() => Iterable<VM>) | null;
-    onConstruct?: (() => void) | null;
-    onDestruct?: (() => void) | null;
+  /**
+   * @deprecated `childrenFactory` and `currentSelector` are renamed `children`
+   * and `current`, the builder and `create()` names. 4.0.0 removes this
+   * signature (#1593).
+   */
+  constructor(opts: CompositeVMInit<VM> & {
+    childrenFactory: (() => Iterable<VM>) | null;
     currentSelector?: ((xs: Iterable<VM>) => VM | null) | null;
-    onCurrentChanged?: ((vm: VM | null) => void) | null;
+  });
+  /**
+   * @deprecated `currentSelector` is renamed `current`, the builder and
+   * `create()` name. 4.0.0 removes this signature (#1593).
+   */
+  // eslint-disable-next-line @typescript-eslint/unified-signatures -- each old signature keeps its own @deprecated tag until 4.0.0 (#1593)
+  constructor(opts: CompositeVMInit<VM> & {
+    currentSelector: ((xs: Iterable<VM>) => VM | null) | null;
+  });
+  // eslint-disable-next-line @typescript-eslint/unified-signatures -- the old signatures keep their own @deprecated tags until 4.0.0 (#1593)
+  constructor(opts: CompositeVMInit<VM> & {
+    /** Without `children`, the composite constructs with no children. */
+    children?: (() => Iterable<VM>) | null;
+    current?: ((xs: Iterable<VM>) => VM | null) | null;
+  });
+  constructor(opts: CompositeVMInit<VM> & {
+    children?: (() => Iterable<VM>) | null;
+    current?: ((xs: Iterable<VM>) => VM | null) | null;
+    childrenFactory?: (() => Iterable<VM>) | null;
+    currentSelector?: ((xs: Iterable<VM>) => VM | null) | null;
   }) {
-    super(opts);
-    this.#childrenFactory = opts.childrenFactory ?? null;
+    super({ ...opts, currentSelector: opts.current ?? opts.currentSelector ?? null });
+    this.#childrenFactory = opts.children ?? opts.childrenFactory ?? null;
   }
 
   protected override _populateChildren(): void {
@@ -43,8 +72,15 @@ export class CompositeVM<VM extends ComponentVMBase> extends CompositeVMBase<VM>
     this._attachPopulation(this.#childrenFactory());
   }
 
-  static builder<VM extends ComponentVMBase>(): CompositeVMBuilder<VM> {
-    return new CompositeVMBuilder<VM>();
+  /**
+   * Starts an empty builder. A `children` argument sets the factory, as
+   * `.children()` does, so `VM` is inferred from it (ADR-0328).
+   */
+  static builder<VM extends ComponentVMBase>(
+    children?: () => Iterable<VM>,
+  ): CompositeVMBuilder<VM> {
+    const b = new CompositeVMBuilder<VM>();
+    return arguments.length === 0 ? b : b.children(children as () => Iterable<VM>);
   }
 
   /**
@@ -145,6 +181,7 @@ function compositeVMBuilderDefaults<VM extends ComponentVMBase>(): CompositeVMBu
   };
 }
 
+/** Builds a {@link CompositeVM}. Its build() validates the required fields (spec/10-builders.md). */
 export class CompositeVMBuilder<VM extends ComponentVMBase> {
   #state: Readonly<CompositeVMBuilderState<VM>>;
 
@@ -249,10 +286,10 @@ export class CompositeVMBuilder<VM extends ComponentVMBase> {
       asyncSelection: s.asyncSelection,
       autoConstructOnAdd: s.autoConstructOnAdd,
       destructOrder: s.destructOrder,
-      childrenFactory: s.childrenFactory,
+      children: s.childrenFactory,
       onConstruct: s.onConstruct,
       onDestruct: s.onDestruct,
-      currentSelector: s.currentSelector,
+      current: s.currentSelector,
       onCurrentChanged: s.onCurrentChanged,
     });
   }

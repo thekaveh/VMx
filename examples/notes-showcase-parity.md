@@ -89,8 +89,8 @@ integration to cover the feature. The values are:
 
 | #   | Spec feature (chapter / capability)                   | C# / Avalonia | Python / Textual | TypeScript / React | Swift / SwiftUI |
 | --- | ----------------------------------------------------- | ------------- | ---------------- | ------------------ | --------------- |
-| 1   | `HierarchicalVM` (ch. 18) — notebooks tree[^hier]     | Emulated      | Emulated         | Library            | Emulated        |
-| 2   | App-owned `current` selection (models `CompositeVM.Current`, ch. 6) — notes selection[^current] | Emulated | Emulated         | Emulated           | Emulated        |
+| 1   | `HierarchicalVM` (ch. 18) — notebooks tree[^hier]     | Emulated      | Library          | Library            | Emulated        |
+| 2   | `CompositeVM.Current` selection (ch. 6) — notes selection[^current] | Library       | Library          | Library            | Library         |
 | 3   | `ComponentVM<M>` modeled (ch. 5) — `NoteVM`/`NotebookVM`[^modeled] | Emulated   | Library          | Emulated           | Emulated        |
 | 4   | `FormVM` snapshot/revert/validation (ch. 20) — note editor with title errors | Library | Library | Library | Library |
 | 5   | `DerivedProperty` (ch. 15) — status bar, capability actions | Library | Library          | Library            | Library         |
@@ -108,11 +108,12 @@ integration to cover the feature. The values are:
 | 17  | `TokenPagedComposition` (ch. 21) — global all-notes search with forward tokens | Library | Library | Library | Library |
 | 18  | `DiscriminatorVM` (ch. 22) — edit/preview note editor mode | Library | Library | Library | Library |
 | 19  | `SearchableState<string>` — workspace tag autocomplete in `NoteFormVM` | Library | Library | Library | Library |
+| 20  | `AsyncResourceVM` (ch. 23) — notes load with loading and error states | Library | Library | Library | Library |
 
-Row 17 has an explicit item-lifetime boundary. Each `GlobalSearchVM` owns every
-constructed `NoteVM` that it creates until its terminal disposal. This includes
-results that a refresh replaces and results that equality or stale-operation
-handling discards. The Rust TUI counterpart stores cloned `NoteModel` values
+Row 17 has an explicit item-lifetime boundary. Each `GlobalSearchVM` releases every
+constructed `NoteVM` through the pager's `cleanupItem` callback (ADR-0301). This covers
+results that a refresh displaces, results that equality or stale-operation handling
+discards, and results held at disposal. The Rust TUI counterpart stores cloned `NoteModel` values
 with their search term. Thus it owns no lifecycle-bearing search results.
 
 [^commands]: The persistence-backed workspace, notebook, form, capability,
@@ -151,17 +152,19 @@ with their search term. Thus it owns no lifecycle-bearing search results.
     flag controls. Seed data and VM tests show that the command is disabled when
     the focused notebook is read-only.
 
-[^current]: All four flagships drive selection through an app-owned `current`
-    slot, not through `CompositeVM.Current`. They store their notes list in
-    different ways. C# and Swift keep the notes in a `CompositeVM<NoteVM>` that
-    they use only as storage. Python keeps them in an `ObservableList`, and
-    TypeScript keeps them in a plain array.
+[^current]: All four flagships store their notes in a `CompositeVM<NoteVM>` and
+    select through its `Current`. The flagship's `current`/`Current` property
+    reads and writes that composite's `Current`. The visible notes come from a
+    `FilteredCompositeVM<NoteVM>` over the composite, whose predicate combines
+    the starred filter, the custom filter, and the search term. The pager pages
+    that filtered view.
 
-    Each flagship exposes its own `current`/`Current` property and a selection
-    command. The observable selection contract is the same in all flavors: one
-    current note, a change notification, and a clear on delete. The per-VM test
-    suites cover this contract. The library conformance corpus tests the
-    `CompositeVM.Current` primitive directly (COMP-006/010/025).
+    The observable selection contract is the same in all flavors: one current
+    note, a change notification, and a clear on delete. The per-VM test suites
+    cover this contract. The library conformance corpus tests the
+    `CompositeVM.Current` primitive directly (COMP-006/010/025) and the
+    `FilteredCompositeVM` visible projection, count, and current (COMP-028 to
+    COMP-030).
 
 [^dispatcher]: Only C# and Swift wire the async-`construct()` marshalling half
     of this row to a live UI dispatcher. C# uses `AvaloniaDispatcher` on
@@ -271,14 +274,15 @@ Python and TypeScript view tests also run each theme control.
     its model. These classes therefore emulate the modeled-leaf contract. C#
     `ComponentVM<M>` is sealed. The C# library also ships the public abstract
     `ComponentVMBaseOfM<M>`, which these classes do not extend. Python's `NoteVM`
-    and `NotebookVM` extend `ComponentVMOf[M]`.
+    extends `ComponentVMOf[M]`, and Python's `NotebookVM` reads the model of its
+    `HierarchicalVM` base.
 
-[^hier]: The TypeScript React example builds its notebooks tree from
-    `HierarchicalVM<NotebookModel, NotebookVM>` nodes under a hidden root. A
-    `TreeSelection` (spec 18 §10, ADR-0164) holds its `current` notebook. The
-    C#, Python, and Swift examples do not subclass `HierarchicalVM<TModel, TVM>`
-    directly. They emulate the contract with a flat collection and parent-id
-    navigation.
+[^hier]: The Python Textual and TypeScript React examples build their notebooks
+    tree from `HierarchicalVM` nodes under a hidden root. A `TreeSelection`
+    (spec 18 §10, ADR-0164) holds the `current` notebook. The Python NiceGUI
+    example reuses the Textual view-models. The C# and Swift examples do not
+    subclass `HierarchicalVM<TModel, TVM>` directly. They emulate the contract
+    with a flat collection and parent-id navigation.
 
     All four examples keep the same observable contract. Each one sends a
     `TreeStructureChangedMessage` with the added kind when a notebook is added

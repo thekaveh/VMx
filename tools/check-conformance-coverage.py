@@ -6,12 +6,15 @@ active language's conformance test directory (registered in `_SCRAPERS`) and ver
 every ID has a matching test. Reports gaps to stdout and returns a non-zero exit code
 if any language passed via --require has gaps or markers for IDs absent from the
 catalog (ORPHAN, or BOGUS for a declared subset), or if a required language has no
-conformance directory at all.
+conformance directory at all. A required Swift test whose name omits its marked ID in
+title case (`testLife015...` for `LIFE-015`) also fails, so `swift test --filter Life015`
+selects every test of that ID.
 
 Exit codes:
     0  All required languages at full coverage with no stray markers (or no --require
        given).
-    1  At least one required language has conformance gaps or stray markers.
+    1  At least one required language has conformance gaps or stray markers, or a
+       required Swift test name omits its marked ID.
     2  Catalog file not found or declares an ID under more than one heading,
        required language has no conformance directory, or invalid --require
        argument. A catalog error exits 2 with or without --require.
@@ -43,9 +46,11 @@ from conformance_markers import (
     csharp_marker_ids,
     find_duplicate_catalog_ids,
     mask_rust_non_code,
+    mask_swift_block_comments,
     parse_catalog_ids,
     python_marker_ids,
     rust_marker_attaches_to_test,
+    swift_attached_test_name,
     swift_marker_attaches_to_test,
     typescript_marker_ids,
 )
@@ -91,11 +96,12 @@ def scrape_swift_conformance_ids(directory: Path) -> set[str]:
     a real code annotation is used), comment-form markers are intentionally valid.
     To avoid counting file-summary comments as coverage, the marker must attach
     to a Swift test function: only comment/attribute lines may appear between the
-    marker and a following ``func test...`` declaration.
+    marker and a following ``func test...`` declaration. A marker inside a block
+    comment does not count; Swift block comments nest.
     """
     ids: set[str] = set()
     for path in directory.rglob("*.swift"):
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = mask_swift_block_comments(path.read_text(encoding="utf-8")).splitlines()
         for index, line in enumerate(lines):
             match = SWIFT_COMMENT_MARKER_PATTERN.match(line)
             if match is None or not swift_marker_attaches_to_test(lines, index):
@@ -105,6 +111,30 @@ def scrape_swift_conformance_ids(directory: Path) -> set[str]:
                 continue  # audit finding-id reference (e.g. VMX-002), not a conformance marker
             ids.add(ident)
     return ids
+
+
+def find_swift_name_mismatches(directory: Path) -> list[tuple[str, str, str]]:
+    """Return (file, ID, test name) for each marked Swift test whose name omits the ID.
+
+    The name must hold the ID in title case (`LIFE-015` -> `Life015`). A marker
+    inside a block comment is not checked; Swift block comments nest.
+    """
+    mismatches: list[tuple[str, str, str]] = []
+    for path in directory.rglob("*.swift"):
+        lines = mask_swift_block_comments(path.read_text(encoding="utf-8")).splitlines()
+        for index, line in enumerate(lines):
+            match = SWIFT_COMMENT_MARKER_PATTERN.match(line)
+            if match is None:
+                continue
+            ident = match.group(1)
+            prefix, number = ident.split("-", 1)
+            if prefix in NON_CONFORMANCE_PREFIXES:
+                continue
+            name = swift_attached_test_name(lines, index)
+            if name is None or f"{prefix.title()}{number}" in name:
+                continue
+            mismatches.append((str(path.relative_to(directory)), ident, name))
+    return sorted(mismatches)
 
 
 def scrape_rust_conformance_ids(directory: Path) -> set[str]:
@@ -373,7 +403,20 @@ def main(argv: Iterable[str] | None = None) -> int:
                 + ", ".join(sorted(stray)),
                 file=sys.stderr,
             )
-    return 1 if required_gaps or required_strays else 0
+    swift_name_mismatches = (
+        find_swift_name_mismatches(repo_root / _SCRAPERS["swift"][0])
+        if "swift" in args.require
+        else []
+    )
+    if swift_name_mismatches:
+        print(file=sys.stderr)
+        print(
+            "FAIL: Swift test names must contain each marked ID in title case:",
+            file=sys.stderr,
+        )
+        for rel, ident, name in swift_name_mismatches:
+            print(f"  {rel}: {ident} on {name}", file=sys.stderr)
+    return 1 if required_gaps or required_strays or swift_name_mismatches else 0
 
 
 if __name__ == "__main__":

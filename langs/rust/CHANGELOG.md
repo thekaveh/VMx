@@ -10,15 +10,100 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 0.37.0 is the first `vmx-rs` release on crates.io. Versions 0.1.0 to 0.36.0
 were not published to a registry, so this package also contains the changes in
-the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
-3.30.0. The version moves past 0.36.0 because 0.37.0 removes public API
-(CONTRIBUTING §2.8).
+the 0.1.0 to 0.36.0 sections below. It implements spec 3.30.0. The version
+moves past 0.36.0 because 0.37.0 removes public API
+([CONTRIBUTING §2.8](https://github.com/thekaveh/VMx/blob/main/CONTRIBUTING.md#28-public-api-baselines)).
 
 ### Added
+
+Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
+
+Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
+
+Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
+
+Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
+
+- `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current` in the other flavors, and `walk` yields a node once per path. Rust keeps its refusal: `CompositeVm::add` of a node that has a tree parent returns `Err(VmxError::InconsistentParent)`, and the node keeps its tree parent (ADR-0401, ADR-0009 §2.46, #1960).
+
+- `UTIL-006` conformance test: `walk`, `find` and `walk_expanded` read the children of a view-model that is not a container from its `TreeNode::try_children_nodes`, its tree-children hook, and a view-model without one is a leaf (spec/13 §2, ADR-0402, #1612).
+
+Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
+
+- `CVM-017` tests the existing model equality.
+
+- `HierarchicalVm::materialized_subtree()` returns the node and its materialized descendants in pre-order, as a new list on each call. It calls no children factory, constructs no node and publishes no message, and a disposed descendant stays in the list. `is_children_materialized()` is unchanged apart from its doc comment, which now states that it reports whether a node holds a child cache. The `HIER-050` and `HIER-051` conformance tests cover both reads (spec/18 §4.1, ADR-0337).
+
+- `AsyncResourceVm::with_initial_value(name, hint, hub, dispatcher, loader, initial_value, retention, cleanup)` constructs a resource that starts in `Ready` with the seed, without a load and without a notification, so a view-model that already holds a value needs no fallback field. The seed is an accepted value: a discard-mode reload releases it when the reload starts, a retained reload keeps it through `Loading` and `Error`, and `reset` or disposal releases it through the cleanup callback exactly once. The `ARES-018` and `ARES-019` conformance tests cover it (spec/23 §3, §8, §9).
+
+- `observe_property(source, property_name, get)` and `observe_property_with(source, property_name, get, equal)` return a `PropertyValueObservable`, a typed stream of one view-model property. Each subscription reads the property and emits its current value before `subscribe` returns, then emits each changed value; a notification of another name reads nothing. `subscribe` and `subscribe_with_completion` return a `PropertyValueSubscription` that detaches on `dispose()` and on drop. Disposal of the source completes each subscription, and a subscription made after disposal completes at once. The `CVM-014` to `CVM-016` conformance tests cover it (spec/05 §2.4, ADR-0335).
+
+- `FormVm` gains `is_approving()`, which is true from an admitted approval until its settlement and false after disposal, and `try_approve()`, which runs the same approval as `approve()` and returns `Ok(true)` when this call's persister completed and its commit was applied. It returns `Ok(false)` when the call is refused, when disposal suppressed the commit, when a reset that commits during the approval supersedes it, and for a nested call, which is queued for the outermost update (ADR-0009). The `FORM-051` and `FORM-052` conformance tests cover them (spec/20 §5.3, ADR-0334, #365).
+
+- `FilteredCompositeVm` has `move_first_visible()` and `move_last_visible()`, which select the first and the last visible item, and a settable `wrap` (`wrap()` and `set_wrap(bool)`, default `false`). With `wrap` on, next on the last visible item selects the first, and previous on the first selects the last; without it both moves clamp at the ends, as before. All four moves go through the path that `set_current` uses, so `changed()` fires once per effective change and never for `set_wrap`. A disposed view ignores the moves. The `COMP-062` to `COMP-065` conformance tests cover it (spec/06 §9, ADR-0333, #620).
+
+- Relay and async commands take an optional reason that explains why they are blocked. `RelayCommand::with_blocked_reason`, `RelayCommandOf::with_blocked_reason`, `AsyncRelayCommand::with_blocked_reason` and the `blocked_reason` builder steps set a function that returns the text, or `None`. While it returns `Some`, `can_execute` is `false` and `blocked_reason()` returns the text. A disposed or in-flight command reports no reason. The `Command` and `CommandOf<T>` traits gain a provided `blocked_reason` method that returns `None`, so existing implementers compile unchanged; `with_parameter` does not forward the reason yet. The `CMD-027` and `CMD-028` conformance tests cover it (spec/04 §5.1, ADR-0330, #616).
+
+- Decorators and composites forward the blocked reason. `DecoratorCommand` and `ConfirmationDecoratorCommand` return their inner command's reason, and a disposed one returns none. `CompositeCommand` returns no reason while any child can execute, and otherwise the first child's reason in child order. The `CMDD-021` and `CMDD-022` conformance tests cover it (spec/04 §8.1 to §8.3, ADR-0331, #2552).
+
+- `RelayCommandOf::with_parameter(parameter)` returns a `RelayCommand` that runs the parameterized command with the value `parameter` returns at call time, so every wrapper accepts it. Its predicate and action read the value on each call, and disposing the result leaves the parameterized command usable. The `CMD-026` conformance test covers it (spec/04 §9.5, ADR-0329, #1842).
+
+- `SelectionSet<TKey>` is a keyed multi-selection beside `Current`, with `add`, `remove`, `toggle`, `add_range`, `replace`, `retain`, `clear`, `contains`, `items` (in selection order) and `count`. `changed()` is a hot `ValueStream<Vec<K>>` that emits the new items once per effective operation and nothing when an operation changes nothing; a change made during delivery reaches every subscriber in order. `dispose` empties the set without emitting and completes `changed()`. The helper is `Send + Sync`, publishes nothing on a message hub and never changes `Current` or `IsCurrent` (spec/21 §11, ADR-0324, `COL-095`..`COL-097`, #1643).
+
+- `MessageHub::subscribe_sender(sender_id, handler)` subscribes to one sender's messages through a sender-keyed route, so a send runs only that sender's keyed handlers. `subscribe_value` subscribes through it, so its handler no longer runs for other senders' messages. Keyed and unkeyed subscribers of one delivery run in no fixed order (spec/03 §3.6), and `subscribe` is unchanged. The `HUB-016` and `HUB-017` conformance tests cover the route (spec/03 §3.7, ADR-0323, #1635).
+
+- `COL-094` conformance tests: a failed token-page fetch through each command, through `load_more`, `load_next` and `refresh`, changes nothing and publishes nothing; a panicking loader resumes on the blocking caller; a failed fetch supersedes an operation in flight (ADR-0321, #1894).
+
+- `NotificationVm::without_expiry(notification, hub, scheduler)` builds a notification that never auto-dismisses. It arms no lifespan timer and no decay tick, so `with_tick_interval` arms none either. Its `remaining_time_ms()` stays at the 60 000 ms lifespan and its `opacity()` at `1.0` until the notification is resolved or the VM is disposed. The `NOTIF-026` conformance test covers it (spec/16 §6, ADR-0320, #1640).
+
+- The `DIA-014` and `DIA-015` conformance tests cover the modal dismissal signal (ADR-0319, #1638). Rust adds no API: `ModalVm::completion().map` is its form, and it runs inside `dismiss`, once, after the result is stored.
+
+- `MessageHub::with_development_diagnostics(bool)` turns the development drain bound on or off per hub in any build; `MessageHub::new()` keeps the `debug_assertions` default (ADR-0317, #2502).
+
+- `NotificationVm` and `ConfirmationVm` have `lifespan_ms()`, `property_changes()` and `with_tick_interval(interval_ms)`. `property_changes()` is a hot `ValueStream<&'static str>` of the changed property names: the first resolution sends `"is_resolved"`, `"remaining_time_ms"` and `"opacity"`, each decay tick sends `"remaining_time_ms"` and `"opacity"`, and disposal completes it. `with_tick_interval` starts the decay tick, and its default `0` sends no ticks (spec/16 §6, #1859).
+
+- `FormVm::error_map_changes()` returns a hot `ValueStream<BTreeMap<String, String>>` that sends the committed error map once per effective change of the errors, in the same publication scope as the `errors_changed` hub message. `FormVm::approve_error_stream()` returns a `CommandErrorStream` that delivers each approval persister failure as the original `VmxError`, as `ApproveErrors` does in the other flavors (spec/20 §2, ADR-0315, #1858). `error_map()` is the Rust name for the spec's `Errors` map.
+
+- `ReadOnlyObservableList::new` is public, so a consumer can wrap an `ObservableList` it owns in a read-only view (spec/21 §3.7, ADR-0313, `COL-093`, #1861). The view reads through to the list and stays attached to it, so create one view per list.
+
+- `ChangeSet<TKey>` collects keyed marks, `mark_added`, `mark_changed` and `mark_removed`, that coalesce per key until `take` returns them as a `ChangeSetDiff` with `added`, `changed` and `removed` lists in the set's order, and empties the set. A mark made after `take` belongs to the next take. `pending()` is a hot `ValueStream<()>` that emits when a mark makes the empty set non-empty, so a host can schedule one flush. `dispose` clears the set and completes `pending()`. The set is standalone and publishes nothing on a message hub (ADR-0309, spec 21 §10, `COL-088`..`COL-092`, #1658).
+
+- `PagedComposition` has four page commands: `move_to_first_page_command`, `move_to_previous_page_command`, `move_to_next_page_command` and `move_to_last_page_command`. Each returns a relay command, built on its first read and cached. The first and previous commands are enabled when `current_page_index > 0`, and the next and last commands when `current_page_index < page_count - 1`. They follow the pager's own `current_page_index` and `page_count` notifications through a private hub, never the hub passed to `with_hub`. `dispose` disposes the commands read so far, and a command read after dispose is inert. The `COL-087` test checks that a shrinking `set_source` clamps the index and publishes the refresh notifications; Rust adds no `refresh` method (ADR-0308, spec 21 §5.1, §5.2 and §5.6, `COL-086`, `COL-087`, #1628).
+
+- `FilteredCompositeVm::refresh` has a `COMP-061` conformance test: a predicate that reads a flag outside the source sees the new flag only after `refresh`, which reruns the predicate, reconciles `current` by the cursor policy and sends one `changed()` notification. The method already existed; this adds the test (ADR-0307, spec 06 §9, #1631).
+
+- `FilteredCompositeVm` orders its visible items with an optional comparer that returns `std::cmp::Ordering`. `with_order(compare)` sets one at construction and returns the view, so no existing constructor changes; `set_order(compare)` replaces it and `clear_order()` removes it. Each setter reconciles `current`, which the ordering does not change, and sends one `changed()` notification. Items that compare equal keep source order. On a scored view the order is descending score, then the comparer, then source order (ADR-0306, spec 06 §9, `COMP-059`, `COMP-060`, #2564).
+
+- `FilteredCompositeVm` is an observed paging source. `visible_changed()` sends one `()` after each projection recompute, after `current` is reconciled and before `changed`; a cursor move alone sends nothing. `PagedComposition::from_filtered` and `from_filtered_with_hub` page the view's visible items and follow that stream, and the pager never reads or changes a `current` item. After the view is disposed, the pager keeps its last visible items (ADR-0305, spec 06 §9, spec 21 §5.5, `COL-084`, `COL-085`, #1629).
+
+- `ObservableList::collection_changed` and `ReadOnlyObservableList::collection_changed` return the list's collection-change stream, under the name the sibling collection types use. It sends one `CollectionChangedMessage` for each effective change, after the granular event and before `Count`, and one `Reset` at the outermost batch exit; a no-op sends nothing. A list needs no hub to use it (ADR-0304, spec 21 §3.2, `COL-082`, `COL-083`, #1632).
+
+- `AsyncResourceVm::reset` returns a loaded, failed or loading resource to `Idle` and releases its value through the cleanup callback once. It adds no command, and a reset from `Idle` or after disposal does nothing (ADR-0303, spec 23 §4 and §5, `ARES-016`, `ARES-017`, #1622).
+
+- `AsyncResourceVm::refresh_async` loads from `Idle` and reloads from `Loading`, `Ready` or `Error`; `AsyncResourceVm::ensure_loaded_async` loads from `Idle`, retries from `Error`, and starts nothing in `Loading` or `Ready`. Neither adds a command, and both reject a disposed resource (ADR-0302, spec 23 §4, `ARES-014`, `ARES-015`).
+
+- `TokenPagedComposition::with_cleanup_item` takes an optional callback that releases each item the pager displaces, does not commit, or holds at disposal, once each. A panicking callback skips no later item (ADR-0301, spec 21 §6.2, `COL-079`..`COL-081`, #1627).
+
+- `AsyncResourceVm::with_hint` constructs a resource with a static hint, as the other flavors' constructors do (ADR-0296, #1589).
+
+- `CMD-024` conformance test: a raising predicate makes `CanExecute` return `false` (ADR-0293).
+
+- `COL-078` conformance test (ADR-0287, #2310). Rust already published no `Reset` for an empty page.
+
+- `EXP-009` conformance test: a failing change subscriber does not stop the expansion command triggers (ADR-0275).
+
+- `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
+
+- `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
+
+- `ARES-021` conformance test: a `reset` whose cleanup callback starts a load publishes one `state` change, the load's own (ADR-0410, #2747). No source change: Rust already published only while the reset was the latest change.
+
+- `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
 
 - `ForwardingCompositeVm` implements `TreeNode`. `walk`, `find` and
   `walk_expanded` cross a forwarding composite into the composite it wraps, and
   a container of forwarding composites walks too (ADR-0207, #2312).
+
 - `own_member` on `ReadonlyComponentVm`, `ForwardingComponentVm`,
   `ForwardingCompositeVm`, `AsyncResourceVm` and `HierarchicalVm`; `own` on
   `AggregateVm1` and `AggregateVm2`; and `background_errors` on
@@ -29,6 +114,7 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   their own `own_member` or `background_errors` with their contract docs. The
   aggregates keep their existing macros. The tests are in
   `tests/conformance/baseline_members.rs`.
+
 - `HierarchicalVm` exposes the component baseline (ADR-0259, #1853):
   `is_constructed`, `select`, `can_select`, `deselect`, `can_deselect`,
   `is_current`, `background_errors`, and the commands `select_command`,
@@ -36,49 +122,132 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   `reconstruct_command`. `reconstruct_command` runs the eager child cascade. A
   `CompositeVm` selection now sets the node's `VmNode::is_current`. The tests are
   in `tests/conformance/hierarchical.rs`.
+
 - `HIER-045` conformance tests (ADR-0258, #1919). An eager `HierarchicalVm`
   skips a disposed child in `construct()`, and the live sibling is constructed.
   Rust already behaved this way, so the test passes with no source change.
+
 - `ARES-013` conformance tests (ADR-0228, #671). A discard-mode retry
   cancelled from a value-less `Error` restores that `Error`.
+
 - `AGG-008` conformance tests (ADR-0224, ADR-0226, #1324). They cover the
   #1324 fix under Fixed.
+
 - `COL-072`, `FWD-006` and `CMDD-019` conformance tests (ADR-0220, ADR-0221,
   ADR-0222). `CMDD-019` covers the #1459 change below. Rust already met
   `COL-072` and `FWD-006`: each subscriber runs inside `catch_unwind`, and the
   forwarding decorators' `notify_property_changed` already called the wrapped
   VM's helper.
+
 - `COL-074` conformance tests (ADR-0251, #1917). After the stored copy shrinks
   through `set_source`, each of the four page moves lands on a page in range,
   and `current_page_index` stays in `[0, max(0, page_count - 1)]`. Rust already
   met the rule: `set_source` clamps the index on every write, so no Rust code
   changed.
+
 - `NOTIF-021` conformance tests (ADR-0257, #1875). The expiry timeline holds with a
   panicking Pending subscriber or hub resolve: the clock advance returns, the
   notification resolves, and the `Post` waiter completes. The tests do not isolate
   which catch contains the panic. No Rust code changed.
+
 - `DelayedTask`: a disposable helper that holds at most one delayed action on
   an injected scheduler. `schedule` replaces a pending action and restarts its
   delay, `cancel` stops it, `is_pending()` reports it, and disposal cancels it
   (ADR-0219, spec/11 §6.3, `DLY-001`..`DLY-005`, #670).
+
 - The `Scheduler` trait, `ScheduledAction`, `SystemScheduler` and
   `VirtualTimeScheduler` (ADR-0219, spec/11 §6.1, #670).
+
 - `SearchableState::with_debounce` and `SearchableState::with_scheduler`
   (#1261).
+
 - `NotificationVm::with_scheduler` and `ConfirmationVm::with_scheduler` take an
   injected scheduler, as in the other flavors (ADR-0219, spec/16 §6, #1265).
+
 - `RelayCommand::error_stream()` returns the command's `CommandErrorStream`. A
   built-in reconstruct command publishes a failed `reconstruct()` on it, once per
   failed `execute`. Other relay commands publish nothing, and the stream completes
   when the command is disposed (ADR-0263, spec/05 §5, #1920, `CVM-012`).
 
+- `RelayCommandOf::<T>::builder()` with `task`, `predicate` and additive `trigger`
+  steps. `dispose()` on `RelayCommand` and `RelayCommandOf` releases the trigger
+  subscriptions, and `CommandOf<T>` gains a defaulted `can_execute_changed()` hub
+  (#1604).
+
+- `ModeledCompositeVm` forwards the `CompositeVm` membership, selection,
+  expansion, command and lifecycle operations, implements `VmCollection` and
+  `SelectableVmCollection`, and adds `as_composite()` for the filter, pager and
+  forwarding decorator constructors (#1603).
+
+- `CompositeVmBuilder`, `ModeledCompositeVmBuilder` and `GroupVmBuilder` gain
+  `on_construct` and `on_destruct` steps; both composite builders gain
+  `on_current_changed`; `HierarchicalVmBuilder` gains `name` (#2561).
+
+- `ComponentVmOptions::new`, `CompositeVmOptions::new` and `GroupVmOptions::new`
+  take only the required fields (#2562).
+
+- `AsyncResourceCleanup<T>` names the cleanup type of `AsyncResourceVm::with_options`
+  (#2562).
+
+- `delegate_vm_node!` implements `VmNode`, `PartialEq` and `Eq` for wrapper view-models by forwarding to one field (ADR-0297, #1606).
+
+- `trigger_when(hub, filter)` on `RelayCommandBuilder`, `AsyncRelayCommandBuilder` and
+  `RelayCommandOfBuilder` adds a trigger that raises only for the messages the filter admits.
+  `RelayCommand`, `CompositeCommand`, `DecoratorCommand` and `ConfirmationDecoratorCommand`
+  gain inherent `can_execute()` and `execute()`, so a `use vmx::Command` that only those
+  calls need now warns as unused (#2512).
+
+- `ComponentVm::replace_model` and `ForwardingComponentVm::replace_model` set the model and
+  return the model it replaced when the assignment took effect (#2513).
+
+- `FormVm::reset(initial)` replaces the model and the snapshot together, revalidates and
+  never persists, so a form whose target changes starts a new dirty baseline without being
+  rebuilt. It always commits, publishes the model message once and no `FormReverted`
+  message, and a reset that commits while an approval is in flight supersedes that
+  approval's post-persist commit (spec 3.30.0 §5.6, #617, `FORM-047` to `FORM-050`).
+
+- `ExpandableState::set_expanded(expanded)` sets the expansion from a `bool`: `true` behaves as `expand()` and `false` as `collapse()`. A call with the current value changes nothing, and a call after `dispose()` does nothing. The `EXP-010` conformance test covers it (spec/05 §8, ADR-0339).
+
+- `ARES-020` conformance test for the value-or accessor (ADR-0362, #378). No source change.
+
 ### Changed
+
+- Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). Rust already re-raises the deferred publication's panic after the transaction window closes; no source change.
+
+- `FilteredCompositeVm::visible()` returns the projection of the last recompute, so a predicate or score input change shows only after `refresh()` or `refresh_scores()`, and `visible()` and `current()` always agree, as `COMP-061` requires. A source membership change still shows at once. Before, `visible()` re-ran the predicate on every read (#1631, #2742).
+
+- `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
+
+- Container membership checks use an identity index (#2503).
+
+- (breaking) A property change allocates no name strings in Rust (ADR-0322, #2501). The sender name is shared: `sender_name` is `Arc<str>` (was `String`) on `PropertyChangedMessage`, `CollectionChangedMessage`, `ConstructionStatusChangedMessage`, `TreeStructureChangedMessage`, `FormRevertedMessage` and `Message::Custom`, so every message from one view model shares one `Arc`. `property_name` is `Cow<'static, str>` (was `String`) on `PropertyChangedMessage` and `CollectionChangedMessage`. `notify_property_changed` takes `impl Into<Cow<'static, str>>` (was `impl Into<String>`) on the view models and aggregates. The source breaks: `message.sender_name == "x"` no longer compiles (use `&*message.sender_name == "x"`); a `notify_property_changed` argument that is a non-`'static` `&str` no longer compiles (pass a `String`); and binding `sender_name` as a `String` no longer compiles (use `.to_string()`). Building a message with `"x".into()` or `"x".to_string()` still compiles, and `.name()` still returns `String`. A literal property name is borrowed, so it allocates nothing.
+
+- (breaking) Token pager loaders return `VmxResult<(Vec<T>, Option<Token>)>`; `refresh()`, `load_next()` and `load_more()` return `VmxResult<()>` (#1894). A failed fetch changes nothing and reaches the caller: `execute()` sends it to `error_stream()` once, `execute_async()` joins it, and `refresh()`, `load_next()` and `load_more()` return it. A loader panic resumes on the caller of `refresh()` and `load_next()` (ADR-0321, `COL-094`). The constructors `with_loader`, `with_loader_and_hub` and `with_auto_construct_loader` take the new loader type.
+
+- `FormVm::errors_changed()` and `FormVm::approve_errors()` are deprecated since 0.37.0. The first carries no map and the second only the error text. Both still send. Use `error_map_changes()` and `approve_error_stream()` (ADR-0315, #1858). A deny's `FormReverted` now names the form's component name, as its model message does; it named every form `"FormVm"` before. A `FormVmBuilder` form is still named `FormVm`.
+
+- The Cargo `homepage` names the documentation site,
+  `https://thekaveh.github.io/VMx/`, instead of the repository, and the crate
+  README links its guide pages on the site (#1870). `repository` and
+  `documentation` are unchanged.
+
+- A trigger emission of `RelayCommand` now names the sender `RelayCommand`, as a raise does (was `RelayCommandBuilder`). `RelayCommand` and `RelayCommandOf` share one internal core, and the `can_execute_changed` message is built in one function (#1932).
+
+- `COMP-057`: a disposed composite or group refuses membership changes (ADR-0285, #1800).
+
+- Structural calls send the receiver's `TreeStructureChangedMessage` before the moved child's `Parent` message, so a change made by a `Parent` subscriber is published after the call's own structure message (ADR-0284, `HIER-049`, #1908). Counts and values are unchanged.
+
+- Document that the caller owns `TokenPagedComposition` items; the pager never disposes them (ADR-0273, `COL-077`). No behavior change.
+
+- `VmxError::ContainerRollback` displays as `lifecycle operation failed: {original}; lifecycle compensation also failed: {compensation}`, the text of Swift's `ContainerRollbackError` (#2384).
+  The old text named a container change, which was wrong for a token-paged load or
+  refresh (ADR-0261). The variant and its fields do not change.
 
 - Internal: the auto-construct token pager shares its build path with the other
   pagers, and each serviced collection has a test for its sender name (#1954).
 
 - `HierarchicalVm::destruct` and `HierarchicalVm::reconstruct` are inherent methods
-  that return `VmxResult<()>` and are `#[must_use]`. They shadow the `Destructable`
+  that return `VmxResult<()>`, a `#[must_use]` type. They shadow the `Destructable`
   and `Reconstructable` trait methods, which discarded results (ADR-0259, #1853).
   Source that calls `node.destruct();` or `node.reconstruct();` with a unit result
   now warns, and fails under `-D warnings`. Source that uses the call as a unit
@@ -97,12 +266,92 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   time (#1265). A notification VM stops its clock when it observes a hub
   resolution, not at the next read (ADR-0197).
 
+- `CMD-021` disposal step and `NOTIF-023` conformance tests (#1847).
+
+- **Breaking:** `ModeledCrudCommands` and its confirmation helper require `VM: PartialEq`. A confirmed Update or Delete runs only on the item that was current when the prompt opened; a selection change while the prompt is open skips the action (ADR-0283, `COMP-056`, #1906).
+
+- `ObservableMultiDictionary::clear` on an empty dictionary no longer publishes a `Reset` (ADR-0292, #1781).
+
+- Built-in commands refresh from a VM-local status trigger instead of a hub subscription, so a view-model adds no hub subscriber for its commands (ADR-0294, #1608). Each command still notifies once per status change, and now also inside a hub batch and on a null hub. `MessageHub::subscriber_count_for_testing` is a `test-seams` item only.
+
+- The rustdoc of nine consuming `with_*` methods states that they change only
+  the returned handle (#2562).
+
+- `AggregateVm1` to `AggregateVm6` constructors and inherent impls come from one internal
+  macro; the public API is unchanged (#1952, ADR-0295).
+
+- `CompositeVm` and `GroupVm` no longer send a hub `PropertyChanged("Count")`
+  after a membership change. They send only the `CollectionChangedMessage`, as
+  the other flavors do; read `len()` after the change. `ObservableList::with_hub`
+  still sends both messages (ADR-0298, #2505).
+
+- `ComponentVm` reads the model with fewer clones: an equal assignment clones once, a changed
+  model clones at most once without a callback or hinter, and `modeled_hint()` clones nothing
+  without a hinter. The hinter no longer runs on an equal assignment (#2513).
+
+- Built-in commands and the relay commands' eligibility hubs are created on first read, so a
+  view-model that never reads them builds no command set and no hub (#2504).
+
+- `DISP-015` conformance tests (#1839).
+
+- Disposing an `AsyncRelayCommand` now sends one `can_execute_changed` message
+  once the command is inert, so a bound control shows the disabled state (spec/04
+  §10.2, ADR-0311, `CMD-025`, #1849).
+
+- Internal: the three lifecycle transition paths share the transition start and the post-disposal refusal (#1951).
+
+- The hub drain reuses one subscriber snapshot until a subscriber is added or removed, instead of copying the list for every message (#2499).
+
+- A token pager's commit wait that would close a wait-for cycle is refused
+  (ADR-0260 §2, rules 2 and 4; #1923). `load_more()`, `load_next()` and
+  `refresh()` then return without appending: the refused commit drops the page
+  that the loader returned, including an ad-hoc loader's page from `load_more()`.
+  The continuation token is not written, so the next load requests the same
+  page. A `load_next()` or `refresh()` whose worker join is refused returns before
+  its page is stored, and the worker's own commit may still store the page later.
+
+- **Breaking:** Getters of private change channels return subscribe-only handles, so a caller can subscribe but can no longer `send` on or `dispose` a channel that the type owns (ADR-0399, #1846). The new `MessageStream` wraps a `MessageHub` (`subscribe`, `subscribe_with_completion`, `record`), and the new `ReadOnlyValueStream<T>` wraps a `ValueStream<T>` (`value`, `subscribe`, `subscribe_with_completion`); each converts from the writable type with `From`. Getters that returned `MessageHub` now return `MessageStream`: `can_execute_changed()` on `RelayCommand`, `RelayCommandOf<T>` and `AsyncRelayCommand`, the deprecated `errors()` on `AsyncRelayCommand` and `ConfirmationDecoratorCommand`, `collection_changed()` on `ObservableList`, `ReadOnlyObservableList`, `ServicedObservableCollection`, `KeyedServicedObservableCollection`, `ObservableMultiDictionary`, `CompositeVm`, `ModeledCompositeVm` and `GroupVm`, `DerivedProperty::value_changed()`, `ExpandableState::expanded_changed()`, the deprecated `FormVm::errors_changed()` and `FormVm::approve_errors()`, `SearchableState::filtered_changed()`, `DiscriminatorVm::active_changed()` and `NotificationHub::pending_changed()`. Getters that returned `ValueStream<T>` now return `ReadOnlyValueStream<T>`: `DerivedProperty::value_changes()`, `ExpandableState::expansion_changes()`, `FilteredCompositeVm::changed()` and `visible_changed()`, `FormVm::error_map_changes()`, `DiscriminatorVm::active_key_changes()`, `TreeSelection::current_changed()`, `pending_stream()` on `NotificationHub` and `NullNotificationHub`, `property_changes()` on `NotificationVm` and `ConfirmationVm`, `SelectionSet::changed()` and `ChangeSet::pending()`. The trait methods `Command::can_execute_changed`, `CommandOf<T>::can_execute_changed` and `NotificationHubApi::pending_stream` change the same way. The `trigger` and `trigger_when` steps of the three command builders take `impl Into<MessageStream>`, and `DerivedProperty::from_one` to `from_five`, `from_sources` and `from_sources_with_write_back` take `impl Into<ReadOnlyValueStream<S>>` sources, so a `MessageHub`, a `ValueStream` or a returned handle is accepted. The `hub()` getters still return the shared `MessageHub`.
+
 ### Removed
 
 - `NotificationVm::advance_by_ms` and `ConfirmationVm::advance_by_ms`. Advance
   a `VirtualTimeScheduler` instead (ADR-0219, #1265).
 
 ### Fixed
+
+A fixed aggregate slot refuses a view model that another view model registered with `own_member`, with `VmxError::InconsistentParent`, before it changes any slot. A refused population, a panicking slot factory, and a refused or panicking `ModeledCompositeVm` projection no longer dispose such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
+
+`own_member` returns `VmxError::InconsistentParent` for a view model that has a composite, group or aggregate parent, or that another view model registered, and `VmxError::OwnershipCycle` for an owner above the registering view model, so an ancestor member no longer forms a strong reference cycle; a refused call registers nothing. Each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
+
+- The shared child-transition helper joins a child construct that another
+  thread started after the walk read the status, as it joins a raced destruct.
+  A `ComponentVm` leaf walk or an aggregate construct no longer fails with
+  `InvalidLifecycleTransition { from: Constructing }` in that window (spec/02
+  §6, ADR-0227 §5, #2293).
+
+- A hook, current selector or current-changed callback that captured its own view-model kept it alive after `dispose()`. Disposal now releases them, and a closure set after disposal is dropped (ADR-0289, #1605).
+
+- A slot factory of `AggregateVm1` to `AggregateVm6` that panics during `construct()` or `reconstruct()`, and a `ModeledCompositeVm` projector that panics during `construct()`, dispose the fresh candidates that nobody owns before the panic resumes. Before, their `on_dispose` hooks and `own()` cleanups never ran (ADR-0288, #2317).
+
+- A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).
+
+- A modeled leaf's setter prepares the hint, commits `Model` and `ModeledHint` together, then notifies. A failing hinter changes nothing, and a nested assignment supersedes the outer hint notification and callback (ADR-0282, `CVM-013`, #1879).
+
+- Batch attachment: a structural root that gains a parent hands its parked items to the new structural root, and a resent parked instance is reported once (ADR-0281, `HIER-047`, `HIER-048`, #1880).
+
+- A cross-thread notification-hub `Post`, `Resolve` or `Dispose` wait joins the wait-for graph. A cyclic wait is refused and returns at once; its snapshot is delivered later, in order (ADR-0280, `NOTIF-024`, #1877).
+
+- `AsyncResourceVm::state` and `value` run `T::clone` with no machine lock held, so a `Clone`
+  may read the VM (#1925). Each value is kept behind a private handle, and the reads copy the
+  handle under the lock. `AsyncResourceVm<Cell<u32>>` stays `Send` and `Sync`.
+
+- A `CompositeVm` whose destruct hook fails keeps the destruct clear: after the rollback to
+  `Constructed`, `current()` is `None`, as spec/06 §5 and the other flavors require. The clear
+  now runs before the hook (ADR-0173, #2340).
+
+- `ObservableDictionary` and `ObservableMultiDictionary` store each key behind an `Arc`. A write
+  made while a lookup holds its key snapshot copies handles, so it runs no key `Clone` under
+  the dictionary lock, and a `Clone` that reads the dictionary no longer deadlocks (#2321).
 
 - A structural call on a group or composite made during that container's own
   publication is refused with `OwnershipTransactionInProgress` before it changes
@@ -163,12 +412,18 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   until the next lifecycle transition (ADR-0242, #1755, `CVM-011`).
 
 - An `ObservableList` batch no longer loses a change, or its `Count` change,
-  when another thread's batch opens or closes at the same moment. The batch
-  depth, dirty flag and item count at the outermost open now change under one
-  lock. The closing `Reset` reaches the local stream and the hub, and an empty
-  batch publishes nothing. `CompositeVm` and `GroupVm` inherit the fix
-  (spec/06 §4.1, spec/21 §3.5, #1924). The regression tests are
+  when another thread's batch closes at the same moment. The batch depth, dirty
+  flag and last announced item count now change under one lock. The closing
+  `Reset` reaches the local stream and the hub, and an empty batch publishes
+  nothing. `CompositeVm` and `GroupVm` inherit the fix (spec/06 §4.1,
+  spec/21 §3.5, #1924). The regression tests are
   `observable_list_batch_threading.rs`.
+
+- An `ObservableList` change that commits just before another thread opens a
+  batch now gets its `Count` notification when that batch closes. The batch
+  close compares the length with the last announced count, not with the count
+  at its open. `CompositeVm` and `GroupVm` inherit the fix (spec/21 §3.3,
+  §3.5, #2308).
 
 - A container destruct (`CompositeVm`, `GroupVm`, and `AggregateVm1` to
   `AggregateVm6`) joins a child destruct that another thread started after the
@@ -321,13 +576,13 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
     `current` mutex, not the gate. A `Clone` that calls `current()` on the same
     composite may deadlock (derived from the code, not probed).
   - `AsyncResourceVm`: the value is cloned with `T::clone` under the machine lock
-    by `state` and `value`, by the start of a load (the stable baseline, and the
-    previous value under `RetainPrevious`), by the `Ok` completion of a load, by
-    the error completion under `RetainPrevious`, by the rollback of a panicked
-    loader, and by the cancellation restore. A `Clone` that calls back into the
-    VM on one of those paths, for example `resource_status()`, may deadlock
-    (derived from the code, not probed). The rustdoc of the type lists these
-    paths. #1925 stays open for `AsyncResourceVm`.
+    by the start of a load (the stable baseline, and the previous value under
+    `RetainPrevious`), by the `Ok` completion of a load, by the error completion
+    under `RetainPrevious`, by the rollback of a panicked loader, and by the
+    cancellation restore. A `Clone` that calls back into the VM on one of those
+    paths, for example `resource_status()`, may deadlock (derived from the code,
+    not probed). The rustdoc of the type lists these paths. #1925 stays open for
+    these paths.
 
 - A built-in reconstruct command no longer drops a failure of its `reconstruct()`.
   The component, composite, group, aggregate and hierarchical node commands
@@ -336,6 +591,16 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   the result with `let _ =` (ADR-0263, #1920, `CVM-012`). A deferred construct
   failure of a background component still reaches `background_errors()`, as
   before.
+
+- A modeled leaf publishes `modeled_hint` once when a nested assignment keeps the committed hint. The setter compares with the last hint published, not with the outer call's committed hint (ADR-0396, #2737).
+
+- A hub handler that a later handler detaches during the same message drops before the next subscriber runs, so a subscription it owns is skipped for that message, as the #766 rule requires. Before, the handler lived until the message ended, and that subscription still received it (`hub_drops_a_handler_detached_by_a_later_handler_before_the_next_subscriber_runs`, #2499, #2738).
+
+- `attach_many` rejects a resent parked item once when its key or parent-key selector fails, in the classify phase and in the index phase. Before, the parked copy and the incoming copy each got a `SelectorFailed` rejection (`HIER-029`, ADR-0281, #2739).
+
+- `CompositeCommand::blocked_reason` stops at the child whose reason read disposes the composite and returns `None`, so no later child reason is read. Before, it read every child first (spec 04 §8.4, #2552, #2740).
+
+- `FilteredCompositeVm::with_order` ignores a call on a disposed view, and on a live view runs a projection recompute: it resets the current item to the start state and sends `visible_changed` and `changed`, so a `from_filtered` pager shows the new order. Before, it changed a disposed view's frozen current item, and a live reorder sent no notification (spec/06 §9, #2564, #2741).
 
 ## [0.36.0] — unreleased source version
 
@@ -2149,7 +2414,7 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 - Refresh deduplication once again compares a fresh first page with the matching
   accumulator head, preserving already accumulated later pages.
 
-## [0.29.0] — 2026-08-03
+## [0.29.0] — source version of 2026-08-03, not tagged
 
 ### Added
 
@@ -2180,7 +2445,7 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   errors or panics emit one terminal status, finish owned/stream/command cleanup,
   and cannot abort later siblings or parent cleanup in container cascades.
 
-## [0.28.0] — 2026-08-02
+## [0.28.0] — source version of 2026-08-02, not tagged
 
 ### Changed
 
@@ -2200,7 +2465,7 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   The consumer disposal hook is snapshotted at the same admission boundary,
   preventing command-teardown callbacks from replacing terminal work.
 
-## [0.27.0] — 2026-07-25
+## [0.27.0] — source version of 2026-07-25, not tagged
 
 ### Added
 
@@ -2274,7 +2539,7 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 - A taskless async command is now a true no-op and does not emit transient
   execution-state notifications.
 
-## [0.26.0] — 2026-07-23
+## [0.26.0] — source version of 2026-07-23, not tagged
 
 ### Added
 
@@ -2350,7 +2615,7 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   so concurrent Add positions publish in committed order without weakening
   same-thread re-entrant delivery or caller-thread hub publication.
 
-## [0.25.0] — 2026-07-14
+## [0.25.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
 
@@ -2384,7 +2649,7 @@ Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
   while ordinary producers retain synchronous calling-thread delivery.
 - The published crate now includes the repository's Apache-2.0 license text.
 
-## [0.24.0] — 2026-07-14
+## [0.24.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
 
@@ -2396,7 +2661,7 @@ Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
   complete lifecycle, service, ownership, status, equality, and `VmNode`
   surfaces already provided by the lower arities.
 
-## [0.23.0] — 2026-07-14
+## [0.23.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
 
@@ -2430,7 +2695,7 @@ Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
 - Concurrent hierarchy materialization invokes its factory once, and
   concurrent reparenting preserves exactly one parent-child membership.
 
-## [0.22.0] — 2026-07-14
+## [0.22.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.20.1` with 391/391 library conformance IDs covered.
 
@@ -2454,7 +2719,7 @@ Implements `spec-v3.20.1` with 391/391 library conformance IDs covered.
 - Hierarchy attachment rejects cycles and transfers attached children without
   duplicating them across parents (HIER-018, ADR-0105).
 
-## [0.21.0] — 2026-07-13
+## [0.21.0] — source version of 2026-07-13, not tagged
 
 Implements `spec-v3.20.0` and keeps Rust at full library parity: 391/391
 conformance IDs covered.
@@ -2479,7 +2744,7 @@ conformance IDs covered.
 - A panicking async-resource loader restores the prior stable state and
   preserves the panic through the public load handle.
 
-## [0.20.0] — 2026-07-12
+## [0.20.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.20.0` and keeps Rust at full library parity: 391/391
 conformance IDs covered.
@@ -2503,7 +2768,7 @@ conformance IDs covered.
   bootstrap authentication, trusted-publishing migration, and public
   crates.io/docs.rs verification before release notes.
 
-## [0.19.0] — 2026-07-12
+## [0.19.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.19.0` and keeps Rust at full library parity: 380/380
 conformance IDs covered.
@@ -2520,7 +2785,7 @@ conformance IDs covered.
   equal projections or owning the source/items. Source-hub disposal remains
   isolated from explicit pull search.
 
-## [0.18.0] — 2026-07-12
+## [0.18.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.18.0` and keeps Rust at full library parity: 373/373
 conformance IDs covered.
@@ -2540,7 +2805,7 @@ conformance IDs covered.
   batches coalesce aggregate output, and idempotent disposal detaches only
   aggregate-owned subscriptions without owning source items.
 
-## [0.17.0] — 2026-07-12
+## [0.17.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.17.0` and keeps Rust at full library parity: 363/363
 conformance IDs covered.
@@ -2558,7 +2823,7 @@ conformance IDs covered.
 - Key lookup and present-key upsert use the captured-key index; item lifecycle
   remains caller-owned and external transactions still defer only hub delivery.
 
-## [0.16.0] — 2026-07-12
+## [0.16.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.16.0` and keeps Rust at full library parity: 354/354
 conformance IDs covered.
@@ -2578,7 +2843,7 @@ conformance IDs covered.
 - Empty clear, empty-to-empty replacement, and same-index move no-ops are
   notification-free; serviced mutations never acquire item lifecycle ownership.
 
-## [0.15.0] — 2026-07-11
+## [0.15.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.15.0` and keeps Rust at full library parity: 346/346
 conformance IDs covered.
@@ -2591,7 +2856,7 @@ conformance IDs covered.
   Re-entrant ordering, batching, unsubscription, and subscriber panic isolation
   follow the existing hub contract (`SUBV-001..004`, ADR-0095).
 
-## [0.14.0] — 2026-07-11
+## [0.14.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.14.0` and keeps Rust at full library parity: 342/342
 conformance IDs covered.
@@ -2602,7 +2867,7 @@ conformance IDs covered.
   surface is unchanged because ADR-0094 records TypeScript-only message
   predicate ergonomics and adds no language-neutral conformance requirement.
 
-## [0.13.0] — 2026-07-11
+## [0.13.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.13.0` and keeps Rust at full library parity: 342/342
 conformance IDs covered.
@@ -2614,7 +2879,7 @@ conformance IDs covered.
   assignment and hinter work, and emits one ordinary `"model"` hub/local pair
   (`CVM-010`, ADR-0093).
 
-## [0.12.0] — 2026-07-11
+## [0.12.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.12.0` and keeps Rust at full library parity: 341/341
 conformance IDs covered.
@@ -2631,7 +2896,7 @@ conformance IDs covered.
   instead of the embedded component's early `"model"` plus legacy `"Model"`;
   approval reset no longer leaks a component model notification.
 
-## [0.11.0] — 2026-07-11
+## [0.11.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.11.0` and keeps Rust at full library parity: 340/340
 conformance IDs covered.
@@ -2642,7 +2907,7 @@ conformance IDs covered.
   notification work after disposal (`DISP-014`, ADR-0091). The existing
   `FormVm::set_model` terminal guard satisfies the same contract.
 
-## [0.10.0] — 2026-07-10
+## [0.10.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.10.0` and keeps Rust at full library parity: 339/339
 conformance IDs covered.
@@ -2653,7 +2918,7 @@ conformance IDs covered.
 - `ComponentVm::own(...)` registers `FnOnce` cleanup for exactly-once LIFO
   terminal cleanup (`DISP-007..013`).
 
-## [0.9.0] — 2026-07-10
+## [0.9.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.9.0` and keeps Rust at full library parity: 332/332
 conformance IDs covered.
@@ -2668,7 +2933,7 @@ conformance IDs covered.
 - `ObservableList::batch_update` now restores nesting after panics and suppresses
   `Count` for count-preserving batches before resuming the original panic.
 
-## [0.8.0] — 2026-07-10
+## [0.8.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.8.0` and keeps Rust at full library parity: 324/324
 conformance IDs covered.
@@ -2679,7 +2944,7 @@ conformance IDs covered.
   non-replacing deduplication, park/reject orphan policy, structured rejection
   results, and root-owned disposal cleanup (`HIER-023..030`).
 
-## [0.7.0] — 2026-07-10
+## [0.7.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.7.0` and keeps Rust at full library parity: 316/316
 conformance IDs covered.
@@ -2691,7 +2956,7 @@ conformance IDs covered.
   revalidation, deterministic race semantics, and existing approval error
   routing (`FORM-024..029`).
 
-## [0.6.0] — 2026-07-10
+## [0.6.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.6.0` and keeps Rust at full library parity: 310/310
 conformance IDs covered.
@@ -2704,7 +2969,7 @@ conformance IDs covered.
 - Async relay execution-start and execution-completion notifications on the
   existing command channel, completing the normative in-flight sequence.
 
-## [0.5.0] — 2026-07-10
+## [0.5.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.5.0` and keeps Rust at full library parity: 304/304
 conformance IDs covered.
@@ -2717,7 +2982,7 @@ conformance IDs covered.
   collection actions with both indices, and VM wrapper replacement methods
   (`COL-032..039`).
 
-## [0.4.0] — 2026-07-10
+## [0.4.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.4.0` and keeps Rust at full library parity: 296/296
 conformance IDs covered.
@@ -2737,7 +3002,7 @@ conformance IDs covered.
 - `NotificationHub::dispose` now claims disposal atomically, so racing callers
   cannot complete subscriber snapshots more than once.
 
-## [0.3.0] — 2026-07-10
+## [0.3.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.3.0` and keeps Rust at full library parity: 290/290
 conformance IDs covered.
@@ -2756,7 +3021,7 @@ conformance IDs covered.
 - Internal component-family property setters now use the shared dual-channel
   helper after equality checks and assignment.
 
-## [0.2.0] — 2026-07-10
+## [0.2.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.2.0` and keeps Rust at full library parity: 287/287
 conformance IDs covered.
@@ -2774,7 +3039,7 @@ conformance IDs covered.
 - The null hub executes transaction closures while continuing to publish
   nothing.
 
-## [0.1.0] — 2026-07-09
+## [0.1.0] — source version of 2026-07-09, not tagged
 
 ### Added
 

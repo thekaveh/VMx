@@ -1,6 +1,3 @@
-/**
- * NullNotificationHub — null-object variant per ADR-0017.
- */
 import { of, type Observable } from "rxjs";
 import {
   Notification,
@@ -8,6 +5,9 @@ import {
 } from "./notification.js";
 import type { INotificationHub } from "./notificationHub.js";
 
+/**
+ * NullNotificationHub — null-object variant per ADR-0017.
+ */
 export class NullNotificationHub implements INotificationHub {
   static readonly INSTANCE: NullNotificationHub = new NullNotificationHub();
 

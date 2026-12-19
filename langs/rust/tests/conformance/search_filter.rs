@@ -187,7 +187,7 @@ fn group_context_predicate_is_user_supplied() {
 fn pulse(hub: &MessageHub) {
     hub.send(Message::Custom {
         sender_id: 0,
-        sender_name: "source".to_string(),
+        sender_name: "source".into(),
         name: "source_changed".to_string(),
     });
 }

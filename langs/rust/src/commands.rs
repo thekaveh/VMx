@@ -5,10 +5,11 @@
 use super::{
     catch_unwind, evaluate_command_predicate, lock, resume_unwind, spawn_worker, thread, Arc,
     AssertUnwindSafe, AsyncValue, AtomicBool, AtomicU64, Context, Future, Message, MessageHub,
-    Mutex, NullMessageHub, Ordering, Pin, Poll, Subscription, ThreadId, ValueStream,
+    Mutex, NullMessageHub, OnceLock, Ordering, Pin, Poll, Subscription, ThreadId, ValueStream,
     ValueSubscription, VmxError, VmxResult, Weak,
 };
 use crate::wait_for_graph::{waits, Resource};
+use crate::MessageStream;
 
 /// A parameterless action with queryable execution eligibility.
 pub trait Command: Send + Sync {
@@ -17,8 +18,30 @@ pub trait Command: Send + Sync {
     /// Executes the command when its implementation admits the call.
     fn execute(&self);
     /// Returns the hub that announces eligibility changes.
-    fn can_execute_changed(&self) -> MessageHub {
-        NullMessageHub::hub()
+    fn can_execute_changed(&self) -> MessageStream {
+        NullMessageHub::hub().into()
+    }
+
+    /// Returns why execution is blocked, or `None` when no reason applies.
+    ///
+    /// A non-`None` reason means [`can_execute`](Self::can_execute) is `false`.
+    /// A `None` reason says nothing, so a command that returns `None` may still
+    /// refuse execution. The default is `None`. A relay or async command returns
+    /// the text its reason function reports, and `None` once it is disposed or
+    /// in flight (spec `04-commands.md` §5.1, ADR-0330). The wrappers of §8
+    /// forward the reason of their inner commands (ADR-0331).
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use vmx::{Command, RelayCommand};
+    ///
+    /// let command: Arc<dyn Command> =
+    ///     Arc::new(RelayCommand::noop().with_blocked_reason(|| Some("busy".to_string())));
+    /// assert!(!command.can_execute());
+    /// assert_eq!(command.blocked_reason().as_deref(), Some("busy"));
+    /// ```
+    fn blocked_reason(&self) -> Option<String> {
+        None
     }
 
     /// Returns this command's awaitable entry point, or `None` for a
@@ -70,12 +93,16 @@ impl<T: Command + ?Sized> Command for Arc<T> {
         (**self).execute();
     }
 
-    fn can_execute_changed(&self) -> MessageHub {
+    fn can_execute_changed(&self) -> MessageStream {
         (**self).can_execute_changed()
     }
 
     fn as_async(&self) -> Option<Box<dyn FnOnce() -> AsyncValue<VmxResult<()>> + Send>> {
         (**self).as_async()
+    }
+
+    fn blocked_reason(&self) -> Option<String> {
+        (**self).blocked_reason()
     }
 }
 
@@ -171,6 +198,16 @@ pub trait CommandOf<T>: Send + Sync {
     fn can_execute(&self, parameter: &T) -> bool;
     /// Executes the command with `parameter` when admitted.
     fn execute(&self, parameter: T);
+    /// Returns the hub that announces eligibility changes.
+    fn can_execute_changed(&self) -> MessageStream {
+        NullMessageHub::hub().into()
+    }
+    /// Returns why execution is blocked for `parameter`, or `None` when no
+    /// reason applies. The reason function receives the same parameter as the
+    /// predicate. The default is `None`; see [`Command::blocked_reason`].
+    fn blocked_reason(&self, _parameter: &T) -> Option<String> {
+        None
+    }
 }
 
 /// How a relay command runs an admitted execution.
@@ -314,12 +351,193 @@ impl<P> Drop for ExclusiveRun<'_, P> {
 }
 
 type CommandPredicate = Arc<dyn Fn() -> bool + Send + Sync + 'static>;
+/// The reason function of a relay or async command with no parameter.
+type CommandBlockedReason = Arc<dyn Fn() -> Option<String> + Send + Sync + 'static>;
+/// A message filter for a trigger step added with `trigger_when`.
+type TriggerFilter = Arc<dyn Fn(&Message) -> bool + Send + Sync + 'static>;
+
+/// Reports whether a reason function admits execution: it reports no reason
+/// and does not panic. A panicking reason blocks the command, as a panicking
+/// predicate does (see `evaluate_command_predicate`).
+fn reason_admits(reason: impl FnOnce() -> Option<String>) -> bool {
+    evaluate_command_predicate(|| reason().is_none())
+}
+
+/// Returns the reason a reason function reports for `blocked_reason`. A
+/// panicking function reports none.
+fn reason_text(reason: impl FnOnce() -> Option<String>) -> Option<String> {
+    catch_unwind(AssertUnwindSafe(reason)).unwrap_or_default()
+}
+
+/// The predicate and the blocked-reason function of a parameterless relay or
+/// async command. A command holds one thin pointer to a shared gate, and the
+/// gate holds both functions. Two inline fat pointers would add 16 bytes to
+/// every command, which can trip `clippy::large_enum_variant` in an enum that
+/// holds one.
+#[derive(Clone, Default)]
+struct CommandGate {
+    predicate: Option<CommandPredicate>,
+    reason: Option<CommandBlockedReason>,
+}
+
+impl CommandGate {
+    /// Reports whether the gate admits execution. The reason runs only when the
+    /// predicate admits (blocked-reason rule 2), and a panic in either function
+    /// blocks the command.
+    fn admits(&self) -> bool {
+        self.predicate
+            .as_ref()
+            .map(|predicate| evaluate_command_predicate(|| predicate()))
+            .unwrap_or(true)
+            && self
+                .reason
+                .as_ref()
+                .map(|reason| reason_admits(|| reason()))
+                .unwrap_or(true)
+    }
+
+    /// Returns the shared gate for `predicate` and `reason`, or `None` when
+    /// neither is set.
+    fn shared(
+        predicate: Option<CommandPredicate>,
+        reason: Option<CommandBlockedReason>,
+    ) -> Option<Arc<Self>> {
+        (predicate.is_some() || reason.is_some()).then(|| Arc::new(Self { predicate, reason }))
+    }
+}
+
+/// The parameterized counterpart of [`CommandGate`].
+#[derive(Clone)]
+struct ParameterizedGate<T> {
+    predicate: Option<ParameterizedCommandPredicate<T>>,
+    reason: Option<ParameterizedBlockedReason<T>>,
+}
+
+impl<T> Default for ParameterizedGate<T> {
+    fn default() -> Self {
+        Self {
+            predicate: None,
+            reason: None,
+        }
+    }
+}
+
+impl<T> ParameterizedGate<T> {
+    /// Reports whether the gate admits `parameter`; see [`CommandGate::admits`].
+    fn admits(&self, parameter: &T) -> bool {
+        self.predicate
+            .as_ref()
+            .map(|predicate| evaluate_command_predicate(|| predicate(parameter)))
+            .unwrap_or(true)
+            && self
+                .reason
+                .as_ref()
+                .map(|reason| reason_admits(|| reason(parameter)))
+                .unwrap_or(true)
+    }
+
+    /// Returns the shared gate for `predicate` and `reason`, or `None` when
+    /// neither is set.
+    fn shared(
+        predicate: Option<ParameterizedCommandPredicate<T>>,
+        reason: Option<ParameterizedBlockedReason<T>>,
+    ) -> Option<Arc<Self>> {
+        (predicate.is_some() || reason.is_some()).then(|| Arc::new(Self { predicate, reason }))
+    }
+}
+
+/// The state that `RelayCommand` and `RelayCommandOf` share: the disposal
+/// flag, the eligibility-change hub, and the trigger subscriptions. Each
+/// command keeps its own action and predicate, whose types differ.
+#[derive(Clone)]
+struct RelayCore {
+    disposed: Arc<Mutex<bool>>,
+    /// The eligibility hub. It is created on the first read, so a command that
+    /// is never read allocates no hub (#2504).
+    can_execute_changed: Arc<OnceLock<MessageHub>>,
+    trigger_subscriptions: Arc<Mutex<Vec<Subscription>>>,
+    sender_name: &'static str,
+}
+
+impl RelayCore {
+    fn new(sender_name: &'static str, trigger_subscriptions: Vec<Subscription>) -> Self {
+        Self {
+            disposed: Arc::new(Mutex::new(false)),
+            can_execute_changed: Arc::new(OnceLock::new()),
+            trigger_subscriptions: Arc::new(Mutex::new(trigger_subscriptions)),
+            sender_name,
+        }
+    }
+
+    /// Returns the eligibility hub, creating it on first use. A hub created
+    /// after disposal is disposed at once, so no reader keeps it open.
+    fn hub(&self) -> MessageHub {
+        let disposed = lock(&self.disposed);
+        let created = self.can_execute_changed.get().is_none();
+        let hub = self
+            .can_execute_changed
+            .get_or_init(MessageHub::new)
+            .clone();
+        if created && *disposed {
+            hub.dispose();
+        }
+        hub
+    }
+
+    fn is_disposed(&self) -> bool {
+        *lock(&self.disposed)
+    }
+
+    /// The disposal flag that a deferred execution holds (see `RelayAction`).
+    fn disposed_flag(&self) -> &Arc<Mutex<bool>> {
+        &self.disposed
+    }
+
+    /// Publishes one eligibility-change message unless disposed.
+    fn raise(&self) {
+        if self.is_disposed() {
+            return;
+        }
+        if let Some(hub) = self.can_execute_changed.get() {
+            hub.send(can_execute_changed_message(0, self.sender_name));
+        }
+    }
+
+    /// Makes the core inert and disposes its hub. Returns `true` only for the
+    /// call that performed the disposal, so a caller can finish its own state
+    /// exactly once.
+    fn dispose(&self) -> bool {
+        let should_dispose = {
+            let mut disposed = lock(&self.disposed);
+            if *disposed {
+                false
+            } else {
+                *disposed = true;
+                true
+            }
+        };
+        if should_dispose {
+            let hub = self.can_execute_changed.get();
+            if let Some(hub) = hub {
+                hub.send(can_execute_changed_message(0, self.sender_name));
+            }
+            // Release the trigger subscriptions outside the lock, so a
+            // subscription's drop never runs while this mutex is held.
+            let released = std::mem::take(&mut *lock(&self.trigger_subscriptions));
+            drop(released);
+            if let Some(hub) = hub {
+                hub.dispose();
+            }
+        }
+        should_dispose
+    }
+}
 
 #[derive(Clone)]
 /// A cloneable synchronous command backed by an optional action and predicate.
 ///
-/// Predicate panics are treated as not executable. Disposal makes the command
-/// inert and completes its eligibility-change hub.
+/// Predicate and reason panics are treated as not executable. Disposal makes
+/// the command inert and completes its eligibility-change hub.
 ///
 /// # Nested execution
 ///
@@ -363,14 +581,32 @@ type CommandPredicate = Arc<dyn Fn() -> bool + Send + Sync + 'static>;
 /// ```
 pub struct RelayCommand {
     action: Option<RelayAction<()>>,
-    predicate: Option<CommandPredicate>,
-    disposed: Arc<Mutex<bool>>,
-    can_execute_changed: MessageHub,
-    _trigger_subscriptions: Arc<Vec<Subscription>>,
+    gate: Option<Arc<CommandGate>>,
+    core: RelayCore,
     error_stream: CommandErrorStream,
 }
 
 impl RelayCommand {
+    /// Reports whether execution is currently permitted. Delegates to
+    /// [`Command::can_execute`], so callers need no `use vmx::Command`.
+    ///
+    /// ```
+    /// use vmx::RelayCommand;
+    ///
+    /// let command = RelayCommand::new(|| {});
+    /// assert!(command.can_execute());
+    /// command.execute();
+    /// ```
+    pub fn can_execute(&self) -> bool {
+        <Self as Command>::can_execute(self)
+    }
+
+    /// Executes the command when it admits the call. Delegates to
+    /// [`Command::execute`], so callers need no `use vmx::Command`.
+    pub fn execute(&self) {
+        <Self as Command>::execute(self);
+    }
+
     /// Creates a command that invokes `action` when executable.
     ///
     /// See [Nested execution](Self#nested-execution) for an `execute` made
@@ -423,33 +659,63 @@ impl RelayCommand {
     ) -> Self {
         Self {
             action,
-            predicate: None,
-            disposed: Arc::new(Mutex::new(false)),
-            can_execute_changed: MessageHub::new(),
-            _trigger_subscriptions: Arc::new(Vec::new()),
+            gate: None,
+            core: RelayCore::new("RelayCommand", Vec::new()),
             error_stream,
         }
     }
 
     /// Returns this command with an execution predicate.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier predicate, so call this before you clone or share the handle.
     pub fn with_can_execute<F>(mut self, predicate: F) -> Self
     where
         F: Fn() -> bool + Send + Sync + 'static,
     {
-        self.predicate = Some(Arc::new(predicate));
+        let gate = self.gate.get_or_insert_with(Default::default);
+        Arc::make_mut(gate).predicate = Some(Arc::new(predicate));
         self
+    }
+
+    /// Returns this command with a reason that explains why it is blocked.
+    ///
+    /// While `reason` returns `Some`, the command is not executable, and
+    /// [`blocked_reason`](Self::blocked_reason) returns that text. A `None`
+    /// reason says nothing. The function runs on each read and nothing is
+    /// cached, so announce a change of its inputs with
+    /// [`raise_can_execute_changed`](Self::raise_can_execute_changed). A
+    /// panicking function blocks the command and reports no reason, as a
+    /// panicking predicate does.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier reason, so call this before you clone or share the handle.
+    ///
+    /// ```
+    /// use vmx::RelayCommand;
+    ///
+    /// let command = RelayCommand::noop().with_blocked_reason(|| Some("busy".to_string()));
+    /// assert!(!command.can_execute());
+    /// assert_eq!(command.blocked_reason().as_deref(), Some("busy"));
+    /// ```
+    pub fn with_blocked_reason<F>(mut self, reason: F) -> Self
+    where
+        F: Fn() -> Option<String> + Send + Sync + 'static,
+    {
+        let gate = self.gate.get_or_insert_with(Default::default);
+        Arc::make_mut(gate).reason = Some(Arc::new(reason));
+        self
+    }
+
+    /// Returns why execution is blocked, or `None`. Delegates to
+    /// [`Command::blocked_reason`], so callers need no `use vmx::Command`.
+    pub fn blocked_reason(&self) -> Option<String> {
+        <Self as Command>::blocked_reason(self)
     }
 
     /// Publishes one eligibility-change message unless disposed.
     pub fn raise_can_execute_changed(&self) {
-        if *lock(&self.disposed) {
-            return;
-        }
-        self.can_execute_changed.send(Message::Custom {
-            sender_id: 0,
-            sender_name: "RelayCommand".to_string(),
-            name: "can_execute_changed".to_string(),
-        });
+        self.core.raise();
     }
 
     /// Publishes one eligibility-change message unless disposed.
@@ -458,8 +724,8 @@ impl RelayCommand {
     }
 
     /// Returns the eligibility-change hub.
-    pub fn can_execute_changed(&self) -> MessageHub {
-        self.can_execute_changed.clone()
+    pub fn can_execute_changed(&self) -> MessageStream {
+        self.core.hub().into()
     }
 
     /// Returns the stream of failed executions.
@@ -480,22 +746,7 @@ impl RelayCommand {
 
     /// Makes the command inert and disposes its eligibility-change hub.
     pub fn dispose(&self) {
-        let should_dispose = {
-            let mut disposed = lock(&self.disposed);
-            if *disposed {
-                false
-            } else {
-                *disposed = true;
-                true
-            }
-        };
-        if should_dispose {
-            self.can_execute_changed.send(Message::Custom {
-                sender_id: 0,
-                sender_name: "RelayCommand".to_string(),
-                name: "can_execute_changed".to_string(),
-            });
-            self.can_execute_changed.dispose();
+        if self.core.dispose() {
             self.error_stream.dispose();
         }
     }
@@ -544,15 +795,11 @@ impl RelayCommand {
 
 impl Command for RelayCommand {
     fn can_execute(&self) -> bool {
-        if *lock(&self.disposed) {
+        if self.core.is_disposed() {
             return false;
         }
-        let allowed = self
-            .predicate
-            .as_ref()
-            .map(|predicate| evaluate_command_predicate(|| predicate()))
-            .unwrap_or(true);
-        allowed && !*lock(&self.disposed)
+        let allowed = self.gate.as_deref().is_none_or(CommandGate::admits);
+        allowed && !self.core.is_disposed()
     }
 
     fn execute(&self) {
@@ -560,16 +807,32 @@ impl Command for RelayCommand {
             return;
         }
         if let Some(action) = &self.action {
-            action.execute((), &self.disposed);
+            action.execute((), self.core.disposed_flag());
         }
     }
 
-    fn can_execute_changed(&self) -> MessageHub {
-        self.can_execute_changed.clone()
+    fn can_execute_changed(&self) -> MessageStream {
+        self.core.hub().into()
+    }
+
+    fn blocked_reason(&self) -> Option<String> {
+        if self.core.is_disposed() {
+            return None;
+        }
+        let reason = self.gate.as_ref()?.reason.as_ref()?;
+        let text = reason_text(|| reason());
+        // A disposal during the call leaves the command inert, with no reason.
+        if self.core.is_disposed() {
+            None
+        } else {
+            text
+        }
     }
 }
 
 type ParameterizedCommandPredicate<T> = Arc<dyn Fn(&T) -> bool + Send + Sync + 'static>;
+/// The reason function of a parameterized relay command.
+type ParameterizedBlockedReason<T> = Arc<dyn Fn(&T) -> Option<String> + Send + Sync + 'static>;
 
 #[derive(Clone)]
 /// A cloneable synchronous command whose predicate and action receive a value.
@@ -580,9 +843,8 @@ type ParameterizedCommandPredicate<T> = Arc<dyn Fn(&T) -> bool + Send + Sync + '
 /// [Nested execution](RelayCommand#nested-execution)).
 pub struct RelayCommandOf<T: Clone + Send + 'static> {
     action: Option<RelayAction<T>>,
-    predicate: Option<ParameterizedCommandPredicate<T>>,
-    disposed: Arc<Mutex<bool>>,
-    can_execute_changed: MessageHub,
+    gate: Option<Arc<ParameterizedGate<T>>>,
+    core: RelayCore,
 }
 
 impl<T: Clone + Send + 'static> RelayCommandOf<T> {
@@ -593,41 +855,73 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
     {
         Self {
             action: Some(RelayAction::exclusive(action)),
-            predicate: None,
-            disposed: Arc::new(Mutex::new(false)),
-            can_execute_changed: MessageHub::new(),
+            gate: None,
+            core: RelayCore::new("RelayCommandOf", Vec::new()),
         }
+    }
+
+    /// Returns a builder for a parameterized command with a task, a predicate
+    /// and any number of trigger hubs.
+    pub fn builder() -> RelayCommandOfBuilder<T> {
+        RelayCommandOfBuilder::default()
     }
 
     /// Creates an executable parameterized command with no action.
     pub fn noop() -> Self {
         Self {
             action: None,
-            predicate: None,
-            disposed: Arc::new(Mutex::new(false)),
-            can_execute_changed: MessageHub::new(),
+            gate: None,
+            core: RelayCore::new("RelayCommandOf", Vec::new()),
         }
     }
 
     /// Returns this command with a parameter-sensitive predicate.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier predicate, so call this before you clone or share the handle.
     pub fn with_can_execute<F>(mut self, predicate: F) -> Self
     where
         F: Fn(&T) -> bool + Send + Sync + 'static,
     {
-        self.predicate = Some(Arc::new(predicate));
+        let gate = self.gate.get_or_insert_with(Default::default);
+        Arc::make_mut(gate).predicate = Some(Arc::new(predicate));
         self
+    }
+
+    /// Returns this command with a parameter-sensitive reason that explains why
+    /// it is blocked. `reason` receives the same parameter as the predicate. See
+    /// [`RelayCommand::with_blocked_reason`].
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier reason, so call this before you clone or share the handle.
+    ///
+    /// ```
+    /// use vmx::RelayCommandOf;
+    ///
+    /// let command = RelayCommandOf::<i32>::noop()
+    ///     .with_blocked_reason(|amount| (*amount > 10).then(|| "Not enough credits".to_string()));
+    /// assert!(!command.can_execute(&20));
+    /// assert_eq!(command.blocked_reason(&20).as_deref(), Some("Not enough credits"));
+    /// assert!(command.can_execute(&5));
+    /// ```
+    pub fn with_blocked_reason<F>(mut self, reason: F) -> Self
+    where
+        F: Fn(&T) -> Option<String> + Send + Sync + 'static,
+    {
+        let gate = self.gate.get_or_insert_with(Default::default);
+        Arc::make_mut(gate).reason = Some(Arc::new(reason));
+        self
+    }
+
+    /// Returns why execution is blocked for `parameter`, or `None`. Delegates to
+    /// [`CommandOf::blocked_reason`].
+    pub fn blocked_reason(&self, parameter: &T) -> Option<String> {
+        <Self as CommandOf<T>>::blocked_reason(self, parameter)
     }
 
     /// Publishes one eligibility-change message unless disposed.
     pub fn raise_can_execute_changed(&self) {
-        if *lock(&self.disposed) {
-            return;
-        }
-        self.can_execute_changed.send(Message::Custom {
-            sender_id: 0,
-            sender_name: "RelayCommandOf".to_string(),
-            name: "can_execute_changed".to_string(),
-        });
+        self.core.raise();
     }
 
     /// Publishes one eligibility-change message unless disposed.
@@ -636,29 +930,13 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
     }
 
     /// Returns the eligibility-change hub.
-    pub fn can_execute_changed(&self) -> MessageHub {
-        self.can_execute_changed.clone()
+    pub fn can_execute_changed(&self) -> MessageStream {
+        self.core.hub().into()
     }
 
     /// Makes the command inert and disposes its eligibility-change hub.
     pub fn dispose(&self) {
-        let should_dispose = {
-            let mut disposed = lock(&self.disposed);
-            if *disposed {
-                false
-            } else {
-                *disposed = true;
-                true
-            }
-        };
-        if should_dispose {
-            self.can_execute_changed.send(Message::Custom {
-                sender_id: 0,
-                sender_name: "RelayCommandOf".to_string(),
-                name: "can_execute_changed".to_string(),
-            });
-            self.can_execute_changed.dispose();
-        }
+        self.core.dispose();
     }
 
     /// Reports whether `parameter` is currently executable.
@@ -670,19 +948,40 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
     pub fn execute(&self, parameter: T) {
         <Self as CommandOf<T>>::execute(self, parameter);
     }
+
+    /// Returns a [`RelayCommand`] that runs this command with the value
+    /// `parameter` returns at call time (spec `04-commands.md` §9.5).
+    ///
+    /// The predicate and the action each call `parameter`, so the next
+    /// `can_execute` or `execute` reads the current value. A change of that
+    /// value does not raise the result's eligibility hub; raise this command's
+    /// hub to announce one. Disposing the result leaves this command usable.
+    pub fn with_parameter<F>(&self, parameter: F) -> RelayCommand
+    where
+        F: Fn() -> T + Send + Sync + 'static,
+    {
+        let parameter = Arc::new(parameter);
+        let gate = self.clone();
+        let read = Arc::clone(&parameter);
+        let run = self.clone();
+        RelayCommand::builder()
+            .can_execute(move || gate.can_execute(&read()))
+            .shared_action(move || run.execute(parameter()))
+            .trigger(self.can_execute_changed())
+            .build()
+    }
 }
 
 impl<T: Clone + Send + 'static> CommandOf<T> for RelayCommandOf<T> {
     fn can_execute(&self, parameter: &T) -> bool {
-        if *lock(&self.disposed) {
+        if self.core.is_disposed() {
             return false;
         }
         let allowed = self
-            .predicate
-            .as_ref()
-            .map(|predicate| evaluate_command_predicate(|| predicate(parameter)))
-            .unwrap_or(true);
-        allowed && !*lock(&self.disposed)
+            .gate
+            .as_deref()
+            .is_none_or(|gate| gate.admits(parameter));
+        allowed && !self.core.is_disposed()
     }
 
     fn execute(&self, parameter: T) {
@@ -690,8 +989,134 @@ impl<T: Clone + Send + 'static> CommandOf<T> for RelayCommandOf<T> {
             return;
         }
         if let Some(action) = &self.action {
-            action.execute(parameter, &self.disposed);
+            action.execute(parameter, self.core.disposed_flag());
         }
+    }
+
+    fn can_execute_changed(&self) -> MessageStream {
+        self.core.hub().into()
+    }
+
+    fn blocked_reason(&self, parameter: &T) -> Option<String> {
+        if self.core.is_disposed() {
+            return None;
+        }
+        let reason = self.gate.as_ref()?.reason.as_ref()?;
+        let text = reason_text(|| reason(parameter));
+        // A disposal during the call leaves the command inert, with no reason.
+        if self.core.is_disposed() {
+            None
+        } else {
+            text
+        }
+    }
+}
+
+#[derive(Clone)]
+/// A fluent builder for [`RelayCommandOf`].
+///
+/// Each `trigger` hub is subscribed when the command is built. Its messages
+/// raise eligibility changes until the command is disposed or dropped.
+pub struct RelayCommandOfBuilder<T: Clone + Send + 'static> {
+    action: Option<RelayAction<T>>,
+    predicate: Option<ParameterizedCommandPredicate<T>>,
+    reason: Option<ParameterizedBlockedReason<T>>,
+    triggers: Vec<(MessageHub, Option<TriggerFilter>)>,
+}
+
+impl<T: Clone + Send + 'static> Default for RelayCommandOfBuilder<T> {
+    fn default() -> Self {
+        Self {
+            action: None,
+            predicate: None,
+            reason: None,
+            triggers: Vec::new(),
+        }
+    }
+}
+
+impl<T: Clone + Send + 'static> RelayCommandOfBuilder<T> {
+    /// Sets the action that runs with each admitted parameter.
+    ///
+    /// See [Nested execution](RelayCommand#nested-execution) for an `execute`
+    /// made while `task` runs.
+    pub fn task<F>(mut self, task: F) -> Self
+    where
+        F: FnMut(T) + Send + 'static,
+    {
+        self.action = Some(RelayAction::exclusive(task));
+        self
+    }
+
+    /// Sets the parameter-sensitive execution predicate.
+    pub fn predicate<F>(mut self, predicate: F) -> Self
+    where
+        F: Fn(&T) -> bool + Send + Sync + 'static,
+    {
+        self.predicate = Some(Arc::new(predicate));
+        self
+    }
+
+    /// Sets the parameter-sensitive reason that explains why the command is
+    /// blocked. See [`RelayCommandOf::with_blocked_reason`].
+    pub fn blocked_reason<F>(mut self, reason: F) -> Self
+    where
+        F: Fn(&T) -> Option<String> + Send + Sync + 'static,
+    {
+        self.reason = Some(Arc::new(reason));
+        self
+    }
+
+    /// Adds a hub, or another type's change stream, whose messages raise
+    /// eligibility changes.
+    pub fn trigger(mut self, trigger: impl Into<MessageStream>) -> Self {
+        self.triggers.push((trigger.into().hub().clone(), None));
+        self
+    }
+
+    /// Adds a hub, or another type's change stream, whose messages raise
+    /// eligibility changes when `filter` admits them. A filter that panics
+    /// admits nothing.
+    pub fn trigger_when<F>(mut self, trigger: impl Into<MessageStream>, filter: F) -> Self
+    where
+        F: Fn(&Message) -> bool + Send + Sync + 'static,
+    {
+        self.triggers
+            .push((trigger.into().hub().clone(), Some(Arc::new(filter))));
+        self
+    }
+
+    /// Creates a command and attaches every configured trigger.
+    pub fn build(self) -> RelayCommandOf<T> {
+        let command = RelayCommandOf {
+            action: self.action,
+            gate: ParameterizedGate::shared(self.predicate, self.reason),
+            core: RelayCore::new("RelayCommandOf", Vec::new()),
+        };
+        // The subscriptions capture the disposal flag and the command's own
+        // hub, never the command, so a trigger cannot keep the command alive.
+        let subscriptions = self
+            .triggers
+            .into_iter()
+            .map(|(trigger, filter)| {
+                let disposed = command.core.disposed.clone();
+                let slot = command.core.can_execute_changed.clone();
+                trigger.subscribe(move |message| {
+                    if let Some(filter) = &filter {
+                        if !evaluate_command_predicate(|| filter(message)) {
+                            return;
+                        }
+                    }
+                    if !*lock(&disposed) {
+                        if let Some(hub) = slot.get() {
+                            hub.send(can_execute_changed_message(0, "RelayCommandOf"));
+                        }
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        *lock(&command.core.trigger_subscriptions) = subscriptions;
+        command
     }
 }
 
@@ -794,7 +1219,7 @@ pub struct CommandErrorStream {
 }
 
 impl CommandErrorStream {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             stream: ValueStream::hot(None),
         }
@@ -828,11 +1253,11 @@ impl CommandErrorStream {
         )
     }
 
-    fn publish(&self, error: VmxError) {
+    pub(crate) fn publish(&self, error: VmxError) {
         self.stream.send(Some(error));
     }
 
-    fn dispose(&self) {
+    pub(crate) fn dispose(&self) {
         self.stream.dispose();
     }
 }
@@ -861,7 +1286,7 @@ type AsyncCommandPredicate = Arc<dyn Fn() -> bool + Send + Sync + 'static>;
 /// [`error_stream`](Self::error_stream).
 pub struct AsyncRelayCommand {
     action: Option<AsyncCommandAction>,
-    predicate: Option<AsyncCommandPredicate>,
+    gate: Option<Arc<CommandGate>>,
     disposed: Arc<AtomicBool>,
     execution_epoch: Arc<AtomicU64>,
     active_token: Arc<Mutex<Option<CancellationToken>>>,
@@ -901,11 +1326,8 @@ impl Drop for AsyncExecutionGuard {
         self.cancel_pending.store(false, Ordering::SeqCst);
         drop(active_token);
         if !self.disposed.load(Ordering::SeqCst) {
-            self.can_execute_changed.send(Message::Custom {
-                sender_id: 0,
-                sender_name: "AsyncRelayCommand".to_string(),
-                name: "can_execute_changed".to_string(),
-            });
+            self.can_execute_changed
+                .send(can_execute_changed_message(0, "AsyncRelayCommand"));
         }
     }
 }
@@ -926,13 +1348,13 @@ impl AsyncRelayCommand {
 
     fn from_parts(
         action: Option<AsyncCommandAction>,
-        predicate: Option<AsyncCommandPredicate>,
-        triggers: Vec<MessageHub>,
+        gate: Option<Arc<CommandGate>>,
+        triggers: Vec<(MessageHub, Option<TriggerFilter>)>,
         throw_on_cancel: bool,
     ) -> Self {
         let command = Self {
             action,
-            predicate,
+            gate,
             disposed: Arc::new(AtomicBool::new(false)),
             execution_epoch: Arc::new(AtomicU64::new(0)),
             active_token: Arc::new(Mutex::new(None)),
@@ -947,15 +1369,21 @@ impl AsyncRelayCommand {
         };
         let subscriptions = triggers
             .into_iter()
-            .map(|trigger| {
+            .map(|(trigger, filter)| {
                 // Capture only what the signal needs. A full command clone
                 // would make the trigger hub own the command that owns this
                 // subscription, so a dropped command would never be freed.
                 let disposed = command.disposed.clone();
                 let can_execute_changed = command.can_execute_changed.clone();
-                trigger.subscribe(move |_| {
+                trigger.subscribe(move |message| {
+                    if let Some(filter) = &filter {
+                        if !evaluate_command_predicate(|| filter(message)) {
+                            return;
+                        }
+                    }
                     if !disposed.load(Ordering::SeqCst) {
-                        can_execute_changed.send(async_can_execute_changed_message());
+                        can_execute_changed
+                            .send(can_execute_changed_message(0, "AsyncRelayCommand"));
                     }
                 })
             })
@@ -966,11 +1394,39 @@ impl AsyncRelayCommand {
 
     /// Returns this command with `predicate` as its execution predicate. It
     /// replaces any predicate set on the builder.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier predicate, so call this before you clone or share the handle.
     pub fn with_can_execute<F>(mut self, predicate: F) -> Self
     where
         F: Fn() -> bool + Send + Sync + 'static,
     {
-        self.predicate = Some(Arc::new(predicate));
+        let gate = self.gate.get_or_insert_with(Default::default);
+        Arc::make_mut(gate).predicate = Some(Arc::new(predicate));
+        self
+    }
+
+    /// Returns this command with a reason that explains why it is blocked. It
+    /// is read as [`RelayCommand::with_blocked_reason`] is, and no reason is
+    /// reported while an execution is in flight or after disposal.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier reason, so call this before you clone or share the handle.
+    ///
+    /// ```
+    /// use vmx::AsyncRelayCommand;
+    ///
+    /// let save = AsyncRelayCommand::new(|_token| Ok(()))
+    ///     .with_blocked_reason(|| Some("offline".to_string()));
+    /// assert!(!save.can_execute());
+    /// assert_eq!(save.blocked_reason().as_deref(), Some("offline"));
+    /// ```
+    pub fn with_blocked_reason<F>(mut self, reason: F) -> Self
+    where
+        F: Fn() -> Option<String> + Send + Sync + 'static,
+    {
+        let gate = self.gate.get_or_insert_with(Default::default);
+        Arc::make_mut(gate).reason = Some(Arc::new(reason));
         self
     }
 
@@ -979,13 +1435,29 @@ impl AsyncRelayCommand {
         let epoch = self.execution_epoch.load(Ordering::SeqCst);
         epoch.is_multiple_of(2)
             && !self.disposed.load(Ordering::SeqCst)
-            && self
-                .predicate
-                .as_ref()
-                .map(|predicate| evaluate_command_predicate(|| predicate()))
-                .unwrap_or(true)
+            && self.gate.as_deref().is_none_or(CommandGate::admits)
             && !self.disposed.load(Ordering::SeqCst)
             && self.execution_epoch.load(Ordering::SeqCst) == epoch
+    }
+
+    /// Returns why execution is blocked, or `None`. It reports no reason while an
+    /// execution is in flight or after disposal, and then the reason function is
+    /// not called.
+    pub fn blocked_reason(&self) -> Option<String> {
+        let epoch = self.execution_epoch.load(Ordering::SeqCst);
+        if !epoch.is_multiple_of(2) || self.disposed.load(Ordering::SeqCst) {
+            return None;
+        }
+        let reason = self.gate.as_ref()?.reason.as_ref()?;
+        let text = reason_text(|| reason());
+        // An execution that starts, or a disposal, during the call reports no reason.
+        if !self.disposed.load(Ordering::SeqCst)
+            && self.execution_epoch.load(Ordering::SeqCst) == epoch
+        {
+            text
+        } else {
+            None
+        }
     }
 
     /// Starts fire-and-forget execution and routes failures to
@@ -1067,11 +1539,7 @@ impl AsyncRelayCommand {
         {
             return None;
         }
-        let allowed = self
-            .predicate
-            .as_ref()
-            .map(|predicate| evaluate_command_predicate(|| predicate()))
-            .unwrap_or(true);
+        let allowed = self.gate.as_deref().is_none_or(CommandGate::admits);
         if !allowed
             || self.disposed.load(Ordering::SeqCst)
             || self
@@ -1154,7 +1622,7 @@ impl AsyncRelayCommand {
                         error_stream.publish(error.clone());
                         errors.send(Message::Custom {
                             sender_id: 0,
-                            sender_name: "AsyncRelayCommand".to_string(),
+                            sender_name: "AsyncRelayCommand".into(),
                             name: "error".to_string(),
                         });
                     }
@@ -1202,12 +1670,17 @@ impl AsyncRelayCommand {
             .is_multiple_of(2)
     }
 
-    /// Cancels active work and disposes command-owned notification hubs.
+    /// Cancels active work, sends one final `can_execute_changed` message once the
+    /// command is inert, and disposes command-owned notification hubs.
     pub fn dispose(&self) {
         if self.disposed.swap(true, Ordering::SeqCst) {
             return;
         }
         self.cancel();
+        // One final notification once the command is inert (spec/04 §10.2, CMD-025).
+        // The completion notification of a run cancelled here is dropped by its guard.
+        self.can_execute_changed
+            .send(can_execute_changed_message(0, "AsyncRelayCommand"));
         lock(&self.trigger_subscriptions).clear();
         self.can_execute_changed.dispose();
         self.errors.dispose();
@@ -1215,8 +1688,8 @@ impl AsyncRelayCommand {
     }
 
     /// Returns the eligibility-change hub.
-    pub fn can_execute_changed(&self) -> MessageHub {
-        self.can_execute_changed.clone()
+    pub fn can_execute_changed(&self) -> MessageStream {
+        self.can_execute_changed.clone().into()
     }
 
     /// Returns the fire-and-forget error hub.
@@ -1228,8 +1701,8 @@ impl AsyncRelayCommand {
         since = "0.31.0",
         note = "carries only an \"error\" marker; use `error_stream()`, which delivers the original `VmxError`"
     )]
-    pub fn errors(&self) -> MessageHub {
-        self.errors.clone()
+    pub fn errors(&self) -> MessageStream {
+        self.errors.clone().into()
     }
 
     /// Returns the typed stream of fire-and-forget failures.
@@ -1253,15 +1726,7 @@ impl AsyncRelayCommand {
             return;
         }
         self.can_execute_changed
-            .send(async_can_execute_changed_message());
-    }
-}
-
-fn async_can_execute_changed_message() -> Message {
-    Message::Custom {
-        sender_id: 0,
-        sender_name: "AsyncRelayCommand".to_string(),
-        name: "can_execute_changed".to_string(),
+            .send(can_execute_changed_message(0, "AsyncRelayCommand"));
     }
 }
 
@@ -1270,7 +1735,8 @@ fn async_can_execute_changed_message() -> Message {
 pub struct AsyncRelayCommandBuilder {
     action: Option<AsyncCommandAction>,
     predicate: Option<AsyncCommandPredicate>,
-    triggers: Vec<MessageHub>,
+    reason: Option<CommandBlockedReason>,
+    triggers: Vec<(MessageHub, Option<TriggerFilter>)>,
     throw_on_cancel: bool,
 }
 
@@ -1293,9 +1759,32 @@ impl AsyncRelayCommandBuilder {
         self
     }
 
-    /// Adds a hub whose messages raise eligibility changes.
-    pub fn trigger(mut self, trigger: MessageHub) -> Self {
-        self.triggers.push(trigger);
+    /// Sets the optional reason that explains why the command is blocked. See
+    /// [`AsyncRelayCommand::with_blocked_reason`].
+    pub fn blocked_reason<F>(mut self, reason: F) -> Self
+    where
+        F: Fn() -> Option<String> + Send + Sync + 'static,
+    {
+        self.reason = Some(Arc::new(reason));
+        self
+    }
+
+    /// Adds a hub, or another type's change stream, whose messages raise
+    /// eligibility changes.
+    pub fn trigger(mut self, trigger: impl Into<MessageStream>) -> Self {
+        self.triggers.push((trigger.into().hub().clone(), None));
+        self
+    }
+
+    /// Adds a hub, or another type's change stream, whose messages raise
+    /// eligibility changes when `filter` admits them. A filter that panics
+    /// admits nothing.
+    pub fn trigger_when<F>(mut self, trigger: impl Into<MessageStream>, filter: F) -> Self
+    where
+        F: Fn(&Message) -> bool + Send + Sync + 'static,
+    {
+        self.triggers
+            .push((trigger.into().hub().clone(), Some(Arc::new(filter))));
         self
     }
 
@@ -1309,7 +1798,7 @@ impl AsyncRelayCommandBuilder {
     pub fn build(self) -> AsyncRelayCommand {
         AsyncRelayCommand::from_parts(
             self.action,
-            self.predicate,
+            CommandGate::shared(self.predicate, self.reason),
             self.triggers,
             self.throw_on_cancel,
         )
@@ -1321,7 +1810,8 @@ impl AsyncRelayCommandBuilder {
 pub struct RelayCommandBuilder {
     action: Option<RelayAction<()>>,
     predicate: Option<CommandPredicate>,
-    triggers: Vec<MessageHub>,
+    reason: Option<CommandBlockedReason>,
+    triggers: Vec<(MessageHub, Option<TriggerFilter>)>,
 }
 
 impl RelayCommandBuilder {
@@ -1356,44 +1846,77 @@ impl RelayCommandBuilder {
         self
     }
 
-    /// Adds a hub whose messages raise eligibility changes.
-    pub fn trigger(mut self, trigger: MessageHub) -> Self {
-        self.triggers.push(trigger);
+    /// Sets the optional reason that explains why the command is blocked. See
+    /// [`RelayCommand::with_blocked_reason`].
+    ///
+    /// ```
+    /// use vmx::RelayCommand;
+    ///
+    /// let command = RelayCommand::builder()
+    ///     .action(|| {})
+    ///     .blocked_reason(|| Some("busy".to_string()))
+    ///     .build();
+    /// assert!(!command.can_execute());
+    /// assert_eq!(command.blocked_reason().as_deref(), Some("busy"));
+    /// ```
+    pub fn blocked_reason<F>(mut self, reason: F) -> Self
+    where
+        F: Fn() -> Option<String> + Send + Sync + 'static,
+    {
+        self.reason = Some(Arc::new(reason));
         self
     }
 
-    /// Returns the number of configured trigger hubs.
+    /// Adds a hub, or another type's change stream, whose messages raise
+    /// eligibility changes.
+    pub fn trigger(mut self, trigger: impl Into<MessageStream>) -> Self {
+        self.triggers.push((trigger.into().hub().clone(), None));
+        self
+    }
+
+    /// Adds a hub, or another type's change stream, whose messages raise
+    /// eligibility changes when `filter` admits them. A filter that panics
+    /// admits nothing.
+    pub fn trigger_when<F>(mut self, trigger: impl Into<MessageStream>, filter: F) -> Self
+    where
+        F: Fn(&Message) -> bool + Send + Sync + 'static,
+    {
+        self.triggers
+            .push((trigger.into().hub().clone(), Some(Arc::new(filter))));
+        self
+    }
+
+    /// Returns the number of configured trigger steps (`trigger` and `trigger_when`).
     pub fn trigger_count(&self) -> usize {
         self.triggers.len()
     }
 
     /// Creates a command and attaches every configured trigger.
     pub fn build(self) -> RelayCommand {
-        let command = RelayCommand {
-            action: self.action,
-            predicate: self.predicate,
-            disposed: Arc::new(Mutex::new(false)),
-            can_execute_changed: MessageHub::new(),
-            _trigger_subscriptions: Arc::new(Vec::new()),
-            error_stream: CommandErrorStream::new(),
-        };
+        let core = RelayCore::new("RelayCommand", Vec::new());
         let subscriptions = self
             .triggers
             .into_iter()
-            .map(|trigger| {
-                let hub = command.can_execute_changed.clone();
-                trigger.subscribe(move |_| {
-                    hub.send(Message::Custom {
-                        sender_id: 0,
-                        sender_name: "RelayCommandBuilder".to_string(),
-                        name: "can_execute_changed".to_string(),
-                    });
+            .map(|(trigger, filter)| {
+                let slot = core.can_execute_changed.clone();
+                trigger.subscribe(move |message| {
+                    if let Some(filter) = &filter {
+                        if !evaluate_command_predicate(|| filter(message)) {
+                            return;
+                        }
+                    }
+                    if let Some(hub) = slot.get() {
+                        hub.send(can_execute_changed_message(0, "RelayCommand"));
+                    }
                 })
             })
             .collect::<Vec<_>>();
+        *lock(&core.trigger_subscriptions) = subscriptions;
         RelayCommand {
-            _trigger_subscriptions: Arc::new(subscriptions),
-            ..command
+            action: self.action,
+            gate: CommandGate::shared(self.predicate, self.reason),
+            core,
+            error_stream: CommandErrorStream::new(),
         }
     }
 }
@@ -1404,6 +1927,11 @@ impl Command for AsyncRelayCommand {
         AsyncRelayCommand::can_execute(self)
     }
 
+    /// Same reason as the inherent [`AsyncRelayCommand::blocked_reason`].
+    fn blocked_reason(&self) -> Option<String> {
+        AsyncRelayCommand::blocked_reason(self)
+    }
+
     /// Starts fire-and-forget execution and returns without waiting for the
     /// async body; failures are routed to [`AsyncRelayCommand::error_stream`],
     /// as with the inherent [`AsyncRelayCommand::execute`].
@@ -1412,7 +1940,7 @@ impl Command for AsyncRelayCommand {
     }
 
     /// Returns the same eligibility hub as the inherent method.
-    fn can_execute_changed(&self) -> MessageHub {
+    fn can_execute_changed(&self) -> MessageStream {
         AsyncRelayCommand::can_execute_changed(self)
     }
 
@@ -1443,6 +1971,18 @@ pub struct CompositeCommand {
 }
 
 impl CompositeCommand {
+    /// Reports whether execution is currently permitted. Delegates to
+    /// [`Command::can_execute`], so callers need no `use vmx::Command`.
+    pub fn can_execute(&self) -> bool {
+        <Self as Command>::can_execute(self)
+    }
+
+    /// Executes the command when it admits the call. Delegates to
+    /// [`Command::execute`], so callers need no `use vmx::Command`.
+    pub fn execute(&self) {
+        <Self as Command>::execute(self);
+    }
+
     /// Creates a composite from dynamically dispatched child commands.
     pub fn new(commands: Vec<Arc<dyn Command>>) -> Self {
         let can_execute_changed = MessageHub::new();
@@ -1451,11 +1991,7 @@ impl CompositeCommand {
             .map(|command| {
                 let hub = can_execute_changed.clone();
                 command.can_execute_changed().subscribe(move |_| {
-                    hub.send(Message::Custom {
-                        sender_id: 0,
-                        sender_name: "CompositeCommand".to_string(),
-                        name: "can_execute_changed".to_string(),
-                    });
+                    hub.send(can_execute_changed_message(0, "CompositeCommand"));
                 })
             })
             .collect::<Vec<_>>();
@@ -1491,11 +2027,8 @@ impl CompositeCommand {
         }
         let subscriptions = std::mem::take(&mut *lock(&self.subscriptions));
         drop(subscriptions);
-        self.can_execute_changed.send(Message::Custom {
-            sender_id: 0,
-            sender_name: "CompositeCommand".to_string(),
-            name: "can_execute_changed".to_string(),
-        });
+        self.can_execute_changed
+            .send(can_execute_changed_message(0, "CompositeCommand"));
         self.can_execute_changed.dispose();
     }
 
@@ -1514,6 +2047,26 @@ impl Command for CompositeCommand {
             && !self.is_disposed()
     }
 
+    /// Returns the first reason that a child sets, in child order, and `None`
+    /// while any child can execute (spec `04-commands.md` §8.1, ADR-0331).
+    fn blocked_reason(&self) -> Option<String> {
+        if self.is_disposed() || self.can_execute() {
+            return None;
+        }
+        for command in &self.commands {
+            let reason = reason_text(|| command.blocked_reason());
+            // A child's reason read may dispose the composite: the read ends there,
+            // with no reason, and no later child is read (spec `04-commands.md` §8.4).
+            if self.is_disposed() {
+                return None;
+            }
+            if reason.is_some() {
+                return reason;
+            }
+        }
+        None
+    }
+
     fn execute(&self) {
         // A child may dispose the composite; no later child runs once disposal
         // is observed (spec §8.4, ADR-0134).
@@ -1527,8 +2080,8 @@ impl Command for CompositeCommand {
         }
     }
 
-    fn can_execute_changed(&self) -> MessageHub {
-        self.can_execute_changed.clone()
+    fn can_execute_changed(&self) -> MessageStream {
+        self.can_execute_changed.clone().into()
     }
 }
 
@@ -1553,7 +2106,7 @@ impl RelayedChangeHub {
         let target = hub.clone();
         let completed = hub.clone();
         let subscription = source.subscribe_with_completion(
-            move |_| target.send(can_execute_changed_message(sender_name)),
+            move |_| target.send(can_execute_changed_message(0, sender_name)),
             move || completed.dispose(),
         );
         Self {
@@ -1571,15 +2124,18 @@ impl RelayedChangeHub {
     fn close(&self) {
         let subscription = lock(&self.subscription).take();
         drop(subscription);
-        self.hub.send(can_execute_changed_message(self.sender_name));
+        self.hub
+            .send(can_execute_changed_message(0, self.sender_name));
         self.hub.dispose();
     }
 }
 
-fn can_execute_changed_message(sender_name: &str) -> Message {
+/// The eligibility-change message that a command or composed view-model sends.
+/// Every flavor-internal sender of `can_execute_changed` builds it here.
+pub(crate) fn can_execute_changed_message(sender_id: usize, sender_name: &str) -> Message {
     Message::Custom {
-        sender_id: 0,
-        sender_name: sender_name.to_string(),
+        sender_id,
+        sender_name: sender_name.into(),
         name: "can_execute_changed".to_string(),
     }
 }
@@ -1596,6 +2152,18 @@ pub struct DecoratorCommand<C: Command + Clone> {
 }
 
 impl<C: Command + Clone> DecoratorCommand<C> {
+    /// Reports whether execution is currently permitted. Delegates to
+    /// [`Command::can_execute`], so callers need no `use vmx::Command`.
+    pub fn can_execute(&self) -> bool {
+        <Self as Command>::can_execute(self)
+    }
+
+    /// Executes the command when it admits the call. Delegates to
+    /// [`Command::execute`], so callers need no `use vmx::Command`.
+    pub fn execute(&self) {
+        <Self as Command>::execute(self);
+    }
+
     /// Wraps `inner` with optional predicate, pre-action, and post-action.
     pub fn new<FPre, FPost, FPred>(
         inner: C,
@@ -1609,7 +2177,7 @@ impl<C: Command + Clone> DecoratorCommand<C> {
         FPred: Fn() -> bool + Send + Sync + 'static,
     {
         let can_execute_changed =
-            RelayedChangeHub::new(&inner.can_execute_changed(), "DecoratorCommand");
+            RelayedChangeHub::new(inner.can_execute_changed().hub(), "DecoratorCommand");
         Self {
             inner,
             predicate: predicate.map(|p| Arc::new(p) as Arc<dyn Fn() -> bool + Send + Sync>),
@@ -1666,18 +2234,39 @@ impl<C: Command + Clone> Command for DecoratorCommand<C> {
         } else {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.inner.execute()))
         };
-        if let Some(post) = &self.post {
-            post();
-        }
+        // post runs once on every exit path; a panic from post is caught so the
+        // inner panic wins (spec §8.4).
+        let post_outcome = match &self.post {
+            Some(post) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| post())),
+            None => Ok(()),
+        };
         if let Err(panic) = outcome {
             std::panic::resume_unwind(panic);
+        }
+        if let Err(panic) = post_outcome {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    /// Returns the inner command's reason, and `None` once the decorator is
+    /// disposed (spec `04-commands.md` §8.2, ADR-0331).
+    fn blocked_reason(&self) -> Option<String> {
+        if self.is_disposed() {
+            return None;
+        }
+        let reason = reason_text(|| self.inner.blocked_reason());
+        // A disposal during the call leaves the decorator inert, with no reason.
+        if self.is_disposed() {
+            None
+        } else {
+            reason
         }
     }
 
     /// Returns the decorator's own change hub. It relays the inner command's
     /// changes and adds one message at disposal (spec §8.4).
-    fn can_execute_changed(&self) -> MessageHub {
-        self.can_execute_changed.hub()
+    fn can_execute_changed(&self) -> MessageStream {
+        self.can_execute_changed.hub().into()
     }
 }
 
@@ -1775,13 +2364,27 @@ impl Future for ConfirmationExecution {
 }
 
 impl<C: Command + Clone + 'static> ConfirmationDecoratorCommand<C> {
+    /// Reports whether execution is currently permitted. Delegates to
+    /// [`Command::can_execute`], so callers need no `use vmx::Command`.
+    pub fn can_execute(&self) -> bool {
+        <Self as Command>::can_execute(self)
+    }
+
+    /// Executes the command when it admits the call. Delegates to
+    /// [`Command::execute`], so callers need no `use vmx::Command`.
+    pub fn execute(&self) {
+        <Self as Command>::execute(self);
+    }
+
     /// Creates a confirmation gate around `inner`.
     pub fn new<F>(inner: C, confirm: F) -> Self
     where
         F: Fn() -> AsyncValue<bool> + Send + Sync + 'static,
     {
-        let can_execute_changed =
-            RelayedChangeHub::new(&inner.can_execute_changed(), "ConfirmationDecoratorCommand");
+        let can_execute_changed = RelayedChangeHub::new(
+            inner.can_execute_changed().hub(),
+            "ConfirmationDecoratorCommand",
+        );
         Self {
             inner,
             confirm: Arc::new(confirm),
@@ -1801,8 +2404,8 @@ impl<C: Command + Clone + 'static> ConfirmationDecoratorCommand<C> {
         since = "0.31.0",
         note = "carries only an \"error\" marker; use `error_stream()`, which delivers a `VmxError`"
     )]
-    pub fn errors(&self) -> MessageHub {
-        self.errors.clone()
+    pub fn errors(&self) -> MessageStream {
+        self.errors.clone().into()
     }
 
     /// Returns the typed stream of isolated fire-and-forget failures.
@@ -1907,7 +2510,7 @@ impl<C: Command + Clone + 'static> ConfirmationDecoratorCommand<C> {
         self.error_stream.publish(error);
         self.errors.send(Message::Custom {
             sender_id: 0,
-            sender_name: "ConfirmationDecoratorCommand".to_string(),
+            sender_name: "ConfirmationDecoratorCommand".into(),
             name: "error".to_string(),
         });
     }
@@ -1918,6 +2521,21 @@ impl<C: Command + Clone + 'static> Command for ConfirmationDecoratorCommand<C> {
         !self.disposed.load(Ordering::SeqCst)
             && evaluate_command_predicate(|| self.inner.can_execute())
             && !self.disposed.load(Ordering::SeqCst)
+    }
+
+    /// Returns the inner command's reason, and `None` once the decorator is
+    /// disposed (spec `04-commands.md` §8.3, ADR-0331).
+    fn blocked_reason(&self) -> Option<String> {
+        if self.disposed.load(Ordering::SeqCst) {
+            return None;
+        }
+        let reason = reason_text(|| self.inner.blocked_reason());
+        // A disposal during the call leaves the decorator inert, with no reason.
+        if self.disposed.load(Ordering::SeqCst) {
+            None
+        } else {
+            reason
+        }
     }
 
     fn execute(&self) {
@@ -1945,8 +2563,8 @@ impl<C: Command + Clone + 'static> Command for ConfirmationDecoratorCommand<C> {
 
     /// Returns the decorator's own change hub. It relays the inner command's
     /// changes and adds one message at disposal (spec §8.4).
-    fn can_execute_changed(&self) -> MessageHub {
-        self.can_execute_changed.hub()
+    fn can_execute_changed(&self) -> MessageStream {
+        self.can_execute_changed.hub().into()
     }
 
     /// Returns the awaitable entry point: each call runs the same flow as
@@ -2092,7 +2710,7 @@ mod worker_tests {
     use super::{
         AsyncRelayCommand, AsyncValue, Command, ConfirmationDecoratorCommand, RelayCommand,
     };
-    use crate::runtime::worker_spawns;
+    use crate::sync_support::worker_spawns;
     use std::sync::{mpsc, Mutex};
     use std::time::Duration;
 
@@ -2339,5 +2957,112 @@ mod cancellation_listener_tests {
 
         assert!(token.is_cancelled());
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[cfg(test)]
+mod relay_core_tests {
+    use crate::{Message, MessageHub, RelayCommand};
+    use std::sync::{Arc, Mutex};
+
+    /// #1932: a trigger emission and a raise both name the sender `RelayCommand`.
+    #[test]
+    fn trigger_and_raise_name_the_same_sender() {
+        let trigger = MessageHub::new();
+        let command = RelayCommand::builder().trigger(trigger.clone()).build();
+        let senders = Arc::new(Mutex::new(Vec::new()));
+        let recorded = senders.clone();
+        let _subscription = command.can_execute_changed().subscribe(move |message| {
+            recorded
+                .lock()
+                .unwrap()
+                .push(message.sender_name().to_string());
+        });
+
+        trigger.send(Message::Custom {
+            sender_id: 0,
+            sender_name: "Trigger".into(),
+            name: "changed".to_string(),
+        });
+        command.raise_can_execute_changed();
+
+        assert_eq!(*senders.lock().unwrap(), ["RelayCommand", "RelayCommand"]);
+    }
+}
+
+#[cfg(test)]
+mod blocked_reason_tests {
+    use super::{AsyncRelayCommand, RelayCommand, RelayCommandOf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// Blocked-reason rule 4: a panicking reason function blocks the command and
+    /// reports no reason, as a panicking predicate does, and nothing propagates.
+    #[test]
+    fn a_panicking_reason_blocks_and_reports_no_reason() {
+        let relay = RelayCommand::new(|| panic!("the action must not run"))
+            .with_blocked_reason(|| panic!("reason"));
+        let parameterized = RelayCommandOf::<i32>::new(|_| panic!("the action must not run"))
+            .with_blocked_reason(|_| panic!("reason"));
+        let asynchronous = AsyncRelayCommand::new(|_| panic!("the action must not run"))
+            .with_blocked_reason(|| panic!("reason"));
+
+        assert!(!relay.can_execute());
+        assert_eq!(relay.blocked_reason(), None);
+        relay.execute();
+        assert!(!parameterized.can_execute(&1));
+        assert_eq!(parameterized.blocked_reason(&1), None);
+        parameterized.execute(1);
+        assert!(!asynchronous.can_execute());
+        assert_eq!(asynchronous.blocked_reason(), None);
+        asynchronous.execute();
+    }
+
+    /// Blocked-reason rules 2 and 3: a failing predicate skips the reason in
+    /// `can_execute` and `execute`, while `blocked_reason` still consults it.
+    #[test]
+    fn a_failing_predicate_skips_the_reason_for_admission_only() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let reason = {
+            let calls = Arc::clone(&calls);
+            move || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Some("busy".to_string())
+            }
+        };
+        let relay = RelayCommand::new(|| {})
+            .with_can_execute(|| false)
+            .with_blocked_reason(reason.clone());
+        let asynchronous = AsyncRelayCommand::new(|_| Ok(()))
+            .with_can_execute(|| false)
+            .with_blocked_reason(reason);
+
+        assert!(!relay.can_execute());
+        relay.execute();
+        assert!(!asynchronous.can_execute());
+        asynchronous.execute();
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        assert_eq!(relay.blocked_reason().as_deref(), Some("busy"));
+        assert_eq!(asynchronous.blocked_reason().as_deref(), Some("busy"));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[cfg(all(test, feature = "test-seams"))]
+mod relay_command_of_tests {
+    use super::*;
+
+    #[test]
+    fn dispose_releases_the_trigger_subscriptions() {
+        let trigger = MessageHub::new();
+        let command = RelayCommandOf::<i32>::builder()
+            .trigger(trigger.clone())
+            .build();
+        assert_eq!(trigger.subscriber_count_for_testing(), 1);
+
+        command.dispose();
+
+        assert_eq!(trigger.subscriber_count_for_testing(), 0);
     }
 }

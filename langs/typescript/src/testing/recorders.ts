@@ -1,11 +1,12 @@
 import { Subscription } from "rxjs";
 import type { ObservableList } from "../collections/observableList.js";
 import type { ReadOnlyObservableList } from "../collections/readOnlyObservableList.js";
-import {
+import type {
   CollectionChangedMessage,
-  type CollectionMutationAction,
+  CollectionMutationAction,
 } from "../messages/collectionChanged.js";
-import { PropertyChangedMessage } from "../messages/propertyChanged.js";
+import { isCollectionChanged, isPropertyChanged } from "../messages/predicates.js";
+import type { PropertyChangedMessage } from "../messages/propertyChanged.js";
 import type { IMessageHub } from "../services/messageHub.js";
 
 export interface PropertyChangeFilter<TSender> {
@@ -20,7 +21,7 @@ export class PropertyChangeRecorder<TSender = unknown> {
 
   constructor(hub: IMessageHub, filter: PropertyChangeFilter<TSender> = {}) {
     this.#subscription = hub.messages.subscribe((message) => {
-      if (!(message instanceof PropertyChangedMessage)) return;
+      if (!isPropertyChanged(message)) return;
       const typed = message as PropertyChangedMessage<TSender>;
       if (filter.sender !== undefined && typed.sender !== filter.sender) return;
       if (filter.propertyName !== undefined && typed.propertyName !== filter.propertyName) return;
@@ -64,7 +65,7 @@ export class CollectionChangeRecorder<T> {
 
   constructor(hub: IMessageHub, filter: CollectionChangeFilter = {}) {
     this.#subscription = hub.messages.subscribe((message) => {
-      if (!(message instanceof CollectionChangedMessage)) return;
+      if (!isCollectionChanged(message)) return;
       const typed = message as CollectionChangedMessage<T>;
       if (filter.sender !== undefined && typed.sender !== filter.sender) return;
       if (filter.actions !== undefined && !filter.actions.includes(typed.action)) return;

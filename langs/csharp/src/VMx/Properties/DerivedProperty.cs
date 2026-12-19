@@ -28,14 +28,37 @@ public sealed class DerivedProperty<TValue> : IDisposable
     private bool _disposed;
 
     internal DerivedProperty(
-        IObservable<TValue> derivedStream,
+        IObservable<Func<TValue>> computations,
         Func<TValue, bool>? canSet,
         Action<TValue>? setAction)
     {
         _canSet = canSet;
         _setAction = setAction;
-        _valueChanged = new IsolatedObservable<TValue>(_changes, captureCompletionFailures: true);
-        _subscription = derivedStream.Subscribe(OnNext);
+        _valueChanged = new IsolatedObservable<TValue>(_changes.CompletesAfterDispose(), captureCompletionFailures: true);
+        _subscription = computations.Subscribe(OnCompute, OnSourceError);
+    }
+
+    // A failing transform stops that one recompute: the last value stays, nothing
+    // is published, and the subscription stays (spec/15 §4.2). The failure takes
+    // the discard route of spec/03 §3.6, as SearchableState does.
+    private void OnCompute(Func<TValue> compute)
+    {
+        TValue v;
+        try
+        {
+            v = compute();
+        }
+        catch (Exception)
+        {
+            return;
+        }
+        OnNext(v);
+    }
+
+    // A failing source ends that source; the property keeps its last value and
+    // stays subscribed (spec/15 §4.2, spec/03 §3.6).
+    private static void OnSourceError(Exception error)
+    {
     }
 
     private void OnNext(TValue v)
@@ -111,7 +134,7 @@ public static class DerivedProperty
         Func<TValue, bool>? canSet = null,
         Action<TValue>? setAction = null)
     {
-        return new DerivedProperty<TValue>(s1.Select(transform), canSet, setAction);
+        return new DerivedProperty<TValue>(s1.Select(v1 => (Func<TValue>)(() => transform(v1))), canSet, setAction);
     }
 
     /// <summary>Build from two sources.</summary>
@@ -121,7 +144,8 @@ public static class DerivedProperty
         Func<TValue, bool>? canSet = null,
         Action<TValue>? setAction = null)
     {
-        return new DerivedProperty<TValue>(s1.CombineLatest(s2, transform), canSet, setAction);
+        return new DerivedProperty<TValue>(
+            s1.CombineLatest(s2, (v1, v2) => (Func<TValue>)(() => transform(v1, v2))), canSet, setAction);
     }
 
     /// <summary>Build from three sources.</summary>
@@ -131,7 +155,8 @@ public static class DerivedProperty
         Func<TValue, bool>? canSet = null,
         Action<TValue>? setAction = null)
     {
-        return new DerivedProperty<TValue>(s1.CombineLatest(s2, s3, transform), canSet, setAction);
+        return new DerivedProperty<TValue>(
+            s1.CombineLatest(s2, s3, (v1, v2, v3) => (Func<TValue>)(() => transform(v1, v2, v3))), canSet, setAction);
     }
 
     /// <summary>Build from four sources.</summary>
@@ -141,7 +166,9 @@ public static class DerivedProperty
         Func<TValue, bool>? canSet = null,
         Action<TValue>? setAction = null)
     {
-        return new DerivedProperty<TValue>(s1.CombineLatest(s2, s3, s4, transform), canSet, setAction);
+        return new DerivedProperty<TValue>(
+            s1.CombineLatest(s2, s3, s4, (v1, v2, v3, v4) => (Func<TValue>)(() => transform(v1, v2, v3, v4))),
+            canSet, setAction);
     }
 
     /// <summary>Build from five sources.</summary>
@@ -151,11 +178,13 @@ public static class DerivedProperty
         Func<TValue, bool>? canSet = null,
         Action<TValue>? setAction = null)
     {
-        return new DerivedProperty<TValue>(s1.CombineLatest(s2, s3, s4, s5, transform), canSet, setAction);
+        return new DerivedProperty<TValue>(
+            s1.CombineLatest(s2, s3, s4, s5, (v1, v2, v3, v4, v5) => (Func<TValue>)(() => transform(v1, v2, v3, v4, v5))),
+            canSet, setAction);
     }
 
     /// <summary>Build from N sources (N may exceed 5; the per-source type is erased).</summary>
-    public static DerivedProperty<TValue> FromMany<TValue>(
+    public static DerivedProperty<TValue> FromSources<TValue>(
         IReadOnlyList<IObservable<object?>> sources,
         Func<IReadOnlyList<object?>, TValue> transform,
         Func<TValue, bool>? canSet = null,
@@ -164,7 +193,16 @@ public static class DerivedProperty
         if (sources.Count == 0)
             throw new ArgumentException("At least one source is required.", nameof(sources));
         var stream = Observable.CombineLatest<object?>(sources)
-            .Select(values => transform((IReadOnlyList<object?>)values));
+            .Select(values => (Func<TValue>)(() => transform((IReadOnlyList<object?>)values)));
         return new DerivedProperty<TValue>(stream, canSet, setAction);
     }
+
+    /// <summary>Deprecated alias of <see cref="FromSources{TValue}"/>.</summary>
+    [Obsolete("Use DerivedProperty.FromSources. FromMany is removed in the next major version (#1586).")]
+    public static DerivedProperty<TValue> FromMany<TValue>(
+        IReadOnlyList<IObservable<object?>> sources,
+        Func<IReadOnlyList<object?>, TValue> transform,
+        Func<TValue, bool>? canSet = null,
+        Action<TValue>? setAction = null)
+        => FromSources(sources, transform, canSet, setAction);
 }

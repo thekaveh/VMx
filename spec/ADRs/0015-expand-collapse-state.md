@@ -1,6 +1,6 @@
 # ADR 0015 — Expand / collapse state on VMs
 
-**Status:** Accepted (2026-05-25)
+**Status:** Accepted (2026-05-25; extended by ADR-0339)
 **Spec version:** introduced in 2.0.0
 
 ## 1. Context

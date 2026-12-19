@@ -1,3 +1,5 @@
+import Combine
+import VMx
 //
 // CapabilityActionsVMTests — scenario tests for CapabilityActionsVM.
 //
@@ -10,8 +12,7 @@
 // so the action bar behaves identically to the in-list delete button.
 //
 import XCTest
-import Combine
-import VMx
+
 @testable import NotesShowcaseCore
 
 // MARK: - Recorders
@@ -30,19 +31,22 @@ private final class NotificationMessageRecorder {
 
     /// Replace the recorded messages with the latest `pending` snapshot.
     func record(_ snapshot: [VMx.Notification]) {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
         _messages = snapshot.map(\.message)
     }
 
     /// True iff any recorded message satisfies `predicate`.
     func anyMessage(_ predicate: (String) -> Bool) -> Bool {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
         return _messages.contains(where: predicate)
     }
 
     /// Snapshot copy of the recorded messages (for failure diagnostics).
     var messages: [String] {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
         return _messages
     }
 }
@@ -55,7 +59,7 @@ final class CapabilityActionsVMTests: XCTestCase {
 
     private func buildCaps(getter: @escaping () -> AnyObject?) throws -> CapabilityActionsVM {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let vm = try CapabilityActionsVM.builder()
             .name("caps")
             .services(hub: hub, dispatcher: dispatcher)
@@ -67,7 +71,7 @@ final class CapabilityActionsVMTests: XCTestCase {
 
     private func sampleNotebook() throws -> NotebookVM {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let vm = try NotebookVM.builder()
             .name("nb")
             .services(hub: hub, dispatcher: dispatcher)
@@ -79,17 +83,18 @@ final class CapabilityActionsVMTests: XCTestCase {
 
     private func sampleNote() throws -> NoteVM {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let model = NoteModel(
             id: "n-1", notebookId: "nb-1", title: "T",
             tags: [], body: "", starred: false,
             createdAt: Date(), updatedAt: Date()
         )
-        let vm = try NoteVM.builder()
-            .name("note")
-            .services(hub: hub, dispatcher: dispatcher)
-            .model(model)
-            .build()
+        let vm = NoteVM(
+            name: "note",
+            model: model,
+            hub: hub,
+            dispatcher: dispatcher
+        )
         try vm.construct()
         return vm
     }
@@ -102,22 +107,21 @@ final class CapabilityActionsVMTests: XCTestCase {
         onDelete: ((NoteVM) -> Void)? = nil
     ) throws -> NoteVM {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let model = NoteModel(
             id: "n-cap", notebookId: "nb-cap", title: "T",
             tags: [], body: "", starred: false,
             createdAt: Date(), updatedAt: Date()
         )
-        var b = NoteVM.builder()
-            .name("note:cap")
-            .services(hub: hub, dispatcher: dispatcher)
-            .model(model)
-            .onDelete(onDelete ?? { _ in })
-            .confirmDelete({ confirmResult })
-        if let nh = notificationHub {
-            b = b.notificationHub(nh)
-        }
-        let vm = try b.build()
+        let vm = NoteVM(
+            name: "note:cap",
+            model: model,
+            hub: hub,
+            dispatcher: dispatcher,
+            onDelete: onDelete ?? { _ in },
+            confirmDelete: { confirmResult },
+            notificationHub: notificationHub
+        )
         try vm.construct()
         return vm
     }
@@ -129,12 +133,13 @@ final class CapabilityActionsVMTests: XCTestCase {
         let caps = try buildCaps(getter: { nb })
         let labels = (try caps.actions.value).map(\.label)
 
-        XCTAssertTrue(labels.contains("Expand"),           "Expected 'Expand' in \(labels)")
-        XCTAssertTrue(labels.contains("Collapse"),         "Expected 'Collapse' in \(labels)")
-        XCTAssertTrue(labels.contains("Toggle Expansion"), "Expected 'Toggle Expansion' in \(labels)")
-        XCTAssertTrue(labels.contains("Select"),           "Expected 'Select' in \(labels)")
+        XCTAssertTrue(labels.contains("Expand"), "Expected 'Expand' in \(labels)")
+        XCTAssertTrue(labels.contains("Collapse"), "Expected 'Collapse' in \(labels)")
+        XCTAssertTrue(
+            labels.contains("Toggle Expansion"), "Expected 'Toggle Expansion' in \(labels)")
+        XCTAssertTrue(labels.contains("Select"), "Expected 'Select' in \(labels)")
         // No note-specific actions.
-        XCTAssertFalse(labels.contains("Close"),  "Unexpected 'Close' in \(labels)")
+        XCTAssertFalse(labels.contains("Close"), "Unexpected 'Close' in \(labels)")
         XCTAssertFalse(labels.contains("Delete"), "Unexpected 'Delete' in \(labels)")
     }
 
@@ -145,8 +150,8 @@ final class CapabilityActionsVMTests: XCTestCase {
         let caps = try buildCaps(getter: { note })
         let labels = (try caps.actions.value).map(\.label)
 
-        XCTAssertTrue(labels.contains("Close"),  "Expected 'Close' in \(labels)")
-        XCTAssertTrue(labels.contains("Save"),   "Expected 'Save' in \(labels)")
+        XCTAssertTrue(labels.contains("Close"), "Expected 'Close' in \(labels)")
+        XCTAssertTrue(labels.contains("Save"), "Expected 'Save' in \(labels)")
         XCTAssertTrue(labels.contains("Delete"), "Expected 'Delete' in \(labels)")
         XCTAssertTrue(labels.contains("Select"), "Expected 'Select' in \(labels)")
         // No notebook expansion actions.
@@ -157,13 +162,14 @@ final class CapabilityActionsVMTests: XCTestCase {
 
     func testNilFocusYieldsEmptyActions() throws {
         let caps = try buildCaps(getter: { nil })
-        XCTAssertTrue((try caps.actions.value).isEmpty,
-                      "Expected empty actions for nil focus")
+        XCTAssertTrue(
+            (try caps.actions.value).isEmpty,
+            "Expected empty actions for nil focus")
     }
 
     func testAddNoteCommandDelegatesToHostPredicateAndAction() async throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         var canAdd = false
         var calls = 0
         let caps = try CapabilityActionsVM.builder()
@@ -192,38 +198,42 @@ final class CapabilityActionsVMTests: XCTestCase {
         var focused: AnyObject? = try sampleNotebook()
         let caps = try buildCaps(getter: { focused })
 
-        XCTAssertTrue((try caps.actions.value).map(\.label).contains("Expand"),
-                      "Expected 'Expand' for notebook focus")
+        XCTAssertTrue(
+            (try caps.actions.value).map(\.label).contains("Expand"),
+            "Expected 'Expand' for notebook focus")
 
         focused = try sampleNote()
         caps.recomputeActions()
 
         let labels = (try caps.actions.value).map(\.label)
-        XCTAssertTrue(labels.contains("Close"),   "Expected 'Close' after focus change to note")
+        XCTAssertTrue(labels.contains("Close"), "Expected 'Close' after focus change to note")
         XCTAssertFalse(labels.contains("Expand"), "Unexpected 'Expand' after focus change to note")
     }
 
     // MARK: - Predicate delegation
 
     func testEachActionCanExecuteFollowsUnderlyingPredicate() throws {
-        let nb = try sampleNotebook() // initially collapsed
+        let nb = try sampleNotebook()  // initially collapsed
         let caps = try buildCaps(getter: { nb })
 
-        let expand  = try (caps.actions.value).first(where: { $0.label == "Expand" })!
+        let expand = try (caps.actions.value).first(where: { $0.label == "Expand" })!
         let collapse = try (caps.actions.value).first(where: { $0.label == "Collapse" })!
 
-        XCTAssertTrue(expand.command.canExecute(),
-                      "Expected Expand.canExecute() = true when notebook is collapsed")
-        XCTAssertFalse(collapse.command.canExecute(),
-                       "Expected Collapse.canExecute() = false when notebook is collapsed")
+        XCTAssertTrue(
+            expand.command.canExecute(),
+            "Expected Expand.canExecute() = true when notebook is collapsed")
+        XCTAssertFalse(
+            collapse.command.canExecute(),
+            "Expected Collapse.canExecute() = false when notebook is collapsed")
 
         // Expand the notebook, then reproject to capture the new state.
         nb.expand()
         caps.recomputeActions()
 
         let collapse2 = try (caps.actions.value).first(where: { $0.label == "Collapse" })!
-        XCTAssertTrue(collapse2.command.canExecute(),
-                      "Expected Collapse.canExecute() = true after expansion + reproject")
+        XCTAssertTrue(
+            collapse2.command.canExecute(),
+            "Expected Collapse.canExecute() = true after expansion + reproject")
     }
 
     // MARK: - Delete command parity
@@ -240,13 +250,15 @@ final class CapabilityActionsVMTests: XCTestCase {
             "Expected capability-bar Delete to reuse NoteVM.deleteCommand"
         )
         // When a confirmDelete gate is wired, the command is wrapped.
-        XCTAssertTrue(delete.command is ConfirmationDecoratorCommand,
-                      "Expected ConfirmationDecoratorCommand when confirmDelete is wired")
+        XCTAssertTrue(
+            delete.command is ConfirmationDecoratorCommand,
+            "Expected ConfirmationDecoratorCommand when confirmDelete is wired")
     }
 
     func testCapabilityBarDeleteConfirmFalseDoesNotDelete() async throws {
         var deleted: [Bool] = []
-        let note = try noteWithConfirm(confirmResult: false, onDelete: { _ in deleted.append(true) })
+        let note = try noteWithConfirm(
+            confirmResult: false, onDelete: { _ in deleted.append(true) })
         let caps = try buildCaps(getter: { note })
         let delete = try (caps.actions.value).first(where: { $0.label == "Delete" })!
 
@@ -291,7 +303,8 @@ final class CapabilityActionsVMTests: XCTestCase {
         for _ in 0..<50 where !recorder.anyMessage({ $0.contains("Note deleted") }) {
             try? await Task.sleep(nanoseconds: 1_000_000)
         }
-        XCTAssertTrue(recorder.anyMessage({ $0.contains("Note deleted") }),
-                      "Expected 'Note deleted' notification; got \(recorder.messages)")
+        XCTAssertTrue(
+            recorder.anyMessage({ $0.contains("Note deleted") }),
+            "Expected 'Note deleted' notification; got \(recorder.messages)")
     }
 }

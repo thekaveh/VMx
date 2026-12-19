@@ -1,12 +1,42 @@
 //
-// Tree-utilities conformance tests — UTIL-001..003 (spec/13-tree-utilities.md).
+// Tree-utilities conformance tests — UTIL-001..003, UTIL-005 and UTIL-006
+// (spec/13-tree-utilities.md).
 // Ports langs/typescript/tests/conformance/treeUtilities.test.ts.
 //
 // NOTE: `swift test` cannot run on a CommandLineTools-only host (no XCTest
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
+
 @testable import VMx
+
+private final class PathNode: HierarchicalVM<String, PathNode> {}
+
+/// A view-model that is not a container and lists its children through
+/// `TreeChildrenProviding` (spec/13 §2, ADR-0402).
+private final class Panel: ComponentVMBase, TreeChildrenProviding {
+    private let kids: [ComponentVMBase]
+
+    init(_ name: String, _ kids: [ComponentVMBase]) {
+        self.kids = kids
+        super.init(name: name, hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
+    }
+
+    var treeChildren: [ComponentVMBase] { kids }
+}
+
+private struct HookFailure: Error {}
+
+/// A `TreeChildrenProviding` view-model whose hook throws.
+private final class FailingPanel: ComponentVMBase, TreeChildrenProviding {
+    init() {
+        super.init(name: "failing", hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
+    }
+
+    var treeChildren: [ComponentVMBase] {
+        get throws { throw HookFailure() }
+    }
+}
 
 final class TreeUtilitiesTests: XCTestCase {
 
@@ -34,7 +64,7 @@ final class TreeUtilitiesTests: XCTestCase {
             .name("root").withNullServices()
             .children { [inner as ComponentVMBase, leaf3] }
             .build()
-        try root.construct()   // cascades to inner (no-op) and leaf3
+        try root.construct()  // cascades to inner (no-op) and leaf3
 
         // DFS pre-order: root → inner → leaf1 → leaf2 → leaf3
         XCTAssertEqual(try walk(root).map(\.name), ["root", "inner", "leaf1", "leaf2", "leaf3"])
@@ -46,7 +76,9 @@ final class TreeUtilitiesTests: XCTestCase {
     /// can't be forced from a test; the pre-construct all-null state exercises the
     /// same declaration-order null-filter the catalog scenario targets.
     func testUtil002AggregateNilSlotsSkipped() throws {
-        let c1 = makeLeaf("c1"); let c2 = makeLeaf("c2"); let c3 = makeLeaf("c3")
+        let c1 = makeLeaf("c1")
+        let c2 = makeLeaf("c2")
+        let c3 = makeLeaf("c3")
         let agg = try AggregateVM3<ComponentVM, ComponentVM, ComponentVM>.builder()
             .name("agg").withNullServices()
             .component1 { c1 }.component2 { c2 }.component3 { c3 }
@@ -87,7 +119,7 @@ final class TreeUtilitiesTests: XCTestCase {
             .component1 { c1 }
             .component2 { c2 }
             .build()
-        try agg.construct()   // populates component1 = c1, component2 = c2
+        try agg.construct()  // populates component1 = c1, component2 = c2
 
         // root has agg (AggregateVM2) and c3 as children; uses ComponentVMBase
         // child type to accommodate heterogeneous children.
@@ -112,5 +144,54 @@ final class TreeUtilitiesTests: XCTestCase {
         // When nothing matches, nil is returned and all nodes are visited.
         let missing = try find(root) { $0.name == "ghost" }
         XCTAssertNil(missing)
+    }
+
+    /// UTIL-005 — walk yields a node once per path that reaches it, in
+    /// pre-order, and find returns the first match (spec/13 §2, ADR-0401).
+    func testUtil005WalkYieldsANodeOncePerPath() throws {
+        let hub = MessageHub()
+        let dispatcher = ImmediateDispatcher.shared
+        let n = PathNode(
+            model: "n", childrenFactory: { _ in [] }, hub: hub, dispatcher: dispatcher, name: "n")
+        let root = PathNode(
+            model: "root", childrenFactory: { _ in [n] }, hub: hub, dispatcher: dispatcher,
+            name: "root")
+        _ = root.children
+        _ = n.children
+        let favorites = CompositeVM<PathNode>(name: "favorites", hub: hub, dispatcher: dispatcher)
+        favorites.add(n)
+        let app = CompositeVM<ComponentVMBase>(name: "app", hub: hub, dispatcher: dispatcher)
+        app.add(root)
+        app.add(favorites)
+
+        XCTAssertEqual(try walk(app).map(\.name), ["app", "root", "n", "favorites", "n"])
+        let found = try find(app) { $0 === n }
+        XCTAssertTrue(found === n)
+    }
+
+    /// UTIL-006 — A view-model contributes children through its tree-children hook
+    /// (`TreeChildrenProviding`), and a view-model without one is a leaf
+    /// (spec/13 §2, ADR-0402).
+    func testUtil006TreeChildrenHook() throws {
+        let b = makeLeaf("B")
+        let c = makeLeaf("C")
+        let a = Panel("A", [c])
+        let panel = Panel("Panel", [a, b])
+        let d = makeLeaf("D")
+
+        XCTAssertEqual(try walk(panel).map(\.name), ["Panel", "A", "C", "B"])
+        let found = try find(panel) { $0.name == "C" }
+        XCTAssertTrue(found === c)
+        XCTAssertEqual(try walkExpanded(panel).map(\.name), ["Panel", "A", "C", "B"])
+        XCTAssertEqual(try walk(d).map(\.name), ["D"])
+    }
+
+    /// An error thrown by a `TreeChildrenProviding` hook propagates from each walk
+    /// (spec/13 §2, ADR-0212).
+    func testTreeChildrenHookErrorPropagates() {
+        let root = FailingPanel()
+        XCTAssertThrowsError(try walk(root)) { XCTAssertTrue($0 is HookFailure) }
+        XCTAssertThrowsError(try walkExpanded(root)) { XCTAssertTrue($0 is HookFailure) }
+        XCTAssertThrowsError(try find(root) { _ in false }) { XCTAssertTrue($0 is HookFailure) }
     }
 }

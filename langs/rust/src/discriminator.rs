@@ -3,6 +3,7 @@
 //! Spec: `spec/22-discriminator-vm.md`; ADR-0051.
 
 use super::{lock, Arc, AtomicU64, Message, MessageHub, Mutex, Ordering, ValueStream};
+use crate::{MessageStream, ReadOnlyValueStream};
 
 /// The active key plus a counter of its replacements, so a setter that
 /// compared keys on a copy can detect an intervening change.
@@ -105,7 +106,7 @@ impl<K: Clone + PartialEq + Send + 'static> DiscriminatorVm<K> {
                 .send_if(key, move || current.load(Ordering::Acquire) == generation);
             self.active_changed.send(Message::Custom {
                 sender_id: 0,
-                sender_name: "DiscriminatorVm".to_string(),
+                sender_name: "DiscriminatorVm".into(),
                 name: "active_changed".to_string(),
             });
         }
@@ -121,16 +122,16 @@ impl<K: Clone + PartialEq + Send + 'static> DiscriminatorVm<K> {
     ///
     /// Its messages carry no key; use [`active_key_changes`](Self::active_key_changes)
     /// to receive the new key with each change.
-    pub fn active_changed(&self) -> MessageHub {
-        self.active_changed.clone()
+    pub fn active_changed(&self) -> MessageStream {
+        self.active_changed.clone().into()
     }
 
     /// Returns a typed stream of the new active key, one value per effective
     /// change. It does not replay the current key to a new subscriber. When a
     /// newer change commits before an older one publishes, the older key is
     /// skipped, so the stream ends on the active key.
-    pub fn active_key_changes(&self) -> ValueStream<K> {
-        self.active_key_changes.clone()
+    pub fn active_key_changes(&self) -> ReadOnlyValueStream<K> {
+        self.active_key_changes.clone().into()
     }
 
     /// Returns the number of saved modal frames.

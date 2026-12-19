@@ -58,6 +58,16 @@ public class CMD_021_FailingCanExecuteChangedHandler_Tests
         a.Should().Be(3);
         b.Should().Be(3);
 
+        // Command disposal is call-fed (spec/03 §3.6, ADR-0278): the one disposal
+        // notification of every kind (CMD-025) runs every handler and rethrows.
+        Action dispose = () => ((IDisposable)command).Dispose();
+        dispose.Should().Throw<HandlerFailure>();
+        a.Should().Be(4);
+        b.Should().Be(4);
+        source.Invoking(s => s.OnNext(3)).Should().NotThrow();
+        a.Should().Be(4);
+        b.Should().Be(4);
+
         failing = false;
         ((IDisposable)command).Dispose();
     }

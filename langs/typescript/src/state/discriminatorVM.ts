@@ -1,8 +1,8 @@
+import { Observable, Subject } from "rxjs";
+
 /**
  * DiscriminatorVM — owns one active key with modal precedence helpers.
  */
-import { Observable, Subject } from "rxjs";
-
 export class DiscriminatorVM<TKey> {
   #activeKey: TKey;
   readonly #modalStack: TKey[] = [];

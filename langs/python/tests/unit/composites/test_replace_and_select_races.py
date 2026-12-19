@@ -13,13 +13,12 @@ again at the same commit (spec/05 §6, #1229). Mirrors the Swift
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Callable
-from typing import Any
 
 import pytest
 from reactivex.scheduler import ImmediateScheduler
 
+from tests.schedulers import QueueScheduler
 from vmx.components.component_vm import ComponentVM
 from vmx.composites.builders import CompositeVMBuilder
 from vmx.composites.composite_vm import CompositeVM
@@ -32,26 +31,6 @@ S = ConstructionStatus
 
 class _HookFailedError(Exception):
     pass
-
-
-class _QueueScheduler:
-    """Queues work so a test decides when each item runs."""
-
-    def __init__(self) -> None:
-        self.actions: list[Any] = []
-        self._lock = threading.Lock()
-
-    def schedule(self, action: Any, state: Any = None) -> None:
-        with self._lock:
-            self.actions.append(action)
-
-    def run_all(self) -> None:
-        while True:
-            with self._lock:
-                if not self.actions:
-                    return
-                action = self.actions.pop(0)
-            action(self, None)
 
 
 def _immediate() -> RxDispatcher:
@@ -237,8 +216,8 @@ def test_select_component_refuses_a_child_destructed_after_the_entry_check() -> 
 
 
 def test_async_select_component_delivery_drops_a_child_destructed_after_the_call() -> None:
-    foreground = _QueueScheduler()
-    dispatcher = RxDispatcher(foreground, ImmediateScheduler())  # type: ignore[arg-type]
+    foreground = QueueScheduler()
+    dispatcher = RxDispatcher(foreground, ImmediateScheduler())
     vm = _leaf("vm")
     composite = _composite([vm], dispatcher=dispatcher, async_selection=True)
     composite.construct()
@@ -269,9 +248,9 @@ def test_select_component_selects_a_constructed_member() -> None:
 
 def _queued_composite(
     vm: ComponentVM,
-) -> tuple[CompositeVM[ComponentVM], _QueueScheduler]:
-    foreground = _QueueScheduler()
-    dispatcher = RxDispatcher(foreground, ImmediateScheduler())  # type: ignore[arg-type]
+) -> tuple[CompositeVM[ComponentVM], QueueScheduler]:
+    foreground = QueueScheduler()
+    dispatcher = RxDispatcher(foreground, ImmediateScheduler())
     composite = _composite([vm], dispatcher=dispatcher, async_selection=True)
     composite.construct()
     foreground.run_all()

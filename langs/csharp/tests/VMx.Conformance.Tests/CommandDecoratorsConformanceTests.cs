@@ -7,7 +7,7 @@ using static VMx.Tests.Helpers.Liveness;
 namespace VMx.Conformance.Tests;
 
 /// <summary>
-/// Conformance tests for command decorators, CMDD-001..013 and CMDD-018.
+/// Conformance tests for command decorators, CMDD-001..013, CMDD-018, CMDD-020 and CMDD-023.
 /// See spec/04-commands.md §Decorators, ADR-0012 and ADR-0195.
 /// </summary>
 public class CommandDecoratorsConformanceTests
@@ -51,6 +51,25 @@ public class CommandDecoratorsConformanceTests
         using var composite = new CompositeCommand(c1, c2, c3);
         composite.Execute(null);
         log.Should().Equal("c1", "c3");
+    }
+
+    // ── CMDD-020 ────────────────────────────────────────────────────────────
+
+    /// <summary>CMDD-020: a composite stops at a child whose Execute throws.</summary>
+    [Fact, Trait("Conformance", "CMDD-020")]
+    public void CMDD_020_Composite_Stops_At_A_Throwing_Child()
+    {
+        var log = new List<string>();
+        var c1 = BuildRecording(log, "c1", true);
+        var boom = new InvalidOperationException("c2");
+        var c2 = RelayCommand.Builder().Task(() => throw boom).Build();
+        var c3 = BuildRecording(log, "c3", true);
+        using var composite = new CompositeCommand(c1, c2, c3);
+
+        var execute = () => composite.Execute(null);
+
+        execute.Should().Throw<InvalidOperationException>().Which.Should().BeSameAs(boom);
+        log.Should().Equal("c1");
     }
 
     // ── CMDD-003 ────────────────────────────────────────────────────────────
@@ -506,6 +525,40 @@ public class CommandDecoratorsConformanceTests
 
         execute.Should().Throw<InvalidOperationException>().Which.Should().BeSameAs(boom);
         log.Should().Equal("pre", "post");
+    }
+
+    // ── CMDD-023 ────────────────────────────────────────────────────────────
+
+    /// <summary>CMDD-023: the inner failure wins when the post-action also
+    /// fails, and the post-action runs once.</summary>
+    [Fact, Trait("Conformance", "CMDD-023")]
+    public void CMDD_023_Inner_Failure_Wins_When_Post_Also_Fails()
+    {
+        var errorA = new InvalidOperationException("A");
+        var posts = 0;
+        var decorator = new DecoratorCommand(
+            RelayCommand.Builder().Task(() => throw errorA).Build(),
+            postExecute: () =>
+            {
+                posts++;
+                throw new InvalidOperationException("B");
+            });
+
+        Assert.Same(errorA, Assert.Throws<InvalidOperationException>(() => decorator.Execute(null)));
+        posts.Should().Be(1);
+    }
+
+    /// <summary>CMDD-023: the post-action's failure propagates when the inner
+    /// command succeeds.</summary>
+    [Fact, Trait("Conformance", "CMDD-023")]
+    public void CMDD_023_Post_Failure_Propagates_When_Inner_Succeeds()
+    {
+        var errorB = new InvalidOperationException("B");
+        var decorator = new DecoratorCommand(
+            RelayCommand.Builder().Task(() => { }).Build(),
+            postExecute: () => throw errorB);
+
+        Assert.Same(errorB, Assert.Throws<InvalidOperationException>(() => decorator.Execute(null)));
     }
 
     // ── CMDD-018 ────────────────────────────────────────────────────────────

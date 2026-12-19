@@ -10,15 +10,60 @@ from collections.abc import Callable
 from typing import Generic, TypeVar, cast
 
 import reactivex as rx
-from reactivex import Observable
-from reactivex import operators as ops
+from reactivex import Observable, abc
+from typing_extensions import deprecated
 
 from vmx._disposal import _run_disposal_steps
-from vmx._subscriber_failures import FanOutSubject, isolated
+from vmx._late_subscription import completes_after_dispose
+from vmx._subscriber_failures import FanOutSubject, isolated, log_stream_fed_failure
 
 _logger = logging.getLogger(__name__)
 
 TValue = TypeVar("TValue")
+
+
+def _guarded_map(
+    project: Callable[..., TValue],
+) -> Callable[[Observable[object]], Observable[TValue]]:
+    """Map each value, but log a failing transform and drop only that value.
+
+    The source stays subscribed, so the next value recomputes (spec/15 §4.2).
+    The failure takes the stream-fed route (spec/03 §3.6 rule 4).
+    """
+
+    def operator(source: Observable[object]) -> Observable[TValue]:
+        def subscribe(
+            observer: abc.ObserverBase[TValue],
+            scheduler: abc.SchedulerBase | None = None,
+        ) -> abc.DisposableBase:
+            def on_next(value: object) -> None:
+                try:
+                    result = project(value)
+                except Exception:
+                    log_stream_fed_failure(
+                        _logger,
+                        "DerivedProperty.transform",
+                        "DerivedProperty transform failed; the last value is kept",
+                    )
+                    return
+                observer.on_next(result)
+
+            return source.subscribe(
+                on_next, observer.on_error, observer.on_completed, scheduler=scheduler
+            )
+
+        return rx.create(subscribe)
+
+    return operator
+
+
+def _on_source_error(error: Exception) -> None:
+    """A failing source ends that source and keeps the last value (spec/15 §4.2)."""
+    _logger.error(
+        "DerivedProperty source failed; the last value is kept",
+        exc_info=error,
+        extra={"vmx_channel": "DerivedProperty.source"},
+    )
 
 
 class DerivedProperty(Generic[TValue]):
@@ -47,7 +92,7 @@ class DerivedProperty(Generic[TValue]):
             self._value = v
             self._changes.on_next(v)
 
-        self._subscription = derived_stream.subscribe(on_next=_on_next)
+        self._subscription = derived_stream.subscribe(on_next=_on_next, on_error=_on_source_error)
 
     @property
     def value(self) -> TValue:
@@ -59,7 +104,9 @@ class DerivedProperty(Generic[TValue]):
     def value_changed(self) -> Observable[TValue]:
         # A failing subscriber is logged and stays attached; the failure never
         # reaches the source publisher (spec/03 §3.6, ADR-0191).
-        return isolated(self._changes, _logger, "DerivedProperty.value_changed")
+        return isolated(
+            completes_after_dispose(self._changes), _logger, "DerivedProperty.value_changed"
+        )
 
     def can_set(self, value: TValue) -> bool:
         # A disposed property rejects writes (spec/15 §4).
@@ -96,14 +143,14 @@ def from_sources(
 
     For 1-5 sources, prefer the typed-arity factories below (``from_one``,
     ``from_two``, ..., ``from_five``) which give mypy / IDEs precise per-source
-    types for the transform's parameters. Use ``from_sources`` (or the
-    equivalent ``from_many``) when the source count is dynamic or above 5.
+    types for the transform's parameters. Use ``from_sources`` when the
+    source count is dynamic or above 5.
     """
     if not sources:
         raise ValueError("At least one source is required")
 
     if len(sources) == 1:
-        stream = sources[0].pipe(ops.map(transform))
+        stream = sources[0].pipe(_guarded_map(transform))
     else:
 
         def _apply(values: object) -> TValue:
@@ -112,7 +159,7 @@ def from_sources(
             # `python -O`.
             return transform(*cast(tuple[object, ...], values))
 
-        stream = rx.combine_latest(*sources).pipe(ops.map(_apply))
+        stream = rx.combine_latest(*sources).pipe(_guarded_map(_apply))
 
     return DerivedProperty(stream, can_set=can_set, set_action=set_action)
 
@@ -137,7 +184,7 @@ def from_one(
     set_action: Callable[[TValue], None] | None = None,
 ) -> DerivedProperty[TValue]:
     """Single-source typed factory. ``transform`` receives one ``T1`` value."""
-    stream = source.pipe(ops.map(transform))
+    stream = source.pipe(_guarded_map(transform))
     return DerivedProperty(stream, can_set=can_set, set_action=set_action)
 
 
@@ -155,7 +202,7 @@ def from_two(
         v1, v2 = cast(tuple[T1, T2], values)
         return transform(v1, v2)
 
-    stream = rx.combine_latest(source1, source2).pipe(ops.map(_apply))
+    stream = rx.combine_latest(source1, source2).pipe(_guarded_map(_apply))
     return DerivedProperty(stream, can_set=can_set, set_action=set_action)
 
 
@@ -174,7 +221,7 @@ def from_three(
         v1, v2, v3 = cast(tuple[T1, T2, T3], values)
         return transform(v1, v2, v3)
 
-    stream = rx.combine_latest(source1, source2, source3).pipe(ops.map(_apply))
+    stream = rx.combine_latest(source1, source2, source3).pipe(_guarded_map(_apply))
     return DerivedProperty(stream, can_set=can_set, set_action=set_action)
 
 
@@ -194,7 +241,7 @@ def from_four(
         v1, v2, v3, v4 = cast(tuple[T1, T2, T3, T4], values)
         return transform(v1, v2, v3, v4)
 
-    stream = rx.combine_latest(source1, source2, source3, source4).pipe(ops.map(_apply))
+    stream = rx.combine_latest(source1, source2, source3, source4).pipe(_guarded_map(_apply))
     return DerivedProperty(stream, can_set=can_set, set_action=set_action)
 
 
@@ -227,9 +274,16 @@ def from_five(
         cast(Observable[object], source4),
         cast(Observable[object], source5),
     ]
-    stream = rx.combine_latest(*sources_typed).pipe(ops.map(_apply))
+    stream = rx.combine_latest(*sources_typed).pipe(_guarded_map(_apply))
     return DerivedProperty(stream, can_set=can_set, set_action=set_action)
 
 
-# Alias for parity with C# `FromMany` / TS `fromMany`.
-from_many = from_sources
+@deprecated("from_many is deprecated; use from_sources (#1586).")
+def from_many(
+    *sources: Observable[object],
+    transform: Callable[..., TValue],
+    can_set: Callable[[TValue], bool] | None = None,
+    set_action: Callable[[TValue], None] | None = None,
+) -> DerivedProperty[TValue]:
+    """Deprecated alias of :func:`from_sources`."""
+    return from_sources(*sources, transform=transform, can_set=can_set, set_action=set_action)

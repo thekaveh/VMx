@@ -201,40 +201,9 @@ def _stem_contains(stem: str, key: str) -> bool:
     return key in stem
 
 
-def _mask_swift_block_comments(text: str) -> str:
-    """Blank the text of Swift block comments, keeping every line break.
-
-    Swift block comments nest, so ``/* outer /* inner */`` is still open until
-    a second ``*/`` closes it. Line comments are left intact, because ``///`` is
-    the marker syntax. String literals are not tracked.
-    """
-    masked = list(text)
-    depth = 0
-    index = 0
-    while index < len(text):
-        if depth == 0 and text.startswith("//", index):
-            newline = text.find("\n", index)
-            index = len(text) if newline == -1 else newline
-            continue
-        if text.startswith("/*", index):
-            depth += 1
-            width = 2
-        elif depth and text.startswith("*/", index):
-            depth -= 1
-            width = 2
-        else:
-            width = 1
-        if depth or width == 2:
-            for position in range(index, index + width):
-                if masked[position] != "\n":
-                    masked[position] = " "
-        index += width
-    return "".join(masked)
-
-
 def _swift_library_marker(text: str, theme_id: str) -> bool:
     """Return true when a ``/// THEME-NNN — …`` doc comment attaches to a test function."""
-    lines = _mask_swift_block_comments(text).splitlines()
+    lines = cm.mask_swift_block_comments(text).splitlines()
     for index, line in enumerate(lines):
         match = cm.SWIFT_COMMENT_MARKER_PATTERN.match(line)
         if (
@@ -328,6 +297,33 @@ def _python_theme_decorated(text: str, theme_id: str) -> bool:
     return False
 
 
+def _mask_csharp_disabled_regions(text: str) -> str:
+    """Blank every line that a literal ``#if false`` region excludes from compilation.
+
+    Only the literal symbol ``false`` is known to be off; any other condition
+    (``DEBUG``, a framework symbol) compiles in some configuration, so its lines
+    stay. An ``#else`` or ``#elif`` of a ``#if false`` region is compiled. Line
+    breaks are kept, so line numbers do not move.
+    """
+    directive = re.compile(r"^\s*#\s*(if|elif|else|endif)\b\s*(.*?)\s*(?://.*)?$")
+    stack: list[bool] = []  # one entry per open #if: True while its lines are disabled
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        match = directive.match(line)
+        if match:
+            keyword, condition = match.groups()
+            if keyword == "if":
+                stack.append(condition == "false")
+            elif keyword in ("elif", "else") and stack:
+                stack[-1] = False
+            elif keyword == "endif" and stack:
+                stack.pop()
+            continue
+        if any(stack):
+            lines[index] = ""
+    return "\n".join(lines)
+
+
 def _theme_marker_present(flavor: str, theme_id: str, text: str) -> bool:
     """Return true when ``theme_id`` appears on an executable test declaration.
 
@@ -343,6 +339,7 @@ def _theme_marker_present(flavor: str, theme_id: str, text: str) -> bool:
     if flavor == "python":
         return _python_theme_decorated(text, theme_id) or _python_test_named(text, underscored)
     if flavor == "csharp":
+        text = _mask_csharp_disabled_regions(text)
         return theme_id in cm.csharp_marker_ids(text) or _code_matches(
             text,
             rf"\[Fact[^\]]*\]\s*public\s+void\s+{underscored}{suffix}",
@@ -356,7 +353,7 @@ def _theme_marker_present(flavor: str, theme_id: str, text: str) -> bool:
         )
     if flavor == "swift":
         return _swift_library_marker(text, theme_id) or _code_matches(
-            _mask_swift_block_comments(text),
+            cm.mask_swift_block_comments(text),
             rf"\bfunc\s+test{compact}{suffix}",
             "//",
             block_comments=False,

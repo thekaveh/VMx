@@ -22,6 +22,11 @@ export {
 // Messages
 export type { IMessage, ITypedMessage } from "./messages/types.js";
 export { PropertyChangedMessage } from "./messages/propertyChanged.js";
+export type { AggregateVMInit } from "./aggregates/ownership.js";
+export type { ComponentVMOfInit } from "./components/componentVMOf.js";
+export type { CompositeVMInit } from "./composites/compositeVM.js";
+export type { CompositeVMOfInit } from "./composites/compositeVMOf.js";
+export type { GroupVMInit } from "./groups/groupVM.js";
 export { propertyValueChangedMessagesFor } from "./messages/propertyValueChanged.js";
 export { whenPropertyChanged } from "./messages/whenPropertyChanged.js";
 export {
@@ -65,6 +70,8 @@ export {
   type ItemReplacedEvent,
 } from "./collections/observableList.js";
 export { ReadOnlyObservableList } from "./collections/readOnlyObservableList.js";
+export { ChangeSet, type ChangeSetDiff } from "./collections/changeSet.js";
+export { SelectionSet } from "./collections/selectionSet.js";
 export {
   ObservableDictionary,
   type DictionaryEntry,
@@ -106,6 +113,7 @@ export {
   AsyncResourceRetention,
   AsyncResourceStatus,
   AsyncResourceVM,
+  asyncResourceValueOr,
   type AsyncResourceState,
   type AsyncResourceVMOptions,
 } from "./state/asyncResourceVM.js";
@@ -141,6 +149,7 @@ export {
   confirmWithDialogService,
   precedeWith,
   succeedWith,
+  withParameter,
   wrapWith,
 } from "./commands/fluent.js";
 
@@ -166,6 +175,7 @@ export {
   ReadonlyComponentVMOf,
   ReadonlyComponentVMOfBuilder,
 } from "./components/readonlyComponentVMOf.js";
+export { observeProperty } from "./components/observeProperty.js";
 
 // Composites
 export { CompositeVMBase } from "./composites/compositeVMBase.js";
@@ -277,6 +287,7 @@ export {
   type DerivedFromSourcesOptions,
   fromFive,
   fromFour,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- the deprecated alias stays exported until 4.0.0 (#1586)
   fromMany,
   fromOne,
   fromSources,
@@ -290,7 +301,9 @@ export { NullLocalizer } from "./localization/nullLocalizer.js";
 
 // Capabilities (spec v2.0)
 export {
+  asCapability,
   CAPABILITIES,
+  type CapabilityMap,
   type CapabilityName,
   declareCapabilities,
   hasCapability,

@@ -8,6 +8,9 @@ use super::{
     Context, Future, HashMap, HashSet, Message, MessageHub, Mutex, Ordering, Pin, Poll, ThreadId,
     ValueStream, VecDeque,
 };
+use crate::sync_support::wait_for_owner;
+use crate::wait_for_graph::{waits, Resource};
+use crate::{MessageStream, ReadOnlyValueStream};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Classifies a notification's presentation and interaction contract.
@@ -95,21 +98,58 @@ struct NotificationHubState {
 }
 
 #[derive(Default)]
+struct PendingPublicationState {
+    finished: bool,
+    /// Counts the threads that wait with an edge in the wait-for graph.
+    waiters: usize,
+}
+
+#[derive(Default)]
 struct PendingPublicationCompletion {
-    finished: Mutex<bool>,
+    state: Mutex<PendingPublicationState>,
     ready: Condvar,
 }
 
 impl PendingPublicationCompletion {
-    fn wait(&self) {
-        let mut finished = lock(&self.finished);
-        while !*finished {
-            finished = wait(&self.ready, finished);
+    fn resource(&self) -> Resource {
+        Resource::NotificationDelivery(std::ptr::from_ref(self) as usize)
+    }
+
+    /// Waits until the publication is delivered. With `owner`, the thread that
+    /// drains the hub, the wait is recorded in the wait-for graph (spec/03 §4.1,
+    /// ADR-0172). A wait that would close a cycle is refused: it returns at once,
+    /// and the drainer still delivers the publication later, in order.
+    fn wait(&self, owner: Option<ThreadId>) {
+        let mut state = lock(&self.state);
+        while !state.finished {
+            let Some(owner) = owner else {
+                state = wait(&self.ready, state);
+                continue;
+            };
+            let refused;
+            (state, refused) = wait_for_owner(
+                &self.state,
+                &self.ready,
+                state,
+                |state| &mut state.waiters,
+                self.resource(),
+                owner,
+            );
+            if refused {
+                return;
+            }
         }
     }
 
+    /// Marks the publication delivered. The drainer removes the waits on this
+    /// publication from the graph before it wakes the waiters.
     fn finish(&self) {
-        *lock(&self.finished) = true;
+        let mut state = lock(&self.state);
+        state.finished = true;
+        if state.waiters > 0 {
+            waits().release_waiters(self.resource(), &[]);
+        }
+        drop(state);
         self.ready.notify_all();
     }
 }
@@ -128,6 +168,8 @@ struct PendingPublicationAdmission {
     owner: ThreadId,
     should_drain: bool,
     reentrant: bool,
+    /// The thread that drains the hub, read under the state lock.
+    drainer: Option<ThreadId>,
 }
 
 /// The post, resolve and pending-list operations of a notification hub
@@ -150,7 +192,7 @@ pub trait NotificationHubApi: Send + Sync {
     fn pending(&self) -> Vec<Notification>;
 
     /// Returns the replaying stream of committed pending snapshots.
-    fn pending_stream(&self) -> ValueStream<Vec<Notification>>;
+    fn pending_stream(&self) -> ReadOnlyValueStream<Vec<Notification>>;
 }
 
 impl<H: NotificationHubApi + ?Sized> NotificationHubApi for Arc<H> {
@@ -166,7 +208,7 @@ impl<H: NotificationHubApi + ?Sized> NotificationHubApi for Arc<H> {
         (**self).pending()
     }
 
-    fn pending_stream(&self) -> ValueStream<Vec<Notification>> {
+    fn pending_stream(&self) -> ReadOnlyValueStream<Vec<Notification>> {
         (**self).pending_stream()
     }
 }
@@ -294,13 +336,13 @@ impl NotificationHub {
     }
 
     /// Returns the hub that publishes committed pending-list changes.
-    pub fn pending_changed(&self) -> MessageHub {
-        self.pending_changed.clone()
+    pub fn pending_changed(&self) -> MessageStream {
+        self.pending_changed.clone().into()
     }
 
     /// Returns the replaying typed stream of committed pending snapshots.
-    pub fn pending_stream(&self) -> ValueStream<Vec<Notification>> {
-        self.pending_stream.clone()
+    pub fn pending_stream(&self) -> ReadOnlyValueStream<Vec<Notification>> {
+        self.pending_stream.clone().into()
     }
 
     /// Returns an empty list. The hub keeps no snapshot history (ADR-0211).
@@ -340,9 +382,10 @@ impl NotificationHub {
             if state.disposed {
                 let completion = state.dispose_completion.clone();
                 let reentrant = state.publishing_owner == Some(current);
+                let drainer = state.publishing_owner;
                 drop(state);
                 if let Some(completion) = completion.filter(|_| !reentrant) {
-                    completion.wait();
+                    completion.wait(drainer);
                 }
                 return;
             }
@@ -394,6 +437,7 @@ impl NotificationHub {
             owner: current,
             should_drain,
             reentrant,
+            drainer: state.publishing_owner,
         }
     }
 
@@ -401,7 +445,8 @@ impl NotificationHub {
         if admission.should_drain {
             self.drain_pending_publications(admission.owner);
         } else if !admission.reentrant {
-            admission.completion.wait();
+            // A refused wait returns at once: the drainer delivers this publication in order.
+            admission.completion.wait(admission.drainer);
         }
     }
 
@@ -420,7 +465,7 @@ impl NotificationHub {
                 self.pending_stream.send(snapshot);
                 self.pending_changed.send(Message::Custom {
                     sender_id: 0,
-                    sender_name: "NotificationHub".to_string(),
+                    sender_name: "NotificationHub".into(),
                     name: "pending".to_string(),
                 });
             }
@@ -449,7 +494,7 @@ impl NotificationHubApi for NotificationHub {
         NotificationHub::pending(self)
     }
 
-    fn pending_stream(&self) -> ValueStream<Vec<Notification>> {
+    fn pending_stream(&self) -> ReadOnlyValueStream<Vec<Notification>> {
         NotificationHub::pending_stream(self)
     }
 }
@@ -501,10 +546,10 @@ impl NullNotificationHub {
     }
 
     /// Returns a stream that replays the empty list once and completes.
-    pub fn pending_stream(&self) -> ValueStream<Vec<Notification>> {
+    pub fn pending_stream(&self) -> ReadOnlyValueStream<Vec<Notification>> {
         let pending = ValueStream::new(Vec::new());
         pending.dispose();
-        pending
+        pending.into()
     }
 }
 
@@ -521,7 +566,7 @@ impl NotificationHubApi for NullNotificationHub {
         NullNotificationHub::pending(self)
     }
 
-    fn pending_stream(&self) -> ValueStream<Vec<Notification>> {
+    fn pending_stream(&self) -> ReadOnlyValueStream<Vec<Notification>> {
         NullNotificationHub::pending_stream(self)
     }
 }
@@ -590,7 +635,9 @@ mod hub_api_tests {
 
     /// Subscribes to `stream` and returns the values and completions that
     /// the subscription saw before it was dropped.
-    fn pending_values(stream: &ValueStream<Vec<Notification>>) -> (Snapshots, Arc<Mutex<usize>>) {
+    fn pending_values(
+        stream: &ReadOnlyValueStream<Vec<Notification>>,
+    ) -> (Snapshots, Arc<Mutex<usize>>) {
         let values = Arc::new(Mutex::new(Vec::new()));
         let completions = Arc::new(Mutex::new(0));
         let seen = values.clone();

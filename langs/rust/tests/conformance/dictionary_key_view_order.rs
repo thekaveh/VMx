@@ -12,8 +12,8 @@
 use std::sync::{Arc, Mutex};
 
 use vmx::{
-    CollectionChangeAction, EventSubscription, Message, MessageHub, ObservableMultiDictionary,
-    ReadOnlyObservableList, Subscription,
+    CollectionChangeAction, EventSubscription, Message, MessageHub, MessageStream,
+    ObservableMultiDictionary, ReadOnlyObservableList, Subscription,
 };
 
 type Dictionary = ObservableMultiDictionary<&'static str, i32, &'static str>;
@@ -67,7 +67,7 @@ fn observe_view<K: Clone + Send + Sync + 'static>(
 }
 
 fn observe_messages(
-    stream: &MessageHub,
+    stream: &MessageStream,
     dictionary: &Dictionary,
     label: &'static str,
     log: &Log,
@@ -192,7 +192,13 @@ fn dictionary_event_and_hub_message_follow_the_key_view_updates() {
             &log,
             &actions,
         );
-        let _hub = observe_messages(&hub, &dictionary, "hub", &log, &actions);
+        let _hub = observe_messages(
+            &MessageStream::from(hub.clone()),
+            &dictionary,
+            "hub",
+            &log,
+            &actions,
+        );
 
         act(&dictionary);
 

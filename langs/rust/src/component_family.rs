@@ -70,7 +70,10 @@ macro_rules! impl_component_family {
             }
 
             /// Publishes a change for an application-defined property name.
-            pub fn notify_property_changed(&self, property_name: impl Into<String>) {
+            pub fn notify_property_changed(
+                &self,
+                property_name: impl Into<::std::borrow::Cow<'static, str>>,
+            ) {
                 self.node_core().notify_property_changed(property_name);
             }
         }
@@ -85,12 +88,16 @@ macro_rules! impl_component_family {
             ///
             /// # Errors
             ///
-            /// [`crate::VmxError::OwnershipCycle`] when `member` is this view model
-            /// (the same identity); the error of disposing a late member.
+            /// [`crate::VmxError::OwnershipCycle`] when `member` is this view model (the same
+            /// identity) or an owner above it, reached through container parents and
+            /// member owners; [`crate::VmxError::InconsistentParent`] when `member` has a
+            /// container parent or another view model registered it (ADR-0403); the
+            /// error of disposing a late member.
             pub fn own_member<Member: VmNode>(&self, member: &Member) -> crate::VmxResult<()> {
                 let member = member.clone();
+                let has_parent = crate::VmNode::parent_handle(&member).is_some();
                 self.node_core()
-                    .own_member(member.id(), Box::new(move || member.dispose()))
+                    .own_member(member.id(), has_parent, Box::new(move || member.dispose()))
             }
         }
     };

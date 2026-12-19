@@ -7,6 +7,8 @@ Architecture diagram:
 ([HTML](../../../../docs/assets/diagrams/python-textual-inspector.html),
 [PNG](../../../../docs/assets/diagrams/python-textual-inspector.png)).
 
+Prerequisite: Python 3.10 or later. The `requires-python` field of `pyproject.toml` sets this floor.
+
 ## 1. What it does
 
 The inspector renders a live VMx hierarchy and lets you drive lifecycle operations

@@ -1,7 +1,6 @@
 using System.Reactive.Disposables;
-using System.Reactive.Linq;
-using System.Reactive.Subjects;
 using System.Runtime.ExceptionServices;
+using VMx.Internal;
 
 namespace VMx.Notifications;
 
@@ -19,13 +18,33 @@ public sealed class NotificationHub : INotificationHub, IDisposable
         public bool Complete { get; } = complete;
         public ManualResetEventSlim Completed { get; } = new(false);
         public Exception? Error { get; set; }
+        public bool Waited { get; set; }
     }
 
+    // Subscribes the observer directly, not through Observable.Create: Rx's
+    // auto-detach observer would dispose a subscriber the first time it threw
+    // (spec/03 §3.6 rule 2, ADR-0274).
+    private sealed class PendingStream(NotificationHub hub) : IObservable<IReadOnlyList<Notification>>
+    {
+        public IDisposable Subscribe(IObserver<IReadOnlyList<Notification>> observer)
+        {
+            ThrowHelper.ThrowIfNull(observer, nameof(observer));
+            return hub.SubscribePending(observer);
+        }
+    }
+
+    // Serializes a new subscriber's replay with the deliveries, so a newer snapshot
+    // reaches that subscriber only after its replay (#2776). Lock order: take
+    // _deliveryGate first and _lock second; never take _deliveryGate while holding
+    // _lock. Known limit, as in 3.29: a replay handler that blocks until another
+    // thread's drainer runs can deadlock, because that drainer waits on this gate.
+    private readonly object _deliveryGate = new();
     private readonly object _lock = new();
     private readonly List<Notification> _pending = new();
     private readonly Dictionary<Notification, TaskCompletionSource<NotificationReaction>> _waiters = new();
-    private readonly BehaviorSubject<IReadOnlyList<Notification>> _pendingSubject =
-        new(Array.Empty<Notification>());
+    private IObserver<IReadOnlyList<Notification>>[] _observers = Array.Empty<IObserver<IReadOnlyList<Notification>>>();
+    private IReadOnlyList<Notification> _current = Array.Empty<Notification>();
+    private bool _completed;
     private readonly Queue<PendingEmission> _emissions = new();
     private bool _disposed;
     private int _emitterThreadId;
@@ -34,29 +53,60 @@ public sealed class NotificationHub : INotificationHub, IDisposable
     /// <remarks>
     /// A subscription made after <see cref="Dispose"/> returns receives
     /// completion only: no value and no error (ADR-0197, NOTIF-020).
+    /// A subscriber that throws stays attached and receives later snapshots (ADR-0274).
     /// </remarks>
-    public IObservable<IReadOnlyList<Notification>> Pending =>
-        Observable.Create<IReadOnlyList<Notification>>(SubscribePending);
+    public IObservable<IReadOnlyList<Notification>> Pending => new PendingStream(this);
 
     private IDisposable SubscribePending(IObserver<IReadOnlyList<Notification>> observer)
     {
-        bool disposed;
-        lock (_lock)
-            disposed = _disposed;
-        if (!disposed)
+        bool completionOnly;
+        // The replay runs under the delivery gate, so a snapshot that another thread
+        // delivers reaches this observer only after its replay (#2776).
+        lock (_deliveryGate)
         {
-            try
+            IReadOnlyList<Notification> current;
+            lock (_lock)
             {
-                return _pendingSubject.Subscribe(observer);
+                completionOnly = _disposed || _completed;
+                current = _current;
+                if (!completionOnly)
+                    _observers = _observers.Append(observer).ToArray();
             }
-            catch (ObjectDisposedException) when (_pendingSubject.IsDisposed)
+            if (!completionOnly)
             {
-                // Dispose disposed the subject between the check and the subscribe.
-                // A subscriber's own exception on a live hub still propagates.
+                // A Post from inside the replay is a nested call: it does not wait for a
+                // drainer that may be blocked on this gate (ADR-0280).
+                s_deliveryDepth++;
+                try
+                {
+                    observer.OnNext(current);
+                }
+                catch
+                {
+                    // A failing replay leaves Subscribe with no subscription handle, so the
+                    // observer must not stay in the list (#2782).
+                    Unsubscribe(observer);
+                    throw;
+                }
+                finally
+                {
+                    s_deliveryDepth--;
+                }
             }
         }
-        observer.OnCompleted();
-        return Disposable.Empty;
+        // A subscription after Dispose receives completion only (ADR-0197, NOTIF-020).
+        if (completionOnly)
+        {
+            observer.OnCompleted();
+            return Disposable.Empty;
+        }
+        return Disposable.Create(() => Unsubscribe(observer));
+    }
+
+    private void Unsubscribe(IObserver<IReadOnlyList<Notification>> observer)
+    {
+        lock (_lock)
+            _observers = _observers.Where(existing => !ReferenceEquals(existing, observer)).ToArray();
     }
 
     /// <inheritdoc/>
@@ -149,7 +199,13 @@ public sealed class NotificationHub : INotificationHub, IDisposable
             _emitterThreadId = caller;
             return (emission, true, false);
         }
-        return (emission, false, _emitterThreadId != caller && s_deliveryDepth == 0);
+        emission.Waited = _emitterThreadId != caller && s_deliveryDepth == 0;
+        // The wait joins the process-wide wait-for graph under the hub lock, before the
+        // drainer can read Waited (ADR-0280). A refused call does not wait: the drainer
+        // delivers its snapshot in order and raises any failure from its own call.
+        if (emission.Waited && !WaitForGraph.Shared.TryBeginWait(emission, _emitterThreadId, caller))
+            emission.Waited = false;
+        return (emission, false, emission.Waited);
     }
 
     private void PublishEmission(PendingEmission emission, bool shouldEmit, bool shouldWait)
@@ -157,32 +213,81 @@ public sealed class NotificationHub : INotificationHub, IDisposable
         if (shouldEmit)
             DrainEmissions();
         else if (shouldWait)
-            emission.Completed.Wait();
+        {
+            try { emission.Completed.Wait(); }
+            finally { WaitForGraph.Shared.EndWait(Environment.CurrentManagedThreadId); }
+        }
+        else
+        {
+            // Nested or refused: the drainer delivers this snapshot later, and this call
+            // reports no failure from it (ADR-0280).
+            return;
+        }
         if (emission.Error is not null)
             ExceptionDispatchInfo.Capture(emission.Error).Throw();
         emission.Completed.Dispose();
     }
 
-    private void CompletePendingAfterFailure(bool completionAlreadyStarted)
+    private void DeliverSnapshot(IReadOnlyList<Notification> snapshot)
     {
-        try
+        IObserver<IReadOnlyList<Notification>>[] observers;
+        // The gate waits for a replay in progress; the observer calls run outside both locks.
+        lock (_deliveryGate)
         {
-            if (!completionAlreadyStarted)
-                _pendingSubject.OnCompleted();
+            lock (_lock)
+            {
+                _current = snapshot;
+                observers = _observers;
+            }
         }
-        catch (Exception)
+        Exception? first = null;
+        foreach (var observer in observers)
         {
-            // The delivery failure that abandoned the queue is the one the
-            // caller sees; a completion observer failure must not replace it.
+            try
+            {
+                observer.OnNext(snapshot);
+            }
+            catch (Exception error)
+            {
+                first ??= error;
+            }
         }
-        finally
+        if (first is not null)
+            ExceptionDispatchInfo.Capture(first).Throw();
+    }
+
+    private void DeliverCompletion()
+    {
+        IObserver<IReadOnlyList<Notification>>[] observers;
+        // The gate waits for a replay in progress; the observer calls run outside both locks.
+        lock (_deliveryGate)
         {
-            _pendingSubject.Dispose();
+            lock (_lock)
+            {
+                _completed = true;
+                observers = _observers;
+                _observers = Array.Empty<IObserver<IReadOnlyList<Notification>>>();
+            }
         }
+        Exception? first = null;
+        foreach (var observer in observers)
+        {
+            try
+            {
+                observer.OnCompleted();
+            }
+            catch (Exception error)
+            {
+                first ??= error;
+            }
+        }
+        if (first is not null)
+            ExceptionDispatchInfo.Capture(first).Throw();
     }
 
     private void DrainEmissions()
     {
+        Exception? drainerError = null;
         while (true)
         {
             PendingEmission emission;
@@ -192,7 +297,7 @@ public sealed class NotificationHub : INotificationHub, IDisposable
                 {
                     _emitterThreadId = 0;
                     Monitor.PulseAll(_lock);
-                    return;
+                    break;
                 }
                 emission = _emissions.Dequeue();
             }
@@ -200,44 +305,27 @@ public sealed class NotificationHub : INotificationHub, IDisposable
             {
                 s_deliveryDepth++;
                 if (emission.Complete)
-                {
-                    _pendingSubject.OnCompleted();
-                    _pendingSubject.Dispose();
-                }
+                    DeliverCompletion();
                 else
-                {
-                    _pendingSubject.OnNext(emission.Snapshot!);
-                }
+                    DeliverSnapshot(emission.Snapshot!);
             }
             catch (Exception error)
             {
+                // The failure belongs to this emission. The queue keeps going, so
+                // later snapshots still reach every subscriber (ADR-0274).
                 emission.Error = error;
-                PendingEmission[] abandoned;
-                lock (_lock)
-                {
-                    abandoned = _emissions.ToArray();
-                    _emissions.Clear();
-                    _emitterThreadId = 0;
-                    Monitor.PulseAll(_lock);
-                }
-                // A Dispose queued behind the failed delivery cannot retry: it
-                // has returned, or it is waiting, and it is idempotent. Finish
-                // the terminal step before waking any waiter, so Pending
-                // completes exactly once and no waiter sees it still open.
-                if (emission.Complete || Array.Exists(abandoned, item => item.Complete))
-                    CompletePendingAfterFailure(completionAlreadyStarted: emission.Complete);
-                foreach (var item in abandoned)
-                {
-                    item.Error = error;
-                    item.Completed.Set();
-                }
-                throw;
+                if (!emission.Waited && drainerError is null)
+                    drainerError = error;
             }
             finally
             {
                 s_deliveryDepth--;
+                WaitForGraph.Shared.ReleaseWaiters(emission);
                 emission.Completed.Set();
             }
         }
+        if (drainerError is not null)
+            ExceptionDispatchInfo.Capture(drainerError).Throw();
     }
+
 }

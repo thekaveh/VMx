@@ -27,8 +27,9 @@ A command is built with an optional `predicate` (`() -> bool` or `(T) -> bool`):
 
 - If `predicate` is null/absent, `CanExecute` returns `true` unconditionally.
 - If `predicate` is present, `CanExecute` returns its result.
-- The predicate MUST NOT raise. If it does, the language flavor MAY treat the result
-  as `false` (defensive) but MUST NOT propagate the exception to the caller.
+- The predicate MUST NOT raise. If it does, `CanExecute` MUST return `false`
+  and MUST NOT propagate the exception to the caller (ADR-0293, `CMD-024`). A
+  Swift predicate is `() -> Bool` and cannot throw.
 
 ## 3. Task semantics
 
@@ -60,39 +61,47 @@ stream-fed: its failure never reaches the trigger's publisher. A
 `RaiseCanExecuteChanged` call is call-fed: C# and Python rethrow the first
 failure after every handler has run. `CompositeCommand` and the command
 decorators forward the event under the same rule. Rust triggers are hubs, so
-the operator form does not apply to Rust.
+the operator form does not apply to Rust. A failing observer of the start notification
+does not stop the run (chapter 03 §3.6, `CMD-023`).
 
 ### 4.1 Recipe: trigger from a hub property change
 
 A common pattern is firing `CanExecuteChanged` whenever a specific ViewModel
-property changes. Compose the hub's `Messages` stream (or the per-flavor
-`PropertyValueChangedMessagesFor` convenience helper) as the trigger:
+property changes. Use `whenPropertyChanged` (chapter 03 §7.2, ADR-0050) as the
+trigger; it emits each `PropertyChangedMessage` that the given sender publishes
+for the given property:
 
 ```
-# C# — filter the hub stream and project to Unit. VMs publish
-# PropertyChangedMessage<IComponentVM>, so match the covariant interface.
-hub.Messages
-   .OfType<IPropertyChangedMessage<IComponentVM>>()
-   .Where(m => ReferenceEquals(m.Sender, this) && m.PropertyName == nameof(IsValid))
-   .Select(_ => Unit.Default)
+# C# — Triggers takes IObservable<Unit>
+hub.WhenPropertyChanged(this, nameof(IsValid)).Select(_ => Unit.Default)
 
 # Python — triggers accept Observable[object]; any emission suffices
-hub.messages.pipe(
-    ops.filter(lambda m: isinstance(m, PropertyChangedMessage)
-                         and m.sender is self
-                         and m.property_name == "is_valid")
-)
+when_property_changed(hub, self, "is_valid")
 
-# TypeScript — same idea
-hub.messages.pipe(
-    filter(m => m instanceof PropertyChangedMessage
-             && m.sender === this
-             && m.propertyName === "isValid"),
-)
+# TypeScript — triggers accept Observable<unknown>
+whenPropertyChanged(hub, this, "isValid")
+
+# Swift — triggers take AnyPublisher<Void, Never>
+hub.whenPropertyChanged(self, "isValid").map { _ in () }.eraseToAnyPublisher()
 ```
 
-No new helper is needed — the existing `triggers` parameter and the
-`Messages`/`messages` stream compose naturally.
+Rust has no `whenPropertyChanged`, and a Rust trigger is a `MessageHub` (§4).
+Subscribe to the hub and forward each matching message to a trigger hub.
+`vm_id` is the sender id of the view-model. Keep the returned `Subscription`:
+dropping it ends the forwarding.
+
+```rust
+let trigger = MessageHub::new();
+let forward = trigger.clone();
+let subscription = hub.subscribe(move |message| {
+    if let Message::PropertyChanged(changed) = message {
+        if changed.sender_id == vm_id && changed.property_name == "is_valid" {
+            forward.send(message.clone());
+        }
+    }
+});
+let command = RelayCommand::builder().action(|| {}).trigger(trigger).build();
+```
 
 ### 4.2 Recipe: selection-driven `CanExecute` (spec v3, ADR-0049)
 
@@ -167,6 +176,7 @@ immutable builder:
 RelayCommand.Builder()
     .Task(() => ...)         // optional
     .Predicate(() => ...)    // optional
+    .BlockedReason(() => ...)   // optional
     .Triggers(observable)    // optional, multiple calls allowed
     .Build()
 ```
@@ -179,9 +189,36 @@ Disposing a relay command makes it inert. After disposal:
 - `Execute` is a no-op and MUST NOT invoke the task.
 - disposal remains idempotent.
 
-This applies equally to parameterized relay commands. A flavor MAY notify
-`CanExecuteChanged` during disposal so bound controls can refresh disabled state;
-the normative state is the post-disposal `CanExecute == false` result.
+This applies equally to parameterized relay commands. Disposing a live relay
+command MUST send exactly one `CanExecuteChanged` notification, after the command
+is inert and before its stream completes, so a bound control shows the disabled
+state (spec v3.30, ADR-0311). A repeated disposal sends nothing.
+
+### 5.1 Blocked reason (spec v3.30, ADR-0330)
+
+Each relay and async command builder takes an optional `BlockedReason(fn)` step,
+where `fn` returns application text or null: `() -> string?`, or `(T) -> string?`
+for a parameterized command. The query `BlockedReason()` returns the reason; a
+parameterized command's query takes the parameter too. The rules are:
+
+1. Without a reason function, `BlockedReason()` returns null and `CanExecute` is
+   unchanged.
+1. `CanExecute` = not disposed, and not in flight (async), and predicate true (or
+   absent), and reason function returns null. The predicate runs first; when it
+   returns false, the reason function still runs for `BlockedReason()` but not for
+   `CanExecute`.
+1. `BlockedReason()` returns null when the command is disposed (it does not call
+   the function) or in flight. Otherwise it returns the function's result.
+1. A failing reason function is treated like a failing predicate (§2): `CanExecute`
+   is false, `BlockedReason()` returns null, and nothing propagates. Rust and Swift
+   closures follow their predicate behavior.
+1. The function is evaluated on each read; nothing is cached.
+1. `CanExecuteChanged` is the only notification. `RaiseCanExecuteChanged()` and
+   triggers cover reason inputs.
+1. Parameterized commands pass the same parameter to the reason function as to the
+   predicate.
+1. The text is application-supplied text or a key. Core never formats or localizes
+   it (ADR-0019).
 
 ## 6. Builder semantics
 
@@ -204,15 +241,31 @@ Three decorator commands wrap one or more inner commands, layering additional
 behavior on top. All three implement `ICommand` and may themselves be composed
 arbitrarily.
 
+A wrapper composes parameterless commands. To wrap a parameterized command,
+first fix its parameter with `WithParameter` (§9.5). The C# and Python wrappers
+also pass the parameter they receive to each inner command (ADR-0329).
+
 ### 8.1 `CompositeCommand`
 
 Aggregates N inner commands. The composite's behavior:
 
 - `CanExecute` returns `true` iff at least one inner command's `CanExecute` returns
   `true`.
-- `Execute` invokes every inner command whose `CanExecute` currently returns `true`.
-  Inner commands whose `CanExecute` returns `false` are skipped.
+- `Execute` visits the inner commands in the order the constructor received
+  them, and invokes each one whose `CanExecute` currently returns `true`. Inner
+  commands whose `CanExecute` returns `false` are skipped.
+- `Execute` does not wait for an asynchronous child. It calls the child's
+  `Execute`, which starts the child's work, and then moves on to the next child.
+  The order in which asynchronous children complete is not specified (ADR-0427).
+- An exception from an inner command's `Execute` propagates to the caller, and
+  the later inner commands do not run (ADR-0269). A Swift `Command.execute()`
+  cannot throw (ADR-0184). Disposal also ends the loop (§8.4).
 - `CanExecuteChanged` fires on any inner command's `CanExecuteChanged`.
+- `BlockedReason()` returns null when the composite is disposed (§8.4) or when
+  `CanExecute` is true. Otherwise it returns the first non-null inner
+  `BlockedReason()`, taken in constructor order, or null when no inner command
+  gives one (ADR-0331). C# and Python pass the parameter to each inner command,
+  as `CanExecute` does.
 
 ### 8.2 `DecoratorCommand`
 
@@ -220,12 +273,27 @@ Wraps a single inner command, layering pre/post actions and an extra can-execute
 gate.
 
 - `CanExecute` returns `inner.CanExecute() && (extraPredicate?.Invoke() ?? true)`.
+
 - `Execute`:
+
   1. If `CanExecute` returns `false`, returns immediately (no pre/post invoked).
   1. Invokes the optional pre-execution action.
   1. Invokes `inner.Execute()`.
-  1. Invokes the optional post-execution action.
+  1. Invokes the optional post-execution action. Once the pre-execution action has
+     run, this step runs exactly once on every exit path, including when
+     `inner.Execute()` throws (§8.4).
+
+  For an asynchronous inner command, `inner.Execute()` returns once the operation
+  has started, so the post-execution action runs before the operation completes.
+  `DecoratorCommand` does not wait for an asynchronous inner command; bind the
+  inner command's `IsExecuting` (§10.2) for busy state (ADR-0354).
+
 - `CanExecuteChanged` fires when `inner.CanExecuteChanged` fires.
+
+- `BlockedReason()` returns null when the decorator is disposed (§8.4). Otherwise
+  it returns the inner command's `BlockedReason()`, or null when the inner command
+  gives none. The extra predicate adds no reason (ADR-0331). C# and Python pass
+  the parameter to the inner command, as `CanExecute` does.
 
 ### 8.3 `ConfirmationDecoratorCommand`
 
@@ -238,6 +306,10 @@ Wraps a single inner command, gating `Execute` on a user-confirmation delegate.
   `inner.Execute()`. If `false`, does nothing.
 - `ExecuteAsync` awaits the confirmation and then, when the inner command is
   asynchronous, awaits the inner operation itself (§8.3.2).
+- `BlockedReason()` returns null when the wrapper is disposed (§8.4). Otherwise it
+  returns the inner command's `BlockedReason()`, or null when the inner command
+  gives none (ADR-0331). C# and Python pass the parameter to the inner command, as
+  `CanExecute` does.
 
 Per ADR-0012, the confirmation delegate is intentionally generic — it does NOT
 depend on the notification service (chapter 16). Consumers may bridge it to
@@ -374,7 +446,10 @@ observed:
   pre-execution action has run, its post-execution action still runs exactly
   once on every exit path, including when disposal skips the inner command, so
   an admitted pre/post pair stays balanced (ADR-0062 §2.5). Exceptions from an
-  admitted pair propagate unchanged. Swift `Command.execute()` cannot throw, so
+  admitted pair propagate unchanged, except that when the inner command throws and
+  the post-execution action then throws, the inner command's exception propagates
+  and the post-execution action's exception is discarded, as chapter 02 §7
+  preserves the first failure (ADR-0354). Swift `Command.execute()` cannot throw, so
   in Swift the inner command adds no throwing exit path (ADR-0184).
 - A confirmation that resolves after disposal, whether `true`, `false`, or
   faulted, invokes no inner command and emits nothing on `errors`, which
@@ -393,6 +468,14 @@ releases them at disposal; a wrapper that exposes a merged or delegated inner
 stream leaves that stream to the inner commands. In Rust, clones of a wrapper
 share its disposal state.
 
+An undisposed wrapper does not stay reachable through its inner commands (spec
+v3.30, ADR-0355). In C#, Python and TypeScript, a wrapper subscribes to its inner
+change streams only while its own change stream has a subscriber, and it releases
+them when its last subscriber leaves. A Swift wrapper holds its inner subscriptions
+without a strong reference to itself, and a Rust wrapper releases them when its
+last clone is dropped. Disposal stays the only way to make a wrapper inert and to
+send its disposal notification.
+
 Disposing a live wrapper MUST send exactly one `CanExecuteChanged`
 notification to the wrapper's own subscribers (spec v3.30, ADR-0222). The
 wrapper is already inert when it notifies, so a subscriber reads
@@ -406,15 +489,26 @@ completes at disposal is flavor-defined (`CMDD-019`).
 
 ## 9. Fluent composition (spec v2.1)
 
-Four fluent helper methods provide ergonomic shortcuts over the decorator
-constructors introduced in §8. Per ADR-0027, these are normative API in every
-active flavor. All four are pure convenience — they produce exactly the same
-object graph as the equivalent explicit constructor call.
+Five fluent helper methods provide ergonomic shortcuts over the decorator
+constructors introduced in §8 and the relay-command builder of §5. Per ADR-0027,
+these are normative API in every active flavor. All five are pure convenience —
+they produce exactly the same object graph as the equivalent explicit constructor
+call.
 
 Per-flavor surface (ADR-0006): C# exposes them as static extension methods on
 `ICommand`; Python as module-level functions; TypeScript as named exports;
 Swift as free functions that take the command first; Rust as methods of the
-`CommandExt` trait, implemented for every cloneable `Command` (ADR-0146).
+`CommandExt` trait, implemented for every cloneable `Command` (ADR-0146). The
+exception is `WithParameter` (§9.5), which takes a parameterized command, so its
+receiver is the flavor's parameterized command type (ADR-0329).
+
+The caller owns each wrapper that a fluent helper returns, as it owns one built with
+the §8 constructor; disposing it never disposes its inner command (§8.4). The C#
+helpers take an optional `track` collection that receives each wrapper they create,
+so one `Dispose` call disposes a whole chain. A C# component VM passes a
+`CompositeDisposable` that it registered with `Own`. `WithParameter` returns a relay
+command (§9.5), which holds its trigger subscription to `cmd` until the caller
+disposes it.
 
 ### 9.1 `Confirm(confirm)`
 
@@ -435,6 +529,15 @@ ship `confirm` as a free function that takes the command first; Rust ships it as
 a method. See ADR-0009
 §"Fluent `Confirm` overload with `INotificationHub`".
 
+**Dialog-service form (ADR-0029, chapter 19 §8, `DIA-008`).** Four flavors
+also ship a helper that builds the delegate from a dialog service. It is
+equivalent to `cmd.Confirm(() => dialogService.Confirm(prompt))`: C#
+`cmd.Confirm(dialogService, prompt)`, an overload of `Confirm`; Python
+`confirm_with_dialog_service(command, dialog_service, prompt)`; TypeScript
+`confirmWithDialogService(command, dialogService, prompt)`; Swift
+`confirmWithDialogService(command, dialog, prompt)`. Rust has none: write
+`command.confirm(move || service.confirm(prompt, None))`.
+
 ### 9.2 `PrecedeWith(other)`
 
 ```
@@ -452,6 +555,11 @@ cmd.SucceedWith(other)
 ```
 
 `cmd` executes first; `other` executes second.
+
+In §9.2 and §9.3, "first" and "second" are invocation order (§8.1). To run
+asynchronous commands one after another, each starting when the previous one has
+completed, await each command's `ExecuteAsync` inside one asynchronous command
+(ADR-0427).
 
 ### 9.4 `WrapWith(predicate?, pre?, post?)`
 
@@ -471,6 +579,23 @@ argument positions.
 
 All three arguments are optional/nullable. Passing all defaults is valid and
 yields a semantically transparent decorator (no extra gate, no pre/post hooks).
+
+### 9.5 `WithParameter(source)` (spec v3.30, ADR-0329)
+
+```
+cmd.WithParameter(source)
+  ≡ RelayCommand.Builder()
+        .Predicate(() => cmd.CanExecute(source()))
+        .Task(() => cmd.Execute(source()))
+        .Triggers(cmd.CanExecuteChanged)
+        .Build()
+```
+
+`cmd` is a parameterized command and `source` a delegate of shape `() -> T`.
+The result is a parameterless relay command (§5) that reads `source()` on each
+`CanExecute` and `Execute`; a failing `source` is a failing predicate (§2). A
+change of the source's value is not observed: raise on `cmd` (§4.3). Disposing
+the result does not dispose `cmd` (ADR-0084).
 
 ## 10. Async command cancellation (spec v3, ADR-0056)
 
@@ -509,17 +634,37 @@ The task receives a **cancellation channel** appropriate to the flavor (chapter
 cancellation token supplied to `ExecuteAsync` where the flavor has an explicit
 caller-supplied token.
 
+`AsyncRelayCommand` has no typed-parameter variant. Its task receives only the
+cancellation channel, and a parameter passed to `Execute`, `ExecuteAsync` or
+`BlockedReason` (§5.1) is ignored, as `RelayCommand` ignores it (§3). C# and
+Python keep the parameter on these entry points for the host command interface
+and so that wrappers such as `ConfirmationDecoratorCommand` (§8.3) can forward
+it; TypeScript, Swift and Rust omit it. An async action that needs an argument
+reads it from view-model state, or each item view-model owns its own
+`AsyncRelayCommand`, which also gives each item its own in-flight gate
+(ADR-0416).
+
 ### 10.2 In-flight state and `CanExecute`
 
 - While an execution is in flight, `CanExecute` returns `false`. The command
   therefore **cannot double-run**: a second `Execute`/`ExecuteAsync` while one is
   pending is gated out and returns as a no-op (§3).
+- `BlockedReason()` returns null while an execution is in flight (§5.1).
+- An execution stays in flight until its body has ended, whatever requested the
+  cancellation: `Cancel()`, disposal, or a cancellation from outside the command
+  (§10.3). The awaiter of an externally cancelled `ExecuteAsync` receives the
+  cancellation after the body has ended, and a further cancellation request while
+  it waits is forwarded to the body (ADR-0267).
 - `CanExecuteChanged` fires when the in-flight state flips — once when execution
   starts and once when it completes (whether by success, cancellation, or fault) —
   so a bound control's enabled state tracks the in-flight state.
 - `IsExecuting` exposes the in-flight flag for direct binding.
 - The completion `CanExecuteChanged` runs where the task completes. The
   command does not marshal it to the caller's thread (chapter 11 §3.1).
+- Disposing a live `AsyncRelayCommand`, idle or in flight, MUST send exactly
+  one `CanExecuteChanged` notification after the command is inert and before
+  its streams complete (spec v3.30, ADR-0311). The completion notification of a
+  run cancelled by the disposal is not sent. A repeated disposal sends nothing.
 
 ### 10.3 Cancellation is non-throwing by default
 
@@ -532,7 +677,9 @@ cancel rather than surfacing an `OperationCanceledException` (C#) /
 non-executing state (`IsExecuting == false`, `CanExecute == true` once any
 predicate again permits it).
 
-A flavor MAY opt into a **throwing mode** (the builder's `ThrowOnCancel()`):
+A consumer MAY opt into a **throwing mode** with the builder's `ThrowOnCancel()`
+(`throw_on_cancel` in Python and Rust, `throwOnCancel` in TypeScript and Swift;
+ADR-0293):
 when enabled, a cancelled `ExecuteAsync` surfaces the flavor's cancellation
 exception to the awaiter instead of completing normally. This mirrors the
 `DIA-007` opt-in clause: non-throwing is the default, throwing is explicitly
@@ -577,23 +724,30 @@ Chapter 12 §6 holds the `CMD` IDs, §18 the `CMDD` IDs, and §30 the `DISP` IDs
 The table maps each ID to the rules of this chapter, and chapter 12 states the
 behavior of each ID.
 
-| IDs                                | Rules                                                                 |
-| ---------------------------------- | --------------------------------------------------------------------- |
-| `CMD-001`..`CMD-003`               | §1 command contract, §2 predicate semantics                           |
-| `CMD-004`                          | §4 triggers                                                           |
-| `CMD-005`                          | §5 `RelayCommand<T>`                                                  |
-| `CMD-006`                          | §3 task semantics                                                     |
-| `CMD-007`                          | §7 fixture (`fixtures/command-truthtable.json`)                       |
-| `CMD-008`..`CMD-011`               | §9 fluent composition                                                 |
-| `CMD-012`                          | §10 async command cancellation (ADR-0056)                             |
-| `CMD-013`                          | §5 relay command disposal (ADR-0068)                                  |
-| `CMD-014`..`CMD-019`               | §4.3 imperative re-evaluation (ADR-0086)                              |
-| `CMD-020`                          | §10.4 task faults (ADR-0195)                                          |
-| `CMD-021`                          | §4 failing `CanExecuteChanged` handlers (ADR-0191)                    |
-| `CMDD-001`..`CMDD-003`             | §8.1 `CompositeCommand`                                               |
-| `CMDD-004`..`CMDD-006`             | §8.2 `DecoratorCommand`                                               |
-| `CMDD-007`..`CMDD-009`             | §8.3 `ConfirmationDecoratorCommand`                                   |
-| `CMDD-010`, `CMDD-018`             | §8.3.1 async gating and the `errors` channel (ADR-0049, ADR-0195)     |
-| `CMDD-011`..`CMDD-013`, `CMDD-019` | §8.4 wrapper disposal (ADR-0134, ADR-0222)                            |
-| `CMDD-014`..`CMDD-017`             | §8.3.2 asynchronous inner commands (ADR-0145)                         |
-| `DISP-002`                         | §5 and §10 repeated disposal of an in-flight async command (ADR-0084) |
+| IDs                                            | Rules                                                                 |
+| ---------------------------------------------- | --------------------------------------------------------------------- |
+| `CMD-001`..`CMD-003`                           | §1 command contract, §2 predicate semantics                           |
+| `CMD-004`                                      | §4 triggers                                                           |
+| `CMD-005`                                      | §5 `RelayCommand<T>`                                                  |
+| `CMD-006`                                      | §3 task semantics                                                     |
+| `CMD-007`                                      | §7 fixture (`fixtures/command-truthtable.json`)                       |
+| `CMD-008`..`CMD-011`                           | §9 fluent composition                                                 |
+| `CMD-012`                                      | §10 async command cancellation (ADR-0056)                             |
+| `CMD-013`                                      | §5 relay command disposal (ADR-0068)                                  |
+| `CMD-014`..`CMD-019`                           | §4.3 imperative re-evaluation (ADR-0086)                              |
+| `CMD-020`                                      | §10.4 task faults (ADR-0195)                                          |
+| `CMD-021`                                      | §4 failing `CanExecuteChanged` handlers (ADR-0191)                    |
+| `CMD-022`                                      | §10.2 in-flight state until the body ends (ADR-0267)                  |
+| `CMD-023`                                      | §10.2 a failing start observer does not cancel the run (ADR-0276)     |
+| `CMD-024`                                      | §2 raising predicate (ADR-0293)                                       |
+| `CMD-025`                                      | §5 and §10.2 disposal notification (ADR-0311)                         |
+| `CMD-026`                                      | §9.5 `WithParameter` (ADR-0329)                                       |
+| `CMD-027`, `CMD-028`                           | §5.1 blocked reason (ADR-0330)                                        |
+| `CMDD-001`..`CMDD-003`, `CMDD-020`             | §8.1 `CompositeCommand` (ADR-0269)                                    |
+| `CMDD-004`..`CMDD-006`                         | §8.2 `DecoratorCommand`                                               |
+| `CMDD-007`..`CMDD-009`                         | §8.3 `ConfirmationDecoratorCommand`                                   |
+| `CMDD-010`, `CMDD-018`                         | §8.3.1 async gating and the `errors` channel (ADR-0049, ADR-0195)     |
+| `CMDD-011`..`CMDD-013`, `CMDD-019`, `CMDD-023` | §8.4 wrapper disposal (ADR-0134, ADR-0222, ADR-0354)                  |
+| `CMDD-014`..`CMDD-017`                         | §8.3.2 asynchronous inner commands (ADR-0145)                         |
+| `CMDD-021`, `CMDD-022`                         | §8.1 to §8.3 blocked reason (ADR-0331)                                |
+| `DISP-002`                                     | §5 and §10 repeated disposal of an in-flight async command (ADR-0084) |

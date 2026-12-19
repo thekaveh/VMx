@@ -13,6 +13,7 @@
 
 import Combine
 import XCTest
+
 @testable import VMx
 
 // MARK: - Shared model
@@ -45,8 +46,9 @@ final class FormVMBuilderTests: XCTestCase {
         // Strict form: canExecute false when clean.
         let sut = FormVM(initial: initial, persister: { (_: TestModel) in }, strict: true)
         XCTAssertFalse(sut.isDirty, "form should be clean at construction")
-        XCTAssertFalse(sut.approveCommand.canExecute(),
-                       "strict form: canExecute must be false when isDirty == false")
+        XCTAssertFalse(
+            sut.approveCommand.canExecute(),
+            "strict form: canExecute must be false when isDirty == false")
 
         // Subscribe to canExecuteChanged before mutating.
         var changed = 0
@@ -57,18 +59,41 @@ final class FormVMBuilderTests: XCTestCase {
 
         sut.setModel(TestModel(name: "Bob", value: 2))
         XCTAssertTrue(sut.isDirty, "form should be dirty after setModel")
-        XCTAssertTrue(sut.approveCommand.canExecute(),
-                      "strict form: canExecute must be true when isDirty == true")
-        XCTAssertEqual(changed, 1, "canExecuteChanged must fire exactly once on the clean→dirty transition")
+        XCTAssertTrue(
+            sut.approveCommand.canExecute(),
+            "strict form: canExecute must be true when isDirty == true")
+        XCTAssertEqual(
+            changed, 1, "canExecuteChanged must fire exactly once on the clean→dirty transition")
 
         // Non-strict (default): approveCommand.canExecute is always true.
         let nonStrict = FormVM(initial: initial, persister: { (_: TestModel) in })
-        XCTAssertTrue(nonStrict.approveCommand.canExecute(),
-                      "non-strict form: canExecute must be true even when not dirty")
+        XCTAssertTrue(
+            nonStrict.approveCommand.canExecute(),
+            "non-strict form: canExecute must be true even when not dirty")
 
         cancellables.removeAll()
         sut.dispose()
         nonStrict.dispose()
+    }
+
+    /// FORM-009 — strict mode does not gate approveAsync.
+    func testForm009_strictModeDoesNotGateApproveAsync() async throws {
+        let recorder = PersistRecorder()
+        let initial = TestModel(name: "Alice", value: 1)
+        let sut = FormVM(initial: initial, persister: recorder.persister, strict: true)
+        XCTAssertFalse(sut.isDirty, "form should be clean at construction")
+        XCTAssertFalse(
+            sut.approveCommand.canExecute(),
+            "strict form: canExecute must be false when isDirty == false")
+
+        // A direct awaited approve is not gated by strict mode (spec/20 §5.3, §9).
+        try await sut.approveAsync()
+
+        XCTAssertEqual(
+            recorder.calls, [initial],
+            "persister must be invoked exactly once with the initial model")
+
+        sut.dispose()
     }
 
     // ── FORM-010 ──────────────────────────────────────────────────────────────
@@ -87,10 +112,12 @@ final class FormVMBuilderTests: XCTestCase {
         }
         try await guardedDeny.executeAsync()
 
-        XCTAssertTrue(sut.isDirty,
-                      "form must remain dirty when confirm returns false")
-        XCTAssertEqual(sut.model, TestModel(name: "Bob", value: 2),
-                       "model must not revert when confirm returns false")
+        XCTAssertTrue(
+            sut.isDirty,
+            "form must remain dirty when confirm returns false")
+        XCTAssertEqual(
+            sut.model, TestModel(name: "Bob", value: 2),
+            "model must not revert when confirm returns false")
 
         // Confirm returns true → revert proceeds.
         let confirmingDeny = ConfirmationDecoratorCommand(sut.denyCommand) {
@@ -98,10 +125,12 @@ final class FormVMBuilderTests: XCTestCase {
         }
         try await confirmingDeny.executeAsync()
 
-        XCTAssertFalse(sut.isDirty,
-                       "form must be clean after confirm-guarded deny with true")
-        XCTAssertEqual(sut.model, initial,
-                       "model must revert to snapshot after confirm-guarded deny with true")
+        XCTAssertFalse(
+            sut.isDirty,
+            "form must be clean after confirm-guarded deny with true")
+        XCTAssertEqual(
+            sut.model, initial,
+            "model must revert to snapshot after confirm-guarded deny with true")
 
         sut.dispose()
     }
@@ -120,8 +149,9 @@ final class FormVMBuilderTests: XCTestCase {
             guard let bve = error as? BuilderValidationError else {
                 return XCTFail("expected BuilderValidationError, got \(type(of: error))")
             }
-            XCTAssertEqual(bve.missingField, "initial",
-                           "BuilderValidationError must name 'initial' when initial is missing")
+            XCTAssertEqual(
+                bve.missingField, "initial",
+                "BuilderValidationError must name 'initial' when initial is missing")
         }
 
         // Missing persister → BuilderValidationError("persister").
@@ -130,8 +160,9 @@ final class FormVMBuilderTests: XCTestCase {
             guard let bve = error as? BuilderValidationError else {
                 return XCTFail("expected BuilderValidationError, got \(type(of: error))")
             }
-            XCTAssertEqual(bve.missingField, "persister",
-                           "BuilderValidationError must name 'persister' when persister is missing")
+            XCTAssertEqual(
+                bve.missingField, "persister",
+                "BuilderValidationError must name 'persister' when persister is missing")
         }
 
         // Both set → build succeeds.
@@ -146,12 +177,15 @@ final class FormVMBuilderTests: XCTestCase {
         let b1 = FormVM<TestModel>.builder()
         let b2 = b1.initial(initial)
         let b3 = b2.persister(noopPersister)
-        XCTAssertNil(try? b1.build(),
-                     "b1 must still fail (no fields set) after b2/b3 were derived")
-        XCTAssertNil(try? b2.build(),
-                     "b2 must still fail (no persister) after b3 was derived")
-        XCTAssertNotNil(try? b3.build(),
-                        "b3 must succeed once both required fields are set")
+        XCTAssertNil(
+            try? b1.build(),
+            "b1 must still fail (no fields set) after b2/b3 were derived")
+        XCTAssertNil(
+            try? b2.build(),
+            "b2 must still fail (no persister) after b3 was derived")
+        XCTAssertNotNil(
+            try? b3.build(),
+            "b3 must succeed once both required fields are set")
     }
 
     // ── FORM-012 ──────────────────────────────────────────────────────────────
@@ -200,15 +234,18 @@ final class FormVMBuilderTests: XCTestCase {
         // checked behaviourally): a deny round-trip must not throw.
         vm.setModel(TestModel(name: "Bob", value: 2))
         XCTAssertTrue(vm.isDirty, "form should be dirty after setModel")
-        XCTAssertTrue(vm.approveCommand.canExecute(),
-                      "strict defaults to false: approveCommand.canExecute must be true when dirty")
+        XCTAssertTrue(
+            vm.approveCommand.canExecute(),
+            "strict defaults to false: approveCommand.canExecute must be true when dirty")
         vm.denyCommand.execute()
-        XCTAssertFalse(vm.isDirty,
-                       "hub default (NullMessageHub) must allow deny without crashing")
+        XCTAssertFalse(
+            vm.isDirty,
+            "hub default (NullMessageHub) must allow deny without crashing")
 
         // strict default is false: canExecute true when not dirty.
-        XCTAssertTrue(vm.approveCommand.canExecute(),
-                      "strict defaults to false: approveCommand.canExecute must be true when not dirty")
+        XCTAssertTrue(
+            vm.approveCommand.canExecute(),
+            "strict defaults to false: approveCommand.canExecute must be true when not dirty")
 
         // Explicit strict(true) overrides the default.
         let strictVm = try FormVM<TestModel>.builder()
@@ -216,8 +253,9 @@ final class FormVMBuilderTests: XCTestCase {
             .persister({ (_: TestModel) in })
             .strict(true)
             .build()
-        XCTAssertFalse(strictVm.approveCommand.canExecute(),
-                       "explicit strict(true) must gate canExecute on isDirty")
+        XCTAssertFalse(
+            strictVm.approveCommand.canExecute(),
+            "explicit strict(true) must gate canExecute on isDirty")
 
         vm.dispose()
         strictVm.dispose()
@@ -231,23 +269,32 @@ final class FormVMBuilderTests: XCTestCase {
         let recorder = PersistRecorder()
         let initial = TestModel(name: "Alice", value: 1)
         let sut = FormVM(initial: initial, persister: recorder.persister)
+        var errorsCompleted = 0
+        var cancellables = Set<AnyCancellable>()
+        sut.errorsChanged
+            .sink(receiveCompletion: { _ in errorsCompleted += 1 }, receiveValue: { _ in })
+            .store(in: &cancellables)
 
         sut.setModel(TestModel(name: "Bob", value: 2))
         XCTAssertTrue(sut.isDirty, "form should be dirty after setModel")
 
         sut.dispose()
+        XCTAssertEqual(errorsCompleted, 1, "dispose must complete errorsChanged")
 
         // approveAsync must be a no-op — persister must not be invoked.
         await (try? sut.approveAsync())
-        XCTAssertEqual(recorder.calls.count, 0,
-                       "persister must not be invoked after dispose")
+        XCTAssertEqual(
+            recorder.calls.count, 0,
+            "persister must not be invoked after dispose")
 
         // denyCommand.execute must not revert the model.
         sut.denyCommand.execute()
-        XCTAssertEqual(sut.model, TestModel(name: "Bob", value: 2),
-                       "denyCommand must not revert model after dispose")
+        XCTAssertEqual(
+            sut.model, TestModel(name: "Bob", value: 2),
+            "denyCommand must not revert model after dispose")
 
         // Dispose is idempotent.
         sut.dispose()
+        cancellables.removeAll()
     }
 }

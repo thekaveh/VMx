@@ -12,14 +12,14 @@ from concurrent.futures import Future
 from typing import Any
 
 from reactivex import Observable
-from reactivex import operators as ops
 from reactivex.internal.exceptions import DisposedException
 from reactivex.subject import Subject
 
 from vmx._asyncio_runner import submit_background
 from vmx._disposal import _run_disposal_steps
+from vmx._late_subscription import completes_after_dispose
 from vmx.commands._disposal_signal import DisposalSignal
-from vmx.commands.protocols import Command, _AsyncCommand
+from vmx.commands.protocols import Command, ReasonedCommand, _AsyncCommand
 
 
 class ConfirmationDecoratorCommand:
@@ -67,15 +67,32 @@ class ConfirmationDecoratorCommand:
         :meth:`execute_async` to observe failures inline. Completes on
         :meth:`dispose`.
         """
-        return self._errors.pipe(ops.as_observable())
+        return completes_after_dispose(self._errors)
 
     def can_execute(self, parameter: Any = None) -> bool:
         # Re-check after the call-out: the inner predicate may dispose this
         # wrapper (spec/04 §8.4).
         return not self._disposed and self._inner.can_execute(parameter) and not self._disposed
 
+    def blocked_reason(self, parameter: Any = None) -> str | None:
+        """Return the inner command's reason (spec §8.3, ADR-0331).
+
+        ``None`` when the decorator is disposed, without reading the inner command,
+        and ``None`` when the inner reason read disposes it (spec §8.4).
+        """
+        if self._disposed:
+            return None
+        inner = self._inner
+        reason = inner.blocked_reason(parameter) if isinstance(inner, ReasonedCommand) else None
+        return None if self._disposed else reason
+
     def execute(self, parameter: Any = None) -> None:
-        """Fire-and-forget. Schedules the confirm flow on the current event loop.
+        """Fire-and-forget. Schedules the confirm flow on the running event loop.
+
+        When no loop runs, the flow goes to the VMx background loop, the daemon
+        thread ``vmx-asyncio-runner``, which VMx starts on first use and never
+        closes. A host that forbids worker threads awaits :meth:`execute_async`
+        on a loop it owns instead.
 
         Once confirmed, the inner command is invoked through its own ``execute()``,
         so an asynchronous inner runs as the inner's own fire-and-forget call and

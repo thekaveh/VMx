@@ -11,7 +11,7 @@ from typing import Any
 from reactivex import Observable
 
 from vmx.commands._disposal_signal import DisposalSignal
-from vmx.commands.protocols import Command
+from vmx.commands.protocols import Command, ReasonedCommand
 
 
 class DecoratorCommand:
@@ -53,21 +53,41 @@ class DecoratorCommand:
         # The extra predicate may dispose the decorator.
         return allowed and not self._disposed
 
+    def blocked_reason(self, parameter: Any = None) -> str | None:
+        """Return the inner command's reason (spec §8.2, ADR-0331).
+
+        ``None`` when the decorator is disposed, without reading the inner command,
+        and ``None`` when the inner reason read disposes it (spec §8.4).
+        """
+        if self._disposed:
+            return None
+        inner = self._inner
+        reason = inner.blocked_reason(parameter) if isinstance(inner, ReasonedCommand) else None
+        return None if self._disposed else reason
+
     def execute(self, parameter: Any = None) -> None:
         if not self.can_execute(parameter):
             return
         if self._pre is not None:
             self._pre()
+        inner_error: BaseException | None = None
         try:
             # The pre-action may dispose the decorator: skip the inner command
             # but keep the admitted pre/post pair balanced (spec §8.4).
             if not self._disposed:
                 self._inner.execute(parameter)
-        finally:
-            # post runs whether or not the inner raised, so that a "busy"
-            # flag set in pre_execute always gets cleared.
+        except BaseException as error:
+            inner_error = error
+        # post runs once on every exit path, so that a "busy" flag set in
+        # pre_execute always gets cleared; the inner failure wins (spec §8.4).
+        try:
             if self._post is not None:
                 self._post()
+        except Exception:
+            if inner_error is None:
+                raise
+        if inner_error is not None:
+            raise inner_error
 
     def dispose(self) -> None:
         """Make the decorator inert (spec §8.4, ADR-0134). Idempotent.

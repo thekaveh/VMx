@@ -202,16 +202,28 @@ def typescript_marker_ids(text: str) -> set[str]:
     return ids
 
 
-def swift_marker_attaches_to_test(lines: list[str], marker_index: int) -> bool:
-    """Return True when a Swift marker is part of a test function doc block."""
+def swift_attached_test_name(lines: list[str], marker_index: int) -> str | None:
+    """Return the name of the test function a Swift marker attaches to, or None.
+
+    A marker attaches when only comment or attribute lines lie between it and a
+    ``func test...`` declaration.
+    """
     for line in lines[marker_index + 1 :]:
         stripped = line.strip()
         if stripped.startswith("func test"):
-            return True
+            # `\w*` (not `\w+`) so a bare `func test()` still yields a name.
+            match = re.match(r"func (test\w*)", stripped)
+            assert match is not None  # startswith("func test") guarantees a match
+            return match.group(1)
         if stripped.startswith("//") or stripped.startswith("@"):
             continue
-        return False
-    return False
+        return None
+    return None
+
+
+def swift_marker_attaches_to_test(lines: list[str], marker_index: int) -> bool:
+    """Return True when a Swift marker is part of a test function doc block."""
+    return swift_attached_test_name(lines, marker_index) is not None
 
 
 def mask_rust_non_code(text: str) -> str:
@@ -287,6 +299,37 @@ def mask_rust_non_code(text: str) -> str:
 
         index += 1
 
+    return "".join(masked)
+
+
+def mask_swift_block_comments(text: str) -> str:
+    """Blank the text of Swift block comments, keeping every line break.
+
+    Swift block comments nest, so ``/* outer /* inner */`` is still open until
+    a second ``*/`` closes it. Line comments are left intact, because ``///`` is
+    the marker syntax. String literals are not tracked.
+    """
+    masked = list(text)
+    depth = 0
+    index = 0
+    while index < len(text):
+        if depth == 0 and text.startswith("//", index):
+            newline = text.find("\n", index)
+            index = len(text) if newline == -1 else newline
+            continue
+        if text.startswith("/*", index):
+            depth += 1
+            width = 2
+        elif depth and text.startswith("*/", index):
+            depth -= 1
+            width = 2
+        else:
+            width = 1
+        if depth or width == 2:
+            for position in range(index, index + width):
+                if masked[position] != "\n":
+                    masked[position] = " "
+        index += width
     return "".join(masked)
 
 

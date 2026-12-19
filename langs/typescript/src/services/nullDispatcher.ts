@@ -1,3 +1,6 @@
+import { queueScheduler, type SchedulerLike } from "rxjs";
+import type { IDispatcher } from "./dispatcher.js";
+
 /**
  * NullDispatcher — null-object variant of IDispatcher.
  *
@@ -6,9 +9,6 @@
  * Both schedulers are queueScheduler, which executes scheduled work
  * synchronously on the calling thread (no microtask, no macrotask hop).
  */
-import { queueScheduler, type SchedulerLike } from "rxjs";
-import type { IDispatcher } from "./dispatcher.js";
-
 export class NullDispatcher implements IDispatcher {
   /** Shared singleton instance. */
   static readonly INSTANCE: NullDispatcher = new NullDispatcher();

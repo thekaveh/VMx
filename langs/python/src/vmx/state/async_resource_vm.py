@@ -7,13 +7,15 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import logging
 from collections.abc import Awaitable, Callable
 from enum import Enum
 from threading import RLock
-from typing import Generic, Literal, TypeAlias, TypeVar
+from typing import Final, Generic, Literal, TypeAlias, TypeVar
 
 from vmx._asyncio_runner import post_to_loop
 from vmx._disposal import _run_disposal_steps
+from vmx._subscriber_failures import log_stream_fed_failure
 from vmx.commands.async_relay_command import AsyncRelayCommand
 from vmx.commands.relay_command import RelayCommand
 from vmx.components.base import _ComponentVMBase
@@ -23,7 +25,11 @@ from vmx.messages.protocols import Message
 from vmx.services.dispatcher import Dispatcher
 from vmx.services.message_hub import MessageHubProto
 
+_logger = logging.getLogger(__name__)
+
+
 T = TypeVar("T")
+D = TypeVar("D")
 
 
 class AsyncResourceStatus(str, Enum):
@@ -44,12 +50,20 @@ class AsyncResourceIdle(Generic[T]):
         default=AsyncResourceStatus.IDLE, init=False
     )
 
+    def value_or(self, fallback: D) -> T | D:
+        """Return ``fallback``: this state carries no value."""
+        return fallback
+
 
 @dataclasses.dataclass(frozen=True)
 class AsyncResourceLoading(Generic[T]):
     status: Literal[AsyncResourceStatus.LOADING] = dataclasses.field(
         default=AsyncResourceStatus.LOADING, init=False
     )
+
+    def value_or(self, fallback: D) -> T | D:
+        """Return ``fallback``: this state carries no value."""
+        return fallback
 
 
 @dataclasses.dataclass(frozen=True)
@@ -59,6 +73,10 @@ class AsyncResourceLoadingWithValue(Generic[T]):
         default=AsyncResourceStatus.LOADING, init=False
     )
 
+    def value_or(self, fallback: D) -> T | D:
+        """Return the carried value, even when it is ``None``."""
+        return self.value
+
 
 @dataclasses.dataclass(frozen=True)
 class AsyncResourceReady(Generic[T]):
@@ -66,6 +84,10 @@ class AsyncResourceReady(Generic[T]):
     status: Literal[AsyncResourceStatus.READY] = dataclasses.field(
         default=AsyncResourceStatus.READY, init=False
     )
+
+    def value_or(self, fallback: D) -> T | D:
+        """Return the carried value, even when it is ``None``."""
+        return self.value
 
 
 @dataclasses.dataclass(frozen=True)
@@ -75,6 +97,10 @@ class AsyncResourceError(Generic[T]):
         default=AsyncResourceStatus.ERROR, init=False
     )
 
+    def value_or(self, fallback: D) -> T | D:
+        """Return ``fallback``: this state carries no value."""
+        return fallback
+
 
 @dataclasses.dataclass(frozen=True)
 class AsyncResourceErrorWithValue(Generic[T]):
@@ -83,6 +109,10 @@ class AsyncResourceErrorWithValue(Generic[T]):
     status: Literal[AsyncResourceStatus.ERROR] = dataclasses.field(
         default=AsyncResourceStatus.ERROR, init=False
     )
+
+    def value_or(self, fallback: D) -> T | D:
+        """Return the carried value, even when it is ``None``."""
+        return self.value
 
 
 AsyncResourceState: TypeAlias = (
@@ -132,6 +162,22 @@ def _value_of(state: StableAsyncResourceState[T]) -> _PresentValue[T] | _AbsentV
     return _ABSENT_VALUE
 
 
+class _Unset(Enum):
+    """Marks an omitted optional argument, so that None stays a legal seed."""
+
+    UNSET = "unset"
+
+
+_UNSET: Final = _Unset.UNSET
+
+
+class _StartIntent(Enum):
+    LOAD = "load"
+    RELOAD = "reload"
+    REFRESH = "refresh"
+    ENSURE_LOADED = "ensure_loaded"
+
+
 class AsyncResourceVM(Generic[T], _ComponentVMBase):
     """Component viewmodel for one cancellable asynchronously acquired value."""
 
@@ -145,6 +191,7 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
         hint: str = "",
         retention: AsyncResourceRetention = AsyncResourceRetention.DISCARD_PREVIOUS,
         cleanup_value: Callable[[T], None] | None = None,
+        initial_value: T | _Unset = _UNSET,
     ) -> None:
         super().__init__(
             name=name,
@@ -171,6 +218,13 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
         self._cancel_command = (
             RelayCommand.builder().task(self.cancel).predicate(self._can_cancel).build()
         )
+        # A seed is the accepted value of a VM that was never loaded (ARES-018, ARES-019).
+        # It is set last, so a construction that raises earlier never reaches it, and no
+        # notification is published. Presence decides seeding, not the value.
+        if initial_value is not _UNSET:
+            seeded: AsyncResourceReady[T] = AsyncResourceReady(initial_value)
+            self._state = seeded
+            self._stable_state = seeded
 
     @property
     def type(self) -> ViewModelType:
@@ -193,14 +247,21 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
         return self._cancel_command
 
     async def load(self) -> None:
-        if not self._can_load():
-            return
-        await self._start()
+        await self._start(_StartIntent.LOAD)
 
     async def reload(self) -> None:
-        if not self._can_reload():
-            return
-        await self._start()
+        await self._start(_StartIntent.RELOAD)
+
+    async def refresh(self) -> None:
+        """Load from Idle; reload from Loading, Ready or Error. Silent no-op when disposed."""
+        await self._start(_StartIntent.REFRESH)
+
+    async def ensure_loaded(self) -> None:
+        """Load from Idle; retry from Error; start nothing in Loading or Ready.
+
+        Never waits for the current operation. Silent no-op when disposed.
+        """
+        await self._start(_StartIntent.ENSURE_LOADED)
 
     def cancel(self) -> None:
         with self._resource_gate:
@@ -224,6 +285,38 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
             # Cancellation is nonthrowing; state rollback remains authoritative.
             pass
 
+    def reset(self) -> None:
+        """Return to Idle from Loading, Ready or Error and release the held value.
+
+        Silent no-op from Idle and after dispose. Never calls the loader.
+        """
+        with self._resource_gate:
+            if self._is_inert() or self._state.status is AsyncResourceStatus.IDLE:
+                return
+            self._operation_identity += 1
+            identity = self._operation_identity
+            operation = self._operation
+            self._operation = None
+            accepted = _value_of(self._stable_state)
+            idle: AsyncResourceIdle[T] = AsyncResourceIdle()
+            self._stable_state = idle
+            self._state = idle
+        if operation is not None:
+            self._cancel_operation(operation)
+        # Cancel the old wrappers before the Idle publication can admit new work.
+        for command in (self._load_command, self._reload_command):
+            try:
+                command.cancel()
+            except BaseException:
+                pass
+        if isinstance(accepted, _PresentValue):
+            self._cleanup(accepted.value)
+        try:
+            self._publish_state(identity, idle)
+        except BaseException:
+            # Reset is nonthrowing; the Idle state is authoritative.
+            pass
+
     def _is_inert(self) -> bool:
         # The base publishes DISPOSED before _on_dispose() sets _resource_disposed,
         # so an observer of that publication sees only the status (ADR-0244).
@@ -241,9 +334,23 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
         with self._resource_gate:
             return not self._resource_disposed and self._state.status is AsyncResourceStatus.LOADING
 
-    async def _start(self) -> None:
+    def _admits(self, intent: _StartIntent) -> bool:
+        # Call only while holding _resource_gate.
+        if self._is_inert():
+            return False
+        status = self._state.status
+        if intent is _StartIntent.LOAD:
+            return status is AsyncResourceStatus.IDLE
+        if intent is _StartIntent.RELOAD:
+            return status is not AsyncResourceStatus.IDLE
+        if intent is _StartIntent.ENSURE_LOADED:
+            return status is AsyncResourceStatus.IDLE or status is AsyncResourceStatus.ERROR
+        # REFRESH: Idle loads and every other live state reloads.
+        return True
+
+    async def _start(self, intent: _StartIntent) -> None:
         with self._resource_gate:
-            if self._is_inert():
+            if not self._admits(intent):
                 return
             previous_operation = self._operation
             self._operation = None
@@ -293,6 +400,14 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
             return
         try:
             self._publish_state(identity, loading)
+        except Exception:
+            # The Loading publication is stream-fed (spec/03 §3.6): an observer
+            # failure is logged, and the load continues (ADR-0276).
+            log_stream_fed_failure(
+                _logger,
+                "AsyncResourceVM.loading",
+                "observer raised on the Loading publication; isolating per ADR-0276",
+            )
         except BaseException:
             self._rollback(operation)
             self._cancel_operation(operation)

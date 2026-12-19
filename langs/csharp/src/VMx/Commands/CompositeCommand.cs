@@ -13,10 +13,10 @@ namespace VMx.Commands;
 /// <item><c>CanExecuteChanged</c> fires when any inner's CanExecuteChanged fires.</item>
 /// </list>
 /// </summary>
-public sealed class CompositeCommand : ICommand, IDisposable
+public sealed class CompositeCommand : ICommand, IReasonedCommand, IDisposable
 {
     private readonly ICommand[] _inner;
-    private readonly List<EventHandler> _innerHandlers = new();
+    private readonly ForwardedChangeEvent _changes;
     private int _disposed;
 
     /// <summary>Creates a new <see cref="CompositeCommand"/> over the given inner commands.</summary>
@@ -35,17 +35,15 @@ public sealed class CompositeCommand : ICommand, IDisposable
         if (Array.IndexOf(commands, null) >= 0)
             throw new ArgumentException("Inner commands must not be null.", nameof(inner));
         _inner = commands;
-        foreach (var c in _inner)
-        {
-            EventHandler handler = (sender, args) =>
-                FanOut.Raise(CanExecuteChanged, h => h(this, args))?.Throw();
-            _innerHandlers.Add(handler);
-            c.CanExecuteChanged += handler;
-        }
+        _changes = new ForwardedChangeEvent(this, _inner);
     }
 
     /// <inheritdoc/>
-    public event EventHandler? CanExecuteChanged;
+    public event EventHandler? CanExecuteChanged
+    {
+        add => _changes.Add(value);
+        remove => _changes.Remove(value);
+    }
 
     private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
@@ -57,6 +55,28 @@ public sealed class CompositeCommand : ICommand, IDisposable
             if (c.CanExecute(parameter))
                 return !IsDisposed;
         return false;
+    }
+
+    /// <summary>
+    /// Returns the first non-null reason of the inner commands, in child order, while
+    /// <see cref="CanExecute"/> is false, and null otherwise (spec/04 §8.1, ADR-0331). Returns
+    /// null when the composite is disposed, before it reads any inner command.
+    /// </summary>
+    /// <param name="parameter">The parameter that each inner command's reason receives, as
+    /// <see cref="CanExecute"/> passes it to each inner command.</param>
+    public string? BlockedReason(object? parameter)
+    {
+        if (IsDisposed) return null;
+        // An inner predicate may dispose the composite during CanExecute.
+        if (CanExecute(parameter) || IsDisposed) return null;
+        foreach (var c in _inner)
+        {
+            var reason = (c as IReasonedCommand)?.BlockedReason(parameter);
+            // An inner reason function may dispose the composite: read no later child then.
+            if (IsDisposed) return null;
+            if (reason is not null) return reason;
+        }
+        return null;
     }
 
     /// <inheritdoc/>
@@ -82,8 +102,6 @@ public sealed class CompositeCommand : ICommand, IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        for (var i = 0; i < _inner.Length; i++)
-            _inner[i].CanExecuteChanged -= _innerHandlers[i];
-        FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty))?.Throw();
+        FanOut.Raise(_changes.Close(), handler => handler(this, EventArgs.Empty))?.Throw();
     }
 }

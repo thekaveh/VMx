@@ -1,6 +1,6 @@
 # ADR 0120 — Preserve Rust's ID-based message sender identity
 
-**Status:** Accepted (2026-07-18)
+**Status:** Accepted (2026-07-18; §2 amended by ADR-0322)
 **Spec version:** clarified in 3.22.0
 **Clarifies:** [ADR-0009](0009-cross-flavor-divergence-catalogue.md), [ADR-0080](0080-rust-flavor-feasibility.md)
 

@@ -1,3 +1,4 @@
+import Combine
 //
 // NotificationsVM — bounded, keyed notification collection.
 //
@@ -17,7 +18,6 @@
 // `_notifyPropertyChanged` are `public` on `ComponentVMBase`.
 //
 import Foundation
-import Combine
 import VMx
 
 /// Bounded view-model list for in-flight notifications.
@@ -218,28 +218,45 @@ public final class NotificationsVM: ComponentVMBase {
         fileprivate init() {}
 
         public func name(_ value: String) -> NotificationsVMBuilder {
-            var c = self; c._name = value; return c
+            var c = self
+            c._name = value
+            return c
         }
         public func hint(_ value: String) -> NotificationsVMBuilder {
-            var c = self; c._hint = value; return c
+            var c = self
+            c._hint = value
+            return c
         }
-        public func services(hub: MessageHubProtocol, dispatcher: Dispatcher) -> NotificationsVMBuilder {
-            var c = self; c._hub = hub; c._dispatcher = dispatcher; return c
+        public func services(hub: MessageHubProtocol, dispatcher: Dispatcher)
+            -> NotificationsVMBuilder
+        {
+            var c = self
+            c._hub = hub
+            c._dispatcher = dispatcher
+            return c
         }
         public func notificationHub(_ hub: NotificationHubProtocol) -> NotificationsVMBuilder {
-            var c = self; c._notificationHub = hub; return c
+            var c = self
+            c._notificationHub = hub
+            return c
         }
         /// Scheduler for the notification lifespans (default `DispatchQueue.main`).
         public func scheduler(_ scheduler: any NotificationScheduler) -> NotificationsVMBuilder {
-            var c = self; c._scheduler = scheduler; return c
+            var c = self
+            c._scheduler = scheduler
+            return c
         }
         /// Overrides the per-notification lifespan (default: 60 s from `NotificationVM`).
         public func lifespan(_ value: TimeInterval) -> NotificationsVMBuilder {
-            var c = self; c._lifespan = value; return c
+            var c = self
+            c._lifespan = value
+            return c
         }
         /// Overrides the cap (default `defaultCap` = 5).
         public func cap(_ value: Int) -> NotificationsVMBuilder {
-            var c = self; c._cap = value; return c
+            var c = self
+            c._cap = value
+            return c
         }
 
         /// Validates required fields and constructs a `NotificationsVM`.
@@ -248,8 +265,12 @@ public final class NotificationsVM: ComponentVMBase {
         public func build() throws -> NotificationsVM {
             guard let name = _name else { throw BuilderValidationError(missingField: "name") }
             guard let hub = _hub else { throw BuilderValidationError(missingField: "hub") }
-            guard let dispatcher = _dispatcher else { throw BuilderValidationError(missingField: "dispatcher") }
-            guard let notifHub = _notificationHub else { throw BuilderValidationError(missingField: "notificationHub") }
+            guard let dispatcher = _dispatcher else {
+                throw BuilderValidationError(missingField: "dispatcher")
+            }
+            guard let notifHub = _notificationHub else {
+                throw BuilderValidationError(missingField: "notificationHub")
+            }
             return NotificationsVM(
                 name: name, hint: _hint,
                 hub: hub, dispatcher: dispatcher,

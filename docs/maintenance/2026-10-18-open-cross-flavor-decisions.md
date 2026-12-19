@@ -35,16 +35,7 @@ predicate, item supplier and `Filtered` subscribers), and command
 - A failing `SearchableState` predicate keeps the last snapshot, and a later
   valid term recomputes as usual.
 
-One case stays open: a throwing `DerivedProperty` transform or a failing source
-(#374).
-
-| Flavor     | Throwing transform or failing source       |
-| ---------- | ------------------------------------------ |
-| C#         | Unhandled `OnError` is rethrown; detaches  |
-| Python     | Default `on_error` raises; detaches        |
-| TypeScript | The stream errors; detaches                |
-| Swift      | Not possible: sources are `Never`-failing  |
-| Rust       | Panic is caught; the value does not update |
+The transform and source case is decided by ADR-0358 (chapter 15 §4.2).
 
 ### 1.3. Rollback failure loses the original failure in Swift and Rust
 
@@ -101,22 +92,24 @@ None. ADR-0173 returned the two ignored COMP-026 Rust tests to the suite.
 ## 5. Related records
 
 - Rust parity backlog: [Rust parity status](2026-07-16-rust-capability-parity.md),
-  §12.7 (a recorded difference). §12.14 is closed by ADR-0227, and ADR-0227 §5
-  records the Python and Swift join-failure divergences.
+  §12.7 (a recorded difference). §12.14 is closed by ADR-0227, and ADR-0227 §5 records the outcome of each follow-up: the Python and Swift
+  join-failure channels are accepted under spec/02 §6, and the two raced-start
+  bugs are #2590 and #2591.
 - ADR-0201 decides the Notes Showcase selection, unsaved-edit, Save and theme
   policies (#1331).
 
 ## 6. Closed items
 
-| Item      | Title                                                                                         | Closed by | Pull request                                       |
-| --------- | --------------------------------------------------------------------------------------------- | --------- | -------------------------------------------------- |
-| §1.1      | Async resource: cancelling a discard-mode retry from `Error`                                  | ADR-0228  | [#1980](https://github.com/thekaveh/VMx/pull/1980) |
-| §1.4      | Notifications of an update nested in a form callback                                          | ADR-0180  | [#1239](https://github.com/thekaveh/VMx/pull/1239) |
-| §2.3      | Duplicate dictionary key error                                                                | ADR-0214  | [#1522](https://github.com/thekaveh/VMx/pull/1522) |
-| §2.6      | `SetModel` while approval publishes                                                           | ADR-0174  | [#1211](https://github.com/thekaveh/VMx/pull/1211) |
-| §2.7      | Initial-current selector input after late adds                                                | ADR-0218  | [#1540](https://github.com/thekaveh/VMx/pull/1540) |
-| §2.8      | Removing a child during the construct walk                                                    | ADR-0186  | [#1493](https://github.com/thekaveh/VMx/pull/1493) |
-| §2.9      | Selecting from a composite's own structural transaction                                       | ADR-0173  | [#1212](https://github.com/thekaveh/VMx/pull/1212) |
-| §2.10     | Cross-thread membership admission                                                             | ADR-0187  | [#1493](https://github.com/thekaveh/VMx/pull/1493) |
-| §2.11     | Lifecycle call during a container's inline dispose cascade                                    | ADR-0175  | [#1216](https://github.com/thekaveh/VMx/pull/1216) |
-| §3 (part) | Swift: throwing inner command in CMDD-010 and CMDD-013, and the FORM-035/036 deny snapshotter | ADR-0184  | [#1490](https://github.com/thekaveh/VMx/pull/1490) |
+| Item        | Title                                                                                         | Closed by | Pull request                                       |
+| ----------- | --------------------------------------------------------------------------------------------- | --------- | -------------------------------------------------- |
+| §1.1        | Async resource: cancelling a discard-mode retry from `Error`                                  | ADR-0228  | [#1980](https://github.com/thekaveh/VMx/pull/1980) |
+| §1.4        | Notifications of an update nested in a form callback                                          | ADR-0180  | [#1239](https://github.com/thekaveh/VMx/pull/1239) |
+| §2.3        | Duplicate dictionary key error                                                                | ADR-0214  | [#1522](https://github.com/thekaveh/VMx/pull/1522) |
+| §2.6        | `SetModel` while approval publishes                                                           | ADR-0174  | [#1211](https://github.com/thekaveh/VMx/pull/1211) |
+| §2.7        | Initial-current selector input after late adds                                                | ADR-0218  | [#1540](https://github.com/thekaveh/VMx/pull/1540) |
+| §2.8        | Removing a child during the construct walk                                                    | ADR-0186  | [#1493](https://github.com/thekaveh/VMx/pull/1493) |
+| §2.9        | Selecting from a composite's own structural transaction                                       | ADR-0173  | [#1212](https://github.com/thekaveh/VMx/pull/1212) |
+| §2.10       | Cross-thread membership admission                                                             | ADR-0187  | [#1493](https://github.com/thekaveh/VMx/pull/1493) |
+| §2.11       | Lifecycle call during a container's inline dispose cascade                                    | ADR-0175  | [#1216](https://github.com/thekaveh/VMx/pull/1216) |
+| §3 (part)   | Swift: throwing inner command in CMDD-010 and CMDD-013, and the FORM-035/036 deny snapshotter | ADR-0184  | [#1490](https://github.com/thekaveh/VMx/pull/1490) |
+| §1.2 (part) | Throwing `DerivedProperty` transform or failing source                                        | ADR-0358  | this pull request                                  |

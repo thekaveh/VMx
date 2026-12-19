@@ -2,6 +2,7 @@
 //!
 //! Spec: `spec/06-composite-vm.md` §Search / filter; ADR-0014, ADR-0219.
 
+use crate::MessageStream;
 use std::time::Duration;
 
 use super::{
@@ -18,7 +19,7 @@ const DEFAULT_DEBOUNCE: Duration = Duration::from_secs(1);
 fn filtered_message() -> Message {
     Message::Custom {
         sender_id: 0,
-        sender_name: "SearchableState".to_string(),
+        sender_name: "SearchableState".into(),
         name: "filtered".to_string(),
     }
 }
@@ -128,6 +129,9 @@ impl<T: Clone + Send + Sync + 'static> SearchableState<T> {
     /// A zero debounce sends the `filtered` message before
     /// [`set_search_term`](Self::set_search_term) returns. Call this before
     /// first use.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier debounce, so call this before you clone or share the handle.
     pub fn with_debounce(mut self, debounce: Duration) -> Self {
         self.debounce = debounce;
         self
@@ -137,8 +141,10 @@ impl<T: Clone + Send + Sync + 'static> SearchableState<T> {
     /// [`SystemScheduler`]; a test passes a
     /// [`VirtualTimeScheduler`](crate::VirtualTimeScheduler).
     ///
-    /// Call this before first use: it cancels a pending term delivery, and a
-    /// clone made before this call keeps the previous scheduler.
+    /// Call this before first use: it cancels a pending term delivery.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps the
+    /// previous scheduler, so call this before you clone or share the handle.
     pub fn with_scheduler(mut self, scheduler: impl Scheduler) -> Self {
         self.term_delivery.cancel();
         self.term_delivery = DelayedTask::new(scheduler);
@@ -220,8 +226,8 @@ impl<T: Clone + Send + Sync + 'static> SearchableState<T> {
     }
 
     /// Returns the hub that announces filtered-projection changes.
-    pub fn filtered_changed(&self) -> MessageHub {
-        self.filtered_changed.clone()
+    pub fn filtered_changed(&self) -> MessageStream {
+        self.filtered_changed.clone().into()
     }
 
     /// Stops source observation, cancels a pending term delivery and

@@ -1,11 +1,3 @@
-/**
- * ForwardingComponentVM<M> — forwarding decorator for IComponentVMOf<M>.
- *
- * Every member delegates to the wrapped VM by default.
- * Subclasses override individual members to customize behavior.
- *
- * See spec/09-forwarding.md §ForwardingComponentVM.
- */
 import type { Observable } from "rxjs";
 import type { ConstructionStatus } from "../lifecycle/status.js";
 import type { IComponentVMOf, ViewModelType } from "../components/types.js";
@@ -24,6 +16,14 @@ function requireComponentVMBase(wrapped: unknown, action: string): ComponentVMBa
   return wrapped;
 }
 
+/**
+ * ForwardingComponentVM<M> — forwarding decorator for IComponentVMOf<M>.
+ *
+ * Every member delegates to the wrapped VM by default.
+ * Subclasses override individual members to customize behavior.
+ *
+ * See spec/09-forwarding.md §ForwardingComponentVM.
+ */
 export class ForwardingComponentVM<M> extends ForwardingVMBase implements IComponentVMOf<M> {
   protected readonly _wrapped: IComponentVMOf<M>;
 
@@ -96,6 +96,7 @@ export class ForwardingComponentVM<M> extends ForwardingVMBase implements ICompo
   get modeledHint(): string { return this._wrapped.modeledHint; }
   republishModel(): void { this._wrapped.republishModel(); }
   get propertyChanged(): Observable<string> { return this._wrapped.propertyChanged; }
+  /* eslint-disable @typescript-eslint/no-unsafe-class-instance-assignment -- the wrapped VM's command members are RelayCommand instances; the decorator forwards them unchanged */
   get selectCommand(): RelayCommand { return this._wrapped.selectCommand as RelayCommand; }
   get deselectCommand(): RelayCommand { return this._wrapped.deselectCommand as RelayCommand; }
   get selectNextCommand(): RelayCommand { return this._wrapped.selectNextCommand as RelayCommand; }
@@ -103,6 +104,7 @@ export class ForwardingComponentVM<M> extends ForwardingVMBase implements ICompo
     return this._wrapped.selectPreviousCommand as RelayCommand;
   }
   get reconstructCommand(): RelayCommand { return this._wrapped.reconstructCommand as RelayCommand; }
+  /* eslint-enable @typescript-eslint/no-unsafe-class-instance-assignment */
 
   /** @deprecated Forwards `ComponentVMBase._setIsCurrent` to the wrapped VM. */
   override _setIsCurrent(value: boolean): void {

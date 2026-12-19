@@ -8,6 +8,12 @@ internal interface IComponentVMInternals
 {
     IParentCompositeVM? Parent { get; }
     IComponentVM OwnershipIdentity { get; }
+
+    /// <summary>
+    /// The view-model that registered this one with <c>OwnMember</c>, until
+    /// that view-model takes its members for disposal (spec/02 §7.1, ADR-0403).
+    /// </summary>
+    IComponentVM? MemberOwner { get; set; }
     void SetParent(IParentCompositeVM? parent);
     bool CommitIsCurrent(bool value);
     void PublishIsCurrent();

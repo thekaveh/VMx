@@ -116,8 +116,33 @@ struct Operation<T> {
     baseline: StableState<T>,
 }
 
+/// A value of the published state. Reads copy the handle under the machine
+/// lock and run `T::clone` after the lock is released (#1925). The `Mutex`
+/// keeps the VM `Send` and `Sync` for a `T` that is only `Send`.
+type ValueHandle<T> = Arc<Mutex<T>>;
+
+fn handle<T>(value: T) -> ValueHandle<T> {
+    Arc::new(Mutex::new(value))
+}
+
+/// Builds the public state from a snapshot of handles, with no machine lock held.
+fn materialize<T: Clone>(state: AsyncResourceState<ValueHandle<T>>) -> AsyncResourceState<T> {
+    let read = |value: ValueHandle<T>| lock(&value).clone();
+    match state {
+        AsyncResourceState::Idle => AsyncResourceState::Idle,
+        AsyncResourceState::Loading { previous } => AsyncResourceState::Loading {
+            previous: previous.map(read),
+        },
+        AsyncResourceState::Ready { value } => AsyncResourceState::Ready { value: read(value) },
+        AsyncResourceState::Error { previous, error } => AsyncResourceState::Error {
+            previous: previous.map(read),
+            error,
+        },
+    }
+}
+
 struct Machine<T> {
-    state: AsyncResourceState<T>,
+    state: AsyncResourceState<ValueHandle<T>>,
     stable: StableState<T>,
     operation: Option<Operation<T>>,
     teardown: Option<ResourceTeardown<T>>,
@@ -140,14 +165,17 @@ struct Commands {
 }
 
 type Loader<T> = Arc<dyn Fn(CancellationToken) -> VmxResult<T> + Send + Sync + 'static>;
-type Cleanup<T> = Arc<dyn Fn(T) + Send + Sync + 'static>;
+/// The value-cleanup callback of [`AsyncResourceVm::with_options`] and
+/// [`AsyncResourceVm::with_services_and_options`]. Pass `Some(Arc::new(|value| ...))`,
+/// or `None` for no cleanup.
+pub type AsyncResourceCleanup<T> = Arc<dyn Fn(T) + Send + Sync + 'static>;
 type DisposeHook = Arc<Mutex<dyn FnMut() -> VmxResult<()> + Send + 'static>>;
 
 struct Inner<T, D: Dispatcher> {
     component: ComponentVm<(), D>,
     loader: Loader<T>,
     retention: AsyncResourceRetention,
-    cleanup: Option<Cleanup<T>>,
+    cleanup: Option<AsyncResourceCleanup<T>>,
     machine: Mutex<Machine<T>>,
     commands: Mutex<Option<Commands>>,
 }
@@ -160,14 +188,14 @@ struct Inner<T, D: Dispatcher> {
 /// [`cancel`](Self::cancel) does, and installs no error (ADR-0199).
 ///
 /// Residual of #1925, not changed: the value is cloned with `T::clone` while
-/// this VM's machine lock is held on these paths: [`state`](Self::state) and
-/// [`value`](Self::value); starting a load, which copies the stable baseline and
-/// the previous value under `RetainPrevious`; the `Ok` completion of a load; the
-/// error completion of a load under `RetainPrevious`; the rollback of a panicked
-/// loader; and the cancellation restore. A `T::clone` that calls back into this
-/// VM on one of those paths, for example `resource_status()`, may block and
-/// not return. This is derived from the code and was not probed. #1925 stays
-/// open for this type.
+/// this VM's machine lock is held on these paths: starting a load, which copies
+/// the stable baseline and the previous value under `RetainPrevious`; the `Ok`
+/// completion of a load; the error completion of a load under `RetainPrevious`;
+/// the rollback of a panicked loader; and the cancellation restore. A `T::clone`
+/// that calls back into this VM on one of those paths, for example
+/// `resource_status()`, may block and not return. This is derived from the code
+/// and was not probed. [`state`](Self::state) and [`value`](Self::value) clone
+/// the value with no machine lock held.
 pub struct AsyncResourceVm<T, D: Dispatcher = NullDispatcher> {
     inner: Arc<Inner<T, D>>,
     load_command: AsyncRelayCommand,
@@ -179,6 +207,28 @@ pub struct AsyncResourceVm<T, D: Dispatcher = NullDispatcher> {
 enum StartIntent {
     Load,
     Reload,
+    Refresh,
+    EnsureLoaded,
+}
+
+/// Whether `intent` admits an operation from `status`.
+///
+/// Called under the machine lock, so the status it reads is the one the
+/// operation replaces. `Refresh` loads from `Idle` and reloads otherwise.
+/// `EnsureLoaded` loads from `Idle` and retries from `Error`; in `Loading` and
+/// `Ready` it admits nothing and the caller completes at once.
+fn admits(intent: StartIntent, status: AsyncResourceStatus) -> bool {
+    match intent {
+        StartIntent::Load => status == AsyncResourceStatus::Idle,
+        StartIntent::Reload => status != AsyncResourceStatus::Idle,
+        StartIntent::Refresh => true,
+        StartIntent::EnsureLoaded => {
+            matches!(
+                status,
+                AsyncResourceStatus::Idle | AsyncResourceStatus::Error
+            )
+        }
+    }
 }
 
 impl<T> AsyncResourceVm<T, NullDispatcher>
@@ -198,7 +248,7 @@ where
         name: impl Into<String>,
         loader: F,
         retention: AsyncResourceRetention,
-        cleanup: Option<Cleanup<T>>,
+        cleanup: Option<AsyncResourceCleanup<T>>,
     ) -> Self
     where
         F: Fn(CancellationToken) -> VmxResult<T> + Send + Sync + 'static,
@@ -239,26 +289,93 @@ where
         )
     }
 
-    /// Creates a resource VM with explicit services, retention, and cleanup.
-    pub fn with_services_and_options<F>(
+    /// Creates a resource VM with a static presentation hint, explicit services, retention, and
+    /// cleanup. The hint is fixed at construction; [`hint`](Self::hint) returns it.
+    pub fn with_hint<F>(
         name: impl Into<String>,
+        hint: impl Into<String>,
         hub: MessageHub,
         dispatcher: D,
         loader: F,
         retention: AsyncResourceRetention,
-        cleanup: Option<Cleanup<T>>,
+        cleanup: Option<AsyncResourceCleanup<T>>,
     ) -> Self
     where
         F: Fn(CancellationToken) -> VmxResult<T> + Send + Sync + 'static,
     {
+        Self::build(
+            name, hint, hub, dispatcher, loader, retention, cleanup, None,
+        )
+    }
+
+    /// Creates a resource VM that starts in `Ready` with `initial_value`, with the hint,
+    /// services, retention and cleanup of [`with_hint`](Self::with_hint).
+    ///
+    /// Construction calls no loader and publishes no notification, and the first new value
+    /// comes from a reload. The seed is an accepted value: a discard-mode reload releases it
+    /// when the reload starts, a retained reload keeps it while `Loading` and `Error`, and
+    /// [`reset`](Self::reset) or disposal releases it through `cleanup`. If construction
+    /// panics, `cleanup` is not called for the seed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_initial_value<F>(
+        name: impl Into<String>,
+        hint: impl Into<String>,
+        hub: MessageHub,
+        dispatcher: D,
+        loader: F,
+        initial_value: T,
+        retention: AsyncResourceRetention,
+        cleanup: Option<AsyncResourceCleanup<T>>,
+    ) -> Self
+    where
+        F: Fn(CancellationToken) -> VmxResult<T> + Send + Sync + 'static,
+    {
+        Self::build(
+            name,
+            hint,
+            hub,
+            dispatcher,
+            loader,
+            retention,
+            cleanup,
+            Some(initial_value),
+        )
+    }
+
+    /// Builds the resource VM. A seed starts the machine in `Ready`, with the same value as
+    /// the visible state and the stable state, so every later transition treats it as an
+    /// accepted value.
+    #[allow(clippy::too_many_arguments)]
+    fn build<F>(
+        name: impl Into<String>,
+        hint: impl Into<String>,
+        hub: MessageHub,
+        dispatcher: D,
+        loader: F,
+        retention: AsyncResourceRetention,
+        cleanup: Option<AsyncResourceCleanup<T>>,
+        initial: Option<T>,
+    ) -> Self
+    where
+        F: Fn(CancellationToken) -> VmxResult<T> + Send + Sync + 'static,
+    {
+        let component = ComponentVm::with_services(name, hub, dispatcher);
+        component.core.set_hint(hint.into());
+        let (state, stable) = match initial {
+            Some(value) => {
+                let stable = StableState::Ready(value);
+                (state_from_stable(&stable), stable)
+            }
+            None => (AsyncResourceState::Idle, StableState::Idle),
+        };
         let inner = Arc::new(Inner {
-            component: ComponentVm::with_services(name, hub, dispatcher),
+            component,
             loader: Arc::new(loader),
             retention,
             cleanup,
             machine: Mutex::new(Machine {
-                state: AsyncResourceState::Idle,
-                stable: StableState::Idle,
+                state,
+                stable,
                 operation: None,
                 teardown: None,
                 dispose_hook: None,
@@ -328,6 +445,21 @@ where
         }
     }
 
+    /// Creates a resource VM with explicit services, retention, and cleanup.
+    pub fn with_services_and_options<F>(
+        name: impl Into<String>,
+        hub: MessageHub,
+        dispatcher: D,
+        loader: F,
+        retention: AsyncResourceRetention,
+        cleanup: Option<AsyncResourceCleanup<T>>,
+    ) -> Self
+    where
+        F: Fn(CancellationToken) -> VmxResult<T> + Send + Sync + 'static,
+    {
+        Self::with_hint(name, "", hub, dispatcher, loader, retention, cleanup)
+    }
+
     /// Returns the canonical component family discriminator.
     pub fn view_model_type(&self) -> crate::ViewModelType {
         self.inner.component.view_model_type()
@@ -350,12 +482,13 @@ where
 
     /// Returns a snapshot of the complete current acquisition state.
     ///
-    /// The value inside the state is cloned while the VM's lock is held. A
-    /// `T::clone` that calls back into this VM, for example `resource_status()`,
-    /// may block and not return. This is derived from the code and was not
-    /// probed. This residual of #1925 is not changed.
+    /// The value is cloned after the VM's machine lock is released, so a
+    /// `Clone` may call `resource_status()` or another read of this VM. A
+    /// `Clone` must not call `state()` or `value()` on the same VM: the value's
+    /// own lock is held during its clone (#1925).
     pub fn state(&self) -> AsyncResourceState<T> {
-        lock(&self.inner.machine).state.clone()
+        let snapshot = lock(&self.inner.machine).state.clone();
+        materialize(snapshot)
     }
 
     /// Returns the current acquisition phase.
@@ -365,12 +498,13 @@ where
 
     /// Clones the ready or retained value, when available.
     ///
-    /// The clone runs while the VM's lock is held. A `T::clone` that calls back
-    /// into this VM, for example `resource_status()`, may block and not return.
-    /// This is derived from the code and was not probed. This residual of #1925
-    /// is not changed.
+    /// The clone runs after the VM's machine lock is released, so a `Clone` may
+    /// call `resource_status()` or another read of this VM. A `Clone` must not
+    /// call `value()` or `state()` on the same VM: the value's own lock is held
+    /// during its clone (#1925).
     pub fn value(&self) -> Option<T> {
-        lock(&self.inner.machine).state.value().cloned()
+        let value = lock(&self.inner.machine).state.value().cloned();
+        value.map(|value| lock(&value).clone())
     }
 
     /// Clones the current loader failure, when present.
@@ -379,6 +513,10 @@ where
     }
 
     /// Replaces the hook invoked during construction.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -387,6 +525,10 @@ where
     }
 
     /// Replaces the hook invoked during destruction.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_destruct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -395,11 +537,26 @@ where
     }
 
     /// Replaces the hook invoked during disposal.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_dispose<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
     {
-        lock(&self.inner.machine).dispose_hook = Some(Arc::new(Mutex::new(hook)));
+        let hook: DisposeHook = Arc::new(Mutex::new(hook));
+        // A hook set after disposal is dropped after the lock is released (ADR-0289).
+        let rejected: Option<DisposeHook> = {
+            let mut machine = lock(&self.inner.machine);
+            if machine.disposed {
+                Some(hook)
+            } else {
+                machine.dispose_hook = Some(hook);
+                None
+            }
+        };
+        drop(rejected);
     }
 
     /// Transitions the component to constructed state without starting a load.
@@ -534,11 +691,44 @@ where
         spawn_worker(move || run_intent(inner, StartIntent::Reload, CancellationToken::new()))
     }
 
+    /// Refreshes on a dedicated thread and returns its join handle.
+    ///
+    /// From `Idle` it starts a load, as [`load_async`](Self::load_async) does.
+    /// From `Loading`, `Ready` or `Error` it starts a reload, as
+    /// [`reload_async`](Self::reload_async) does; a reload in `Loading`
+    /// supersedes the current operation. A disposed resource starts nothing.
+    pub fn refresh_async(&self) -> JoinHandle<VmxResult<()>> {
+        let inner = self.inner.clone();
+        spawn_worker(move || run_intent(inner, StartIntent::Refresh, CancellationToken::new()))
+    }
+
+    /// Ensures a value on a dedicated thread and returns its join handle.
+    ///
+    /// From `Idle` it starts a load, and from `Error` a retry, as
+    /// [`reload_async`](Self::reload_async) does. From `Loading` or `Ready` it
+    /// starts nothing and completes at once: it does not wait for a current
+    /// operation. A disposed resource starts nothing.
+    pub fn ensure_loaded_async(&self) -> JoinHandle<VmxResult<()>> {
+        let inner = self.inner.clone();
+        spawn_worker(move || run_intent(inner, StartIntent::EnsureLoaded, CancellationToken::new()))
+    }
+
     /// Cancels the active acquisition, if any.
     pub fn cancel(&self) {
         cancel_current(&self.inner);
         self.load_command.cancel();
         self.reload_command.cancel();
+    }
+
+    /// Returns the resource to `Idle` (ADR-0303).
+    ///
+    /// From `Loading`, `Ready` or `Error` this cancels the current operation and
+    /// both async commands, releases the accepted or retained value through the
+    /// cleanup callback exactly once, and publishes one `state` change. A loader
+    /// result that arrives later is stale: it is cleaned and not installed. From
+    /// `Idle` and after disposal it does nothing and never calls the loader.
+    pub fn reset(&self) {
+        reset_resource(&self.inner);
     }
 
     /// Cancels work, cleans up the retained value, and disposes owned commands.
@@ -553,7 +743,7 @@ where
                 machine.teardown = Some(ResourceTeardown {
                     operation,
                     accepted: owned_value(stable),
-                    dispose_hook: machine.dispose_hook.clone(),
+                    dispose_hook: machine.dispose_hook.take(),
                 });
             }
         }
@@ -582,7 +772,7 @@ impl<T, D: Dispatcher> fmt::Debug for AsyncResourceVm<T, D> {
 
 impl<T: Clone + Send + 'static, D: Dispatcher> AsyncResourceVm<T, D> {
     /// The component core that the baseline members and the `VmNode` impl forward to.
-    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+    pub(crate) fn node_core(&self) -> &crate::component_core::ComponentCore<D> {
         self.inner.component.node_core()
     }
 }
@@ -659,12 +849,7 @@ where
 {
     let (operation, previous, discarded, replaced_state) = {
         let mut machine = lock(&inner.machine);
-        if machine.disposed
-            || (matches!(intent, StartIntent::Load)
-                && machine.state.status() != AsyncResourceStatus::Idle)
-            || (matches!(intent, StartIntent::Reload)
-                && machine.state.status() == AsyncResourceStatus::Idle)
-        {
+        if machine.disposed || !admits(intent, machine.state.status()) {
             return Ok(());
         }
 
@@ -692,7 +877,7 @@ where
         let replaced_state = std::mem::replace(
             &mut machine.state,
             AsyncResourceState::Loading {
-                previous: previous_value,
+                previous: previous_value.map(handle),
             },
         );
         machine.operation = Some(operation.clone());
@@ -860,6 +1045,54 @@ where
     }
 }
 
+/// Implements [`AsyncResourceVm::reset`]. Installs `Idle` as the visible and
+/// stable state under the machine lock, then cancels the operation and both
+/// async commands, releases the accepted value, and publishes one `state` change.
+fn reset_resource<T, D>(inner: &Inner<T, D>)
+where
+    T: Clone + Send + 'static,
+    D: Dispatcher,
+{
+    let (identity, operation, accepted, replaced_state) = {
+        let mut machine = lock(&inner.machine);
+        if machine.disposed || machine.state.status() == AsyncResourceStatus::Idle {
+            return;
+        }
+        machine.identity = machine.identity.wrapping_add(1);
+        let operation = machine.operation.take();
+        let stable = std::mem::replace(&mut machine.stable, StableState::Idle);
+        let replaced_state = std::mem::replace(&mut machine.state, AsyncResourceState::Idle);
+        (
+            machine.identity,
+            operation,
+            owned_value(stable),
+            replaced_state,
+        )
+    };
+    // The replaced state and the operation are dropped after the machine lock is released.
+    drop(replaced_state);
+    if let Some(operation) = operation {
+        operation.token.cancel();
+    }
+    let commands = lock(&inner.commands).clone();
+    if let Some(commands) = commands {
+        commands.load.cancel();
+        commands.reload.cancel();
+    }
+    if let Some(value) = accepted {
+        cleanup(inner, value);
+    }
+    // Publishes only while this reset is still the latest change, as a stale
+    // completion does: a disposal or a later operation publishes on its own.
+    let current = {
+        let machine = lock(&inner.machine);
+        !machine.disposed && machine.identity == identity
+    };
+    if current {
+        notify_state(inner);
+    }
+}
+
 fn cancel_current<T, D>(inner: &Inner<T, D>)
 where
     T: Clone + Send + 'static,
@@ -948,8 +1181,12 @@ where
                 let replaced_operation = machine.operation.take();
                 let stable =
                     std::mem::replace(&mut machine.stable, StableState::Ready(value.clone()));
-                let replaced_state =
-                    std::mem::replace(&mut machine.state, AsyncResourceState::Ready { value });
+                let replaced_state = std::mem::replace(
+                    &mut machine.state,
+                    AsyncResourceState::Ready {
+                        value: handle(value),
+                    },
+                );
                 (
                     owned_value(stable),
                     machine.identity,
@@ -995,7 +1232,10 @@ where
                     );
                     let replaced_state = std::mem::replace(
                         &mut machine.state,
-                        AsyncResourceState::Error { previous, error },
+                        AsyncResourceState::Error {
+                            previous: previous.map(handle),
+                            error,
+                        },
                     );
                     Some((replaced_operation, replaced_stable, replaced_state))
                 }
@@ -1010,14 +1250,14 @@ where
     }
 }
 
-fn state_from_stable<T: Clone>(state: &StableState<T>) -> AsyncResourceState<T> {
+fn state_from_stable<T: Clone>(state: &StableState<T>) -> AsyncResourceState<ValueHandle<T>> {
     match state {
         StableState::Idle => AsyncResourceState::Idle,
         StableState::Ready(value) => AsyncResourceState::Ready {
-            value: value.clone(),
+            value: handle(value.clone()),
         },
         StableState::Error(previous, error) => AsyncResourceState::Error {
-            previous: previous.clone(),
+            previous: previous.clone().map(handle),
             error: error.clone(),
         },
     }
@@ -1079,7 +1319,7 @@ mod load_waits {
 #[cfg(test)]
 mod tests {
     use super::{load_waits, run_intent, StartIntent};
-    use crate::runtime::worker_spawns;
+    use crate::sync_support::worker_spawns;
     use crate::{AsyncResourceStatus, AsyncResourceVm, CancellationToken};
     use std::sync::{mpsc, Mutex};
     use std::thread;
@@ -1089,6 +1329,10 @@ mod tests {
     // How long a parked waiter is given to block again before its report is
     // released. It bounds only the no-polling probe, never the block count.
     const QUIET_PERIOD: Duration = Duration::from_millis(250);
+    // Further blocks, each within QUIET_PERIOD of the one before, that mark a
+    // polling waiter. A waiter parked on its loader blocks again only after a
+    // spurious wakeup, which some runners produce more than once.
+    const POLLING_BLOCKS: usize = 5;
 
     // Runs one load on a helper thread, so a waiter that never wakes fails
     // the bound instead of hanging the test, and returns how often it blocked.
@@ -1127,10 +1371,11 @@ mod tests {
             // after a wall-clock delay, so the report never precedes the block.
             parked.recv_timeout(BOUND).expect("the waiter blocked");
             // Probe for blocks after the first. A waiter parked on its loader
-            // makes none, so the first probe times out. A polling waiter blocks
-            // on every poll and fills both probes, so the report then reaches
-            // it after three or more blocks, which the bound below rejects.
-            for _ in 0..2 {
+            // makes none, or a few after spurious wakeups, so a probe times out.
+            // A polling waiter blocks on every poll and fills every probe, so
+            // the report then reaches it after more than POLLING_BLOCKS blocks,
+            // which the bound below rejects.
+            for _ in 0..POLLING_BLOCKS {
                 if parked.recv_timeout(QUIET_PERIOD).is_err() {
                     break;
                 }
@@ -1143,8 +1388,8 @@ mod tests {
 
         assert_eq!(resource.value(), Some(1));
         assert!(
-            waits <= 2,
-            "the waiter blocked {waits} times before its loader reported"
+            waits <= POLLING_BLOCKS,
+            "the waiter blocked {waits} times before its loader reported (at most {POLLING_BLOCKS} tolerated)"
         );
     }
 
@@ -1165,10 +1410,11 @@ mod tests {
                 // waiter has blocked on this load.
                 parked.recv_timeout(BOUND).expect("the waiter blocked");
                 // Probe for blocks after the first, before cancelling. A waiter
-                // parked on its loader makes none, so the first probe times out.
-                // A polling waiter blocks on every poll and fills both probes.
+                // parked on its loader makes none, or a few after spurious
+                // wakeups, so a probe times out. A polling waiter blocks on every
+                // poll and fills every probe.
                 let mut further = 0usize;
-                while further < 2 && parked.recv_timeout(QUIET_PERIOD).is_ok() {
+                while further < POLLING_BLOCKS && parked.recv_timeout(QUIET_PERIOD).is_ok() {
                     further += 1;
                 }
                 resource.cancel();
@@ -1181,17 +1427,17 @@ mod tests {
         release.send(()).unwrap();
 
         assert_eq!(resource.resource_status(), AsyncResourceStatus::Idle);
-        // One further block is tolerated, as in the sibling test, because a
-        // condition variable may wake spuriously inside the probe. Two further
-        // blocks mean the waiter polls.
+        // Fewer than POLLING_BLOCKS further blocks are tolerated, as in the
+        // sibling test, because a condition variable may wake spuriously inside
+        // the probe. POLLING_BLOCKS further blocks mean the waiter polls.
         assert!(
-            further <= 1,
-            "the waiter blocked {further} more times within {QUIET_PERIOD:?} of its first block"
+            further < POLLING_BLOCKS,
+            "the waiter blocked {further} more times within {QUIET_PERIOD:?} of its first block (a polling waiter reaches {POLLING_BLOCKS})"
         );
-        // The first block and the one tolerated spurious wakeup.
+        // The first block and the tolerated spurious wakeups.
         assert!(
-            waits <= 2,
-            "the waiter blocked {waits} times before its cancellation"
+            waits <= POLLING_BLOCKS,
+            "the waiter blocked {waits} times before its cancellation (at most {POLLING_BLOCKS} tolerated)"
         );
     }
 

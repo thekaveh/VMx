@@ -14,6 +14,12 @@ CMD-013  Disposed RelayCommand instances are inert
 CMD-014..019  Imperative can-execute re-evaluation notifications
 CMD-020  A fire-and-forget fault reaches errors after the completion notification
 CMD-021  A failing can_execute_changed handler stops neither other handlers nor a trigger
+CMD-022  An externally cancelled async execution stays in flight until its body ends
+CMD-023  A failing start observer does not cancel the run
+CMD-024  A raising predicate makes can_execute return False
+CMD-025  Disposing a live command sends one can_execute_changed after it is inert
+CMD-027  A reason function gates CanExecute and reports the reason
+CMD-028  Disposed and in-flight commands report no reason
 """
 
 from __future__ import annotations
@@ -56,6 +62,15 @@ def test_CMD_003_can_execute_returns_predicate_result() -> None:
     assert cmd_false.can_execute() is False
 
 
+@pytest.mark.conformance("CMD-024")
+def test_CMD_024_raising_predicate_gives_false() -> None:
+    def boom() -> bool:
+        raise RuntimeError("predicate error")
+
+    cmd = RelayCommand.builder().predicate(boom).build()
+    assert cmd.can_execute() is False
+
+
 @pytest.mark.conformance("CMD-004")
 def test_CMD_004_trigger_fires_can_execute_changed() -> None:
     subject: Subject[None] = Subject()
@@ -94,7 +109,7 @@ def test_CMD_006_null_task_execute_is_noop() -> None:
     load("command-truthtable.json")["cases"],
     ids=lambda c: c["id"],
 )
-def test_CMD_007_truth_table(case: dict) -> None:  # type: ignore[type-arg]
+def test_CMD_007_truth_table(case: dict) -> None:
     """Table-driven: exercises every canonical configuration in the fixture.
 
     Columns: predicate, task, trigger_emits, can_execute, execute_invokes_task,
@@ -162,12 +177,12 @@ def test_CMD_014_imperative_raise_emits_once_without_evaluating_delegates() -> N
     predicate_calls: list[int] = []
     task_calls: list[int] = []
     fired: list[int] = []
-    cmd = (
-        RelayCommand.builder()
-        .predicate(lambda: not predicate_calls.append(1))
-        .task(lambda: task_calls.append(1))
-        .build()
-    )
+
+    def predicate() -> bool:
+        predicate_calls.append(1)
+        return True
+
+    cmd = RelayCommand.builder().predicate(predicate).task(lambda: task_calls.append(1)).build()
     cmd.can_execute_changed.subscribe(lambda _: fired.append(1))
 
     cmd.raise_can_execute_changed()
@@ -291,9 +306,7 @@ def test_CMD_013_disposed_relay_command_is_inert() -> None:
 @pytest.mark.conformance("CMD-013")
 def test_CMD_013_disposed_parameterized_relay_command_is_inert() -> None:
     called: list[int] = []
-    cmd: RelayCommandOf[int] = (
-        RelayCommandOf.builder().task(lambda p: called.append(p or 0)).build()
-    )
+    cmd: RelayCommandOf[int] = RelayCommandOf.builder().task(lambda p: called.append(p)).build()
 
     cmd.dispose()
     cmd.execute(42)
@@ -518,3 +531,244 @@ def test_CMD_021_failing_can_execute_changed_handler_is_isolated(
     with pytest.raises(CanExecuteHandlerError):
         cmd.raise_can_execute_changed()
     assert (a_count, b_count) == (3, 3)
+
+    # Command disposal is call-fed (spec/03 §3.6, ADR-0278). The async kind sends no
+    # final notification until #1849 lands, so it is not checked here yet.
+    if kind != "async_relay":
+        with pytest.raises(CanExecuteHandlerError):
+            cmd.dispose()
+        assert (a_count, b_count) == (4, 4)
+        subject.on_next(3)
+        assert (a_count, b_count) == (4, 4)
+
+
+@pytest.mark.conformance("CMD-022")
+@pytest.mark.asyncio
+async def test_CMD_022_external_cancellation_holds_in_flight_until_body_ends() -> None:
+    """CMD-022: an externally cancelled run stays in flight until its body ends (ADR-0267)."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    runs = 0
+
+    async def body() -> None:
+        nonlocal runs
+        runs += 1
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await release.wait()
+            raise
+
+    command = AsyncRelayCommand.builder().task(body).build()
+    flags: list[bool] = []
+    command.can_execute_changed.subscribe(lambda _: flags.append(command.is_executing))
+    run = asyncio.create_task(command.execute_async())
+    await asyncio.wait_for(started.wait(), 5)
+
+    run.cancel()
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+    assert not run.done()
+    assert command.is_executing is True
+    assert command.can_execute() is False
+    await command.execute_async()
+    assert runs == 1
+
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    assert command.is_executing is False
+    assert command.can_execute() is True
+    assert flags == [True, False]
+    command.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.conformance("CMD-023")
+async def test_CMD_023_failing_start_observer_does_not_cancel_the_run() -> None:
+    """CMD-023: a failing start observer does not cancel the run (ADR-0276)."""
+    calls = 0
+    notifications: list[bool] = []
+
+    async def task() -> None:
+        nonlocal calls
+        calls += 1
+
+    command = AsyncRelayCommand.builder().task(task).build()
+    failing = [True]
+
+    def failing_observer(_: object) -> None:
+        if failing[0]:
+            failing[0] = False
+            raise RuntimeError("start observer failed")
+
+    command.can_execute_changed.subscribe(failing_observer)
+    command.can_execute_changed.subscribe(lambda _: notifications.append(command.is_executing))
+
+    await command.execute_async()
+
+    assert calls == 1
+    assert command.is_executing is False
+    assert notifications == [True, False]
+
+
+# ---------------------------------------------------------------------------
+# CMD-025 — disposing a live concrete command notifies once (ADR-0311)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("CMD-025")
+@pytest.mark.parametrize("kind", ["relay", "relay_of", "async"])
+def test_CMD_025_disposing_an_idle_command_notifies_once_while_inert(kind: str) -> None:
+    command: RelayCommand | RelayCommandOf[int] | AsyncRelayCommand
+    if kind == "relay":
+        command = RelayCommand.builder().build()
+    elif kind == "relay_of":
+        command = RelayCommandOf[int].builder().build()
+    else:
+        command = AsyncRelayCommand.builder().build()
+    seen: list[bool] = []
+    command.can_execute_changed.subscribe(lambda _: seen.append(command.can_execute(0)))
+
+    command.dispose()
+    command.dispose()
+
+    assert seen == [False]
+
+
+@pytest.mark.conformance("CMD-025")
+async def test_CMD_025_disposing_an_in_flight_async_command_drops_the_completion() -> None:
+    started = asyncio.Event()
+
+    async def _task() -> None:
+        started.set()
+        await asyncio.sleep(HANG_GUARD)
+
+    command = AsyncRelayCommand.builder().task(_task).build()
+    seen: list[bool] = []
+    command.can_execute_changed.subscribe(lambda _: seen.append(command.can_execute()))
+
+    run = asyncio.create_task(command.execute_async())
+    await asyncio.wait_for(started.wait(), HANG_GUARD)
+    command.dispose()
+    command.dispose()
+    await run
+
+    # The execution-start notification, then one disposal notification. The
+    # cancelled run's completion is not sent.
+    assert seen == [False, False]
+    assert command.is_executing is False
+
+
+# ---------------------------------------------------------------------------
+# CMD-027 — a reason function gates CanExecute and reports the reason
+# (spec/04-commands.md §5.1, ADR-0330)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("CMD-027")
+def test_CMD_027_reason_function_gates_can_execute_and_reports_the_reason() -> None:
+    reason: str | None = "busy"
+    task_runs: list[int] = []
+    notifications: list[None] = []
+    cmd = (
+        RelayCommand.builder()
+        .task(lambda: task_runs.append(1))
+        .blocked_reason(lambda: reason)
+        .build()
+    )
+    cmd.can_execute_changed.subscribe(notifications.append)
+
+    assert cmd.can_execute() is False
+    assert cmd.blocked_reason() == "busy"
+    cmd.execute()
+    assert task_runs == [], "a non-null reason must stop execute() before the task runs"
+
+    reason = None
+    cmd.raise_can_execute_changed()
+    assert len(notifications) == 1
+    assert cmd.can_execute() is True
+    assert cmd.blocked_reason() is None
+    cmd.execute()
+    assert task_runs == [1]
+
+
+@pytest.mark.conformance("CMD-027")
+def test_CMD_027_false_predicate_with_null_reason_reports_no_reason() -> None:
+    cmd = RelayCommand.builder().predicate(lambda: False).blocked_reason(lambda: None).build()
+    assert cmd.can_execute() is False
+    assert cmd.blocked_reason() is None
+
+
+@pytest.mark.conformance("CMD-027")
+def test_CMD_027_parameterized_reason_function_receives_the_parameter() -> None:
+    seen: list[str | None] = []
+
+    def reason(parameter: str | None) -> str | None:
+        seen.append(parameter)
+        return "locked" if parameter == "x" else None
+
+    cmd = RelayCommandOf[str].builder().blocked_reason(reason).build()
+    assert cmd.can_execute("x") is False
+    assert cmd.blocked_reason("x") == "locked"
+    assert cmd.can_execute("y") is True
+    assert seen == ["x", "x", "y"]
+
+
+# ---------------------------------------------------------------------------
+# CMD-028 — disposed and in-flight commands report no reason
+# (spec/04-commands.md §5.1, §10.2, ADR-0330)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("CMD-028")
+@pytest.mark.parametrize("kind", ["relay", "relay_of", "async_relay"])
+def test_CMD_028_disposed_command_reports_no_reason_and_skips_the_function(kind: str) -> None:
+    calls: list[int] = []
+
+    def reason(_: object = None) -> str | None:
+        calls.append(1)
+        return "busy"
+
+    cmd: RelayCommand | RelayCommandOf[int] | AsyncRelayCommand
+    if kind == "relay":
+        cmd = RelayCommand.builder().blocked_reason(reason).build()
+    elif kind == "relay_of":
+        cmd = RelayCommandOf[int].builder().blocked_reason(reason).build()
+    else:
+        cmd = AsyncRelayCommand.builder().blocked_reason(reason).build()
+    assert cmd.blocked_reason(0) == "busy"
+    assert calls == [1]
+
+    cmd.dispose()
+    assert cmd.blocked_reason(0) is None
+    assert calls == [1], "a disposed command must not call the reason function"
+
+
+@pytest.mark.conformance("CMD-028")
+@pytest.mark.asyncio
+async def test_CMD_028_in_flight_async_command_hides_a_reason_until_the_run_ends() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    reason: str | None = None
+
+    def report() -> str | None:
+        return reason
+
+    async def _task() -> None:
+        started.set()
+        await release.wait()
+
+    # The reason is null at admission, so the run starts. A non-null reason at
+    # admission would refuse the run, so the reason becomes "busy" once it is running.
+    command = AsyncRelayCommand.builder().task(_task).blocked_reason(report).build()
+    run = asyncio.create_task(command.execute_async())
+    await asyncio.wait_for(started.wait(), HANG_GUARD)
+    reason = "busy"
+    assert report() == "busy", "the reason function itself reports text"
+    assert command.blocked_reason() is None, "an in-flight command reports no reason"
+    release.set()
+    await asyncio.wait_for(run, HANG_GUARD)
+    assert command.blocked_reason() == "busy"

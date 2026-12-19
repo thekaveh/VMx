@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Windows.Input;
 using VMx.Internal;
 
@@ -8,13 +9,13 @@ namespace VMx.Commands;
 /// an optional extra can-execute predicate. See spec/04-commands.md §Decorators
 /// and ADR-0012.
 /// </summary>
-public sealed class DecoratorCommand : ICommand, IDisposable
+public sealed class DecoratorCommand : ICommand, IReasonedCommand, IDisposable
 {
     private readonly ICommand _inner;
     private readonly Action? _preExecute;
     private readonly Action? _postExecute;
     private readonly Func<bool>? _extraPredicate;
-    private readonly EventHandler _innerHandler;
+    private readonly ForwardedChangeEvent _changes;
     private int _disposed;
 
     /// <summary>Creates a new <see cref="DecoratorCommand"/>.</summary>
@@ -28,13 +29,15 @@ public sealed class DecoratorCommand : ICommand, IDisposable
         _preExecute = preExecute;
         _postExecute = postExecute;
         _extraPredicate = extraPredicate;
-        _innerHandler = (sender, args) =>
-            FanOut.Raise(CanExecuteChanged, handler => handler(this, args))?.Throw();
-        _inner.CanExecuteChanged += _innerHandler;
+        _changes = new ForwardedChangeEvent(this, new ICommand[] { _inner });
     }
 
     /// <inheritdoc/>
-    public event EventHandler? CanExecuteChanged;
+    public event EventHandler? CanExecuteChanged
+    {
+        add => _changes.Add(value);
+        remove => _changes.Remove(value);
+    }
 
     private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
@@ -50,23 +53,47 @@ public sealed class DecoratorCommand : ICommand, IDisposable
         return allowed && !IsDisposed;
     }
 
+    /// <summary>
+    /// Returns the inner command's blocked reason for <paramref name="parameter"/>, or null when
+    /// the decorator is disposed (it reads no inner command then) or the inner command reports
+    /// none. The extra predicate gives no reason (spec/04 §8.2, ADR-0331).
+    /// </summary>
+    /// <param name="parameter">The parameter that the inner command's reason receives.</param>
+    public string? BlockedReason(object? parameter)
+    {
+        if (IsDisposed) return null;
+        var reason = (_inner as IReasonedCommand)?.BlockedReason(parameter);
+        // The inner reason function may dispose the decorator.
+        return IsDisposed ? null : reason;
+    }
+
     /// <inheritdoc/>
     public void Execute(object? parameter)
     {
         if (!CanExecute(parameter)) return;
         _preExecute?.Invoke();
+        ExceptionDispatchInfo? innerFailure = null;
         try
         {
             // The pre-action may dispose the decorator: skip the inner command but
             // keep the admitted pre/post pair balanced (spec §8.4, ADR-0134).
             if (!IsDisposed) _inner.Execute(parameter);
         }
-        finally
+        catch (Exception ex)
         {
-            // postExecute runs whether or not the inner threw, so that a
-            // "busy" flag set in preExecute always gets cleared.
+            innerFailure = ExceptionDispatchInfo.Capture(ex);
+        }
+        // postExecute runs once on every exit path, so that a "busy" flag set in
+        // preExecute always gets cleared; the inner failure wins (spec §8.4).
+        try
+        {
             _postExecute?.Invoke();
         }
+        catch (Exception) when (innerFailure is not null)
+        {
+            // Discarded: the inner failure propagates instead.
+        }
+        innerFailure?.Throw();
     }
 
     /// <summary>
@@ -79,7 +106,6 @@ public sealed class DecoratorCommand : ICommand, IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        _inner.CanExecuteChanged -= _innerHandler;
-        FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty))?.Throw();
+        FanOut.Raise(_changes.Close(), handler => handler(this, EventArgs.Empty))?.Throw();
     }
 }

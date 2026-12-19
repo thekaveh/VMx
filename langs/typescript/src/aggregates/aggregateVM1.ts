@@ -1,8 +1,3 @@
-/**
- * AggregateVM1<VM1> — arity-1 aggregate viewmodel.
- *
- * See spec/08-aggregate-vm.md and ADR-0007.
- */
 import { ComponentVMBase } from "../components/componentVMBase.js";
 import { ViewModelType } from "../components/types.js";
 import type { IMessageHub } from "../services/messageHub.js";
@@ -10,25 +5,34 @@ import type { IDispatcher } from "../services/dispatcher.js";
 import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
 import { NOT_SET, patchState } from "../builders/builderState.js";
-import { AggregateParent, replaceAggregateSlots } from "./ownership.js";
+import { AggregateParent, replaceAggregateSlots, type AggregateVMInit } from "./ownership.js";
 import { disposeBestEffort } from "../components/disposal.js";
 
+/**
+ * AggregateVM1<VM1> — arity-1 aggregate viewmodel.
+ *
+ * See spec/08-aggregate-vm.md and ADR-0007.
+ */
 export class AggregateVM1<VM1 extends ComponentVMBase> extends ComponentVMBase {
   readonly #aggregateParent: AggregateParent;
   readonly #factory1: () => VM1;
   #component1: VM1 | null = null;
 
-  constructor(opts: {
-    name: string;
-    /** Defaults to `""`. */
-    hint?: string;
-    hub: IMessageHub;
-    dispatcher: IDispatcher;
-    factory1: () => VM1;
-  }) {
+  /**
+   * @deprecated `factory1` is renamed `component1`, the builder name. 4.0.0
+   * removes this signature (#1593).
+   */
+  constructor(opts: AggregateVMInit & { factory1: () => VM1 });
+  // eslint-disable-next-line @typescript-eslint/unified-signatures -- the old signature keeps its own @deprecated tag until 4.0.0 (#1593)
+  constructor(opts: AggregateVMInit & { component1: () => VM1 });
+  constructor(opts: AggregateVMInit & ({ factory1: () => VM1 } | { component1: () => VM1 })) {
     super(opts);
     this.#aggregateParent = new AggregateParent(this, () => this.components());
-    this.#factory1 = opts.factory1;
+    if ("component1" in opts) {
+      this.#factory1 = opts.component1;
+    } else {
+      this.#factory1 = opts.factory1;
+    }
   }
 
   get type(): ViewModelType {
@@ -80,8 +84,15 @@ export class AggregateVM1<VM1 extends ComponentVMBase> extends ComponentVMBase {
     ]);
   }
 
-  static builder<VM1 extends ComponentVMBase>(): AggregateVM1Builder<VM1> {
-    return new AggregateVM1Builder<VM1>();
+  /**
+   * Starts an empty builder. A `component1` argument sets the factory, as
+   * `.component1()` does, so `VM1` is inferred from it (ADR-0328).
+   */
+  static builder<VM1 extends ComponentVMBase>(
+    component1?: () => VM1,
+  ): AggregateVM1Builder<VM1> {
+    const b = new AggregateVM1Builder<VM1>();
+    return arguments.length === 0 ? b : b.component1(component1 as () => VM1);
   }
 }
 
@@ -103,6 +114,7 @@ function aggregateVM1BuilderDefaults<VM1 extends ComponentVMBase>(): AggregateVM
   };
 }
 
+/** Builds an {@link AggregateVM1}. Its build() validates the required fields (spec/10-builders.md). */
 export class AggregateVM1Builder<VM1 extends ComponentVMBase> {
   #state: Readonly<AggregateVM1BuilderState<VM1>>;
 
@@ -129,7 +141,7 @@ export class AggregateVM1Builder<VM1 extends ComponentVMBase> {
     const factory1 = s.factory1;
     return new AggregateVM1<VM1>({
       name: s.name, hint: s.hint, hub: s.hub, dispatcher: s.dispatcher,
-      factory1,
+      component1: factory1,
     });
   }
 }

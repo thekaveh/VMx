@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -291,9 +292,10 @@ fn scored_filter_can_recompute_ordering() {
     assert_eq!(filtered.visible()[0].model(), 1);
 }
 
-/// COMP-035 — dispose applies the cursor policy when the predicate now hides current
+/// COMP-035 — dispose freezes the last projection: a predicate input change that
+/// no refresh applied changes neither the frozen items nor the frozen current item
 #[test]
-fn dispose_reconciles_a_current_item_hidden_by_its_predicate() {
+fn dispose_freezes_the_last_projection_after_an_unrefreshed_predicate_change() {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let source = source_with(&[1, 2]);
@@ -308,8 +310,16 @@ fn dispose_reconciles_a_current_item_hidden_by_its_predicate() {
     filtered.dispose();
 
     let visible: Vec<i32> = filtered.visible().iter().map(|vm| vm.model()).collect();
-    assert_eq!(visible, vec![2]);
-    assert_eq!(filtered.current().map(|vm| vm.model()), Some(2));
+    assert_eq!(
+        visible,
+        vec![1, 2],
+        "the frozen projection is the last recompute's (COMP-061)"
+    );
+    assert_eq!(
+        filtered.current().map(|vm| vm.model()),
+        Some(1),
+        "the frozen current item is a member of the frozen projection"
+    );
 }
 
 /// Spec/06 §9 cursor policy at construction: the policy sets the start state
@@ -486,4 +496,358 @@ fn source_does_not_keep_a_dropped_view_alive() {
         "the source subscription kept the view alive"
     );
     source.add(child(2)).unwrap();
+}
+
+/// A child with `name`, so a comparer can order it by name.
+fn named_child(name: &str, model: i32) -> ComponentVm<i32> {
+    ComponentVm::with_model(
+        name,
+        model,
+        vmx::MessageHub::new(),
+        vmx::NullDispatcher::new(),
+    )
+}
+
+/// Orders children by name, so children with equal names tie.
+fn by_name(left: &ComponentVm<i32>, right: &ComponentVm<i32>) -> Ordering {
+    left.name().cmp(&right.name())
+}
+
+/// The visible models, in order.
+fn visible_models(filtered: &FilteredCompositeVm<ComponentVm<i32>>) -> Vec<i32> {
+    filtered.visible().iter().map(|vm| vm.model()).collect()
+}
+
+/// The visible names, in order.
+fn visible_names(filtered: &FilteredCompositeVm<ComponentVm<i32>>) -> Vec<String> {
+    filtered.visible().iter().map(|vm| vm.name()).collect()
+}
+
+/// COMP-059 — a comparer orders the visible items with stable ties
+#[test]
+fn comp_059_comparer_orders_visible_items_with_stable_ties() {
+    // Source [b1, a, b2, c]; the models 1 to 4 mark the source positions.
+    let source = CompositeVm::new("source");
+    for (name, model) in [("b", 1), ("a", 2), ("b", 3), ("c", 4)] {
+        source.add(named_child(name, model)).unwrap();
+    }
+    let filtered = FilteredCompositeVm::new(source.clone(), |_| true);
+    let (seen, _, _subscription) = record_changes(&filtered);
+
+    filtered.set_order(by_name);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![(vec![2, 1, 3, 4], Some(1))],
+        "setting the comparer sends one change, orders [a, b1, b2, c], and keeps current"
+    );
+
+    filtered.clear_order();
+    assert_eq!(
+        seen.lock().unwrap().last().unwrap(),
+        &(vec![1, 2, 3, 4], Some(1)),
+        "clearing the comparer restores source order"
+    );
+    assert_eq!(seen.lock().unwrap().len(), 2);
+
+    let built = FilteredCompositeVm::new(source.clone(), |_| true).with_order(by_name);
+    assert_eq!(visible_models(&built), vec![2, 1, 3, 4]);
+    assert_eq!(built.current().map(|vm| vm.model()), Some(2));
+
+    filtered.dispose();
+    filtered.set_order(|left, right| right.name().cmp(&left.name()));
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        2,
+        "a disposed view sends nothing"
+    );
+    assert_eq!(visible_models(&filtered), vec![1, 2, 3, 4]);
+}
+
+/// COMP-060 — a comparer breaks score ties on a scored view
+#[test]
+fn comp_060_comparer_breaks_score_ties_on_a_scored_view() {
+    // Given as (score, name): p(1, d), q(2, c), r(2, a), s(1, b).
+    let source = CompositeVm::new("source");
+    for (score, name) in [(1, "d"), (2, "c"), (2, "a"), (1, "b")] {
+        source.add(named_child(name, score)).unwrap();
+    }
+    let filtered = FilteredCompositeVm::scored(source, |vm: &ComponentVm<i32>| Some(vm.model()));
+    assert_eq!(
+        visible_names(&filtered),
+        vec!["c", "a", "d", "b"],
+        "without a comparer the order is q, r, p, s"
+    );
+
+    filtered.set_order(by_name);
+    assert_eq!(
+        visible_names(&filtered),
+        vec!["a", "c", "b", "d"],
+        "the comparer breaks the score ties: r, q, s, p"
+    );
+}
+
+/// COMP-061 — refresh reruns the predicate after an external flag changes
+#[test]
+fn comp_061_refresh_reruns_predicate_after_an_external_flag_changes() {
+    // The predicate reads a threshold that lives outside the source. Changing
+    // it changes neither `visible()` nor `current()`, and sends no change,
+    // until `refresh` recomputes the projection.
+    let threshold = Arc::new(Mutex::new(1));
+    let reader = Arc::clone(&threshold);
+    let source = source_with(&[1, 2, 3]);
+    let filtered = FilteredCompositeVm::with_cursor_policy(
+        source.clone(),
+        move |vm: &ComponentVm<i32>| vm.model() >= *reader.lock().unwrap(),
+        FilteredCursorPolicy::SnapToFirst,
+    );
+    let (seen, _, _subscription) = record_changes(&filtered);
+
+    *threshold.lock().unwrap() = 3;
+    assert_eq!(
+        visible_models(&filtered),
+        vec![1, 2, 3],
+        "visible() keeps the last projection until refresh"
+    );
+    assert_eq!(filtered.current().map(|vm| vm.model()), Some(1));
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "a flag change alone sends no change"
+    );
+
+    filtered.refresh();
+
+    assert_eq!(visible_models(&filtered), vec![3]);
+    assert_eq!(
+        filtered.current().map(|vm| vm.model()),
+        Some(3),
+        "SnapToFirst moves a current item that the refresh hides to the first visible item"
+    );
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![(vec![3], Some(3))],
+        "refresh sends one change that carries the new state"
+    );
+}
+
+/// COMP-062 — A visible move with no current item starts at the first item
+#[test]
+fn comp_062_a_visible_move_without_a_current_item_starts_at_the_first() {
+    let source = source_with(&[1, 2, 3]);
+    let filtered = FilteredCompositeVm::with_cursor_policy(
+        source.clone(),
+        |_| true,
+        FilteredCursorPolicy::Clear,
+    );
+    assert!(filtered.current().is_none());
+    filtered.move_next_visible();
+    assert_eq!(filtered.current().map(|vm| vm.model()), Some(1));
+
+    let fresh = FilteredCompositeVm::with_cursor_policy(
+        source.clone(),
+        |_| true,
+        FilteredCursorPolicy::Clear,
+    );
+    fresh.move_previous_visible();
+    assert_eq!(fresh.current().map(|vm| vm.model()), Some(1));
+
+    // A current item that a predicate hides without a reconciliation also
+    // moves to the first visible item, with and without wrap.
+    for wrap in [false, true] {
+        let threshold = Arc::new(Mutex::new(1));
+        let reader = Arc::clone(&threshold);
+        let hidden = FilteredCompositeVm::with_cursor_policy(
+            source.clone(),
+            move |vm: &ComponentVm<i32>| vm.model() >= *reader.lock().unwrap(),
+            FilteredCursorPolicy::PreserveIfVisible,
+        );
+        hidden.set_current(Some(source.items()[1].clone())).unwrap();
+        *threshold.lock().unwrap() = 3;
+        hidden.set_wrap(wrap);
+        hidden.move_next_visible();
+        assert_eq!(
+            hidden.current().map(|vm| vm.model()),
+            Some(3),
+            "a hidden current item moves to the first visible item (wrap: {wrap})"
+        );
+    }
+
+    let empty = FilteredCompositeVm::new(source_with(&[1, 2]), |_: &ComponentVm<i32>| false);
+    empty.move_first_visible();
+    assert!(empty.current().is_none());
+    empty.move_last_visible();
+    assert!(empty.current().is_none());
+    empty.move_next_visible();
+    assert!(empty.current().is_none());
+    empty.move_previous_visible();
+    assert!(empty.current().is_none());
+}
+
+/// COMP-063 — First and last visible moves
+#[test]
+fn comp_063_first_and_last_visible_moves_select_the_ends() {
+    let source = source_with(&[1, 2, 3, 4, 5]);
+    let filtered = FilteredCompositeVm::new(source.clone(), |_| true);
+
+    for from in [1, 3, 5] {
+        filtered
+            .set_current(Some(source.items()[from - 1].clone()))
+            .unwrap();
+        filtered.move_first_visible();
+        assert_eq!(filtered.current().map(|vm| vm.model()), Some(1));
+
+        filtered
+            .set_current(Some(source.items()[from - 1].clone()))
+            .unwrap();
+        filtered.move_last_visible();
+        assert_eq!(filtered.current().map(|vm| vm.model()), Some(5));
+    }
+
+    let even = FilteredCompositeVm::new(source, |vm: &ComponentVm<i32>| vm.model() % 2 == 0);
+    even.move_last_visible();
+    assert_eq!(even.current().map(|vm| vm.model()), Some(4));
+    even.move_first_visible();
+    assert_eq!(even.current().map(|vm| vm.model()), Some(2));
+}
+
+/// COMP-064 — Wrap at the ends
+#[test]
+fn comp_064_wrap_selects_the_opposite_end_past_the_ends() {
+    let source = source_with(&[1, 2, 3]);
+    let filtered = FilteredCompositeVm::new(source.clone(), |_| true);
+    assert!(!filtered.wrap(), "wrap defaults to off");
+
+    filtered.move_last_visible();
+    filtered.move_next_visible();
+    assert_eq!(
+        filtered.current().map(|vm| vm.model()),
+        Some(3),
+        "without wrap, next on the last item keeps it"
+    );
+    filtered.move_first_visible();
+    filtered.move_previous_visible();
+    assert_eq!(
+        filtered.current().map(|vm| vm.model()),
+        Some(1),
+        "without wrap, previous on the first item keeps it"
+    );
+
+    filtered.set_wrap(true);
+    assert!(filtered.wrap());
+    filtered.move_previous_visible();
+    assert_eq!(
+        filtered.current().map(|vm| vm.model()),
+        Some(3),
+        "with wrap, previous on the first item selects the last"
+    );
+    filtered.move_next_visible();
+    assert_eq!(
+        filtered.current().map(|vm| vm.model()),
+        Some(1),
+        "with wrap, next on the last item selects the first"
+    );
+
+    let single = FilteredCompositeVm::new(source_with(&[7]), |_| true);
+    single.set_wrap(true);
+    single.move_next_visible();
+    assert_eq!(single.current().map(|vm| vm.model()), Some(7));
+    single.move_previous_visible();
+    assert_eq!(
+        single.current().map(|vm| vm.model()),
+        Some(7),
+        "with one visible item that is current, wrap changes nothing"
+    );
+}
+
+/// COMP-065 — A move fires Changed once per effective change
+#[test]
+fn comp_065_a_move_fires_changed_once_per_effective_change() {
+    let source = source_with(&[1, 2, 3]);
+    let filtered = FilteredCompositeVm::new(source, |_| true);
+    let (seen, _, _subscription) = record_changes(&filtered);
+
+    filtered.move_next_visible();
+    assert_eq!(seen.lock().unwrap().len(), 1, "next from the first item");
+
+    filtered.move_last_visible();
+    filtered.move_next_visible();
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        2,
+        "last sends one change, and next on the last item without wrap sends none"
+    );
+
+    filtered.move_first_visible();
+    filtered.move_first_visible();
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        3,
+        "first when the first is current sends none"
+    );
+
+    filtered.set_wrap(true);
+    assert_eq!(seen.lock().unwrap().len(), 3, "setting wrap sends none");
+
+    filtered.move_previous_visible();
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        4,
+        "previous with wrap from the first item sends one change"
+    );
+
+    filtered.dispose();
+    filtered.move_first_visible();
+    filtered.move_last_visible();
+    filtered.set_wrap(false);
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        4,
+        "a disposed view sends no change from its moves"
+    );
+    assert!(!filtered.wrap(), "a disposed view still stores wrap");
+}
+
+/// `with_order` on a disposed view changes nothing.
+#[test]
+fn with_order_on_a_disposed_view_changes_nothing() {
+    let source = source_with(&[1, 2, 3]);
+    let view = FilteredCompositeVm::new(source, |_| true);
+    let third = view.visible()[2].clone();
+    view.set_current(Some(third)).unwrap();
+    view.dispose();
+
+    let _ = view
+        .clone()
+        .with_order(|left, right| right.model().cmp(&left.model()));
+
+    assert_eq!(view.current().map(|vm| vm.model()), Some(3));
+    assert_eq!(visible_models(&view), [1, 2, 3]);
+}
+
+/// `with_order` on a live view is a projection recompute: it sends
+/// `visible_changed` and `changed`, and a `from_filtered` pager follows it.
+#[test]
+fn with_order_on_a_live_view_notifies_the_reorder() {
+    let source = source_with(&[1, 2, 3]);
+    let view = FilteredCompositeVm::with_cursor_policy(
+        source,
+        |_: &ComponentVm<i32>| true,
+        FilteredCursorPolicy::PreserveIfVisible,
+    );
+    let pager = vmx::PagedComposition::from_filtered(&view, 10);
+    let (seen, _, _changes) = record_changes(&view);
+    let resets = Arc::new(Mutex::new(0usize));
+    let _resets = view.visible_changed().subscribe({
+        let resets = Arc::clone(&resets);
+        move |()| *resets.lock().unwrap() += 1
+    });
+
+    let _ = view
+        .clone()
+        .with_order(|left, right| right.model().cmp(&left.model()));
+
+    assert_eq!(visible_models(&view), [3, 2, 1]);
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert_eq!(*resets.lock().unwrap(), 1);
+    let page: Vec<i32> = pager.current_page().iter().map(|vm| vm.model()).collect();
+    assert_eq!(page, [3, 2, 1]);
 }

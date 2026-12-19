@@ -1,8 +1,3 @@
-/**
- * AggregateVM5<VM1..VM5> — arity-5 aggregate viewmodel.
- *
- * See spec/08-aggregate-vm.md.
- */
 import { ComponentVMBase } from "../components/componentVMBase.js";
 import { ViewModelType } from "../components/types.js";
 import type { IMessageHub } from "../services/messageHub.js";
@@ -14,9 +9,15 @@ import {
   AggregateParent,
   buildAggregateCandidate,
   replaceAggregateSlots,
+  type AggregateVMInit,
 } from "./ownership.js";
 import { disposeBestEffort } from "../components/disposal.js";
 
+/**
+ * AggregateVM5<VM1..VM5> — arity-5 aggregate viewmodel.
+ *
+ * See spec/08-aggregate-vm.md.
+ */
 export class AggregateVM5<
   VM1 extends ComponentVMBase,
   VM2 extends ComponentVMBase,
@@ -36,16 +37,34 @@ export class AggregateVM5<
   #component4: VM4 | null = null;
   #component5: VM5 | null = null;
 
-  constructor(opts: {
-    name: string; hint?: string; hub: IMessageHub; dispatcher: IDispatcher;
+  /**
+   * @deprecated `factory1` to `factory5` are renamed `component1` to
+   * `component5`, the builder names. 4.0.0 removes this signature (#1593).
+   */
+  constructor(opts: AggregateVMInit & {
     factory1: () => VM1; factory2: () => VM2; factory3: () => VM3;
     factory4: () => VM4; factory5: () => VM5;
-  }) {
+  });
+  // eslint-disable-next-line @typescript-eslint/unified-signatures -- the old signature keeps its own @deprecated tag until 4.0.0 (#1593)
+  constructor(opts: AggregateVMInit & {
+    component1: () => VM1; component2: () => VM2; component3: () => VM3;
+    component4: () => VM4; component5: () => VM5;
+  });
+  constructor(opts: AggregateVMInit & (
+    | { factory1: () => VM1; factory2: () => VM2; factory3: () => VM3; factory4: () => VM4; factory5: () => VM5 }
+    | { component1: () => VM1; component2: () => VM2; component3: () => VM3; component4: () => VM4; component5: () => VM5 }
+  )) {
     super(opts);
     this.#aggregateParent = new AggregateParent(this, () => this.components());
-    this.#factory1 = opts.factory1; this.#factory2 = opts.factory2;
-    this.#factory3 = opts.factory3; this.#factory4 = opts.factory4;
-    this.#factory5 = opts.factory5;
+    if ("component1" in opts) {
+      this.#factory1 = opts.component1; this.#factory2 = opts.component2;
+      this.#factory3 = opts.component3; this.#factory4 = opts.component4;
+      this.#factory5 = opts.component5;
+    } else {
+      this.#factory1 = opts.factory1; this.#factory2 = opts.factory2;
+      this.#factory3 = opts.factory3; this.#factory4 = opts.factory4;
+      this.#factory5 = opts.factory5;
+    }
   }
 
   get type(): ViewModelType { return ViewModelType.Aggregate; }
@@ -126,12 +145,28 @@ export class AggregateVM5<
     ]);
   }
 
+  /**
+   * Starts an empty builder. Each argument sets its factory, as the matching
+   * `.componentN()` setter does, so the type arguments are inferred (ADR-0328).
+   */
   static builder<
     VM1 extends ComponentVMBase, VM2 extends ComponentVMBase,
     VM3 extends ComponentVMBase, VM4 extends ComponentVMBase,
     VM5 extends ComponentVMBase,
-  >(): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> {
-    return new AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5>();
+  >(
+    component1?: () => VM1,
+    component2?: () => VM2,
+    component3?: () => VM3,
+    component4?: () => VM4,
+    component5?: () => VM5,
+  ): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> {
+    let b = new AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5>();
+    if (arguments.length > 0) b = b.component1(component1 as () => VM1);
+    if (arguments.length > 1) b = b.component2(component2 as () => VM2);
+    if (arguments.length > 2) b = b.component3(component3 as () => VM3);
+    if (arguments.length > 3) b = b.component4(component4 as () => VM4);
+    if (arguments.length > 4) b = b.component5(component5 as () => VM5);
+    return b;
   }
 }
 
@@ -161,6 +196,7 @@ function aggregateVM5BuilderDefaults<VM1 extends ComponentVMBase, VM2 extends Co
   };
 }
 
+/** Builds an {@link AggregateVM5}. Its build() validates the required fields (spec/10-builders.md). */
 export class AggregateVM5Builder<
   VM1 extends ComponentVMBase, VM2 extends ComponentVMBase,
   VM3 extends ComponentVMBase, VM4 extends ComponentVMBase,
@@ -203,7 +239,8 @@ export class AggregateVM5Builder<
     const factory5 = s.factory5;
     return new AggregateVM5<VM1, VM2, VM3, VM4, VM5>({
       name: s.name, hint: s.hint, hub: s.hub, dispatcher: s.dispatcher,
-      factory1, factory2, factory3, factory4, factory5,
+      component1: factory1, component2: factory2, component3: factory3,
+      component4: factory4, component5: factory5,
     });
   }
 }

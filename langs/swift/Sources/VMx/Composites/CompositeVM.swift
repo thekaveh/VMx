@@ -1,3 +1,4 @@
+import Combine
 //
 // CompositeVM<VM> — homogeneous-child container with a `current`
 // selection slot.
@@ -7,9 +8,7 @@
 // batch updates, async selection, and CollectionChanged events.
 //
 import Foundation
-import Combine
 
-private struct ContainerDisposalAdmissionError: Error {}
 private let compositeCurrentChangeCoordinator = NSRecursiveLock()
 
 public struct CompositeVMOptions<Child: ComponentVMBase> {
@@ -59,13 +58,22 @@ public struct CompositeVMOptions<Child: ComponentVMBase> {
 
 open class CompositeVM<Child: ComponentVMBase>:
     ComponentVMBase, ParentVM, TransactionalOwnershipParentVM, ChildDisposalObserver, _Batchable,
-    SelectableVMCollection, ObservableMembershipSource {
+    SelectableVMCollection, ObservableMembershipSource
+{
     private var children: [Child] = []
+    /// The membership unit: the transaction, the deferred batch `Reset`, the
+    /// member identity index (#2503) and the attach bodies (ContainerSupport.swift).
+    private let membership = MembershipTransaction<Child>(
+        disposalRefusal: ContainerDisposalAdmissionError()
+    )
+    private var membershipGate: NSRecursiveLock { membership.gate }
     private var _current: Child?
     private let childrenFactory: (() -> [Child])?
     private let currentSelector: (([Child]) -> Child?)?
     private let onCurrentChanged: ((Child?) -> Void)?
     private var populated = false
+    /// Set by CompositeVMOf: a refused projection disposes its unowned candidates (spec/06 §6, ADR-0224, ADR-0286).
+    var _disposesRefusedPopulation = false
     /// Collects the children population started constructing (see `_onConstruct`).
     private var populationJoined: [ComponentVMBase]?
     private let _autoConstructOnAdd: Bool
@@ -74,17 +82,6 @@ open class CompositeVM<Child: ComponentVMBase>:
     let destructOrder: ChildOrder
     private var disposeRequested = false
     private var disposeDeferred = false
-    private var membershipTransactionActive = false
-    private var membershipTransactionToken: ContainerOwnershipTransaction?
-    private var membershipTransactionDepth = 0
-    private var membershipTransactionOwner: UInt64?
-    private var membershipTransactionCompletion: DispatchGroup?
-    /// Membership wait edges on this container; guarded by `membershipGate`.
-    private var membershipWaits = 0
-    /// A batch `Reset` that completed while a membership transaction was open.
-    /// It is published when that transaction ends (ADR-0266); guarded by
-    /// `membershipGate`.
-    private var batchResetDeferred = false
     private var activeCurrentPublications = 0
     /// The threads that hold a current-publication lease, one entry per
     /// lease (spec/06 §4.3 rule 5); guarded by `membershipGate`.
@@ -99,7 +96,6 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// Set once the composite's dispose hook has run. Selection is then inert,
     /// as it was before ADR-0173 (chapter 01 §4); guarded by `membershipGate`.
     private var disposeCompleted = false
-    private let membershipGate = NSRecursiveLock()
     /// Start records of the auto-construct adds the construct walk can pull
     /// as late children (spec/06 §5.1).
     private let lateStarts = LateChildStarts()
@@ -134,7 +130,7 @@ open class CompositeVM<Child: ComponentVMBase>:
 
     /// Called by `BatchUpdateHandle.dispose()` — do not call directly.
     func _exitBatch() {
-        batch.exit(deliver: deliverBatchReset)
+        batch.exit(deliver: { membership.deliverBatchReset($0, hooks: membershipHooks) })
     }
 
     public init(
@@ -181,7 +177,7 @@ open class CompositeVM<Child: ComponentVMBase>:
         // in every flavor (spec/05 §6, ADR-0188). The commit checks
         // Constructed again under its locks (#1220).
         guard vm.status == .constructed,
-              let child = membershipGate.withLock({ children.first(where: { $0 === vm }) })
+            let child = membershipGate.withLock({ membership.memberLocked(identicalTo: vm) })
         else { return }
         _ = _requestSelection(.selection(child, requireConstructed: true))
     }
@@ -203,17 +199,17 @@ open class CompositeVM<Child: ComponentVMBase>:
         let caller = ThreadWaitGraph.currentThread
         let disposed = _isDisposalRequested()
         let outcome: CompositeSelectionOutcome<Child> = {
-            compositeCurrentChangeCoordinator.lock()
-            defer { compositeCurrentChangeCoordinator.unlock() }
-            return membershipGate.withLock {
-                guard !disposed, !disposeRequested, !disposeDeferred, !disposeCompleted,
-                      let current = _current, current._ownershipIdentity === identity
-                else { return .unchanged }
-                return _commitSelectionLocked(
-                    .clear(expectedCurrent: current),
-                    caller: caller,
-                    disposed: disposed
-                )
+            return compositeCurrentChangeCoordinator.withLock {
+                return membershipGate.withLock {
+                    guard !disposed, !disposeRequested, !disposeDeferred, !disposeCompleted,
+                        let current = _current, current._ownershipIdentity === identity
+                    else { return .unchanged }
+                    return _commitSelectionLocked(
+                        .clear(expectedCurrent: current),
+                        caller: caller,
+                        disposed: disposed
+                    )
+                }
             }
         }()
         _publishSelection(outcome, to: nil)
@@ -225,10 +221,7 @@ open class CompositeVM<Child: ComponentVMBase>:
     var ownershipOwnerParent: OwnershipParentVM? { _transferOwnershipParent }
 
     func containsIdentity(_ vm: ComponentVMBase) -> Bool {
-        let identity = vm._ownershipIdentity
-        return membershipGate.withLock {
-            children.contains(where: { $0._ownershipIdentity === identity })
-        }
+        membershipGate.withLock { membership.containsMemberLocked(identityOf: vm) }
     }
 
     func detachForTransfer(_ vm: ComponentVMBase) throws -> ParentTransfer {
@@ -244,12 +237,15 @@ open class CompositeVM<Child: ComponentVMBase>:
         do {
             detached = try membershipGate.withLock {
                 let identity = vm._ownershipIdentity
-                guard let index = children.firstIndex(where: {
-                    $0._ownershipIdentity === identity
-                }) else {
+                guard
+                    let index = children.firstIndex(where: {
+                        $0._ownershipIdentity === identity
+                    })
+                else {
                     throw ContainerOwnershipError.inconsistentParent
                 }
                 let child = children.remove(at: index)
+                membership.indexRemove(child)
                 // Uncommitted until the commit or rollback runs (spec/06 §4.3
                 // rule 4).
                 pendingTransferDetaches += 1
@@ -279,6 +275,7 @@ open class CompositeVM<Child: ComponentVMBase>:
                         return
                     }
                     self.children.insert(child, at: Swift.min(index, self.children.count))
+                    self.membership.indexAdd(child)
                     child._linkParent(self)
                 }
             }
@@ -389,7 +386,8 @@ open class CompositeVM<Child: ComponentVMBase>:
         // The commit checks Constructed again under its locks, so a destruct
         // on another thread after this check cannot pass it (#1220).
         if let refusal = _requestSelection(.selection(vm, requireConstructed: true)) {
-            throw CompositeMembershipError(memberName: vm.name, compositeName: name, reason: refusal)
+            throw CompositeMembershipError(
+                memberName: vm.name, compositeName: name, reason: refusal)
         }
     }
 
@@ -402,106 +400,49 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// (ADR-0053): catchable throw rather than a trap.
     public func deselectComponent(_ vm: Child) throws {
         if let refusal = _requestSelection(.selection(nil, expectedCurrent: vm)) {
-            throw CompositeMembershipError(memberName: vm.name, compositeName: name, reason: refusal)
+            throw CompositeMembershipError(
+                memberName: vm.name, compositeName: name, reason: refusal)
         }
     }
 
     public func add(_ child: Child) {
-        if case let .failure(error) = addResult(child) {
+        if case .failure(let error) = addResult(child) {
             assertionFailure("CompositeVM.add failed — \(error)")
         }
     }
 
     @discardableResult
     public func addResult(_ child: Child) -> Result<Void, ContainerOwnershipError> {
-        let transaction: ContainerOwnershipTransaction
-        do { transaction = try beginMembershipTransaction() } catch let error as ContainerOwnershipError {
-            return .failure(error)
-        } catch {
-            return .failure(.attachmentFailed(error))
-        }
-        var lateStart: LateChildStarts.Record?
-        // Ends the start attempt after the membership transaction, on success
-        // and after an undo (ADR-0186, ADR-0218 rule 4).
-        defer { finishLateStart(child, lateStart) }
-        defer { endMembershipTransaction() }
-        let originalStatus = child.status
-        let transfer: ParentTransfer?
-        do {
-            transfer = try beginParentTransfer(child, to: self, transaction: transaction)
-        } catch let error as ContainerOwnershipError {
-            return .failure(error)
-        } catch {
-            return .failure(.attachmentFailed(error))
-        }
-        membershipGate.lock()
-        do {
-            try requireTransactionCanContinueLocked()
-        } catch {
-            membershipGate.unlock()
-            transfer?.rollback()
-            return .failure(.attachmentFailed(error))
-        }
-        children.append(child)
-        child._linkParent(self)
-        pendingAdmissions.insert(ObjectIdentifier(child))
-        lateStart = registerLateStartLocked(child)
-        membershipGate.unlock()
-        // When autoConstructOnAdd is set and the composite is already
-        // Constructed, construct the child BEFORE emitting the Add event
-        // (COMP-012). `add` is non-throwing per the public API contract;
-        // failures surface through assertionFailure in debug/test builds.
-        // Divergence from TS (which throws on failure) is recorded in ADR-0060.
-        if let error = autoConstructAttached(child, record: lateStart) {
-            membershipGate.withLock {
-                lateStarts.remove(child, lateStart)
-                pendingAdmissions.remove(ObjectIdentifier(child))
-                if let attached = children.firstIndex(where: { $0 === child }) {
-                    children.remove(at: attached)
+        membership.attachChild(
+            child,
+            parent: self,
+            container: self,
+            starts: lateStarts,
+            autoConstructOnAdd: _autoConstructOnAdd,
+            hooks: membershipHooks,
+            indexCheck: { nil },
+            placeLocked: {
+                children.append(child)
+                membership.indexAdd(child)
+                child._linkParent(self)
+                return children.count - 1
+            },
+            undoLocked: { removeAttachedLocked($0) },
+            stageLocked: { _ = self.pendingAdmissions.insert(ObjectIdentifier($0)) },
+            unstageLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
+            admitLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
+            publish: { appendedIndex in
+                // Emit AFTER the child is appended, parent is wired, and (if
+                // autoConstructOnAdd) the child has been constructed. The
+                // membership transaction refuses nested structural calls from
+                // the append to here (#1915), so the child is still last and the
+                // search from the end costs O(1) (#2743).
+                let index = membershipGate.withLock {
+                    children.lastIndex(where: { $0 === child }) ?? appendedIndex
                 }
-                child._unlinkParent(ifOwnedBy: self)
+                emit(.added(child, at: index))
             }
-            transfer?.rollback()
-            return .failure(.attachmentFailed(error))
-        }
-        do {
-            try membershipGate.withLock {
-                try requireTransactionCanContinueLocked()
-            }
-        } catch {
-            membershipGate.withLock {
-                pendingAdmissions.remove(ObjectIdentifier(child))
-                if let attached = children.firstIndex(where: { $0 === child }) {
-                    children.remove(at: attached)
-                }
-                child._unlinkParent(ifOwnedBy: self)
-            }
-            let compensationError = ContainerSupport.compensateAutoConstruct(
-                child, originalStatus: originalStatus
-            )
-            transfer?.rollback()
-            if let compensationError {
-                return .failure(.attachmentFailed(ContainerRollbackError(
-                    originalError: error, compensationError: compensationError
-                )))
-            }
-            return .failure(.attachmentFailed(error))
-        }
-        // Commit the old-parent removal before publishing the destination add.
-        transfer?.commit()
-        // Admit the child only after the old parent's detach commit, which
-        // clears the child's isCurrent flag there: a selection in this
-        // composite made before that commit would leave the flag false while
-        // the child is current here (COMP-006). The admission still precedes
-        // CollectionChanged (spec/06 §4.3 rule 2).
-        membershipGate.withLock { _ = pendingAdmissions.remove(ObjectIdentifier(child)) }
-        // Emit AFTER the child is appended, parent is wired, and (if
-        // autoConstructOnAdd) the child has been constructed.
-        let index = membershipGate.withLock {
-            children.firstIndex(where: { $0 === child }) ?? Swift.max(children.count - 1, 0)
-        }
-        emit(.added(child, at: index))
-        return .success(())
+        )
     }
 
     public func insert(_ child: Child, at index: Int) {
@@ -513,87 +454,34 @@ open class CompositeVM<Child: ComponentVMBase>:
         _ child: Child,
         at index: Int
     ) -> Result<Void, ContainerOwnershipError> {
-        let transaction: ContainerOwnershipTransaction
-        do { transaction = try beginMembershipTransaction() } catch let error as ContainerOwnershipError {
-            return .failure(error)
-        } catch {
-            return .failure(.attachmentFailed(error))
-        }
-        var lateStart: LateChildStarts.Record?
-        // Ends the start attempt after the membership transaction, on success
-        // and after an undo (ADR-0186, ADR-0218 rule 4).
-        defer { finishLateStart(child, lateStart) }
-        defer { endMembershipTransaction() }
-        let originalStatus = child.status
-        let childCount = membershipGate.withLock { children.count }
-        guard index >= 0 && index <= childCount else {
-            return .failure(.attachmentFailed(VMCollectionIndexError(index: index, count: childCount)))
-        }
-        let transfer: ParentTransfer?
-        do {
-            transfer = try beginParentTransfer(child, to: self, transaction: transaction)
-        } catch let error as ContainerOwnershipError {
-            return .failure(error)
-        } catch {
-            return .failure(.attachmentFailed(error))
-        }
-        membershipGate.lock()
-        do {
-            try requireTransactionCanContinueLocked()
-        } catch {
-            membershipGate.unlock()
-            transfer?.rollback()
-            return .failure(.attachmentFailed(error))
-        }
-        children.insert(child, at: index)
-        child._linkParent(self)
-        pendingAdmissions.insert(ObjectIdentifier(child))
-        lateStart = registerLateStartLocked(child)
-        membershipGate.unlock()
-        if let error = autoConstructAttached(child, record: lateStart) {
-            membershipGate.withLock {
-                lateStarts.remove(child, lateStart)
-                pendingAdmissions.remove(ObjectIdentifier(child))
-                if let attached = children.firstIndex(where: { $0 === child }) {
-                    children.remove(at: attached)
+        membership.attachChild(
+            child,
+            parent: self,
+            container: self,
+            starts: lateStarts,
+            autoConstructOnAdd: _autoConstructOnAdd,
+            hooks: membershipHooks,
+            indexCheck: {
+                let childCount = membershipGate.withLock { children.count }
+                guard index >= 0 && index <= childCount else {
+                    return VMCollectionIndexError(index: index, count: childCount)
                 }
-                child._unlinkParent(ifOwnedBy: self)
+                return nil
+            },
+            placeLocked: {
+                children.insert(child, at: index)
+                membership.indexAdd(child)
+                child._linkParent(self)
+                return index
+            },
+            undoLocked: { removeAttachedLocked($0) },
+            stageLocked: { _ = self.pendingAdmissions.insert(ObjectIdentifier($0)) },
+            unstageLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
+            admitLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
+            publish: { placed in
+                emit(.added(child, at: placed))
             }
-            transfer?.rollback()
-            return .failure(.attachmentFailed(error))
-        }
-        do {
-            try membershipGate.withLock {
-                try requireTransactionCanContinueLocked()
-            }
-        } catch {
-            membershipGate.withLock {
-                pendingAdmissions.remove(ObjectIdentifier(child))
-                if let attached = children.firstIndex(where: { $0 === child }) {
-                    children.remove(at: attached)
-                }
-                child._unlinkParent(ifOwnedBy: self)
-            }
-            let compensationError = ContainerSupport.compensateAutoConstruct(
-                child, originalStatus: originalStatus
-            )
-            transfer?.rollback()
-            if let compensationError {
-                return .failure(.attachmentFailed(ContainerRollbackError(
-                    originalError: error, compensationError: compensationError
-                )))
-            }
-            return .failure(.attachmentFailed(error))
-        }
-        transfer?.commit()
-        // Admit the child only after the old parent's detach commit, which
-        // clears the child's isCurrent flag there: a selection in this
-        // composite made before that commit would leave the flag false while
-        // the child is current here (COMP-006). The admission still precedes
-        // CollectionChanged (spec/06 §4.3 rule 2).
-        membershipGate.withLock { _ = pendingAdmissions.remove(ObjectIdentifier(child)) }
-        emit(.added(child, at: index))
-        return .success(())
+        )
     }
 
     public func remove(_ child: Child) -> Bool {
@@ -602,6 +490,7 @@ open class CompositeVM<Child: ComponentVMBase>:
         let removed = _detachClearingCurrent { () -> ((Child, Int), Child?)? in
             guard let index = children.firstIndex(where: { $0 === child }) else { return nil }
             let item = children.remove(at: index)
+            membership.indexRemove(item)
             item._unlinkParent(ifOwnedBy: self)
             return ((item, index), item)
         }
@@ -632,10 +521,12 @@ open class CompositeVM<Child: ComponentVMBase>:
         defer { endMembershipTransaction() }
         let childCount = membershipGate.withLock { children.count }
         guard index >= 0 && index < childCount else {
-            return .failure(.attachmentFailed(VMCollectionIndexError(index: index, count: childCount)))
+            return .failure(
+                .attachmentFailed(VMCollectionIndexError(index: index, count: childCount)))
         }
         let removal = _detachClearingCurrent { () -> (Child, Child?)? in
             let removed = children.remove(at: index)
+            membership.indexRemove(removed)
             removed._unlinkParent(ifOwnedBy: self)
             return (removed, removed)
         }
@@ -655,115 +546,78 @@ open class CompositeVM<Child: ComponentVMBase>:
         at index: Int,
         with child: Child
     ) -> Result<Void, ContainerOwnershipError> {
-        let transaction: ContainerOwnershipTransaction
-        do { transaction = try beginMembershipTransaction() } catch let error as ContainerOwnershipError {
-            return .failure(error)
-        } catch {
-            return .failure(.attachmentFailed(error))
-        }
-        var lateStart: LateChildStarts.Record?
-        // Ends the start attempt after the membership transaction, on success
-        // and after an undo (ADR-0186, ADR-0218 rule 4).
-        defer { finishLateStart(child, lateStart) }
-        defer { endMembershipTransaction() }
-        let originalStatus = child.status
-        let childCount = membershipGate.withLock { children.count }
-        guard index >= 0 && index < childCount else {
-            return .failure(.attachmentFailed(VMCollectionIndexError(index: index, count: childCount)))
-        }
-        let transfer: ParentTransfer?
-        do {
-            transfer = try beginParentTransfer(child, to: self, transaction: transaction)
-        } catch let error as ContainerOwnershipError {
-            return .failure(error)
-        } catch {
-            return .failure(.attachmentFailed(error))
-        }
-        membershipGate.lock()
-        do {
-            try requireTransactionCanContinueLocked()
-        } catch {
-            membershipGate.unlock()
-            transfer?.rollback()
-            return .failure(.attachmentFailed(error))
-        }
-        // `old` keeps this composite as its parent until the commit, which
-        // frees it and clears `current` in one locked section. Until then no
-        // other container can adopt it while it is still current here
-        // (COMP-006), and a rollback can always put it back (#1219).
-        let old = children[index]
-        children[index] = child
-        child._linkParent(self)
-        pendingAdmissions.insert(ObjectIdentifier(child))
-        lateStart = registerLateStartLocked(child)
-        membershipGate.unlock()
-        if let error = autoConstructAttached(child, record: lateStart) {
-            membershipGate.withLock {
-                lateStarts.remove(child, lateStart)
-                pendingAdmissions.remove(ObjectIdentifier(child))
-                if let attached = children.firstIndex(where: { $0 === child }) {
-                    children[attached] = old
+        // The child that the replacement takes out of `index`. `placeLocked` sets
+        // it under the gate; the undo and the publication read it.
+        var replaced: Child?
+        return membership.attachChild(
+            child,
+            parent: self,
+            container: self,
+            starts: lateStarts,
+            autoConstructOnAdd: _autoConstructOnAdd,
+            hooks: membershipHooks,
+            indexCheck: {
+                let childCount = membershipGate.withLock { children.count }
+                guard index >= 0 && index < childCount else {
+                    return VMCollectionIndexError(index: index, count: childCount)
                 }
-                child._unlinkParent(ifOwnedBy: self)
-            }
-            transfer?.rollback()
-            return .failure(.attachmentFailed(error))
-        }
-        do {
-            try membershipGate.withLock {
-                try requireTransactionCanContinueLocked()
-            }
-        } catch {
-            membershipGate.withLock {
-                pendingAdmissions.remove(ObjectIdentifier(child))
-                if let attached = children.firstIndex(where: { $0 === child }) {
+                return nil
+            },
+            placeLocked: {
+                // `old` keeps this composite as its parent until the commit, which
+                // frees it and clears `current` in one locked section. Until then no
+                // other container can adopt it while it is still current here
+                // (COMP-006), and a rollback can always put it back (#1219).
+                let old = children[index]
+                replaced = old
+                children[index] = child
+                membership.indexRemove(old)
+                membership.indexAdd(child)
+                child._linkParent(self)
+                return index
+            },
+            undoLocked: { member in
+                if let attached = children.firstIndex(where: { $0 === member }), let old = replaced
+                {
+                    membership.indexRemove(children[attached])
                     children[attached] = old
+                    membership.indexAdd(old)
                 }
-                child._unlinkParent(ifOwnedBy: self)
+            },
+            stageLocked: { _ = self.pendingAdmissions.insert(ObjectIdentifier($0)) },
+            unstageLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
+            admitLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
+            publish: { placed in
+                if let old = replaced {
+                    // Free `old` and clear `current` in one section, as removeAt does.
+                    let detached = _detachClearingCurrent { () -> (Void, Child?)? in
+                        old._unlinkParent(ifOwnedBy: self)
+                        return ((), old)
+                    }
+                    if let (_, clear) = detached { _publishSelection(clear, to: nil) }
+                    emit(.removed(old, at: placed))
+                }
+                emit(.added(child, at: placed))
             }
-            let compensationError = ContainerSupport.compensateAutoConstruct(
-                child, originalStatus: originalStatus
-            )
-            transfer?.rollback()
-            if let compensationError {
-                return .failure(.attachmentFailed(ContainerRollbackError(
-                    originalError: error, compensationError: compensationError
-                )))
-            }
-            return .failure(.attachmentFailed(error))
-        }
-        transfer?.commit()
-        // Admit the child only after the old parent's detach commit, which
-        // clears the child's isCurrent flag there: a selection in this
-        // composite made before that commit would leave the flag false while
-        // the child is current here (COMP-006). The admission still precedes
-        // CollectionChanged (spec/06 §4.3 rule 2).
-        membershipGate.withLock { _ = pendingAdmissions.remove(ObjectIdentifier(child)) }
-        // Free `old` and clear `current` in one section, as removeAt does.
-        let detached = _detachClearingCurrent { () -> (Void, Child?)? in
-            old._unlinkParent(ifOwnedBy: self)
-            return ((), old)
-        }
-        if let (_, clear) = detached { _publishSelection(clear, to: nil) }
-        emit(.removed(old, at: index))
-        emit(.added(child, at: index))
-        return .success(())
+        )
     }
 
     public func clear() {
         guard (try? beginMembershipTransaction()) != nil else { return }
         defer { endMembershipTransaction() }
-        let cleared = _detachClearingCurrent { () -> (Void, Child?)? in
+        let cleared = _detachClearingCurrent { () -> (Bool, Child?)? in
             let previous = _current
+            let removedAny = !children.isEmpty
             for child in children {
                 child._unlinkParent(ifOwnedBy: self)
             }
             children.removeAll()
-            return ((), previous)
+            membership.indexClear()
+            return (removedAny, previous)
         }
-        guard let (_, clear) = cleared else { return }
+        guard let (removedAny, clear) = cleared else { return }
         _publishSelection(clear, to: nil)
-        emit(.reset())
+        if removedAny { emit(.reset()) }
     }
 
     public func move(from fromIndex: Int, to toIndex: Int) throws {
@@ -777,6 +631,7 @@ open class CompositeVM<Child: ComponentVMBase>:
             try validateMoveIndex(fromIndex)
             try validateMoveIndex(toIndex)
             guard fromIndex != toIndex else { return nil }
+            // A move keeps the member set, so the member index does not change.
             let item = children.remove(at: fromIndex)
             children.insert(item, at: toIndex)
             return item
@@ -806,38 +661,6 @@ open class CompositeVM<Child: ComponentVMBase>:
             gate: membershipGate,
             disposalPending: { disposeRequested || disposeDeferred }
         )
-    }
-
-    private enum BatchResetStart { case deferred, opened, disposing }
-
-    /// Delivers the batch `Reset` of the outermost completion (ADR-0266). It
-    /// holds the membership transaction through its publication, as every
-    /// structural publication does, and opens one when none is open. A
-    /// transaction already open on any thread defers the `Reset` until that
-    /// transaction ends (`endMembershipTransaction`). A disposing composite has
-    /// no transaction to open, so it publishes as before: the hub stays silent.
-    private func deliverBatchReset(_ event: CollectionChangedEvent) {
-        let start: BatchResetStart = membershipGate.withLock {
-            if membershipTransactionActive {
-                batchResetDeferred = true
-                return .deferred
-            }
-            do {
-                try beginMembershipTransactionLocked(ContainerOwnershipTransaction(), allowJoin: false)
-                return .opened
-            } catch {
-                return .disposing
-            }
-        }
-        switch start {
-        case .deferred:
-            return
-        case .disposing:
-            deliverCollectionChanged(event)
-        case .opened:
-            defer { endMembershipTransaction() }
-            deliverCollectionChanged(event)
-        }
     }
 
     // ── Lifecycle overrides ─────────────────────────────────────────────
@@ -888,15 +711,17 @@ open class CompositeVM<Child: ComponentVMBase>:
         ContainerSupport.finishLateStart(child, record, in: self, starts: lateStarts)
     }
 
-    /// Test-only seam: runs at each `LateChildStage` of this container's
-    /// late-child start records. Production code never sets it.
-    var lateChildProbeForTesting: ((ComponentVMBase, LateChildStage) -> Void)? {
-        get { lateStarts.probeForTesting }
-        set { lateStarts.probeForTesting = newValue }
-    }
+    #if DEBUG
+        /// Test-only seam: runs at each `LateChildStage` of this container's
+        /// late-child start records. Production code never sets it.
+        var lateChildProbeForTesting: ((ComponentVMBase, LateChildStage) -> Void)? {
+            get { lateStarts.probeForTesting }
+            set { lateStarts.probeForTesting = newValue }
+        }
 
-    /// Test-only: the start records the current construct walk holds.
-    var lateStartRecordCountForTesting: Int { lateStarts.recordCountForTesting }
+        /// Test-only: the start records the current construct walk holds.
+        var lateStartRecordCountForTesting: Int { lateStarts.recordCountForTesting }
+    #endif
 
     open override func _onConstruct() throws {
         try super._onConstruct()
@@ -947,55 +772,34 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// Whether `child` is in `children` now; the construct walk counts
     /// members only (spec/06 §5.1, ADR-0186).
     private func isMember(_ child: ComponentVMBase) -> Bool {
-        membershipGate.withLock { children.contains { $0 === child } }
+        membershipGate.withLock { membership.memberLocked(identicalTo: child) != nil }
     }
 
+    /// Attaches a factory population. A CompositeVMOf refusal before the first
+    /// child hook disposes the candidates nobody owns (spec/06 §6, ADR-0224,
+    /// ADR-0286); a failure after a hook starts rolls back and disposes nothing.
     private func attachPopulation(
         _ candidates: [Child]
     ) -> Result<Void, ContainerOwnershipError> {
-        var identities = Set<ObjectIdentifier>()
-        guard candidates.allSatisfy({
-            identities.insert(ObjectIdentifier($0._ownershipIdentity)).inserted
-        }) else {
-            return .failure(.duplicate)
-        }
-        let transaction: ContainerOwnershipTransaction
-        do {
-            transaction = try beginMembershipTransaction()
-        } catch let error as ContainerOwnershipError {
-            return .failure(error)
-        } catch {
-            return .failure(.attachmentFailed(error))
-        }
-        defer { endMembershipTransaction() }
-        let start = membershipGate.withLock { children.count }
-
-        var transfers: [ParentTransfer] = []
-        var originalStatuses: [ConstructionStatus] = []
-        do {
-            try withOwnershipReservationBatch(candidates) {
-                for child in candidates {
-                    let transfer = try beginParentTransfer(
-                        child,
-                        to: self,
-                        transaction: transaction
-                    )
-                    transfers.append(transfer)
-                    originalStatuses.append(child.status)
-                }
-            }
-            try membershipGate.withLock {
-                try requireTransactionCanContinueLocked()
-                for child in candidates {
+        let attachment = membership.attachPopulation(
+            candidates,
+            parent: self,
+            hooks: membershipHooks,
+            startCount: { children.count },
+            placeLocked: { placed in
+                for child in placed {
                     children.append(child)
+                    membership.indexAdd(child)
                     child._linkParent(self)
                     // Staged: not a member for selection until admitted
                     // (spec/06 §4.3 rule 2).
-                    pendingAdmissions.insert(ObjectIdentifier(child))
+                    _ = pendingAdmissions.insert(ObjectIdentifier(child))
                 }
-            }
-            // Make the entire snapshot visible before any child hook runs.
-            for child in candidates {
+            },
+            undoLocked: { removeAttachedLocked($0) },
+            unstageLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
+            admitLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
+            constructChild: { child in
                 if _autoConstructOnAdd && isConstructed { try child.construct() }
                 if status == .constructing && child.status != .constructed {
                     try child.construct()
@@ -1004,53 +808,28 @@ open class CompositeVM<Child: ComponentVMBase>:
                         populationJoined?.append(child)
                     }
                 }
-            }
-            try membershipGate.withLock { try requireTransactionCanContinueLocked() }
-        } catch let attachmentError {
-            var compensationError: Error?
-            for (offset, child) in candidates.enumerated().reversed() {
-                guard offset < originalStatuses.count else { continue }
-                membershipGate.withLock {
-                    pendingAdmissions.remove(ObjectIdentifier(child))
-                    if let attached = children.firstIndex(where: { $0 === child }) {
-                        children.remove(at: attached)
+            },
+            publish: { start in
+                // The candidates were appended in order from `start`, so each is
+                // normally at `start + offset`; the scan is the fallback (#2743).
+                for (offset, child) in candidates.enumerated() {
+                    let found: Int? = membershipGate.withLock {
+                        let expected = start + offset
+                        if expected < children.count && children[expected] === child {
+                            return expected
+                        }
+                        return children.firstIndex(where: { $0 === child })
+                    }
+                    if let index = found, index >= start {
+                        emit(.added(child, at: index))
                     }
                 }
-                // Detached first: a deferred compensation destructs only a
-                // child with no parent (ADR-0218 rule 7).
-                child._unlinkParent(ifOwnedBy: self)
-                if let error = ContainerSupport.compensateAutoConstruct(
-                    child, originalStatus: originalStatuses[offset]
-                ), compensationError == nil {
-                    compensationError = error
-                }
             }
-            for transfer in transfers.reversed() { transfer.rollback() }
-            if let compensationError {
-                return .failure(.attachmentFailed(ContainerRollbackError(
-                    originalError: attachmentError, compensationError: compensationError
-                )))
-            }
-            if let ownershipError = attachmentError as? ContainerOwnershipError {
-                return .failure(ownershipError)
-            }
-            return .failure(.attachmentFailed(attachmentError))
+        )
+        if attachment.refused && _disposesRefusedPopulation {
+            disposeUnownedCandidates(parent: self, candidates.map { $0 as ComponentVMBase })
         }
-
-        for transfer in transfers { transfer.commit() }
-        // Admitted after the old parents' detach commits, as in `addResult`
-        // (COMP-006, spec/06 §4.3 rule 2).
-        membershipGate.withLock {
-            for child in candidates { pendingAdmissions.remove(ObjectIdentifier(child)) }
-        }
-        for child in candidates {
-            if let index = membershipGate.withLock({
-                children.firstIndex(where: { $0 === child })
-            }), index >= start {
-                emit(.added(child, at: index))
-            }
-        }
-        return .success(())
+        return attachment.result
     }
 
     open override func _onDestruct() throws {
@@ -1089,16 +868,17 @@ open class CompositeVM<Child: ComponentVMBase>:
                     disposeDeferred = true
                     return true
                 }
-                if membershipTransactionActive {
-                    if membershipTransactionOwner == caller {
+                if membership.isActive {
+                    if membership.owner == caller {
                         disposeDeferred = true
                         return true
                     }
-                    if let owner = membershipTransactionOwner,
-                       let completion = membershipTransactionCompletion {
+                    if let owner = membership.owner,
+                        let completion = membership.completion
+                    {
                         // The owner already waits on this thread (#703): record
                         // the terminal intent; `endMembershipTransaction` disposes.
-                        guard registerMembershipWaitLocked(owner: owner) else {
+                        guard membership.registerMembershipWaitLocked(owner: owner) else {
                             disposeDeferred = true
                             return true
                         }
@@ -1148,7 +928,9 @@ open class CompositeVM<Child: ComponentVMBase>:
         if let dispatcher = options.dispatcher { b = b._optionDispatcher(dispatcher) }
         if let children = options.children { b = b.children(children) }
         if let current = options.current { b = b.current(current) }
-        if let onCurrentChanged = options.onCurrentChanged { b = b.onCurrentChanged(onCurrentChanged) }
+        if let onCurrentChanged = options.onCurrentChanged {
+            b = b.onCurrentChanged(onCurrentChanged)
+        }
         if let onConstruct = options.onConstruct { b = b.onConstruct(onConstruct) }
         if let onDestruct = options.onDestruct { b = b.onDestruct(onDestruct) }
         return try b.build()
@@ -1156,104 +938,30 @@ open class CompositeVM<Child: ComponentVMBase>:
 
     // ── Internal ────────────────────────────────────────────────────────
 
-    private func beginMembershipTransactionLocked(
-        _ transaction: ContainerOwnershipTransaction,
-        allowJoin: Bool
-    ) throws {
-        guard !disposeRequested && !disposeDeferred else {
-            throw ContainerOwnershipError.attachmentFailed(ContainerDisposalAdmissionError())
-        }
-        if membershipTransactionActive {
-            guard allowJoin, membershipTransactionToken === transaction else {
-                throw ContainerOwnershipError.attachmentFailed(ContainerMembershipTransactionError())
-            }
-            membershipTransactionDepth += 1
-            // The join is a selection-input scope too; each end closes one (ADR-0242).
-            SelectionInputScope.enter()
-            return
-        }
-        membershipTransactionActive = true
-        membershipTransactionToken = transaction
-        membershipTransactionDepth = 1
-        membershipTransactionOwner = ThreadWaitGraph.currentThread
-        let completion = DispatchGroup()
-        completion.enter()
-        membershipTransactionCompletion = completion
-        // The transaction is a selection-input scope (ADR-0242). Its end closes it.
-        SelectionInputScope.enter()
+    /// The composite's container state for the membership unit: the disposal
+    /// checks, the Current publication gate of a deferred disposal (spec/06 §4.3
+    /// rule 5), and the collection-change delivery.
+    private var membershipHooks: MembershipHooks {
+        MembershipHooks(
+            disposalPending: { self.disposeRequested || self.disposeDeferred },
+            deferredDisposalRuns: { self.disposeDeferred && self.activeCurrentPublications == 0 },
+            publish: { self.deliverCollectionChanged($0) },
+            dispose: { self.dispose() }
+        )
     }
 
     private func beginMembershipTransaction() throws -> ContainerOwnershipTransaction {
-        let transaction = ContainerOwnershipTransaction()
-        try enterMembershipTransaction(transaction, allowJoin: false)
-        return transaction
+        try membership.openTransaction(hooks: membershipHooks)
     }
 
     private func joinMembershipTransaction(
         _ transaction: ContainerOwnershipTransaction
     ) throws {
-        try enterMembershipTransaction(transaction, allowJoin: true)
-    }
-
-    /// Opens or joins a membership transaction. While any thread holds this
-    /// container's transaction, a change that does not join it fails at once
-    /// with `ContainerMembershipTransactionError`, on the owner thread
-    /// (ADR-0118) and on any other thread (ADR-0187). It never waits: only
-    /// disposal waits for the transaction boundary.
-    private func enterMembershipTransaction(
-        _ transaction: ContainerOwnershipTransaction,
-        allowJoin: Bool
-    ) throws {
-        try membershipGate.withLock {
-            try beginMembershipTransactionLocked(transaction, allowJoin: allowJoin)
-        }
-    }
-
-    private func requireTransactionCanContinueLocked() throws {
-        guard !disposeRequested && !disposeDeferred else {
-            throw ContainerOwnershipError.attachmentFailed(ContainerDisposalAdmissionError())
-        }
-    }
-
-    /// Records, under `membershipGate`, a disposal's wait for another
-    /// thread's open transaction. Returns `false` when the wait would close a
-    /// cycle.
-    private func registerMembershipWaitLocked(owner: UInt64) -> Bool {
-        guard beginMembershipWait(owner: owner, container: self) else { return false }
-        membershipWaits += 1
-        return true
+        try membership.joinTransaction(transaction, hooks: membershipHooks)
     }
 
     private func endMembershipTransaction() {
-        var completion: DispatchGroup?
-        var shouldPublishReset = false
-        var shouldDispose = false
-        membershipGate.withLock {
-            precondition(membershipTransactionDepth > 0)
-            membershipTransactionDepth -= 1
-            if membershipTransactionDepth == 0 {
-                membershipTransactionActive = false
-                membershipTransactionToken = nil
-                membershipTransactionOwner = nil
-                completion = membershipTransactionCompletion
-                membershipTransactionCompletion = nil
-                if membershipWaits > 0 {
-                    membershipWaits = 0
-                    releaseMembershipWaiters(of: self)
-                }
-                // A batch `Reset` that waited for this transaction (ADR-0266).
-                shouldPublishReset = batchResetDeferred
-                batchResetDeferred = false
-                // `dispose()` clears the deferral when it admits the disposal.
-                shouldDispose = disposeDeferred && activeCurrentPublications == 0
-            }
-        }
-        completion?.leave()
-        // Closes the scope after the gate is released: a queued Select and
-        // Deselect notification runs with no container lock held (ADR-0242).
-        SelectionInputScope.leave()
-        if shouldPublishReset { deliverBatchReset(.reset()) }
-        if shouldDispose { dispose() }
+        membership.endTransaction(hooks: membershipHooks)
     }
 
     /// The construct walk's assignment of the selector's pick (spec/06 §3.2,
@@ -1295,8 +1003,8 @@ open class CompositeVM<Child: ComponentVMBase>:
         if let refusal = _requestSelection(.selection(value)) {
             preconditionFailure(
                 "Cannot set current to '\(value?.name ?? "<nil>")': "
-                + CompositeMembershipError.explanation(for: refusal)
-                + " Use setCurrent(_:)/canSetCurrent(_:) for a catchable check."
+                    + CompositeMembershipError.explanation(for: refusal)
+                    + " Use setCurrent(_:)/canSetCurrent(_:) for a catchable check."
             )
         }
     }
@@ -1314,13 +1022,13 @@ open class CompositeVM<Child: ComponentVMBase>:
         _ request: CompositeSelectionRequest<Child>
     ) -> CompositeSelectionRefusal? {
         guard _asyncSelection else {
-            if case let .refused(refusal) = _applySelection(request) {
+            if case .refused(let refusal) = _applySelection(request) {
                 return refusal
             }
             return nil
         }
         switch _commitSelection(request.validationForm) {
-        case let .refused(refusal): return refusal
+        case .refused(let refusal): return refusal
         case .inert, .ignored: return nil
         case .committed, .unchanged: break
         }
@@ -1353,10 +1061,10 @@ open class CompositeVM<Child: ComponentVMBase>:
         // Read before the lane: the base lifecycle lock is never taken under
         // this composite's gate.
         let disposed = _isDisposalRequested()
-        compositeCurrentChangeCoordinator.lock()
-        defer { compositeCurrentChangeCoordinator.unlock() }
-        return membershipGate.withLock {
-            _commitSelectionLocked(request, caller: caller, disposed: disposed)
+        return compositeCurrentChangeCoordinator.withLock {
+            return membershipGate.withLock {
+                _commitSelectionLocked(request, caller: caller, disposed: disposed)
+            }
         }
     }
 
@@ -1454,24 +1162,27 @@ open class CompositeVM<Child: ComponentVMBase>:
     ) -> (T, CompositeSelectionOutcome<Child>)? {
         let caller = ThreadWaitGraph.currentThread
         let disposed = _isDisposalRequested()
-        compositeCurrentChangeCoordinator.lock()
-        defer { compositeCurrentChangeCoordinator.unlock() }
-        return membershipGate.withLock {
-            guard let (result, detachedCurrent) = detach() else { return nil }
-            guard let detachedCurrent, _current === detachedCurrent else {
-                return (result, .unchanged)
+        return compositeCurrentChangeCoordinator.withLock {
+            return membershipGate.withLock {
+                guard let (result, detachedCurrent) = detach() else { return nil }
+                guard let detachedCurrent, _current === detachedCurrent else {
+                    return (result, .unchanged)
+                }
+                return (
+                    result,
+                    _commitSelectionLocked(
+                        .clear(expectedCurrent: detachedCurrent),
+                        caller: caller,
+                        disposed: disposed
+                    )
+                )
             }
-            return (result, _commitSelectionLocked(
-                .clear(expectedCurrent: detachedCurrent),
-                caller: caller,
-                disposed: disposed
-            ))
         }
     }
 
     /// Publishes a committed `outcome` (`value` is the new `Current`).
     private func _publishSelection(_ outcome: CompositeSelectionOutcome<Child>, to value: Child?) {
-        if case let .committed(previous, previousFlagChanged, valueFlagChanged) = outcome {
+        if case .committed(let previous, let previousFlagChanged, let valueFlagChanged) = outcome {
             _finishCurrentChange(
                 from: previous,
                 to: value,
@@ -1484,8 +1195,16 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// A member that its add, insert, replacement or population has admitted
     /// (spec/06 §4.3 rule 2). Call under `membershipGate`.
     private func isAdmittedMemberLocked(_ value: Child) -> Bool {
-        children.contains(where: { $0 === value })
+        membership.memberLocked(identicalTo: value) != nil
             && !pendingAdmissions.contains(ObjectIdentifier(value))
+    }
+
+    /// The undo of an add or an insert: removes `child` from the children, if it
+    /// is still attached. Call under `membershipGate`.
+    private func removeAttachedLocked(_ child: Child) {
+        if let attached = children.firstIndex(where: { $0 === child }) {
+            membership.indexRemove(children.remove(at: attached))
+        }
     }
 
     /// True while `caller` owns this composite's membership transaction and
@@ -1494,8 +1213,8 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// whose commit has not run (spec/06 §4.3 rule 4). Call under
     /// `membershipGate`.
     private func ownsUncommittedTransactionLocked(_ caller: UInt64) -> Bool {
-        membershipTransactionActive
-            && membershipTransactionOwner == caller
+        membership.isActive
+            && membership.owner == caller
             && (!pendingAdmissions.isEmpty || pendingTransferDetaches > 0)
     }
 
@@ -1533,8 +1252,9 @@ open class CompositeVM<Child: ComponentVMBase>:
             if let lease = currentPublicationThreads.lastIndex(of: caller) {
                 currentPublicationThreads.remove(at: lease)
             }
-            shouldDispose = activeCurrentPublications == 0
-                && !membershipTransactionActive
+            shouldDispose =
+                activeCurrentPublications == 0
+                && !membership.isActive
                 && disposeDeferred
         }
         if shouldDispose { dispose() }
@@ -1638,19 +1358,19 @@ private struct CompositeSelectionRequest<Child> {
     }
 
     var requiresConstructed: Bool {
-        if case let .selectionCall(requireConstructed, _) = origin { return requireConstructed }
+        if case .selectionCall(let requireConstructed, _) = origin { return requireConstructed }
         return false
     }
 
     var validatesOnly: Bool {
-        if case let .selectionCall(_, mode) = origin { return mode == .validate }
+        if case .selectionCall(_, let mode) = origin { return mode == .validate }
         return false
     }
 
     /// The validate-only form of a selection call, used for the synchronous
     /// pre-check of an asynchronous selection (rules 2 to 4 at call time).
     var validationForm: CompositeSelectionRequest {
-        guard case let .selectionCall(requireConstructed, _) = origin else {
+        guard case .selectionCall(let requireConstructed, _) = origin else {
             preconditionFailure("Only a selection call is validated before it is scheduled.")
         }
         return CompositeSelectionRequest(
@@ -1689,7 +1409,7 @@ public struct CompositeMembershipError: Error, CustomStringConvertible {
 
     public var description: String {
         "Cannot set current to '\(memberName)' in composite '\(compositeName)': "
-        + Self.explanation(for: reason)
+            + Self.explanation(for: reason)
     }
 
     static func explanation(for reason: CompositeSelectionRefusal) -> String {

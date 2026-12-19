@@ -1,4 +1,4 @@
-// Conformance tests: CMDD-001..013 and CMDD-018 — command decorators.
+// Conformance tests: CMDD-001..013, CMDD-018 and CMDD-020 — command decorators.
 // See spec/04-commands.md §Decorators, ADR-0012, and ADR-0195.
 
 import { Subject } from "rxjs";
@@ -47,6 +47,19 @@ describe("CMDD-002", () => {
     const composite = new CompositeCommand(c1, c2, c3);
     composite.execute();
     expect(log).toEqual(["c1", "c3"]);
+  });
+});
+
+describe("CMDD-020", () => {
+  it("CompositeCommand stops at a child whose execute throws", () => {
+    const log: string[] = [];
+    const boom = new Error("c2");
+    const c1 = buildRecording(log, "c1", true);
+    const c2 = RelayCommand.builder().task(() => { throw boom; }).build();
+    const c3 = buildRecording(log, "c3", true);
+    const composite = new CompositeCommand(c1, c2, c3);
+    expect(() => composite.execute()).toThrow(boom);
+    expect(log).toEqual(["c1"]);
   });
 });
 
@@ -335,6 +348,41 @@ describe("CMDD-012", () => {
       expect(log).toEqual(["inner"]);
     },
   );
+});
+
+describe("CMDD-023", () => {
+  it("the inner failure wins when the post-action also fails, and post runs once", () => {
+    const innerError = new Error("inner");
+    const postError = new Error("post");
+    const log: string[] = [];
+    const decorator = new DecoratorCommand(
+      RelayCommand.builder()
+        .task(() => {
+          throw innerError;
+        })
+        .build(),
+      {
+        postExecute: () => {
+          log.push("post");
+          throw postError;
+        },
+      },
+    );
+
+    expect(() => decorator.execute()).toThrow(innerError);
+    expect(log).toEqual(["post"]);
+  });
+
+  it("the post-action's failure propagates when the inner command succeeds", () => {
+    const postError = new Error("post");
+    const decorator = new DecoratorCommand(RelayCommand.builder().task(() => {}).build(), {
+      postExecute: () => {
+        throw postError;
+      },
+    });
+
+    expect(() => decorator.execute()).toThrow(postError);
+  });
 });
 
 describe("CMDD-013", () => {

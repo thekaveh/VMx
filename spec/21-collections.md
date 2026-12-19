@@ -227,8 +227,8 @@ Rust preserves its established non-generic, hub-oriented message shape:
 ```
 CollectionChangedMessage:
     sender_id    : usize
-    sender_name  : String
-    property_name: String
+    sender_name  : Arc<str>
+    property_name: Cow<'static, str>
     action       : CollectionChangeAction
     old_index    : Option<usize>
     new_index    : Option<usize>
@@ -575,7 +575,7 @@ caller-owned lifecycle rule in §2.6.
 
 ## 3. `ObservableList<T>`
 
-Per ADR-0026.
+Per ADR-0026 and ADR-0304.
 
 ### 3.1 Shape
 
@@ -585,6 +585,7 @@ ObservableList<T>:
     ItemRemoved : Observable<(item: T, index: int)>
     ItemReplaced: Observable<(newItem: T, oldItem: T, index: int)>
     Reset       : Observable<unit>
+    CollectionChanged : Observable<unit>  # any effective change; payload per flavor
 
     Add(item: T) : void
     Insert(index: int, item: T) : void
@@ -595,6 +596,14 @@ ObservableList<T>:
     Count : int
     this[index] : T               # per-flavor indexer
 ```
+
+`CollectionChanged` is the any-change stream of ADR-0304. Each flavor names it
+with its collection-changed name: C# `CollectionChanged` (the existing event,
+§3.4), Python `on_collection_changed`, TypeScript `collectionChanged`, Swift
+`collectionChanged`, and Rust `collection_changed()`, which returns a
+`MessageHub`. Its payload is a signal. Python, TypeScript and Swift always send
+a `reset` event with no items, so a subscriber re-reads the list. C# and Rust
+send their existing payloads, and a portable subscriber does not depend on them.
 
 ### 3.2 Granular events
 
@@ -610,6 +619,14 @@ Each mutation raises exactly one granular event:
 `Reset` is also emitted for any bulk operation whose change set cannot be
 described by a single-item event (e.g., range insertion if a flavor provides
 one).
+
+The collection-changed stream of §3.1 fires once for each effective change: each
+mutation in the table above that changes the list, and each effective
+whole-list replacement (§3.6). It fires after that change's granular event and
+before its `Count` notification, if there is one (§3.3). A call that changes
+nothing fires nothing on it, such as a `Clear` of an empty list or an
+empty-to-empty replacement (§3.6). `ReadOnlyObservableList` delivers the same
+emissions as its source.
 
 Rust names the streams `item_added()`, `item_removed()`, `item_replaced()`,
 and `reset()`. Each returns a typed `EventStream` whose payloads are
@@ -633,8 +650,9 @@ Bulk clears follow the same rule (clarified in v2.5.0 via ADR-0037): a
 changes nothing and emits nothing — neither the `Reset` event nor the `Count`
 notification (ADR-0037 §2.2, matching the empty-batch case).
 
-A failing subscriber does not skip the `Count` notification or, in C#, the
-`CollectionChanged` event (§2.5, ADR-0220). The list commits the change, and
+A failing subscriber does not skip the `Count` notification or the
+collection-changed stream of §3.1 (in C#, the `CollectionChanged` event; §2.5,
+ADR-0220). The list commits the change, and
 each later notification of the change reaches every subscriber once. C# and
 Python then rethrow the first failure. TypeScript reports the failure through
 rxjs, and Rust catches a panicking subscriber; in both, the call returns
@@ -649,6 +667,9 @@ Where the host platform defines `INotifyCollectionChanged` (C# / WPF / .NET),
 `ObservableList<T>` also raises the standard `CollectionChanged` event. Platform
 binding frameworks (e.g., WPF `ItemsControl`) continue to work without
 modification.
+
+In C#, the collection-changed stream of §3.1 is `CollectionChanged` itself, so
+the stream adds no member (ADR-0304).
 
 Python, TypeScript, Swift, and Rust have no platform standard for
 collection-changed notification; they omit the compatibility event. This is a flavor-idiomatic
@@ -674,6 +695,9 @@ deviation per ADR-0006 and is catalogued in ADR-0009.
   for their own `BatchUpdate()` (06 §4.1 / 07 §5).
 - In C#, the platform `CollectionChanged` event follows the same suppression
   rule.
+- The collection-changed stream of §3.1 follows the same rule in every flavor.
+  The outermost batch exit that mutated the list fires it once, after the
+  batch-exit `Reset` and before any `Count` notification.
 - When a batch completes, if `Count` changed during the batch, the
   implementation MUST emit a `PropertyChanged("Count")` notification after
   firing `Reset`. When the batch is empty or count-preserving (e.g., only
@@ -710,6 +734,17 @@ snapshot.
 Inside an existing list batch, replacement only marks that batch dirty. It
 emits nothing immediately, and only the outermost batch exit emits the single
 Reset and cardinality-dependent `Count` notification defined in §3.5.
+
+### 3.7 Read-only facade
+
+`ReadOnlyObservableList<T>` (§4.2) is a live, read-only facade over one
+`ObservableList<T>`. A consumer MAY construct one over a list that it owns:
+`new ReadOnlyObservableList<T>(list)` in C#, `ReadOnlyObservableList(list)` in
+Python and Swift, `new ReadOnlyObservableList(list)` in TypeScript, and
+`ReadOnlyObservableList::new(list)` in Rust. A facade reads through to its
+source and stays attached to it for the source's lifetime. A view-model that
+exposes an owned list read-only SHOULD create one facade per list and return
+that facade on every read.
 
 ## 4. `ObservableDictionary`
 
@@ -790,6 +825,8 @@ on one key view reads the updated entries, the updated `Count`, and its own
 updated view. It must not rely on the state of the other view. A handler on a
 dictionary event, and a hub subscriber, read both views updated for that
 mutation. A value replacement at an existing key pair changes no key view.
+`Clear()` on an empty dictionary changes nothing and sends nothing: no key-view
+notification, no local event and no hub message (ADR-0292).
 
 If a key-view handler changes the dictionary, the nested mutation follows the
 same order. The outer mutation then completes its remaining steps. No single
@@ -912,14 +949,33 @@ PagedComposition<TVM>:
     move_to_next_page()        # clamps a stale index first (ADR-0251); no-op at upper bound
     move_to_last_page()        # targets max(0, PageCount-1) (ADR-0251); no-op when at last page
 
+    move_to_first_page_command     # RelayCommand; enabled when CurrentPageIndex > 0 (ADR-0308)
+    move_to_previous_page_command  # RelayCommand; enabled when CurrentPageIndex > 0
+    move_to_next_page_command      # RelayCommand; enabled when CurrentPageIndex < PageCount-1
+    move_to_last_page_command      # RelayCommand; enabled when CurrentPageIndex < PageCount-1
+    refresh()                      # C#, Python and TypeScript only; delivers a source change (§5.2)
+
     Items : Iterable<TVM>      # read-only; current page slice
     Count : int                # count of items in current page (not total)
+    PropertyChanged : event/Observable<string>   # paging property names (§5.7): C# event,
+                                                 # Python on_property_changed, TypeScript and
+                                                 # Swift propertyChanged, Rust PropertyChangedMessage on hub()
 ```
 
 The state fields are integers. TypeScript's `number`-typed constructor and
 setters reject `NaN`, infinities, and fractional candidates with `RangeError`
 before mutation or notification; negative finite integers retain the normal
 zero-clamping behavior (ADR-0114).
+
+Each page command is a `RelayCommand` (chapter 04) whose task calls the matching
+move call. C#, Python, TypeScript and Swift expose the commands as properties,
+and Rust as a method that returns one. A command is built on its first read and
+cached (ADR-0159). Each publication of the pager's `CurrentPageIndex` or
+`PageCount` notification (§5.7) re-evaluates the command's predicate and raises
+`CanExecuteChanged`. A notification for `Items` alone does not. A source change
+that the pager does not observe reaches a command only when the pager next
+publishes one of those two names (§5.2). The trigger in each flavor is set out in
+ADR-0308.
 
 ### 5.2 Decorator semantics
 
@@ -952,11 +1008,19 @@ index clamps to `0` rather than to `-1` (§5.4).
 In C#, Python and TypeScript, a change to a live source that the pager does not
 observe shows on the next read. The pager does not clamp `CurrentPageIndex`
 until a delivered change, the next `CurrentPageIndex` assignment, a `PageSize`
-assignment that changes the page size, or a page move call. A previous or next
+assignment that changes the page size, a page move call, or a `Refresh()` call
+(`refresh()` in Python and TypeScript). A previous or next
 move clamps a stale index before it picks its target. A first or last move
 targets `0` or `max(0, PageCount-1)` without reading the stored index. Each move
 lands on a page in `[0, max(0, PageCount-1)]` and publishes only when the index
 changes (ADR-0251).
+
+`Refresh()` is the delivered change for such a source in C#, Python and
+TypeScript. It runs the path of an observed change (§5.5): it re-reads the
+source, clamps `CurrentPageIndex`, and publishes the delivered-change sequence of
+§5.7, also when nothing changed. After disposal it changes nothing and publishes
+nothing (§5.6). Swift and Rust page a stored copy and have no refresh call, so a
+caller updates their copy through the calls named above (ADR-0308).
 
 In Python and TypeScript, a source that can be enumerated only once is the one
 exception to on-demand slices. In TypeScript, a one-shot source is a direct
@@ -1016,16 +1080,26 @@ them. Observable-list split streams (`ItemAdded` / `ItemRemoved` /
 `ItemReplaced` / `Reset`, with per-flavor casing) and composite-style
 `CollectionChanged` streams are both valid source shapes.
 
-Swift observes only a `CompositeVM` source, through `init(sourceComposite:)`.
-It does not observe `ObservableList` split streams. A caller updates a Swift
-array source through the call that §5.2 names.
+A `FilteredCompositeVM` (chapter 06 §9) is also a valid source. After each
+recompute it publishes one collection `Reset` (`COL-084`). C#, Python and
+TypeScript take it in the pager constructor and page its `Visible` sequence.
+Swift takes it through `init(sourceFiltered:pageSize:)`, and Rust through
+`PagedComposition::from_filtered`. Each replaces its stored copy with `Visible`
+after each `Reset`. The pager pages `Visible` in view order and never reads or
+changes the `Current` of the view or of the source composite. After the view is
+disposed, the pager keeps paging its last `Visible` (`COL-085`, ADR-0305).
 
-Rust observes only a `CompositeVm` source, through
-`PagedComposition::from_composite`. A `Vec` source is a stored copy that a
+Swift observes only a `CompositeVM` or a `FilteredCompositeVM` source, through
+`init(sourceComposite:)` and `init(sourceFiltered:pageSize:)`. It does not
+observe `ObservableList` split streams. A caller updates a Swift array source
+through the call that §5.2 names.
+
+Rust observes only a `CompositeVm` or a `FilteredCompositeVm` source, through
+`PagedComposition::from_composite` and `PagedComposition::from_filtered`. A `Vec` source is a stored copy that a
 caller updates through the calls that §5.2 names. Rust publishes each paging
 change as a `PropertyChangedMessage` on the pager's hub, with the snake_case
 names `page_size`, `is_paging_enabled`, `page_count`, `current_page_index`,
-and `items`, in the Swift order. A call that changes nothing publishes nothing.
+and `items`, in the order of §5.7. A call that changes nothing publishes nothing.
 `dispose` stops the source observation and the publication (ADR-0208). §5.6
 gives the rest of the disposal rule.
 
@@ -1033,7 +1107,8 @@ gives the rest of the disposal rule.
 
 After `dispose()`, a pager's paging and source calls change no state and
 publish nothing. The calls are the page-size and page-index writes, the four
-page move calls, and the calls that change the stored copy: `setSource(_:)` in
+page move calls, the refresh call in C#, Python and TypeScript, and the calls that
+change the stored copy: `setSource(_:)` in
 Swift, and `set_source`, `push` and `remove_at` in Rust. Rust also has
 `next_page` and `previous_page`, so its page move calls number six, and all six
 change no state after disposal. A Rust `remove_at` removes nothing and returns
@@ -1041,6 +1116,31 @@ change no state after disposal. A Rust `remove_at` removes nothing and returns
 page count and items. All five flavors follow this rule (ADR-0214 rule 1,
 corrected by ADR-0254). It is the post-disposal behavior that `DISP-006`
 requires of this helper.
+
+The page commands (§5.1) follow the same rule. `Dispose()` disposes every command
+that the pager has built, before it completes the property-changed stream. A
+command read after disposal is disposed, and executing it changes no state and
+publishes nothing (ADR-0308).
+
+### 5.7 Property notifications
+
+A pager publishes the name of each paging property that a call changes on its
+property-changed member (§5.1), in the flavor idiom (ADR-0006): `PageSize` in
+C#, `page_size` in Python and Rust, `pageSize` in TypeScript and Swift.
+
+| Trigger                                                        | Notifications, in order                                                       |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| A `PageSize` change                                            | `PageSize`, `IsPagingEnabled`, `PageCount`, `CurrentPageIndex`, `Items`       |
+| A `CurrentPageIndex` change by the setter or a page move       | `CurrentPageIndex`, `Items`                                                   |
+| A delivered source change (§5.5, or a §5.2 source-update call) | `PageCount`, then `CurrentPageIndex` only when the index clamps, then `Items` |
+| A call that changes nothing                                    | none                                                                          |
+
+A page-size change publishes all five names, also when `IsPagingEnabled` or the
+index does not change. A page move that first clamps a stale index (ADR-0251)
+publishes `CurrentPageIndex` and `Items` only when the stored index changes, and
+never `PageCount`. A delivered source change publishes `PageCount` and `Items`
+also when the page count does not change. No flavor publishes `Count`. After
+disposal nothing is published (§5.6). `COL-076` is normative.
 
 ## 6. Token paging: `TokenPagedComposition<TVM, TToken>`
 
@@ -1078,7 +1178,9 @@ Each load reads the token the same way.
 
 `LoadMoreCommand` calls `fetch_next(CurrentToken)`, appends returned items to the
 accumulator, stores the returned next token, and emits a coarse `Reset`
-collection event. When the returned token is terminal, `HasMore` becomes false
+collection event when the page has at least one item. A load whose page is empty
+does not mutate the accumulator and emits no collection event (ADR-0287). When
+the returned token is terminal, `HasMore` becomes false
 and `LoadMoreCommand.CanExecute` returns false.
 
 `RefreshCommand` calls `fetch_next(null)` and treats the result as a new first
@@ -1115,12 +1217,15 @@ match (Rust uses the item type's `PartialEq` as its hook), which makes each
 refresh take the replacement branch.
 
 Refresh and load notifications follow one order. A refresh that does not mutate
-the accumulator publishes no `CollectionChanged`, then `Items`, `CurrentToken`,
-and `HasMore` property notifications in that order, then re-signals both
-commands' `CanExecuteChanged`. A refresh that replaces the accumulator, and a
+the accumulator, and a load whose page is empty, publish no `CollectionChanged`,
+then `Items`, `CurrentToken`, and `HasMore` property notifications in that order,
+then re-signal both commands' `CanExecuteChanged`. A refresh that replaces the accumulator, and a
 load that appends items, publishes one `Reset` before that same sequence. A
 fetch or equality hook that fails leaves `Items`, `CurrentToken`, and `HasMore`
 unchanged, publishes nothing, and surfaces the failure through the command.
+A Rust loader returns `VmxResult<(Vec<T>, Option<Token>)>`; `refresh()` and
+`load_next()` return the failure, and a loader panic resumes on their caller
+(ADR-0321).
 These notifications run where the fetch completes. The composition does not
 marshal them to the caller's thread (chapter 11 §3.1, ADR-0195).
 
@@ -1164,6 +1269,34 @@ the race while a fetch is in flight, the resumed operation MUST return without
 mutating `Items`, advancing `CurrentToken`, changing `HasMore`, or publishing
 collection/property notifications.
 
+The caller owns every item that `fetch_next` returns (`COL-077`, ADR-0273). The
+composition never disposes an item. It destructs an item only in the rollback above,
+for an item that the failed operation constructed. A refresh that replaces the
+accumulator, a fetched page that is not committed, and `dispose()` leave each item in
+its current status. The caller destructs and disposes items that it no longer needs.
+
+A caller can pass an optional `cleanupItem` callback. Each item of each fetched page
+is then one ownership unit, even when it is reference-identical to another item, and
+the composition calls the callback exactly once for each unit that it releases
+(`COL-079`..`COL-081`, ADR-0301). A caller that passes the callback MUST NOT return an
+item that the composition still holds, as spec 23 §9 requires for cleanup:
+
+- an item that a replacing refresh displaces from the accumulator;
+- an item of a fetched page that the composition does not commit: a page of a
+  refresh that keeps the accumulator, a page of a stale, failed or post-dispose
+  operation, or a page whose auto-construct rolled back;
+- an item that the composition holds when it is disposed.
+
+The callback runs after the notification steps of the operation that releases the
+unit, and outside any lock that the composition holds. An operation that publishes no
+notification, such as one whose page is not committed, runs the callback when it ends.
+A unit is released once, so a
+second `dispose()` calls the callback for no unit. A failing callback skips no later
+unit and no later step, and it does not change the outcome of the operation. Without
+the callback the composition calls no caller code that it did not call before. The
+composition still never disposes an item itself: the callback is the caller's release,
+and it runs only for the units listed above.
+
 ## 7. Composition with other helpers
 
 ### 7.1 Filter-then-page ordering
@@ -1181,6 +1314,17 @@ source: CompositeVM<ItemVM>
 **after** filtering. Page arithmetic (page count, current-page slice) is
 computed over the filtered item count, not the total source count.
 
+A `FilteredCompositeVM` (chapter 06 §9, ADR-0305) is a filtered source of the
+same kind, and it publishes one collection `Reset` after each recompute:
+
+```
+source: CompositeVM<ItemVM>
+  → FilteredCompositeVM<ItemVM>  (produces: visible projection)
+    → PagedComposition<ItemVM>  (source: the view)
+```
+
+The stage order is filter, then sort (the view's ordering), then page.
+
 Reversing the order (page first, then filter) is permitted by the spec but is
 rarely the desired behaviour and is therefore not the documented idiomatic
 pattern.
@@ -1190,8 +1334,8 @@ pattern.
 When a `BatchUpdate()` scope is active, `ObservableList<T>` suppresses granular
 events and emits a single `Reset` on completion (per §3.5). In C#, Python and
 TypeScript, a `PagedComposition<TVM>` wrapping that list observes the `Reset`
-once. It clamps `CurrentPageIndex` and publishes its `PageCount` and `Items`
-notifications once after the batch, not once per item.
+once. It publishes the delivered-source-change sequence of §5.7 once after the batch,
+not once per item.
 
 ### 7.3 Serviced collections with composition helpers
 
@@ -1214,18 +1358,22 @@ Chapter 12 §24 holds the `COL` IDs, §31 the `AGCH` IDs, and §30 the `DISP` ID
 The table maps each ID to the rules of this chapter, and chapter 12 states the
 behavior of each ID.
 
-| IDs                                                                         | Rules                                                                                                  |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `COL-001`..`COL-004`, `COL-048`..`COL-055`                                  | §2.1–§2.6 serviced observable collections (ADR-0024, ADR-0096, ADR-0097)                               |
-| `COL-056`..`COL-064`                                                        | §2.7–§2.14 keyed serviced collection (ADR-0097, ADR-0214)                                              |
-| `COL-005`..`COL-009`, `COL-023`, `COL-040`..`COL-047`                       | §3 `ObservableList<T>` (ADR-0026, ADR-0089)                                                            |
-| `COL-010`..`COL-015`, `COL-022`, `COL-067`, `COL-068`, `COL-070`, `COL-071` | §4 `ObservableDictionary` (ADR-0025, ADR-0177, ADR-0214)                                               |
-| `COL-016`..`COL-021`, `COL-031`, `COL-074`                                  | §5 `PagedComposition<TVM>` (ADR-0023, ADR-0251)                                                        |
-| `COL-024`..`COL-030`, `COL-065`, `COL-075`                                  | §6 `TokenPagedComposition<TVM, TToken>` (ADR-0069, ADR-0202, ADR-0261)                                 |
-| `COL-032`..`COL-039`                                                        | chapter 01 §1.4 shared `Move` (ADR-0085)                                                               |
-| `COL-066`, `COL-069`, `COL-072`, `COL-073`                                  | §2, §3, §4 and §6.2 failing subscribers (ADR-0171, ADR-0191, ADR-0220, ADR-0239)                       |
-| `AGCH-001`..`AGCH-012`                                                      | §9 dynamic aggregate change stream (ADR-0098, ADR-0192, ADR-0214)                                      |
-| `DISP-006`                                                                  | §2.6, §5.6 and §6 repeated disposal of the collection, paging, batch, aggregate and projection helpers |
+| IDs                                                                                               | Rules                                                                                                          |
+| ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `COL-001`..`COL-004`, `COL-048`..`COL-055`                                                        | §2.1–§2.6 serviced observable collections (ADR-0024, ADR-0096, ADR-0097)                                       |
+| `COL-056`..`COL-064`                                                                              | §2.7–§2.14 keyed serviced collection (ADR-0097, ADR-0214)                                                      |
+| `COL-005`..`COL-009`, `COL-023`, `COL-040`..`COL-047`, `COL-093`                                  | §3 `ObservableList<T>` (ADR-0026, ADR-0089)                                                                    |
+| `COL-082`..`COL-083`                                                                              | §3 `ObservableList<T>` collection-changed stream and its failing-subscriber rule (ADR-0304)                    |
+| `COL-010`..`COL-015`, `COL-022`, `COL-067`, `COL-068`, `COL-070`, `COL-071`                       | §4 `ObservableDictionary` (ADR-0025, ADR-0177, ADR-0214)                                                       |
+| `COL-016`..`COL-021`, `COL-031`, `COL-074`, `COL-076`, `COL-084`..`COL-087`                       | §5 `PagedComposition<TVM>` (ADR-0023, ADR-0251, ADR-0271, ADR-0305, ADR-0308)                                  |
+| `COL-024`..`COL-030`, `COL-065`, `COL-075`, `COL-077`, `COL-078`, `COL-079`..`COL-081`, `COL-094` | §6 `TokenPagedComposition<TVM, TToken>` (ADR-0069, ADR-0202, ADR-0261, ADR-0273, ADR-0287, ADR-0301, ADR-0321) |
+| `COL-032`..`COL-039`                                                                              | chapter 01 §1.4 shared `Move` (ADR-0085)                                                                       |
+| `COL-066`, `COL-069`, `COL-072`, `COL-073`                                                        | §2, §3, §4 and §6.2 failing subscribers (ADR-0171, ADR-0191, ADR-0220, ADR-0239)                               |
+| `COL-088`..`COL-092`                                                                              | §10 `ChangeSet<TKey>` (ADR-0309)                                                                               |
+| `COL-095`..`COL-097`                                                                              | §11 `SelectionSet<TKey>` (ADR-0324)                                                                            |
+| `COL-098`                                                                                         | §10.3 and §11.2 failing subscribers (ADR-0191, ADR-0398)                                                       |
+| `AGCH-001`..`AGCH-012`                                                                            | §9 dynamic aggregate change stream (ADR-0098, ADR-0192, ADR-0214)                                              |
+| `DISP-006`                                                                                        | §2.6, §5.6 and §6 repeated disposal of the collection, paging, batch, aggregate and projection helpers         |
 
 ## 9. Dynamic aggregate change stream
 
@@ -1496,3 +1644,113 @@ releases it when it sees the disposal, and the aggregate ignores its values.
 
 The supported source families expose no common source-completion signal.
 Source lifetime therefore does not replace explicit aggregate disposal.
+
+## 10. Change set
+
+Per ADR-0309, `ChangeSet<TKey>` collects keyed change marks between two takes, so
+that a host does one expensive action, such as one redraw, for many changes. It
+is a standalone helper. It publishes nothing on a message hub, observes no
+source, and keeps no values or history. A hub transaction stays lossless
+(chapter 03 §3.3).
+
+### 10.1 Marks and coalescing
+
+`MarkAdded(key)`, `MarkChanged(key)` and `MarkRemoved(key)` record that `key`
+was added, changed or removed since the last take. Keys use the flavor's
+dictionary-key equality. Each key holds at most one pending kind. A mark
+combines with its key's pending kind by this table; "none" means no pending
+change:
+
+| Pending | `MarkAdded` | `MarkChanged` | `MarkRemoved` |
+| ------- | ----------- | ------------- | ------------- |
+| none    | added       | changed       | removed       |
+| added   | added       | added         | none          |
+| changed | changed     | changed       | removed       |
+| removed | changed     | removed       | removed       |
+
+A key that goes from none to a kind enters at the end of the set's order. A key
+that changes kind keeps its position. A key that goes to none leaves the set.
+`Count` is the number of keys with a pending kind; `IsEmpty` is `Count == 0`.
+
+### 10.2 Take
+
+`Take()` returns the pending changes as three lists, `Added`, `Changed` and
+`Removed`, each in the set's order, and leaves the set empty. A mark made after
+`Take` returns, also from a `Pending` subscriber or while the host applies the
+result, belongs to the next take. A take of an empty set returns three empty
+lists.
+
+### 10.3 Pending signal
+
+`Pending` is a hot stream without replay. It emits once each time a mark makes
+an empty set non-empty, and at no other time; `Take` emits nothing. A host
+subscribes to schedule one flush. A later mark can empty the set again
+(`MarkAdded`, then `MarkRemoved`), so a flush can take three empty lists.
+A subscriber that fails does not stop the delivery to the other subscribers and
+stays attached; the call that caused the emission is a call-fed delivery (chapter
+03 §3.6, ADR-0398).
+
+### 10.4 Threading and disposal
+
+In C#, Python, Swift and Rust, every member is safe from any thread and runs
+under one internal lock. `Pending` emits on the marking thread after the lock is
+released. TypeScript is single-threaded. `Dispose` clears the pending changes
+and completes `Pending`. After disposal, a mark does nothing, `Take` returns
+three empty lists, and `Dispose` does nothing.
+
+### 10.5 Relation to other helpers
+
+- The host chooses the flush. A game calls `Take` once per tick or frame. A user
+  interface schedules one flush per `Pending` emission with `DelayedTask` on
+  its scheduler (chapter 11 §6.3).
+- A producer marks explicitly. A hub subscriber that marks each message's sender
+  is a recipe, not a hub change.
+- `MarkAdded` and `MarkRemoved` carry membership. The set observes no
+  membership source and is independent of `AggregateChangeStream` (§9).
+
+## 11. Selection set
+
+Per ADR-0324, `SelectionSet<TKey>` holds a set of selected keys beside any
+`Current` item. It is a standalone helper: it has no source, publishes nothing
+on a message hub, and never changes `Current` or `IsCurrent` (chapter 01 §1.2).
+It names keys, not view-models, so a recycled or disposed view-model carries no
+stale selection.
+
+### 11.1 Members
+
+`Items` is the selected keys in selection order: a newly selected key goes to
+the end. `Count` is their number and `Contains(key)` tests one. `Add(key)` and
+`Remove(key)` return true when the set changed; `Toggle(key)` returns the key's
+new state. `AddRange(keys)` selects each key. `Replace(keys)` makes `keys` the
+whole selection in their order, a repeated key counting once. `Retain(keep)`
+keeps the keys for which `keep` returns true. `Clear()` deselects every key.
+Keys use the flavor's dictionary-key equality.
+
+### 11.2 Change notification
+
+`Changed` is a hot stream without replay. Each operation that changes the keys
+or their order emits the new `Items` once; an operation that changes nothing
+emits nothing. Every subscriber receives the changes in the order they
+happened, and the last value it receives is the final `Items`. A subscriber may
+change the set while it receives a value; the helper finishes delivering that
+value to every subscriber before it delivers the new one.
+A subscriber that fails does not stop the delivery to the other subscribers and
+stays attached; the call that caused the emission is a call-fed delivery (chapter
+03 §3.6, ADR-0398).
+
+### 11.3 Membership
+
+The host maps a view-model to its key. When items leave its source, or a rule
+makes them unselectable, the host calls `Retain` with its own rule. A filter
+that hides an item does not deselect it: a command that acts on visible items
+intersects `Items` with the visible keys. The set has no anchor, range or
+capacity: a range is keys the host passes to `AddRange` or `Replace`, and a
+capacity is a `Count` check in the command gate. Trees keep `TreeSelection`
+(chapter 18 §10).
+
+### 11.4 Threading and disposal
+
+The Rust helper is `Send + Sync`. In the other flavors the helper is used from
+one thread. `Dispose()` empties the set without emitting and completes
+`Changed`. After disposal, operations do nothing, `Add`, `Remove` and `Toggle`
+return false, and a second `Dispose()` does nothing.

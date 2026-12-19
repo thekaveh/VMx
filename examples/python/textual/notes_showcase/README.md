@@ -22,6 +22,8 @@ and `views/`. Widget classes in `views/` may define only the lifecycle hooks
 `get_default_screen`), one-statement `action_*` and `on_*` handlers, and no
 direct hub subscription. `tools/check-textual-views.py` enforces this.
 
+Prerequisite: Python 3.10 or later. The `requires-python` field of `pyproject.toml` sets this floor.
+
 ## 1. Run
 
 ```bash
@@ -85,9 +87,9 @@ examples/python/textual/notes_showcase/
 
 | #   | Feature                                                  | Where                                                                                                                                                                                                                                                                 |
 | --- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Notebook tree projection                                 | `viewmodels/notebooks_root_vm.py`, `viewmodels/notebook_vm.py` (flat `ComponentVM`-based adapters representing the `HierarchicalVM` capability and emitting `TreeStructureChangedMessage`)                                                                            |
-| 2   | App-owned `current` selection (models `CompositeVM.Current`, ch. 6) | `viewmodels/notes_view_vm.py` (`current` two-way binding)                                                                                                                                                                                                             |
-| 3   | `ComponentVMOf[M]` modeled                               | `viewmodels/note_vm.py`, `viewmodels/notebook_vm.py`                                                                                                                                                                                                                  |
+| 1   | Notebook tree projection                                 | `viewmodels/notebooks_root_vm.py`, `viewmodels/notebook_vm.py` (`HierarchicalVM` nodes under a hidden root; a `TreeSelection` holds `current`)                                                                                                                        |
+| 2   | `CompositeVM.Current` selection (ch. 6) — notes selection | `viewmodels/notes_view_vm.py` (`current` reads and writes the `_inner` `CompositeVM[NoteVM]`; visible notes come from a `FilteredCompositeVM[NoteVM]` `_view`)                                                                                                                                                                                                             |
+| 3   | `ComponentVMOf[M]` modeled                               | `viewmodels/note_vm.py`                                                                                                                                                                                                                                               |
 | 4   | `FormVM` snapshot / revert / validation                  | `viewmodels/note_form_vm.py` (owns a strict `FormVM[NoteModel]`)                                                                                                                                                                                                      |
 | 5   | `DerivedProperty`                                        | `viewmodels/status_bar_vm.py`, `note_form_vm.is_dirty`, `capability_actions_vm.actions`                                                                                                                                                                               |
 | 6   | `RelayCommand` + `AsyncRelayCommand` reactive            | Persistence-backed workspace, notebook, form, capability, save, and delete actions use `AsyncRelayCommand`; repository failures remain observable and success notifications follow persistence                                                                       |

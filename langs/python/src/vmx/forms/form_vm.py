@@ -9,25 +9,33 @@ import asyncio
 import contextlib
 import copy
 import enum
+import logging
 from collections.abc import Awaitable, Callable, Mapping
 from concurrent.futures import Future
 from functools import partial
 from threading import Condition, RLock, get_ident
-from typing import Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 import reactivex as rx
-from reactivex import operators as ops
 from reactivex.subject import Subject
 
 from vmx._asyncio_runner import ScheduledRun, submit_background
 from vmx._disposal import _run_disposal_steps
+from vmx._disposal_scope import _DisposalScope
+from vmx._late_subscription import completes_after_dispose
+from vmx._subscriber_failures import log_stream_fed_failure
 from vmx._wait_for_graph import WAITS
 from vmx.commands.relay_command import RelayCommand
-from vmx.forms.builders import FormVMBuilder
 from vmx.messages.form_reverted import FormRevertedMessage
 from vmx.messages.property_changed import PropertyChangedMessage
 from vmx.services.message_hub import MessageHubProto
 from vmx.services.null_message_hub import NULL_MESSAGE_HUB
+
+if TYPE_CHECKING:
+    from vmx.forms.builders import FormVMBuilder
+
+_logger = logging.getLogger(__name__)
+
 
 TM = TypeVar("TM")
 
@@ -156,10 +164,11 @@ class _Prepared(Generic[TM]):
     """One update's preparation, before it is placed (spec/20 §5.4).
 
     ``no_commit`` marks a call that changes nothing and only joins a queue,
-    as a ``set_model`` to the model the form already holds does.
+    as a ``set_model`` to the model the form already holds does. ``snapshot``
+    is the new baseline of a reset (spec/20 §5.6); ``None`` keeps the snapshot.
     """
 
-    __slots__ = ("errors", "is_dirty", "model", "no_commit", "was_dirty")
+    __slots__ = ("errors", "is_dirty", "model", "no_commit", "snapshot", "was_dirty")
 
     def __init__(
         self,
@@ -168,12 +177,14 @@ class _Prepared(Generic[TM]):
         was_dirty: bool,
         is_dirty: bool,
         no_commit: bool,
+        snapshot: TM | None = None,
     ) -> None:
         self.model = model
         self.errors = errors
         self.was_dirty = was_dirty
         self.is_dirty = is_dirty
         self.no_commit = no_commit
+        self.snapshot = snapshot
 
 
 def _resolve(future: asyncio.Future[bool], value: bool) -> None:
@@ -181,7 +192,7 @@ def _resolve(future: asyncio.Future[bool], value: bool) -> None:
         future.set_result(value)
 
 
-class FormVM(Generic[TM]):
+class FormVM(_DisposalScope, Generic[TM]):
     """ViewModel that wraps a mutable domain model with an edit lifecycle.
 
     Captures a snapshot at construction; allows mutation via :meth:`set_model`;
@@ -238,6 +249,11 @@ class FormVM(Generic[TM]):
         # Single-flight approval admission (spec/20 §5.3, ADR-0143): set when an
         # approve call is admitted, cleared first thing at settlement.
         self._approval_in_flight = False
+        # Reset commits (spec/20 §5.6): advanced by every reset commit. The
+        # approval in flight records the count at admission, so a later change
+        # tells its post-persist commit that a reset superseded it.
+        self._reset_count = 0
+        self._approval_reset_mark = 0
         # Per-thread publication state (spec/20 §5.5, ADR-0176): the threads
         # that hold publication scopes, are in a post-persist commit, or keep
         # a queue. Two threads can hold scopes when a cyclic settlement wait
@@ -305,6 +321,8 @@ class FormVM(Generic[TM]):
         sibling ``builder()``. A subscripted ``FormVMBuilder[TM]()`` is also
         supported: ``FormVMBuilder`` declares an ``__orig_class__`` field.
         """
+        from vmx.forms.builders import FormVMBuilder
+
         return FormVMBuilder()
 
     @property
@@ -342,6 +360,17 @@ class FormVM(Generic[TM]):
             return not self._errors
 
     @property
+    def is_approving(self) -> bool:
+        """``True`` from admission of an approval until its settlement (spec/20 §5.3).
+
+        Read under the lock that the approve predicate uses for its in-flight
+        check. Changes are announced by the admission and settlement
+        notifications of ``approve_command``. ``False`` after :meth:`dispose`.
+        """
+        with self._state_changed:
+            return not self._disposed and self._approval_in_flight
+
+    @property
     def deny_command(self) -> RelayCommand:
         """Reverts ``model`` to ``snapshot`` and publishes hub messages."""
         return self._deny_command
@@ -350,14 +379,18 @@ class FormVM(Generic[TM]):
     def approve_command(self) -> RelayCommand:
         """Invokes the persister; on success advances ``snapshot`` and fires ``on_approved``.
 
-        Disabled while an approval is in flight (spec/20 §5.3).
+        Disabled while an approval is in flight (spec/20 §5.3). Its ``execute()``
+        runs the persister on the running event loop, or on the VMx background
+        loop (daemon thread ``vmx-asyncio-runner``) when no loop runs. A host
+        that forbids worker threads awaits :meth:`approve_async` on a loop it
+        owns instead.
         """
         return self._approve_command
 
     @property
     def on_approved(self) -> rx.Observable[TM]:
         """Observable that emits the current model after each successful persist."""
-        return self._on_approved.pipe(ops.as_observable())
+        return completes_after_dispose(self._on_approved)
 
     @property
     def approve_errors(self) -> rx.Observable[BaseException]:
@@ -369,12 +402,12 @@ class FormVM(Generic[TM]):
         raising behavior — ``await`` it directly to handle the error inline.
         Completes on :meth:`dispose`.
         """
-        return self._approve_errors.pipe(ops.as_observable())
+        return completes_after_dispose(self._approve_errors)
 
     @property
     def errors_changed(self) -> rx.Observable[dict[str, str]]:
         """Observable that emits when the effective validation error map changes."""
-        return self._errors_changed.pipe(ops.as_observable())
+        return completes_after_dispose(self._errors_changed)
 
     def field_error(self, field: str) -> str | None:
         """Return the current validation error for ``field``, if any."""
@@ -451,12 +484,73 @@ class FormVM(Generic[TM]):
             is_dirty = self._strict and model != snapshot
             return _Prepared(model, next_errors, was_dirty, is_dirty, no_commit=unchanged)
 
-        def queue_notices(own: _Notices, can_execute_changed: bool) -> None:
-            if can_execute_changed:
-                own.after_scope.append(_Notice(self._raise_can_execute))
-            own.after_scope.append(_Notice(partial(self._hub.send, self._model_message())))
+        return self._run_update(
+            check, prepare, partial(self.set_model, model), self._queue_model_notices
+        )
 
-        return self._run_update(check, prepare, partial(self.set_model, model), queue_notices)
+    def reset(self, initial: TM) -> None:
+        """Replace the model and the snapshot with ``initial``, without persisting.
+
+        The live model and the new baseline are two snapshotter copies of
+        ``initial``, so the form is clean afterwards (spec/20 §5.6). The
+        validators run on the new model and its error map replaces the old one.
+        Nothing is persisted. Use it when the form's target changes, for example
+        when the user selects another record, instead of rebuilding the form.
+
+        A reset is an update, with the admission, failure, nesting and queue
+        rules of :meth:`set_model` (spec/20 §5.2 to §5.5). It always commits,
+        also for a model equal to the current one. It publishes
+        ``errors_changed`` when the error map changed, ``can_execute_changed``
+        once when validity or, in strict mode, dirty state changed, and one
+        model hub message, in that order, and no ``FormRevertedMessage``.
+
+        A reset committed while an approval is in flight supersedes that
+        approval's post-persist commit. The approval still settles and emits
+        ``on_approved`` with the value it persisted, but it does not call
+        ``reset_on_approved`` and does not advance the snapshot.
+
+        Raises ``ValueError`` when ``initial`` is ``None``, and is inert after
+        :meth:`dispose`.
+        """
+        while self._reset_once(initial):
+            pass
+
+    def _reset_once(self, initial: TM) -> bool:
+        """Run one ``reset`` call. Return ``True`` when it must run again."""
+
+        def check() -> None:
+            if initial is None:
+                # Reject before any deferral, as set_model does.
+                raise ValueError("initial must not be None")
+
+        def prepare(current: TM, snapshot: TM, _queue: _ThreadPublication | None) -> _Prepared[TM]:
+            # Prepare the reset (spec/20 §5.6) with no lock held. The live model
+            # and the baseline are independent copies of ``initial``, and the
+            # validators run on the live model. Only strict mode compares dirty
+            # states: the previous one, then the next one (§5.2, ADR-0216).
+            model = self._snapshotter(initial)
+            baseline = self._snapshotter(initial)
+            next_errors = self._validate(model)
+            was_dirty = self._strict and current != snapshot
+            is_dirty = self._strict and model != baseline
+            return _Prepared(
+                model,
+                next_errors,
+                was_dirty,
+                is_dirty,
+                no_commit=False,
+                snapshot=baseline,
+            )
+
+        return self._run_update(
+            check, prepare, partial(self.reset, initial), self._queue_model_notices
+        )
+
+    def _queue_model_notices(self, own: _Notices, can_execute_changed: bool) -> None:
+        """Queue the notices of a committed model update, in §5.2 order."""
+        if can_execute_changed:
+            own.after_scope.append(_Notice(self._raise_can_execute))
+        own.after_scope.append(_Notice(partial(self._hub.send, self._model_message())))
 
     def _run_update(
         self,
@@ -510,6 +604,11 @@ class FormVM(Generic[TM]):
                     errors_changed = prepared.errors != self._errors
                     self._model = prepared.model
                     self._errors = prepared.errors
+                    if prepared.snapshot is not None:
+                        # A reset installs its baseline with the model and
+                        # supersedes an approval in flight (spec/20 §5.6).
+                        self._snapshot = prepared.snapshot
+                        self._reset_count += 1
                     self._note_commit(caller)
                     is_valid = not prepared.errors
                     if errors_changed:
@@ -760,6 +859,23 @@ class FormVM(Generic[TM]):
         outermost update sends its notifications. Blocking on it inside the
         callback, as ``asyncio.run(form.approve_async())`` does, never returns.
         """
+        await self._approve()
+
+    async def try_approve_async(self) -> bool:
+        """Approve like :meth:`approve_async`, and report whether this call saved.
+
+        Returns ``True`` only when this call's persister completed and its
+        post-persist commit was applied. Returns ``False`` when the call was
+        refused (disposed, invalid, or another approval in flight), released
+        before its persister started, when a reset committed during the
+        approval superseded its commit, or when disposal suppressed the commit.
+        Failures raise exactly as :meth:`approve_async` does. A disposal after
+        the commit does not change the result.
+        """
+        return await self._approve()
+
+    async def _approve(self) -> bool:
+        """Run one approval and report whether its commit was applied (spec/20 §5.3)."""
         loop = asyncio.get_running_loop()
         started: asyncio.Future[bool] = loop.create_future()
         claim = ScheduledRun()
@@ -778,7 +894,7 @@ class FormVM(Generic[TM]):
 
         admission = self._admit_approval(start)
         if admission is None:
-            return
+            return False
         current, nested = admission
         if nested:
             try:
@@ -788,8 +904,8 @@ class FormVM(Generic[TM]):
                     self._settle_failed_approval()
                 raise
             if not run:
-                return
-        await self._run_admitted_approval(current)
+                return False
+        return await self._run_admitted_approval(current)
 
     def _admit_approval(self, start: Callable[[TM, bool], None]) -> tuple[TM, bool] | None:
         """Admit one approval or refuse it (spec/20 §5.3).
@@ -815,6 +931,9 @@ class FormVM(Generic[TM]):
             if self._disposed or self._errors or self._approval_in_flight:
                 return None
             self._approval_in_flight = True
+            # Only one approval is in flight, so one mark is enough. A reset
+            # committed after this point supersedes the approval (spec/20 §5.6).
+            self._approval_reset_mark = self._reset_count
             captured = self._model
             if self._in_nested_window(caller):
                 approval = _NestedApproval(partial(start, captured))
@@ -827,7 +946,17 @@ class FormVM(Generic[TM]):
             self._active_mutations += 1
         failure: BaseException | None = None
         try:
-            self._can_execute_trigger.on_next(None)
+            try:
+                self._can_execute_trigger.on_next(None)
+            except Exception:
+                # The admission notification is stream-fed (spec/03 §3.6): an
+                # observer failure is logged, and the persister still runs (ADR-0276).
+                log_stream_fed_failure(
+                    _logger,
+                    "FormVM.approve_admission",
+                    "can_execute_changed handler raised on the approval admission; "
+                    "isolating per ADR-0276",
+                )
         except BaseException as error:
             # The persister never runs; do not leave the form wedged in flight,
             # and tell observers that saw the admission edge (#732). The
@@ -847,19 +976,20 @@ class FormVM(Generic[TM]):
 
     async def _run_admitted_approval(
         self, current: TM, scheduled: ScheduledRun | None = None
-    ) -> None:
+    ) -> bool:
         """Persist the captured model of an admitted approval and settle it.
 
         ``scheduled`` is the start claim of an approval scheduled as a task.
         A form disposed since admission never calls the persister and
-        settles silently (spec/20 §10, ADR-0180).
+        settles silently (spec/20 §10, ADR-0180). Returns whether the commit
+        was applied (see :meth:`_settle_approval`).
         """
         if scheduled is not None and not scheduled.claim_start():
-            return
+            return False
         with self._state_changed:
             if self._disposed:
                 self._approval_in_flight = False
-                return
+                return False
         try:
             # May raise — intentional.  No state mutation if this raises.
             await self._persister(current)
@@ -867,15 +997,25 @@ class FormVM(Generic[TM]):
             # Persister failure or cancellation.
             self._settle_failed_approval()
             raise
-        self._settle_approval(current)
+        return self._settle_approval(current)
 
-    def _settle_approval(self, current: TM) -> None:
+    def _settle_approval(self, current: TM) -> bool:
         """Run the post-persist commit of a successful approval and settle it.
+
+        Returns ``True`` when the commit was applied, and ``False`` when
+        disposal suppressed it or a reset committed during the approval
+        superseded it (spec/20 §5.6). A later disposal does not change the result.
 
         Order (spec/20 §5.1, §5.3): prepare the configured reset state, or the
         legacy snapshot advance, before committing any local state; clear the
         in-flight mark with the commit; ``errors_changed`` when the effective
         map changed; ``can_execute_changed`` exactly once; then ``on_approved``.
+
+        A reset that commits while the approval is in flight supersedes this
+        commit, so neither ``reset_on_approved`` nor the snapshot advance runs
+        (spec/20 §5.6). The check runs before the callback and again at
+        settlement step 1, because a reset from another thread can commit while
+        the callbacks run.
 
         The pre-publication window opens with the commit (ADR-0174): an update
         this thread makes from the reset, the snapshotter, a validator, or a
@@ -893,23 +1033,26 @@ class FormVM(Generic[TM]):
             # are completed and disposed, so emitting would raise.
             if self._disposed:
                 self._approval_in_flight = False
-                return
+                return False
             publication = self._publication_of(caller)
             outer_window = publication.commit_window
             publication.commit_window = True
+            # A reset committed since admission supersedes this commit (spec/20
+            # §5.6), so the callback and the snapshot advance are skipped.
+            superseded = self._reset_count != self._approval_reset_mark
+        reset_state: tuple[TM, TM, dict[str, str]] | None = None
+        # Bound unless the commit is superseded; read only when it is not.
+        next_snapshot: TM
         try:
-            if self._reset_on_approved is not None:
+            if superseded:
+                pass
+            elif self._reset_on_approved is not None:
                 reset = self._reset_on_approved(current)
                 next_model = self._snapshotter(reset)
                 next_snapshot = self._snapshotter(reset)
                 next_errors = self._validate(next_model)
-                reset_state: tuple[TM, TM, dict[str, str]] | None = (
-                    next_model,
-                    next_snapshot,
-                    next_errors,
-                )
+                reset_state = (next_model, next_snapshot, next_errors)
             else:
-                reset_state = None
                 next_snapshot = self._snapshotter(current)
         except BaseException:
             # A failed post-persist commit: the window ends with the failure.
@@ -929,23 +1072,28 @@ class FormVM(Generic[TM]):
             self._approval_in_flight = False
             if self._disposed:
                 self._drop_queue_after_disposal(caller)
-                return
+                return False
             # Settlement step 1 opens the settlement scope.
             outer = self._enter_publication(caller, pre_publishing=True)
-            # The approval commit (snapshot advance or reset) makes an update
-            # preparing on this thread stale, and one preparing on another
-            # thread runs again (spec/20 §5.4).
-            self._note_commit(caller)
             published_errors: dict[str, str] | None = None
-            if reset_state is not None:
-                next_model, next_snapshot, next_errors = reset_state
-                self._model = next_model
-                self._snapshot = next_snapshot
-                if next_errors != self._errors:
-                    self._errors = next_errors
-                    published_errors = dict(next_errors)
-            else:
-                self._snapshot = next_snapshot
+            committed = False
+            # A reset that committed during the callbacks supersedes this commit,
+            # which then installs nothing and advances no generation (spec/20 §5.6).
+            if self._reset_count == self._approval_reset_mark:
+                # The approval commit (snapshot advance or reset) makes an update
+                # preparing on this thread stale, and one preparing on another
+                # thread runs again (spec/20 §5.4).
+                self._note_commit(caller)
+                if reset_state is not None:
+                    next_model, next_snapshot, next_errors = reset_state
+                    self._model = next_model
+                    self._snapshot = next_snapshot
+                    if next_errors != self._errors:
+                        self._errors = next_errors
+                        published_errors = dict(next_errors)
+                else:
+                    self._snapshot = next_snapshot
+                committed = True
 
         replay_failure: BaseException | None = None
         try:
@@ -957,6 +1105,7 @@ class FormVM(Generic[TM]):
             replay_failure = self._exit_publication(caller, outer)
         if replay_failure is not None:
             raise replay_failure
+        return committed
 
     def _publish_approval(
         self, caller: int, current: TM, published_errors: dict[str, str] | None
@@ -1399,7 +1548,7 @@ class FormVM(Generic[TM]):
         except RuntimeError:
             loop = None
         try:
-            scheduled: asyncio.Task[None] | Future[None] = (
+            scheduled: asyncio.Task[bool] | Future[bool] = (
                 loop.create_task(approval) if loop is not None else submit_background(approval)
             )
         except BaseException:
@@ -1415,7 +1564,7 @@ class FormVM(Generic[TM]):
 
     def _on_approve_done(
         self,
-        task: asyncio.Future[None] | Future[None],
+        task: asyncio.Future[bool] | Future[bool],
         scheduled_run: ScheduledRun,
     ) -> None:
         if task.cancelled():

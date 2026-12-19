@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from vmx import ComponentVM, ConstructionStatus, GroupVM, MessageHub, RxDispatcher
+from vmx.components.base import _ComponentVMBase
 
 
 class _Walker(ComponentVM):
@@ -21,7 +22,7 @@ class _Walker(ComponentVM):
 
     def __init__(self, name: str, hub: MessageHub[Any], dispatcher: RxDispatcher) -> None:
         super().__init__(name=name, hub=hub, dispatcher=dispatcher)
-        self.walk_list: list[ComponentVM] = []
+        self.walk_list: list[_ComponentVMBase] = []
         self.hook_runs = 0
 
     def _on_construct(self) -> None:
@@ -74,7 +75,7 @@ def test_LIFE_024_two_walks_that_list_each_other_both_settle() -> None:
 def test_LIFE_024_leaf_walking_its_own_group_fails_the_group_and_rolls_it_back() -> None:
     hub, dispatcher = _env()
     leaf = _Walker("leaf", hub, dispatcher)
-    group = GroupVM(name="group", hub=hub, dispatcher=dispatcher, children_factory=lambda: [leaf])
+    group = GroupVM(name="group", hub=hub, dispatcher=dispatcher, children=lambda: [leaf])
     leaf.walk_list = [group]
 
     with pytest.raises(RuntimeError):

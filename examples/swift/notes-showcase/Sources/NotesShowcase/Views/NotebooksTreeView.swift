@@ -1,3 +1,5 @@
+import Combine
+import NotesShowcaseCore
 //
 // NotebooksTreeView — left-pane notebook tree.
 //
@@ -8,9 +10,7 @@
 // `propertyChanged("current")` both drive re-renders.
 //
 import SwiftUI
-import Combine
 import VMx
-import NotesShowcaseCore
 
 struct NotebooksTreeView: View {
     @StateObject private var bound: BindableVM<NotebooksRootVM>

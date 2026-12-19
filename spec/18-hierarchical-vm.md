@@ -53,6 +53,8 @@ HierarchicalVM<TModel, TVM>:
 
     InvalidateChildren() -> void       # drop this node's materialized child cache
     InvalidateSubtree() -> void        # drop this node + materialized descendants
+    IsChildrenMaterialized : bool      # true when this node holds a child cache (§4.1)
+    MaterializedSubtree() -> IReadOnlyList<TVM>  # this node, then materialized descendants (§4.1)
     AttachMany(items, selectors, policy) -> BatchAttachResult<TVM>
     ParkedAttachCount : int            # pending missing-parent nodes on root
 ```
@@ -81,9 +83,9 @@ graph TD
 
 `HierarchicalVMBuilder<M, VM>` follows the builder rules of chapter 10
 (ADR-0035). `Build()` requires `Model`, `ChildrenFactory`, and
-`Services(hub, dispatcher)`. C#, TypeScript, and Swift also require the VM
-factory (`VmFactory` / `vmFactory`). Python's `vm_factory` is optional and
-defaults to `HierarchicalVM`, and Rust has no VM factory.
+`Services(hub, dispatcher)`. C#, Python, TypeScript, and Swift also require the
+VM factory (`VmFactory` / `vm_factory` / `vmFactory`); Rust has no VM factory
+(ADR-0404).
 
 A missing required field raises `BuilderValidationException` (C#),
 `BuilderValidationError` (Python, TypeScript, Swift), or
@@ -176,6 +178,29 @@ every node is eager; a children factory usually passes the option on to the
 nodes it creates. Eager mode is required if the consumer wants depth-first
 construction to apply to the whole tree at startup.
 
+### 4.1 Reading the materialized tree
+
+A node is *materialized* when it holds a child cache. A factory hydration, an
+eager `construct()` or a structural call installs the cache, and
+`InvalidateChildren` drops it (§5). Two public reads report the materialized
+state without loading the tree: a check that reports whether the node holds a
+child cache, and `MaterializedSubtree()`, which lists the node and its
+materialized descendants. Each flavor spells them in its own idiom (ADR-0006,
+ADR-0337). The reads follow four rules:
+
+1. `IsChildrenMaterialized` is true if and only if the node holds a child cache:
+   false before the first read, after `InvalidateChildren`, and after a rejected
+   hydration (§4).
+1. `MaterializedSubtree()` returns the node first, then its materialized
+   descendants in the `walk` order of §9, as a new list on each call. A later
+   structural change does not change a list returned before.
+1. Neither read calls a children factory, constructs a node or publishes a
+   message. A change of `IsChildrenMaterialized` publishes nothing of its own:
+   hydration stays silent (§4), and invalidation publishes only the `Children`
+   change (§5).
+1. A disposed node answers both reads, and its disposed descendants are in the
+   list.
+
 ## 5. Child-cache invalidation
 
 Lazy `Children` are cached after first materialization. Consumers that need to
@@ -223,7 +248,9 @@ The first materialized node or active candidate for a key is authoritative.
 Later same-key items are returned in `duplicates` with
 `DuplicateExistingKey` / `DuplicateBatchKey`; they never replace or reparent the
 authoritative node. An item already attached outside the indexed tree is
-rejected as `AlreadyAttached` and its original links remain unchanged.
+rejected as `AlreadyAttached` and its original links remain unchanged. An incoming item
+that is the same instance as the candidate that holds its key is skipped with no report;
+its candidate reports it once (ADR-0281).
 
 An active candidate also claims the key of every node in its own materialized
 subtree: the descendants that the candidate's already-materialized child lists
@@ -279,7 +306,11 @@ With `park`, new missing-parent items are retained in a structural-root-owned
 pending list and retried before the next batch. With `reject`, they are returned
 but not retained. Already-parked items remain parked until resolved, terminally
 rejected, or the root is disposed. `ParkedAttachCount` exposes the pending count;
-root disposal clears it.
+root disposal clears it. When `AddChild` or `ReparentChild` links a structural root
+that has parked items, the items move, in order, to the parked list of the receiver's
+structural root after the link succeeds. A failed link moves nothing, and a batch that
+rolls the attach back returns them. Items that move during a batch wait for the next
+batch, and an item that the same batch attaches leaves the parked list (ADR-0281).
 
 A disposed receiver, a disposed structural root, or a disposed parent follows
 §7.1.
@@ -299,6 +330,14 @@ Two messages flow on `IMessageHub`:
   03 rules.
 - **`TreeStructureChangedMessage`** (defined in §8) — emitted on structural
   mutations: add, remove, or reparent of descendants.
+
+A structural call changes the child lists and the parent link first, then sends
+its `TreeStructureChangedMessage` on the receiver's hub, and then the moved
+child's `Parent` `PropertyChangedMessage` on the child's hub. A structural call
+that a subscriber makes during either send is legal, and its messages follow.
+Structure messages therefore leave each hub in the order of the changes they
+describe, so a consumer that applies them in hub order matches `Children`. A
+call that rolls back sends neither message (`HIER-049`, ADR-0284).
 
 Structural mutators MUST reject operations that would corrupt the tree:
 reparenting a node under itself or under one of its own descendants (an
@@ -388,12 +427,19 @@ TreeStructureChangedMessage:
 
 ## 10. Tree selection
 
-A tree node cannot be the `Current` item of a container: its inherited
-`Select()` delegates to the container back-reference (chapter 05 §6.1), which
-tree nodes never set. A consumer that needs one current node per tree composes
-the opt-in `TreeSelection` helper on a tree node, its **root** (ADR-0164). The
+Tree attachment does not set a node's container back-reference (chapter 05
+§6.1), so a node that only a tree holds cannot be selected: its inherited
+`CanSelect()` is false and `Select()` does nothing. A tree node MAY also be
+the child of one `CompositeVM` or `GroupVM`. That container is its only owner
+(ADR-0107), and its ownership and selection rules apply: the node can be the
+composite's `Current`, and `IsCurrent` reads that composite. The tree link
+stays non-owning (ADR-0105): removing the node from the container, or
+disposing the container, does not detach it from its tree parent
+(ADR-0401). A consumer that needs one current node per tree composes the
+opt-in `TreeSelection` helper on a tree node, its **root** (ADR-0164). The
 helper adds no `HierarchicalVM` member and implements no capability on the
-nodes.
+nodes. Rust refuses the add of a node that has a tree parent with
+`InconsistentParent` (ADR-0401).
 
 ```
 TreeSelection<TVM>:                     # constructed on a root node
@@ -405,13 +451,13 @@ TreeSelection<TVM>:                     # constructed on a root node
     Dispose()      -> void
 ```
 
-| Flavor     | Type                         | Change stream                                                    | Rejection                      |
-| ---------- | ---------------------------- | ---------------------------------------------------------------- | ------------------------------ |
-| C#         | `TreeSelection<TModel, TVM>` | `IObservable<TVM?> CurrentChanged`                               | `InvalidOperationException`    |
-| Python     | `TreeSelection[TVM]`         | `current_changed: Observable[TVM \| None]`                       | `ValueError`                   |
-| TypeScript | `TreeSelection<TVM>`         | `currentChanged: Observable<TVM \| null>`                        | `Error`                        |
-| Swift      | `TreeSelection<TModel, TVM>` | `currentChanged: AnyPublisher<TVM?, Never>`                      | `TreeSelectionError.notInTree` |
-| Rust       | `TreeSelection<M, N = ()>`   | `current_changed() -> ValueStream<Option<HierarchicalVm<M, N>>>` | `VmxError::InvalidArgument`    |
+| Flavor     | Type                         | Change stream                                                            | Rejection                      |
+| ---------- | ---------------------------- | ------------------------------------------------------------------------ | ------------------------------ |
+| C#         | `TreeSelection<TModel, TVM>` | `IObservable<TVM?> CurrentChanged`                                       | `InvalidOperationException`    |
+| Python     | `TreeSelection[TVM]`         | `current_changed: Observable[TVM \| None]`                               | `ValueError`                   |
+| TypeScript | `TreeSelection<TVM>`         | `currentChanged: Observable<TVM \| null>`                                | `Error`                        |
+| Swift      | `TreeSelection<TModel, TVM>` | `currentChanged: AnyPublisher<TVM?, Never>`                              | `TreeSelectionError.notInTree` |
+| Rust       | `TreeSelection<M, N = ()>`   | `current_changed() -> ReadOnlyValueStream<Option<HierarchicalVm<M, N>>>` | `VmxError::InvalidArgument`    |
 
 Swift's `select(_:)` throws (ADR-0053), and Rust's `select` returns a
 `VmxResult<()>`.
@@ -477,6 +523,11 @@ last value it receives is the final `Current`. A subscriber may call `Select`
 or `Clear` while it receives a value. The helper then finishes delivering that
 value to every subscriber before it delivers the new one.
 
+A subscriber that fails while it receives a value or the completion does not stop the
+delivery to the other subscribers, and it stays attached. A `Select`, `Clear` or `Dispose`
+call is a call-fed delivery, and a clear that a hub message causes is stream-fed (chapter
+03 §3.6, ADR-0277).
+
 The helper publishes nothing to a message hub. The VM that owns it forwards
 `CurrentChanged` to its own property-change notification (chapter 14 rule 6),
 as with `ExpandableState` (chapter 05 §8).
@@ -502,17 +553,20 @@ hub message. A host maps `Current` to a route or a detail view.
 Chapter 12 §25 holds the `HIER` IDs. The table maps each ID to the rules of
 this chapter, and chapter 12 states the behavior of each ID.
 
-| IDs                                            | Rules                                                      |
-| ---------------------------------------------- | ---------------------------------------------------------- |
-| `HIER-001`..`HIER-006`                         | §2 shape                                                   |
-| `HIER-007`, `HIER-008`, `HIER-031`, `HIER-032` | §4 lazy vs eager children and factory hydration (ADR-0127) |
-| `HIER-009`                                     | §3 construction order                                      |
-| `HIER-010`, `HIER-011`                         | §7 hub messages, §8 `TreeStructureChangedMessage`          |
-| `HIER-012`..`HIER-014`                         | §9 integration                                             |
-| `HIER-015`..`HIER-017`                         | §2.1 `HierarchicalVMBuilder<M, VM>` (ADR-0035)             |
-| `HIER-018`                                     | §7 structural mutators (ADR-0037, ADR-0105)                |
-| `HIER-019`..`HIER-022`                         | §5 child-cache invalidation                                |
-| `HIER-023`..`HIER-030`, `HIER-042`..`HIER-044` | §6 key-aware batch attachment (ADR-0212)                   |
-| `HIER-033`..`HIER-040`                         | §10 tree selection (ADR-0164)                              |
-| `HIER-041`                                     | §7.1 disposed nodes (ADR-0190)                             |
-| `HIER-045`                                     | §3 eager construction uses the child walk (ADR-0258)       |
+| IDs                                                                    | Rules                                                      |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `HIER-001`..`HIER-006`                                                 | §2 shape                                                   |
+| `HIER-007`, `HIER-008`, `HIER-031`, `HIER-032`                         | §4 lazy vs eager children and factory hydration (ADR-0127) |
+| `HIER-009`                                                             | §3 construction order                                      |
+| `HIER-010`, `HIER-011`, `HIER-049`                                     | §7 hub messages, §8 `TreeStructureChangedMessage`          |
+| `HIER-012`..`HIER-014`                                                 | §9 integration                                             |
+| `HIER-015`..`HIER-017`                                                 | §2.1 `HierarchicalVMBuilder<M, VM>` (ADR-0035)             |
+| `HIER-018`                                                             | §7 structural mutators (ADR-0037, ADR-0105)                |
+| `HIER-019`..`HIER-022`                                                 | §5 child-cache invalidation                                |
+| `HIER-023`..`HIER-030`, `HIER-042`..`HIER-044`, `HIER-047`, `HIER-048` | §6 key-aware batch attachment (ADR-0212, ADR-0281)         |
+| `HIER-033`..`HIER-040`                                                 | §10 tree selection (ADR-0164)                              |
+| `HIER-052`                                                             | §10 tree node as a container child (ADR-0401)              |
+| `HIER-041`                                                             | §7.1 disposed nodes (ADR-0190)                             |
+| `HIER-045`                                                             | §3 eager construction uses the child walk (ADR-0258)       |
+| `HIER-046`                                                             | §10.3 subscriber failures (ADR-0191, ADR-0277)             |
+| `HIER-050`, `HIER-051`                                                 | §4.1 reading the materialized tree (ADR-0337)              |

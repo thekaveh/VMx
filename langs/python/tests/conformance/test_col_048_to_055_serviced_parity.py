@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from typing import cast
 
 import pytest
 
@@ -25,7 +26,9 @@ def _observed_collection(
     local: list[CollectionChangedMessage[object]] = []
     external: list[CollectionChangedMessage[object]] = []
     sut.on_collection_changed.subscribe(local.append)
-    hub.messages.subscribe(external.append)  # type: ignore[arg-type]
+    hub.messages.subscribe(
+        lambda message: external.append(cast(CollectionChangedMessage[object], message))
+    )
     return sut, local, external
 
 
@@ -42,7 +45,7 @@ def _assert_remove(message: CollectionChangedMessage[object], item: object, inde
 def test_COL_048_value_removal_targets_first_duplicate_and_stays_list_like() -> None:
     sut, local, external = _observed_collection(["a", "b", "a"])
 
-    result = sut.remove("a")
+    result = cast(object, sut.remove("a"))
 
     assert result is None
     assert list(sut) == ["b", "a"]
@@ -132,7 +135,7 @@ def test_COL_051_replace_all_snapshots_and_emits_one_reset_when_effective() -> N
     assert list(sut) == ["a", "b"]
     assert len(local) == len(external) == 1
 
-    live_view = (item.upper() for item in sut)
+    live_view = (cast(str, item).upper() for item in sut)
     sut.replace_all(live_view)
     assert list(sut) == ["A", "B"]
     assert len(local) == len(external) == 2
@@ -193,11 +196,13 @@ def test_COL_054_every_mutation_is_local_before_hub_with_final_state_visible() -
     sut.on_collection_changed.subscribe(
         lambda message: deliveries.append(("local", message.action, list(sut)))
     )
-    hub.messages.subscribe(  # type: ignore[arg-type]
-        lambda message: deliveries.append(("hub", message.action, list(sut)))
+    hub.messages.subscribe(
+        lambda message: deliveries.append(
+            ("hub", cast(CollectionChangedMessage[str], message).action, list(sut))
+        )
     )
 
-    operations = (
+    operations: tuple[tuple[Callable[[], object], str, list[str]], ...] = (
         (lambda: sut.append("a"), "add", ["a"]),
         (lambda: sut.append("b"), "add", ["a", "b"]),
         (lambda: sut.remove("a"), "remove", ["b"]),
@@ -237,7 +242,9 @@ def test_COL_055_clear_noop_and_all_mutations_preserve_caller_ownership() -> Non
     local: list[CollectionChangedMessage[_LifecycleProbe]] = []
     external: list[CollectionChangedMessage[_LifecycleProbe]] = []
     sut.on_collection_changed.subscribe(local.append)
-    hub.messages.subscribe(external.append)  # type: ignore[arg-type]
+    hub.messages.subscribe(
+        lambda message: external.append(cast(CollectionChangedMessage[_LifecycleProbe], message))
+    )
 
     sut.clear()
     assert local == external == []

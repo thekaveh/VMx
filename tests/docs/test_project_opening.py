@@ -13,6 +13,8 @@ from scripts.docs.manifest import load_manifest
 from scripts.docs.opener import load_opener
 from scripts.docs.transforms import build_source_map, rewrite_for_surface
 
+REVISION = "0123456789abcdef0123456789abcdef01234567"
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -402,8 +404,8 @@ def test_project_poster_is_copied_byte_identically_to_generated_surfaces(
     site = tmp_path / "site"
     wiki = tmp_path / "wiki"
 
-    build_docs.render_site(manifest, site, ROOT)
-    build_docs.render_wiki(manifest, wiki, ROOT)
+    build_docs.render_site(manifest, site, ROOT, revision=REVISION)
+    build_docs.render_wiki(manifest, wiki, ROOT, revision=REVISION)
 
     expected = (ROOT / "assets/vmx-poster.png").read_bytes()
     assert (site / "assets/vmx-poster.png").read_bytes() == expected

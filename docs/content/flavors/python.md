@@ -4,7 +4,9 @@
 
 - Install and package status: see [Installation](../installation.md) and
   [Availability](../index.md#11-availability).
-- Supported Python: 3.10 through 3.14; the package is `mypy --strict` clean
+- Supported Python: 3.10 through 3.14; the package is `mypy --strict` clean.
+  The free-threaded build of CPython 3.14 (`3.14t`) runs the full test suite in
+  an advisory CI job; it is not yet supported.
 - Notifications: the opt-in `vmx.notifications` subpackage
 - Reactive primitive: `reactivex`
 - Naming idiom: snake_case
@@ -115,7 +117,34 @@ VMx shared daemon loop. See the
 [central scheduling and shutdown guidance](../primitives/services-messages-dispatching.md#669-python-asyncio-dispatcher-ownership)
 and the [disposal contract](../primitives/disposal-contract.md).
 
-## 7.3.6. Pointers
+## 7.3.6. Testing Support
+
+`vmx.testing` gives Python tests the portable subset of the TypeScript testkit:
+
+- `ManualDispatcher` queues foreground and background work until the test calls
+  `flush_foreground()`, `flush_background()` or `flush_all()`.
+- `create_test_services()` returns a `TestServices` object: a new message hub and an
+  immediate dispatcher. Call its `dispose()` when the test ends.
+- `record_property_changes(hub, sender=..., property_name=...)` keeps the
+  property-change messages a test asserts on. Read `records` or `property_names`.
+- `record_collection_changes(hub, sender=..., actions=...)` does the same for
+  collection changes. Read `records` or `actions`.
+
+```python
+from vmx.testing import create_test_services, record_property_changes
+
+services = create_test_services()
+recorder = record_property_changes(services.hub)
+# ... act on a view-model that uses services.hub ...
+assert "title" in recorder.property_names
+recorder.dispose()
+services.dispose()
+```
+
+The helpers are not re-exported from `vmx`. C#, Swift and Rust have no testkit; Rust and
+Swift ship `ManualDispatcher` in the main library (ADR-0351).
+
+## 7.3.7. Pointers
 
 - Flavor README:
   [langs/python/README.md](../../../langs/python/README.md)
@@ -128,7 +157,7 @@ and the [disposal contract](../primitives/disposal-contract.md).
 - Textual recipe:
   [Textual Integration](../integration/textual.md)
 
-## 7.3.7. Current Example Coverage
+## 7.3.8. Current Example Coverage
 
 - Console: `examples/python/console/hello_vmx/`
 - tkinter Todo app: `examples/python/tk/todo_app/`
@@ -143,3 +172,46 @@ tree helpers under a real host.
 None of these sample applications calls Python `AsyncResourceVM`. The tracked
 [`langs/python/tests/unit/state/test_async_resource_threading.py`](../../../langs/python/tests/unit/state/test_async_resource_threading.py)
 is the runnable coverage for caller-thread cancellation and disposal.
+
+## 7.3.9. Subscriber Failure Logs
+
+A stream-fed subscriber failure (spec/03 §3.6 rule 4) does not reach the code that
+published the value. The library logs it instead, with a contract that a redaction
+filter can rely on:
+
+- The record is logged at level `ERROR` with `exc_info`, on a logger under the `vmx`
+  namespace.
+- The record carries the attribute `vmx_channel`, a stable name of the failing channel.
+- The message text is not a stable interface. Match on `vmx_channel`, not on the text.
+
+The channel names are `MessageHub.messages`, `DerivedProperty.value_changed`,
+`DerivedProperty.transform`, `DerivedProperty.source`,
+`SearchableState.filtered`, `SearchableState.filter`, `RelayCommand.can_execute_changed`,
+`AsyncRelayCommand.can_execute_changed`, `AsyncRelayCommand.execution_start`,
+`AsyncResourceVM.loading`, `FormVM.approve_admission`, `DelayedTask.action`,
+`NotificationVM.decay_tick`, `NotificationVM.auto_dismiss` and
+`ExpandableState.is_expanded_changed` (ADR-0279). `CompositeVM.collection_changed`
+and `GroupVM.collection_changed` record a deferred batch `Reset` that failed after
+the operation that ended its membership transaction failed (ADR-0408).
+
+A filter on the `vmx` logger does not see records that a child logger, such as
+`vmx.services.message_hub`, emits. Attach the filter to a handler instead, because a
+handler sees every record that reaches it:
+
+<!-- checked-snippet: langs/python/tests/unit/test_subscriber_failure_logging.py#vmx-failure-redaction -->
+
+```python
+class RedactVmxFailures(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        channel = getattr(record, "vmx_channel", None)
+        if channel is not None:
+            error = record.exc_info[1] if record.exc_info else None
+            record.msg, record.args = (
+                "%s subscriber failed: %s",
+                (channel, type(error).__name__),
+            )
+            record.exc_info = record.exc_text = None
+        return True
+
+handler.addFilter(RedactVmxFailures())  # a handler filter also sees vmx.* child loggers
+```

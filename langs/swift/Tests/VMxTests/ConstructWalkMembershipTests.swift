@@ -1,3 +1,4 @@
+import Foundation
 //
 // ConstructWalkMembershipTests.swift — the construct walk of a composite or
 // group counts members only (spec/06 §5.1, spec/07 §1.1, ADR-0186, #1313).
@@ -12,7 +13,7 @@
 // NOTE: `swift test` needs full Xcode (XCTest); CI runs it on macos-15.
 //
 import XCTest
-import Foundation
+
 @testable import VMx
 
 final class ConstructWalkMembershipTests: XCTestCase {
@@ -38,20 +39,22 @@ final class ConstructWalkMembershipTests: XCTestCase {
     private func makeContainer(_ kind: String, children: [ComponentVM]) -> Container {
         if kind == "composite" {
             let composite = CompositeVM<ComponentVM>(
-                name: "p", hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE,
+                name: "p", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared,
                 autoConstructOnAdd: true
             )
             for child in children { XCTAssertNoThrow(try composite.addResult(child).get()) }
             return Container(
                 vm: composite,
-                add: { if case .success = composite.addResult($0) { return true } else { return false } },
+                add: {
+                    if case .success = composite.addResult($0) { return true } else { return false }
+                },
                 remove: { composite.remove($0) },
                 contains: { child in composite.snapshot().contains { $0 === child } },
                 setProbe: { composite.lateChildProbeForTesting = $0 }
             )
         }
         let group = GroupVM<ComponentVM>(
-            name: "g", hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE,
+            name: "g", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared,
             autoConstructOnAdd: true
         )
         for child in children { XCTAssertNoThrow(try group.addResult(child).get()) }
@@ -66,7 +69,7 @@ final class ConstructWalkMembershipTests: XCTestCase {
 
     private func child(
         _ name: String,
-        dispatcher: Dispatcher = ImmediateDispatcher.INSTANCE,
+        dispatcher: Dispatcher = ImmediateDispatcher.shared,
         background: Bool = false,
         failing: Bool = false,
         runs: Counter? = nil,
@@ -74,7 +77,7 @@ final class ConstructWalkMembershipTests: XCTestCase {
     ) throws -> ComponentVM {
         try ComponentVM.builder()
             .name(name)
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: dispatcher)
+            .services(hub: NullMessageHub.shared, dispatcher: dispatcher)
             .background(background)
             .onConstruct {
                 runs?.increment()
@@ -199,14 +202,17 @@ final class ConstructWalkMembershipTests: XCTestCase {
         }
         adder.start()
 
-        XCTAssertEqual(entered.wait(timeout: .now() + 5), .success, "\(kind): the add starts the late child")
-        settle(anchorDispatcher) // the anchor settles; the walk reaches the late child
         XCTAssertEqual(
-            walkWaiting.wait(timeout: .now() + 5), .success, "\(kind): the walk waits on the add's attempt"
+            entered.wait(timeout: .now() + 5), .success, "\(kind): the add starts the late child")
+        settle(anchorDispatcher)  // the anchor settles; the walk reaches the late child
+        XCTAssertEqual(
+            walkWaiting.wait(timeout: .now() + 5), .success,
+            "\(kind): the walk waits on the add's attempt"
         )
         XCTAssertEqual(p.vm.status, .constructing, kind)
-        release.signal() // the late child's hook fails now
-        XCTAssertEqual(finished.wait(timeout: .now() + 5), .success, "\(kind): the failed add completes")
+        release.signal()  // the late child's hook fails now
+        XCTAssertEqual(
+            finished.wait(timeout: .now() + 5), .success, "\(kind): the failed add completes")
         settle(anchorDispatcher)
 
         XCTAssertEqual(added, false, "\(kind): the add fails")
@@ -220,30 +226,30 @@ final class ConstructWalkMembershipTests: XCTestCase {
 
     /// COMP-047 — a snapshot child removed before the walk reaches it is
     /// never started, and the composite reaches Constructed.
-    func testCOMP047SnapshotChildRemovedBeforeTheWalkReachesIt() throws {
+    func testComp047SnapshotChildRemovedBeforeTheWalkReachesIt() throws {
         try runSnapshotChildRemovedBeforeTheWalkReachesIt("composite")
     }
 
     /// COMP-047 — a snapshot child removed while the walk waits on it does
     /// not roll the composite back when it fails.
-    func testCOMP047SnapshotChildRemovedWhileTheWalkWaitsOnIt() throws {
+    func testComp047SnapshotChildRemovedWhileTheWalkWaitsOnIt() throws {
         try runSnapshotChildRemovedWhileTheWalkWaitsOnIt("composite")
     }
 
     /// COMP-047 — a late child removed while the walk waits on it does not
     /// roll the composite back when it fails.
-    func testCOMP047LateChildRemovedWhileTheWalkWaitsOnIt() throws {
+    func testComp047LateChildRemovedWhileTheWalkWaitsOnIt() throws {
         try runLateChildRemovedWhileTheWalkWaitsOnIt("composite")
     }
 
     /// COMP-047 — a late child removed before the walk reaches it is skipped.
-    func testCOMP047LateChildRemovedBeforeTheWalkReachesIt() throws {
+    func testComp047LateChildRemovedBeforeTheWalkReachesIt() throws {
         try runLateChildRemovedBeforeTheWalkReachesIt("composite")
     }
 
     /// COMP-047 — a late child whose add fails leaves the composite to reach
     /// Constructed.
-    func testCOMP047LateChildWhoseAddFails() throws {
+    func testComp047LateChildWhoseAddFails() throws {
         try runLateChildWhoseAddFails("composite")
     }
 
@@ -251,30 +257,30 @@ final class ConstructWalkMembershipTests: XCTestCase {
 
     /// GRP-015 — a snapshot child removed before the walk reaches it is
     /// never started, and the group reaches Constructed.
-    func testGRP015SnapshotChildRemovedBeforeTheWalkReachesIt() throws {
+    func testGrp015SnapshotChildRemovedBeforeTheWalkReachesIt() throws {
         try runSnapshotChildRemovedBeforeTheWalkReachesIt("group")
     }
 
     /// GRP-015 — a snapshot child removed while the walk waits on it does
     /// not roll the group back when it fails.
-    func testGRP015SnapshotChildRemovedWhileTheWalkWaitsOnIt() throws {
+    func testGrp015SnapshotChildRemovedWhileTheWalkWaitsOnIt() throws {
         try runSnapshotChildRemovedWhileTheWalkWaitsOnIt("group")
     }
 
     /// GRP-015 — a late child removed while the walk waits on it does not
     /// roll the group back when it fails.
-    func testGRP015LateChildRemovedWhileTheWalkWaitsOnIt() throws {
+    func testGrp015LateChildRemovedWhileTheWalkWaitsOnIt() throws {
         try runLateChildRemovedWhileTheWalkWaitsOnIt("group")
     }
 
     /// GRP-015 — a late child removed before the walk reaches it is skipped.
-    func testGRP015LateChildRemovedBeforeTheWalkReachesIt() throws {
+    func testGrp015LateChildRemovedBeforeTheWalkReachesIt() throws {
         try runLateChildRemovedBeforeTheWalkReachesIt("group")
     }
 
     /// GRP-015 — a late child whose add fails leaves the group to reach
     /// Constructed.
-    func testGRP015LateChildWhoseAddFails() throws {
+    func testGrp015LateChildWhoseAddFails() throws {
         try runLateChildWhoseAddFails("group")
     }
 }

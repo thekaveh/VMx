@@ -12,6 +12,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 private enum LockOrderTestError: Error {
@@ -122,15 +123,18 @@ final class FormVMCanExecuteLockOrderTests: XCTestCase {
             }.start()
         }
         let result = done.wait(timeout: .now() + hangGuard)
-        XCTAssertEqual(result, .success, "a thread stalled: lock-order deadlock", file: file, line: line)
+        XCTAssertEqual(
+            result, .success, "a thread stalled: lock-order deadlock", file: file, line: line)
     }
 
     func testSingleThreadApproveAndSetModelLoopDoesNotStall() {
         let form = makeForm()
-        race([{ iteration in
-            form.approveCommand.execute()
-            form.setModel(iteration.isMultiple(of: 2) ? "" : "value \(iteration)")
-        }])
+        race([
+            { iteration in
+                form.approveCommand.execute()
+                form.setModel(iteration.isMultiple(of: 2) ? "" : "value \(iteration)")
+            }
+        ])
     }
 
     func testApprovalAdmissionRacingSetModelDoesNotStall() {
@@ -234,43 +238,57 @@ final class FormVMCanExecuteLockOrderTests: XCTestCase {
 
     func testValidatorReenteringSetModelRacingApprovalAdmissionDoesNotStall() {
         let form = makeReentrantForm { $0.setModel("") }
-        race([
-            { _ in form.approveCommand.execute() },
-            { iteration in form.setModel(iteration.isMultiple(of: 2) ? "trigger" : "value \(iteration)") },
-        ], duration: reentrantStressDuration)
+        race(
+            [
+                { _ in form.approveCommand.execute() },
+                { iteration in
+                    form.setModel(iteration.isMultiple(of: 2) ? "trigger" : "value \(iteration)")
+                },
+            ], duration: reentrantStressDuration)
     }
 
     func testStrictValidatorReenteringDenyRacingApprovalAdmissionDoesNotStall() {
         let form = makeReentrantForm(strict: true) { $0.denyCommand.execute() }
-        race([
-            { _ in form.approveCommand.execute() },
-            { iteration in form.setModel(iteration.isMultiple(of: 2) ? "trigger" : "value \(iteration)") },
-        ], duration: reentrantStressDuration)
+        race(
+            [
+                { _ in form.approveCommand.execute() },
+                { iteration in
+                    form.setModel(iteration.isMultiple(of: 2) ? "trigger" : "value \(iteration)")
+                },
+            ], duration: reentrantStressDuration)
     }
 
     func testStrictValidatorReenteringApproveRacingApprovalAdmissionDoesNotStall() {
         let form = makeReentrantForm(strict: true) { $0.approveCommand.execute() }
-        race([
-            { _ in form.approveCommand.execute() },
-            { iteration in form.setModel(iteration.isMultiple(of: 2) ? "trigger" : "value \(iteration)") },
-        ], duration: reentrantStressDuration)
+        race(
+            [
+                { _ in form.approveCommand.execute() },
+                { iteration in
+                    form.setModel(iteration.isMultiple(of: 2) ? "trigger" : "value \(iteration)")
+                },
+            ], duration: reentrantStressDuration)
     }
 
     func testCanExecuteSinkThatUpdatesTheFormRacingSetModelDoesNotStall() {
         let form = makeForm()
         form.approveCommand.canExecuteChanged
             .sink { [weak form] _ in
-                guard Thread.current.threadDictionary[mutatingSinkThread] as? Bool == true else { return }
+                guard Thread.current.threadDictionary[mutatingSinkThread] as? Bool == true else {
+                    return
+                }
                 withoutSinkReentry { form?.setModel("sink") }
             }
             .store(in: &cancellables)
-        race([
-            { _ in
-                Thread.current.threadDictionary[mutatingSinkThread] = true
-                form.approveCommand.execute()
-            },
-            { iteration in form.setModel(iteration.isMultiple(of: 3) ? "" : "value \(iteration)") },
-        ], duration: reentrantStressDuration)
+        race(
+            [
+                { _ in
+                    Thread.current.threadDictionary[mutatingSinkThread] = true
+                    form.approveCommand.execute()
+                },
+                { iteration in
+                    form.setModel(iteration.isMultiple(of: 3) ? "" : "value \(iteration)")
+                },
+            ], duration: reentrantStressDuration)
     }
 
     func testErrorsChangedSinkThatUpdatesTheFormRacingAMutatingCanExecuteSinkDoesNotStall() {
@@ -281,26 +299,30 @@ final class FormVMCanExecuteLockOrderTests: XCTestCase {
         form.errorsChanged
             .sink { [weak form] errors in
                 guard Thread.current.threadDictionary[errorsSinkThread] as? Bool == true,
-                      !errors.isEmpty else { return }
+                    !errors.isEmpty
+                else { return }
                 withoutSinkReentry { form?.setModel("fixed") }
             }
             .store(in: &cancellables)
         form.approveCommand.canExecuteChanged
             .sink { [weak form] _ in
-                guard Thread.current.threadDictionary[mutatingSinkThread] as? Bool == true else { return }
+                guard Thread.current.threadDictionary[mutatingSinkThread] as? Bool == true else {
+                    return
+                }
                 withoutSinkReentry { form?.setModel("sink") }
             }
             .store(in: &cancellables)
-        race([
-            { _ in
-                Thread.current.threadDictionary[mutatingSinkThread] = true
-                form.approveCommand.execute()
-            },
-            { iteration in
-                Thread.current.threadDictionary[errorsSinkThread] = true
-                form.setModel(iteration.isMultiple(of: 2) ? "" : "value \(iteration)")
-            },
-        ], duration: reentrantStressDuration)
+        race(
+            [
+                { _ in
+                    Thread.current.threadDictionary[mutatingSinkThread] = true
+                    form.approveCommand.execute()
+                },
+                { iteration in
+                    Thread.current.threadDictionary[errorsSinkThread] = true
+                    form.setModel(iteration.isMultiple(of: 2) ? "" : "value \(iteration)")
+                },
+            ], duration: reentrantStressDuration)
     }
 
     func testValidatorReenteringSetModelRacingAHubDrainThatReadsTheFormDoesNotStall() {
@@ -326,10 +348,15 @@ final class FormVMCanExecuteLockOrderTests: XCTestCase {
         hub.messages
             .sink { [weak form] _ in _ = form?.model }
             .store(in: &cancellables)
-        race([
-            { iteration in form.setModel(iteration.isMultiple(of: 2) ? "trigger" : "value \(iteration)") },
-            { iteration in form.setModel(iteration.isMultiple(of: 2) ? "other \(iteration)" : "") },
-        ], duration: reentrantStressDuration)
+        race(
+            [
+                { iteration in
+                    form.setModel(iteration.isMultiple(of: 2) ? "trigger" : "value \(iteration)")
+                },
+                { iteration in
+                    form.setModel(iteration.isMultiple(of: 2) ? "other \(iteration)" : "")
+                },
+            ], duration: reentrantStressDuration)
     }
 
     func testApprovalAdmittedFromAValidatorNotifiesBeforeThePersisterRuns() {
@@ -356,12 +383,14 @@ final class FormVMCanExecuteLockOrderTests: XCTestCase {
                 persisted.fulfill()
             },
             strict: true,
-            validators: ["trigger": { candidate in
-                if candidate == "trigger", let form = weakForm {
-                    form.approveCommand.execute()
+            validators: [
+                "trigger": { candidate in
+                    if candidate == "trigger", let form = weakForm {
+                        form.approveCommand.execute()
+                    }
+                    return nil
                 }
-                return nil
-            }],
+            ],
             equals: ==
         )
         weakForm = form

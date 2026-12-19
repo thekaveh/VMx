@@ -1,2 +1,7 @@
 API breakage: constructor ReadonlyComponentVMOf.init(name:hint:initialModel:modeledHinter:onModelChanged:hub:dispatcher:onConstruct:onDestruct:background:) has been added as a designated initializer to an open class
 API breakage: constructor ForwardingComponentVM.init(name:hint:initialModel:modeledHinter:onModelChanged:hub:dispatcher:onConstruct:onDestruct:background:) has been added as a designated initializer to an open class
+API breakage: func NotificationHubProtocol.postWithoutWaiting(_:) has been added as a protocol requirement
+API breakage: func ReadonlyComponentVMOfBuilder.modelEquals(_:) has been removed
+API breakage: func ReadonlyComponentVMOfBuilder.onModelChanged(_:) has been removed
+API breakage: accessor TokenPagedComposition.loadMoreCommand.Set() has been removed
+API breakage: accessor TokenPagedComposition.refreshCommand.Set() has been removed

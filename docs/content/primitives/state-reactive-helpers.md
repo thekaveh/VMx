@@ -50,6 +50,23 @@ may supersede active work: the latest admitted start wins, so a loader that
 ignores cancellation cannot overwrite newer state. Loader faults become Error
 state and do not also escape through the async command error channel.
 
+Pass an initial value to start in `Ready` without loading; the first new value then comes from `reload`.
+
+The `refresh` and `ensureLoaded` intents (`refresh_async` and
+`ensure_loaded_async` in Rust, `RefreshAsync` and `EnsureLoadedAsync` in C#,
+`ensure_loaded` in Python) choose the admitted operation from the status, and
+neither is a command (ADR-0302, `ARES-014`, `ARES-015`). `refresh` loads from
+Idle and reloads from Loading, Ready, or Error; from Loading the reload
+supersedes the current operation. `ensureLoaded` loads from Idle, retries from
+Error, and starts nothing from Loading or Ready: it completes at once and does
+not wait for the current operation. Both are silent no-ops after disposal. Use
+`ensureLoaded` for "load when needed" and `refresh` when the caller always
+wants a new value.
+
+The `reset` intent (`Reset()` in C#) returns a loaded, failed, or loading
+resource to Idle and releases its value. It has no command (ADR-0303,
+`ARES-016`, `ARES-017`).
+
 Retention defaults to `DiscardPrevious`, which releases an accepted value
 before the replacement load. `RetainPrevious` keeps that value visible while
 loading and restores it on cancellation. An optional cleanup callback makes
@@ -142,6 +159,25 @@ if (profile.state.status === AsyncResourceStatus.Ready) {
 }
 profile.dispose();
 ```
+
+To read the value with a fallback, call the value accessor. It returns the value when the state
+carries one (`Ready`, or a retained value in `Loading` or `Error`) and the fallback otherwise.
+Presence follows the state's shape, so a carried `null`, `None` or `undefined` is returned, not
+replaced (ADR-0362, `ARES-020`).
+
+| Flavor     | Value or fallback                            |
+| ---------- | -------------------------------------------- |
+| C#         | `state.ValueOr(fallback)`                    |
+| Python     | `state.value_or(fallback)`                   |
+| TypeScript | `asyncResourceValueOr(state, fallback)`      |
+| Swift      | `state.value ?? fallback`                    |
+| Rust       | `state.value().cloned().unwrap_or(fallback)` |
+
+The accessor is a pure function of one snapshot. Bind the `state` property and call the accessor
+where you render. A getter that only wraps it is never announced by its own name, because the
+resource announces changes on `state` only (spec 23 §2). VMx has no map, match or combine helper
+for states: branch on the status with the language's `switch` or `match` when each state renders
+differently.
 
 Use `PagedComposition` or `TokenPagedComposition` when the domain is a page or
 cursor sequence; a failed token-page fetch is reported differently (see
@@ -290,6 +326,482 @@ copy(): void {
 Dispose the task with the view-model. A test advances the virtual-time
 scheduler by two seconds and checks that the label is gone.
 
+### 6.5.3.4. Returning To Idle On A Context Change
+
+When the context changes, for example when a pane is re-pointed to another
+item, call `reset()` instead of disposing the resource and building a new one.
+The reset cancels in-flight work, releases the value, and leaves the resource
+Idle, so the next `refresh()` or `ensureLoaded()` starts from a clean state. A
+late result from the cancelled work is stale: its value is cleaned and never
+shown. A reset from Idle, or after disposal, publishes nothing.
+
+| Flavor     | Call      |
+| ---------- | --------- |
+| C#         | `Reset()` |
+| Python     | `reset()` |
+| TypeScript | `reset()` |
+| Swift      | `reset()` |
+| Rust       | `reset()` |
+
+### 6.5.3.5. A Query Cache Behind The Loader
+
+`AsyncResourceVM` owns no cache. An application that already uses a query
+cache, such as TanStack Query, calls it from the loader; VMx ships no
+adapter ([ADR-0370](../../../spec/ADRs/0370-query-cache-behind-the-loader.md)).
+The cache decides freshness, retries and request sharing, and the resource
+shows the state and keeps latest-start-wins.
+
+- The loader returns `client.fetchQuery(...)`. A fresh cached value needs no
+  request, and two resources with one key share one request.
+- The value belongs to the cache, so pass no `cleanupValue`.
+- The loader does not pass the resource's abort signal to the shared
+  request. Cancelling one resource restores its state and leaves the
+  request running for the others.
+- A cache subscription reloads a started resource when its key is
+  invalidated. The view-model owns the subscription, so disposal ends it.
+
+The integration-recipes fixture runs this code against a pinned
+`@tanstack/query-core`:
+
+<!-- checked-snippet: examples/typescript/integration-recipes/src/tanstack-query/noteVM.ts -->
+
+```typescript
+import { hashKey, type QueryClient } from "@tanstack/query-core";
+import {
+  AsyncResourceStatus,
+  AsyncResourceVM,
+  ComponentVMBase,
+  ViewModelType,
+  type IDispatcher,
+  type IMessageHub,
+} from "@thekaveh/vmx";
+
+export interface Note {
+  readonly id: string;
+  readonly title: string;
+}
+
+export interface NotesApi {
+  fetchNote(id: string, signal: AbortSignal): Promise<Note>;
+}
+
+/**
+ * The loader reads through a shared TanStack Query cache. The cache decides
+ * freshness, retries and request sharing; the resource shows the state.
+ */
+export class NoteVM extends ComponentVMBase {
+  readonly resource: AsyncResourceVM<Note>;
+
+  constructor(
+    client: QueryClient,
+    api: NotesApi,
+    id: string,
+    hub: IMessageHub,
+    dispatcher: IDispatcher,
+  ) {
+    super({ name: `note:${id}`, hub, dispatcher });
+    const queryKey = ["note", id];
+    this.resource = this.own(
+      new AsyncResourceVM<Note>({
+        name: `note:${id}:resource`,
+        hub,
+        dispatcher,
+        // The value belongs to the cache, so the resource has no cleanupValue.
+        loader: () =>
+          client.fetchQuery({
+            queryKey,
+            queryFn: ({ signal }) => api.fetchNote(id, signal),
+            staleTime: 30_000,
+          }),
+      }),
+    );
+    // An invalidation of this key reloads a resource that has started.
+    const hash = hashKey(queryKey);
+    this.own(
+      client.getQueryCache().subscribe((event) => {
+        if (
+          event.type === "updated" &&
+          event.action.type === "invalidate" &&
+          event.query.queryHash === hash &&
+          this.resource.state.status !== AsyncResourceStatus.Idle
+        ) {
+          void this.resource.reload();
+        }
+      }),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+}
+```
+
+### 6.5.3.6. Sharing One In-Flight Request
+
+An `AsyncResourceVM` owns one loader and at most one operation (spec 23 §1).
+VMx ships no request-sharing helper
+([ADR-0371](../../../spec/ADRs/0371-no-shared-request-helper.md)). When two
+view-models load the same key at once, share the request inside their loaders.
+Each caller passes its own signal; the shared fetch stops only when every
+caller has left:
+
+<!-- checked-snippet: langs/typescript/tests/unit/sharedRequestRecipe.test.ts#shared-request -->
+
+```typescript
+/**
+ * Runs one fetch per key at a time. Each caller passes its own signal, and the
+ * fetch is aborted only when every caller has left. A settled fetch is
+ * forgotten at once, so this is not a cache.
+ */
+class SharedRequests<K, V> {
+  readonly #fetch: (key: K, signal: AbortSignal) => Promise<V>;
+  readonly #flights = new Map<
+    K,
+    { readonly result: Promise<V>; readonly controller: AbortController; callers: number }
+  >();
+
+  constructor(fetch: (key: K, signal: AbortSignal) => Promise<V>) {
+    this.#fetch = fetch;
+  }
+
+  request(key: K, signal: AbortSignal): Promise<V> {
+    if (signal.aborted) return Promise.reject(callerLeft());
+    let flight = this.#flights.get(key);
+    if (flight === undefined) {
+      const controller = new AbortController();
+      const started = { result: this.#fetch(key, controller.signal), controller, callers: 0 };
+      const forget = (): void => {
+        if (this.#flights.get(key) === started) this.#flights.delete(key);
+      };
+      started.result.then(forget, forget);
+      this.#flights.set(key, started);
+      flight = started;
+    }
+    const joined = flight;
+    joined.callers += 1;
+    let leave = (): void => {};
+    const left = new Promise<never>((_resolve, reject) => {
+      leave = () => {
+        joined.callers -= 1;
+        if (joined.callers === 0) {
+          // The last caller left: forget the flight and abort its fetch.
+          if (this.#flights.get(key) === joined) this.#flights.delete(key);
+          joined.controller.abort();
+        }
+        reject(callerLeft());
+      };
+    });
+    signal.addEventListener("abort", leave, { once: true });
+    return Promise.race([joined.result, left]).finally(() => {
+      signal.removeEventListener("abort", leave);
+    });
+  }
+}
+
+/** The loader's own cancellation signal (spec 23 §7). */
+const callerLeft = (): Error => new DOMException("The caller left the request.", "AbortError");
+```
+
+A caller that leaves ends its loader with an `AbortError`, so that resource
+restores its stable state (spec 23 §7). The other callers keep loading:
+
+<!-- checked-snippet: langs/typescript/tests/unit/sharedRequestRecipe.test.ts#shared-request-use -->
+
+```typescript
+const profiles = new SharedRequests(fetch);
+// Two resources, one request. Share only values that need no cleanup:
+// both resources receive the same object.
+const header = new AsyncResourceVM({
+  name: "header",
+  hub,
+  dispatcher,
+  loader: (signal) => profiles.request(userId, signal),
+});
+const sidebar = new AsyncResourceVM({
+  name: "sidebar",
+  hub,
+  dispatcher,
+  loader: (signal) => profiles.request(userId, signal),
+});
+```
+
+- **Values that need cleanup.** Every caller receives the same value, so do
+  not share a value that `cleanupValue` releases (spec 23 §9). Share the data
+  and build one owned resource per loader.
+- **Not a cache.** A settled request is forgotten at once.
+- **Abandoned work.** An entry lives only while a caller waits. A fetch that
+  ignores the signal still runs, but nobody receives its result.
+- **Scope.** Create one `SharedRequests` per account or document, never a
+  process-wide global.
+
+This recipe runs as `langs/typescript/tests/unit/sharedRequestRecipe.test.ts`.
+
+### 6.5.3.7. Retry With Backoff And Timeouts
+
+`Reload` from `Error` is retry (spec 23 §7). VMx ships no automatic retry or
+timeout wrapper
+([ADR-0372](../../../spec/ADRs/0372-no-retry-or-timeout-wrapper.md)). A loader
+that is safe to repeat, such as a read, can retry inside itself. Wait with
+`DelayedTask` on the injected scheduler, so tests use virtual time
+(§6.5.3.2):
+
+<!-- checked-snippet: langs/typescript/tests/unit/retryLoaderRecipe.test.ts#retry-loader -->
+
+```typescript
+/** Waits on the injected scheduler. An abort ends the wait at once. */
+function delay(ms: number, scheduler: SchedulerLike, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const task = new DelayedTask(scheduler);
+    const stop = (): void => {
+      task.dispose();
+      reject(new DOMException("The wait was aborted.", "AbortError"));
+    };
+    if (signal.aborted) {
+      stop();
+      return;
+    }
+    signal.addEventListener("abort", stop, { once: true });
+    task.schedule(ms, () => {
+      signal.removeEventListener("abort", stop);
+      task.dispose();
+      resolve();
+    });
+  });
+}
+
+interface RetryPolicy {
+  /** Attempts in total, the first one included. */
+  readonly attempts: number;
+  /** The wait, in milliseconds, after failed attempt `attempt`. */
+  readonly delayMs: (attempt: number) => number;
+  /** Retry only errors that the operation declares transient. */
+  readonly retryIf: (error: unknown) => boolean;
+  readonly scheduler: SchedulerLike;
+}
+
+/** Wraps a loader that is safe to repeat. Cancellation is never retried. */
+function withRetry<T>(
+  load: (signal: AbortSignal) => Promise<T>,
+  policy: RetryPolicy,
+): (signal: AbortSignal) => Promise<T> {
+  return async (signal) => {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await load(signal);
+      } catch (error) {
+        if (signal.aborted || attempt >= policy.attempts || !policy.retryIf(error)) throw error;
+      }
+      await delay(policy.delayMs(attempt), policy.scheduler, signal);
+    }
+  };
+}
+
+/**
+ * Fails with a "TimeoutError", which spec 23 §7 installs as Error. A value
+ * that arrives after the timeout goes to `cleanup`, if the value is owned.
+ */
+function withTimeout<T>(
+  load: (signal: AbortSignal) => Promise<T>,
+  ms: number,
+  scheduler: SchedulerLike,
+  cleanup?: (lateValue: T) => void,
+): (signal: AbortSignal) => Promise<T> {
+  return (signal) => {
+    const inner = new AbortController();
+    const forward = (): void => inner.abort(signal.reason);
+    const timer = new DelayedTask(scheduler);
+    if (signal.aborted) forward();
+    else signal.addEventListener("abort", forward, { once: true });
+    let timedOut = false;
+    return new Promise<T>((resolve, reject) => {
+      timer.schedule(ms, () => {
+        timedOut = true;
+        const timeout = new DOMException(`No result after ${ms} ms.`, "TimeoutError");
+        inner.abort(timeout);
+        reject(timeout);
+      });
+      load(inner.signal).then((value) => {
+        if (timedOut) cleanup?.(value);
+        else resolve(value);
+      }, reject);
+    }).finally(() => {
+      timer.dispose();
+      signal.removeEventListener("abort", forward);
+    });
+  };
+}
+```
+
+The resource sees one load and stays Loading until the last attempt ends.
+Inject the random source of the jitter, so a test can fix it:
+
+<!-- checked-snippet: langs/typescript/tests/unit/retryLoaderRecipe.test.ts#retry-loader-use -->
+
+```typescript
+const metrics = new AsyncResourceVM({
+  name: "metrics",
+  hub: new MessageHub(),
+  dispatcher: NullDispatcher.INSTANCE,
+  loader: withRetry((signal) => fetch(signal), {
+    attempts: 3,
+    // 1 s, then 2 s, each with up to 50 % jitter from an injected source.
+    delayMs: (attempt) => 1_000 * 2 ** (attempt - 1) * (1 + random() / 2),
+    retryIf: (error) => error instanceof Transient,
+    scheduler,
+  }),
+});
+```
+
+- **Off by default.** A loader without `withRetry` makes one attempt.
+- **Cancellation is never retried.** `cancel()`, a newer load and disposal
+  abort the signal; a pending wait ends at once and no attempt follows.
+- **Total deadline.** `withTimeout(withRetry(load, policy), ms, scheduler)`
+  bounds all attempts. For a limit per attempt, wrap the other way and let
+  `retryIf` accept the `TimeoutError`.
+- **A timeout is an error.** `TimeoutError` installs Error (spec 23 §7). A
+  value that arrives after the timeout never reaches the resource; pass the
+  last argument of `withTimeout` to release owned values.
+- **Later retries.** Nothing retries while nobody loads. To try again later,
+  schedule a `reload()` as the polling recipe in §6.5.3.1 does.
+
+This recipe runs as `langs/typescript/tests/unit/retryLoaderRecipe.test.ts`.
+
+### 6.5.3.8. Streamed Results
+
+`AsyncResourceVM` presents one value (spec 23). VMx ships no streaming
+resource ([ADR-0373](../../../spec/ADRs/0373-no-streaming-resource-type.md)).
+A source that yields many items, such as a log tail or generated text, binds
+to a `ComponentVMOf` whose model is an immutable snapshot:
+
+<!-- checked-snippet: langs/typescript/tests/unit/streamedResultsRecipe.test.ts#streamed-results -->
+
+```typescript
+type StreamStatus = "idle" | "streaming" | "stopped" | "done" | "failed";
+
+interface StreamState<T> {
+  readonly status: StreamStatus;
+  readonly items: readonly T[];
+  readonly error?: unknown;
+}
+
+interface StreamOptions<T> {
+  readonly source: (signal: AbortSignal) => AsyncIterable<T>;
+  /** The newest items kept; older ones are released. */
+  readonly maxItems: number;
+  /** Releases an owned item that leaves the view-model. */
+  readonly release?: (item: T) => void;
+  readonly hub: IMessageHub;
+  readonly dispatcher: IDispatcher;
+}
+
+/** Shows one stream at a time. Stop keeps what arrived; reset clears it. */
+class StreamedResultsVM<T> extends ComponentVMOf<StreamState<T>> {
+  readonly #options: StreamOptions<T>;
+  #run: AbortController | null = null;
+
+  constructor(name: string, options: StreamOptions<T>) {
+    super({ name, model: { status: "idle", items: [] }, ...options });
+    this.#options = options;
+  }
+
+  /** Starts a new stream. It ends the previous one and clears its items. */
+  async start(): Promise<void> {
+    const run = this.#begin();
+    this.#replace({ status: "streaming", items: [] });
+    try {
+      for await (const item of this.#options.source(run.signal)) {
+        if (this.#run !== run) {
+          this.#options.release?.(item); // late: stop, reset or a newer start won
+          return;
+        }
+        const items = [...this.model.items, item];
+        const dropped = items.splice(0, Math.max(0, items.length - this.#options.maxItems));
+        this.model = { status: "streaming", items };
+        dropped.forEach((old) => this.#options.release?.(old));
+      }
+      if (this.#run === run) this.model = { status: "done", items: this.model.items };
+    } catch (error) {
+      if (this.#run === run) this.model = { status: "failed", items: this.model.items, error };
+    } finally {
+      if (this.#run === run) this.#run = null;
+    }
+  }
+
+  /** Ends the stream and keeps the items that arrived. */
+  stop(): void {
+    if (this.#run === null) return;
+    this.#begin(); // ends the current run
+    this.#run = null;
+    this.model = { status: "stopped", items: this.model.items };
+  }
+
+  /** Ends the stream and clears its items, as a change of context does. */
+  reset(): void {
+    this.#begin();
+    this.#run = null;
+    this.#replace({ status: "idle", items: [] });
+  }
+
+  protected override _onDispose(): void {
+    this.reset();
+    super._onDispose();
+  }
+
+  #begin(): AbortController {
+    this.#run?.abort();
+    this.#run = new AbortController();
+    return this.#run;
+  }
+
+  #replace(next: StreamState<T>): void {
+    const old = this.model.items;
+    this.model = next;
+    old.forEach((item) => this.#options.release?.(item));
+  }
+}
+```
+
+- **Stop keeps, reset clears.** `stop()` ends the stream and keeps what
+  arrived. `reset()` and a new `start()` clear it, as a change of context
+  does. A cancelled `AsyncResourceVM` load returns to Idle instead (spec 23
+  §7), which is why a stream does not use it. This `reset()` is the
+  view-model's own method. `AsyncResourceVM.reset()` (spec 23 §4) is a
+  separate intent that returns a resource to Idle.
+- **Bounded.** The view-model keeps the newest `maxItems` items and releases
+  the rest.
+- **One stream at a time.** Each start, stop or reset aborts the previous
+  run's signal. An item that a superseded source still yields is released and
+  never shown.
+- **Partial failure.** A failure keeps the items that arrived, with the error.
+- **Owned items.** `release` runs once for each item that leaves the
+  view-model, including at disposal.
+
+This recipe runs as `langs/typescript/tests/unit/streamedResultsRecipe.test.ts`.
+
+### 6.5.3.9. Progress And Job Items
+
+VMx ships no job view-model
+([ADR-0424](../../../spec/ADRs/0424-no-job-item-package.md)). Build one item
+from a component view-model that holds the progress state and a gated cancel
+`RelayCommand`, and hold the items in a `CompositeVM`. Follow these rules:
+
+1. **A terminal state is final.** After succeeded, failed or cancelled, ignore
+   any report that is not terminal, and disable the cancel command.
+1. **Unknown totals stay unknown.** When the total is absent, the fraction and
+   the remaining time are absent too. A queue total is absent when any item
+   total is absent.
+1. **Rate comes from the scheduler.** Take the scheduler at construction
+   (chapter 11 §6.1) and keep samples of `(now, done)` in a fixed window. Report
+   no rate below two samples or below a minimum span. Tests advance the
+   virtual-time scheduler; they never read a wall clock.
+1. **Bound finished items.** Keep at most N finished items. Remove the oldest
+   finished items first and dispose each removed item.
+1. **Separate the task owner.** The item presents progress. The object that
+   runs the task owns it, cancels it on request and drains it before dispose.
+1. **Do not reuse `AsyncResourceVM` for progress.** Its cancellation restores the
+   saved stable state (chapter 23 §7), so a cancelled job would show no outcome.
+
 ## 6.5.4. Reactive Search Sources
 
 `SearchableState<TItem>` always keeps its existing lazy item supplier. Add the
@@ -356,6 +868,11 @@ derived properties with their initial value, so it has no unseeded state.
 
 The [Disposal Contract](disposal-contract.md) inventories which helpers expose
 disposal, which last values remain readable, and which streams complete.
+
+A failing transform or source stops only that recompute. The property keeps its last value
+and stays subscribed, and the failure is reported on the stream-fed route (chapter 15 §4.2,
+ADR-0358). To compare values by another relation, drop equal values before the factory with
+the library's distinct-until-changed, as chapter 15 §6 describes.
 
 ### 6.5.5.1. Publishing A Derived Value
 
@@ -426,6 +943,8 @@ for the helper name in each flavor.
 is the matching `can*` check, and its `CanExecuteChanged` fires on every
 expansion change. The helper builds each command on its first read and owns
 it: disposing the helper disposes the commands, which are then inert.
+`SetExpanded(value)` sets the state from a Boolean and behaves as `Expand()`
+or `Collapse()`.
 
 The helper publishes nothing to a message hub. The owning VM publishes
 `isExpanded` with a one-line forwarder, and re-exports the commands it binds:
@@ -480,16 +999,329 @@ owner.own(move || {
 The helper also keeps its `expanded_changed()` hub, which the expansion
 commands use as their trigger.
 
+### 6.5.5.4. Many Typed Sources
+
+The typed factories stop at five sources. `fromSources`, `FromSources` and
+`from_sources` erase each source's type, and Rust needs one type for all sources. For more
+typed sources, combine them with the library's combine-latest, and pass the combined
+stream to a one- or two-source factory (ADR-0357). The derived property's own equality and
+disposal apply unchanged. Rust nests two typed factories and disposes both.
+
+TypeScript:
+
+<!-- checked-snippet: langs/typescript/tests/unit/derivedPropertyRecipe.test.ts#derived-six-sources -->
+
+```ts
+const name = new BehaviorSubject("ada");
+const count = new BehaviorSubject(1);
+const tags = new BehaviorSubject<readonly string[]>(["x"]);
+const pinned = new BehaviorSubject(false);
+const updated = new BehaviorSubject(new Date(0));
+const id = new BehaviorSubject(7n);
+const summary = fromOne(
+  combineLatest({ name, count, tags, pinned, updated, id }),
+  ({ name, count, tags, pinned, updated, id }) =>
+    `${name.toUpperCase()}:${count + 1}:${tags.join(",")}:${pinned}:${updated.getTime()}:${id}`,
+);
+```
+
+Python:
+
+<!-- checked-snippet: langs/python/tests/unit/capabilities/test_derived_property_recipe.py#derived-six-sources -->
+
+```python
+name = BehaviorSubject("ada")
+count = BehaviorSubject(1)
+tags: BehaviorSubject[tuple[str, ...]] = BehaviorSubject(("x",))
+pinned = BehaviorSubject(False)
+updated = BehaviorSubject(dt.datetime(2026, 1, 1))
+ident = BehaviorSubject(7)
+summary = from_two(
+    rx.combine_latest(name, count, tags, pinned),
+    rx.combine_latest(updated, ident),
+    lambda head, tail: (
+        f"{head[0].upper()}:{head[1] + 1}:{','.join(head[2])}:{head[3]}"
+        f":{tail[0].year}:{tail[1]}"
+    ),
+)
+```
+
+C#:
+
+<!-- checked-snippet: langs/csharp/tests/VMx.Tests/DerivedPropertyRecipeTests.cs#derived-six-sources -->
+
+```csharp
+var name = new BehaviorSubject<string>("ada");
+var count = new BehaviorSubject<int>(1);
+var tags = new BehaviorSubject<IReadOnlyList<string>>(new List<string> { "x" });
+var pinned = new BehaviorSubject<bool>(false);
+var updated = new BehaviorSubject<DateTime>(new DateTime(2026, 1, 1));
+var id = new BehaviorSubject<long>(7);
+using var summary = DerivedProperty.From(
+    Observable.CombineLatest(name, count, tags, pinned, updated, id,
+        (n, c, t, p, u, i) => (Name: n, Count: c, Tags: t, Pinned: p, Updated: u, Id: i)),
+    s => $"{s.Name.ToUpperInvariant()}:{s.Count + 1}:{string.Join(",", s.Tags)}:{s.Pinned}:{s.Updated.Year}:{s.Id}");
+```
+
+Swift:
+
+<!-- checked-snippet: langs/swift/Tests/VMxTests/DerivedPropertyRecipeTests.swift#derived-six-sources -->
+
+```swift
+let name = CurrentValueSubject<String, Never>("ada")
+let count = CurrentValueSubject<Int, Never>(1)
+let tags = CurrentValueSubject<[String], Never>(["x"])
+let pinned = CurrentValueSubject<Bool, Never>(false)
+let year = CurrentValueSubject<Int, Never>(2026)
+let id = CurrentValueSubject<Int, Never>(7)
+let summary = DerivedProperty<String>.from(
+    name.combineLatest(count, tags, pinned).eraseToAnyPublisher(),
+    year.combineLatest(id).eraseToAnyPublisher(),
+    { head, tail in
+        "\(head.0.uppercased()):\(head.1 + 1):\(head.2.joined(separator: ",")):\(head.3):\(tail.0):\(tail.1)"
+    }
+)
+```
+
+Rust:
+
+<!-- checked-snippet: langs/rust/tests/derived_property_recipe.rs#derived-six-sources -->
+
+```rust
+let name = ValueStream::new(String::from("ada"));
+let count = ValueStream::new(1_i64);
+let tags = ValueStream::new(Vec::from([String::from("x")]));
+let pinned = ValueStream::new(false);
+let year = ValueStream::new(2026_u32);
+let id = ValueStream::new(7_u32);
+let head = DerivedProperty::from_four(
+    name.clone(),
+    count.clone(),
+    tags.clone(),
+    pinned.clone(),
+    |name, count, tags, pinned| (name, count, tags, pinned),
+);
+let summary = DerivedProperty::from_three(
+    head.value_changes(),
+    year.clone(),
+    id.clone(),
+    |(name, count, tags, pinned), year, id| {
+        format!(
+            "{}:{}:{}:{}:{}:{}",
+            name.to_uppercase(),
+            count + 1,
+            tags.join(","),
+            pinned,
+            year,
+            id
+        )
+    },
+);
+```
+
+### 6.5.5.5. Reducer-Style Updates And Effects
+
+Hub messages name the changed property only; they carry no action and no old
+value. VMx ships no reducer type or store adapter (ADR-0389). For explicit
+transitions, keep the state in one immutable model, change it only through a
+pure reducer, and run I/O in effects whose results come back as actions:
+
+<!-- checked-snippet: langs/typescript/tests/unit/reducerRecipe.test.ts#reducer -->
+
+```typescript
+interface NoteState {
+  readonly text: string;
+  readonly savedText: string;
+  /** The id of the save in flight, or null. */
+  readonly saving: number | null;
+  readonly nextRequest: number;
+  readonly error: string | null;
+}
+
+type NoteAction =
+  | { readonly type: "edit"; readonly text: string }
+  | { readonly type: "save" }
+  | { readonly type: "saved"; readonly request: number; readonly text: string }
+  | { readonly type: "saveFailed"; readonly request: number; readonly error: string };
+
+type NoteEffect = { readonly type: "save"; readonly request: number; readonly text: string };
+
+/** Pure: no I/O, no clock, and `state` is never changed. */
+function reduceNote(state: NoteState, action: NoteAction): [NoteState, readonly NoteEffect[]] {
+  switch (action.type) {
+    case "edit":
+      return action.text === state.text ? [state, []] : [{ ...state, text: action.text }, []];
+    case "save": {
+      if (state.saving !== null) return [state, []];
+      const request = state.nextRequest;
+      const effect: NoteEffect = { type: "save", request, text: state.text };
+      return [{ ...state, saving: request, nextRequest: request + 1, error: null }, [effect]];
+    }
+    case "saved":
+      // A result for another request is stale and changes nothing.
+      if (action.request !== state.saving) return [state, []];
+      return [{ ...state, saving: null, savedText: action.text }, []];
+    case "saveFailed":
+      if (action.request !== state.saving) return [state, []];
+      return [{ ...state, saving: null, error: action.error }, []];
+  }
+}
+
+/** Applies actions in order. The model publishes once per changed state. */
+class ReducerVM<S, A, E> extends ComponentVMOf<S> {
+  readonly #reduce: (state: S, action: A) => [S, readonly E[]];
+  readonly #run: (effect: E, dispatch: (action: A) => void) => void;
+  readonly #queue: A[] = [];
+  #draining = false;
+
+  constructor(options: {
+    readonly name: string;
+    readonly initial: S;
+    readonly reduce: (state: S, action: A) => [S, readonly E[]];
+    /** Starts an effect. Its result comes back as an action. */
+    readonly run: (effect: E, dispatch: (action: A) => void) => void;
+    readonly hub: IMessageHub;
+    readonly dispatcher: IDispatcher;
+  }) {
+    super({ ...options, model: options.initial });
+    this.#reduce = options.reduce;
+    this.#run = options.run;
+  }
+
+  dispatch(action: A): void {
+    if (this.status === ConstructionStatus.Disposed) return; // late results end here
+    this.#queue.push(action);
+    if (this.#draining) return; // a dispatch from a subscriber waits its turn
+    this.#draining = true;
+    try {
+      for (let next = this.#queue.shift(); next !== undefined; next = this.#queue.shift()) {
+        // A throwing reducer leaves the state as it was and drops the queue.
+        const [state, effects] = this.#reduce(this.model, next);
+        this.model = state; // ComponentVMOf publishes only when state !== model
+        for (const effect of effects) this.#run(effect, (result) => this.dispatch(result));
+      }
+    } catch (error) {
+      this.#queue.length = 0;
+      throw error;
+    } finally {
+      this.#draining = false;
+    }
+  }
+}
+```
+
+<!-- checked-snippet: langs/typescript/tests/unit/reducerRecipe.test.ts#reducer-use -->
+
+```typescript
+const note = new ReducerVM({
+  name: "note",
+  initial: initialNote,
+  reduce: reduceNote,
+  // The effect runner owns I/O. Its result is an action with the request id.
+  run: (effect, dispatch) => run(effect, dispatch),
+  hub,
+  dispatcher: NullDispatcher.INSTANCE,
+});
+```
+
+- **Order.** Actions apply one at a time, in dispatch order. A dispatch from a
+  subscriber or an effect waits in the queue.
+- **Atomic.** A reducer that throws leaves the state unchanged, drops the
+  queued actions and rethrows to the caller.
+- **One publication per change.** A reducer that returns the same state object
+  publishes nothing; `model` publishes only when the reference changes.
+- **Stale and late results.** Each effect carries a request id, and a result
+  for another id changes nothing. A result after disposal is dropped.
+- **No implicit history.** VMx records nothing and offers no undo. Keep
+  history as explicit actions in the application.
+
+This recipe runs as `langs/typescript/tests/unit/reducerRecipe.test.ts`.
+
+### 6.5.5.6. Replaying A Recorded Session
+
+VMx ships no replay facility, and the DevTools bridge ignores incoming
+messages (ADR-0392). State that changes only through a pure reducer
+(§6.5.5.4) replays without help. Record the actions the reducer accepts,
+effect results included:
+
+<!-- checked-snippet: langs/typescript/tests/unit/reducerRecipe.test.ts#replay-record -->
+
+```typescript
+// Record every action the reducer accepts, effect results included.
+const recorded: NoteAction[] = [];
+const recording = (state: NoteState, action: NoteAction): [NoteState, readonly NoteEffect[]] => {
+  const result = reduceNote(state, action);
+  recorded.push(action); // not reached when the reducer throws
+  return result;
+};
+```
+
+Pass `recording` as the view-model's `reduce`. To replay, fold the pure
+reducer over the recording:
+
+<!-- checked-snippet: langs/typescript/tests/unit/reducerRecipe.test.ts#replay -->
+
+```typescript
+// Replay folds the pure reducer over the recording. No effect runs, and the
+// recorded results are actions, so no request is sent again.
+const replay = (count: number): NoteState =>
+  recorded.slice(0, count).reduce((state, action) => reduceNote(state, action)[0], initialNote);
+```
+
+- **No live work.** Replay runs no effect and executes no command. A recorded
+  effect result is an action, so no request is sent again.
+- **Any point.** `replay(n)` gives the state after the first `n` actions.
+- **Determinism is the reducer's.** Read no clock and no random source in the
+  reducer; pass such values inside actions.
+- **Bounded and redacted by the application.** Keep the last N actions, or
+  drop fields before you store a recording.
+- **Games.** A lockstep game records its orders below the view-models and
+  replays its simulation; commands only push orders.
+
+This recipe runs as `langs/typescript/tests/unit/reducerRecipe.test.ts`.
+
+### 6.5.5.7. Recomputing When An Input Is Not A Stream
+
+A `DerivedProperty` recomputes only when a source emits; it has no recompute
+method (ADR-0414). When an input is a plain value, add a refresh source and
+push to it after the value changes:
+
+<!-- checked-snippet: langs/typescript/tests/unit/propertyMessageRecipes.test.ts#derived-refresh -->
+
+```typescript
+// `taxRate` lives in a plain object, not in a stream.
+const settings = { taxRate: 0.1 };
+const net$ = new BehaviorSubject(100);
+// A refresh source: push to it to recompute with current inputs.
+const refresh$ = new BehaviorSubject<void>(undefined);
+const gross = fromTwo(net$, refresh$, (net) => net * (1 + settings.taxRate));
+
+settings.taxRate = 0.2;
+refresh$.next(); // gross.value is now 120
+```
+
+- **Equal results are skipped** as usual. A refresh that gives the same value
+  emits nothing on `valueChanged`.
+- **Disposal.** `dispose()` releases the refresh source.
+- **Rust.** Use `ValueStream::new(())` as the refresh source with
+  `DerivedProperty::from_two`, and call `send(())` on it.
+- **C#, Python and Swift.** Use a `BehaviorSubject` (C# `System.Reactive`,
+  Python `reactivex`) or a `CurrentValueSubject<Void, Never>` (Swift) the same
+  way.
+
+For state registered with a view-model, use the registered computed
+`invalidate()` of ADR-0234 instead; it lands with chapter 24.
+
 ## 6.5.6. Cross-Language Surface
 
-| Helper                    | Key surface                                       |
-| ------------------------- | ------------------------------------------------- |
-| `SearchableState<TItem>`  | search term, filtered view, force-search          |
-| `ExpandableState`         | expanded flag, expand/collapse/toggle + commands  |
-| `DerivedProperty<TValue>` | value, value-changed, optional write-back         |
-| `DiscriminatorVM<TKey>`   | active key, modal depth, clear/open/close helpers |
-| `FormVM<TM>`              | model, snapshot, dirty/valid state, approve/deny  |
-| `AsyncResourceVM<T>`      | state snapshot, load/reload/cancel commands       |
+| Helper                    | Key surface                                                            |
+| ------------------------- | ---------------------------------------------------------------------- |
+| `SearchableState<TItem>`  | search term, filtered view, force-search                               |
+| `ExpandableState`         | expanded flag, expand/collapse/toggle/set + commands                   |
+| `DerivedProperty<TValue>` | value, value-changed, optional write-back                              |
+| `DiscriminatorVM<TKey>`   | active key, modal depth, clear/open/close helpers                      |
+| `FormVM<TM>`              | model, snapshot, dirty/valid state, approve/deny                       |
+| `AsyncResourceVM<T>`      | state, load/reload/cancel commands, refresh/ensureLoaded/reset intents |
 
 ## 6.5.7. Example
 
