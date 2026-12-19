@@ -61,6 +61,7 @@ on:
       - "langs/python/tests/unit/services/test_host_loop_ownership.py"
       - "langs/python/tests/unit/components/test_context_manager.py"
       - "langs/python/tests/unit/state/test_connection_state_recipe.py"
+      - "langs/python/tests/unit/collections/test_observable_list_tail_recipe.py"
       - "langs/python/tests/unit/test_subscriber_failure_logging.py"
       - "langs/rust/tests/conformance/expandable.rs"
       - "langs/rust/tests/game_view_layer_recipe.rs"

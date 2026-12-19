@@ -1322,3 +1322,5 @@ v3.30.0 also records that VMx adds no disposed predicate; an async method compar
 v3.30.0 also records that VMx adds no drain before dispose; an owner keeps the awaitables it starts, cancels them, awaits them, then disposes, as a checked Python recipe shows (ADR-0419, #1616). No conformance ID is added.
 
 v3.30.0 also records that VMx adds no foreground-hop helper; the services page shows, per flavor, how a view-model schedules its post-await state change on the foreground and skips it once disposed, with the Swift bridge as a checked snippet (ADR-0420, #1621). No conformance ID is added.
+
+v3.30.0 also records the rejection of an `ObservableList` range append and capacity bound, with recipes in the docs (ADR-0421, #1633). No conformance ID is added.
