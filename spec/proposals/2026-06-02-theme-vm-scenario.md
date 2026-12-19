@@ -116,7 +116,7 @@ Each scenario MUST be tested in every flavor that implements the contract.
 
 ## 7. Out of scope
 
-- Theme persistence across app restarts (a separate `IPreferencesService` port; flagships may opt in via a follow-up PR).
+- Theme persistence across app restarts. The host stores the theme values itself; VMx ships no preferences port (ADR-0426).
 - Per-component theme overrides (e.g., "render this note in sepia mode regardless of app theme") — left to the host app.
 - Animated theme transitions — explicitly NOT part of the contract; an animating adapter is allowed but not required.
 - A theme picker UI beyond the control strip. Per ADR-0201 §2.4, every flagship ships one strip: a button for each preset (`setThemeCommand`), a high-contrast toggle (`toggleHighContrast`), and font-size decrease and increase buttons (`setFontScale` with the current factor minus or plus 0.1). No flagship ships an accent or follow-system control.

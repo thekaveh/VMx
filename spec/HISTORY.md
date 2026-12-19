@@ -1332,3 +1332,5 @@ v3.30.0 also records that VMx ships no key-binding table package; key bindings s
 v3.30.0 also records that VMx ships no job item, job queue or progress view-model; the state-helpers page documents the progress-item rules as a recipe (ADR-0424, #1647). No conformance ID is added.
 
 v3.30.0 also records that VMx adds no `CompositeVM` leave guard or asynchronous `IClosable`; the composite-family page documents a guarded-selection recipe (ADR-0425, #1648). No conformance ID is added.
+
+v3.30.0 also states in chapter 00 §2 what "persistence" covers: storage, wire formats and a general capture and restore contract on view-models (ADR-0426, #1649). No conformance ID is added.
