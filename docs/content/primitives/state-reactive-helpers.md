@@ -779,6 +779,29 @@ class StreamedResultsVM<T> extends ComponentVMOf<StreamState<T>> {
 
 This recipe runs as `langs/typescript/tests/unit/streamedResultsRecipe.test.ts`.
 
+### 6.5.3.9. Progress And Job Items
+
+VMx ships no job view-model
+([ADR-0424](../../../spec/ADRs/0424-no-job-item-package.md)). Build one item
+from a component view-model that holds the progress state and a gated cancel
+`RelayCommand`, and hold the items in a `CompositeVM`. Follow these rules:
+
+1. **A terminal state is final.** After succeeded, failed or cancelled, ignore
+   any report that is not terminal, and disable the cancel command.
+1. **Unknown totals stay unknown.** When the total is absent, the fraction and
+   the remaining time are absent too. A queue total is absent when any item
+   total is absent.
+1. **Rate comes from the scheduler.** Take the scheduler at construction
+   (chapter 11 §6.1) and keep samples of `(now, done)` in a fixed window. Report
+   no rate below two samples or below a minimum span. Tests advance the
+   virtual-time scheduler; they never read a wall clock.
+1. **Bound finished items.** Keep at most N finished items. Remove the oldest
+   finished items first and dispose each removed item.
+1. **Separate the task owner.** The item presents progress. The object that
+   runs the task owns it, cancels it on request and drains it before dispose.
+1. **Do not reuse `AsyncResourceVM` for progress.** Its cancellation restores the
+   saved stable state (chapter 23 §7), so a cancelled job would show no outcome.
+
 ## 6.5.4. Reactive Search Sources
 
 `SearchableState<TItem>` always keeps its existing lazy item supplier. Add the
