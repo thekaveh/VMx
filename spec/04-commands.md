@@ -254,6 +254,9 @@ Aggregates N inner commands. The composite's behavior:
 - `Execute` visits the inner commands in the order the constructor received
   them, and invokes each one whose `CanExecute` currently returns `true`. Inner
   commands whose `CanExecute` returns `false` are skipped.
+- `Execute` does not wait for an asynchronous child. It calls the child's
+  `Execute`, which starts the child's work, and then moves on to the next child.
+  The order in which asynchronous children complete is not specified (ADR-0427).
 - An exception from an inner command's `Execute` propagates to the caller, and
   the later inner commands do not run (ADR-0269). A Swift `Command.execute()`
   cannot throw (ADR-0184). Disposal also ends the loop (§8.4).
@@ -552,6 +555,11 @@ cmd.SucceedWith(other)
 ```
 
 `cmd` executes first; `other` executes second.
+
+In §9.2 and §9.3, "first" and "second" are invocation order (§8.1). To run
+asynchronous commands one after another, each starting when the previous one has
+completed, await each command's `ExecuteAsync` inside one asynchronous command
+(ADR-0427).
 
 ### 9.4 `WrapWith(predicate?, pre?, post?)`
 

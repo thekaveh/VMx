@@ -497,6 +497,40 @@ this.#saveCommand = this.own(
 );
 ```
 
+### 6.3.6.5. Running Async Steps In Order
+
+`CompositeCommand`, `PrecedeWith` and `SucceedWith` start their commands in order and do not
+wait for async work (spec 04 §8.1). To finish one async step before the next starts, await each
+step in one async command (ADR-0427):
+
+<!-- checked-snippet: langs/typescript/tests/unit/asyncStepsRecipe.test.ts#required-steps -->
+
+```ts
+function inOrder(save: IAsyncCommand, refresh: IAsyncCommand): AsyncRelayCommand {
+  return AsyncRelayCommand.builder()
+    // The sequence can start when its first step can.
+    .predicate(() => save.canExecute())
+    .task(async (signal) => {
+      // Each await waits until the step finishes. A failure rejects here,
+      // so the later step never starts.
+      await save.executeAsync(signal);
+      if (signal.aborted || !refresh.canExecute()) return;
+      await refresh.executeAsync(signal);
+    })
+    .triggers(save.canExecuteChanged)
+    .triggers(refresh.canExecuteChanged)
+    .build();
+}
+```
+
+- A failure rejects the awaited `executeAsync` and stops the sequence.
+- Cancel the sequence, not a step. A step's own `cancel()` resolves quietly, so the sequence goes
+  on. Build the step with `throwOnCancel()` if its cancellation must stop the sequence.
+- Bind the sequence's `isExecuting` for busy state.
+- The same shape works in C# (`await save.ExecuteAsync(null, token)`), Python
+  (`await save.execute_async()`) and Swift (`try await save.executeAsync()`). In Rust, start
+  each step with `as_async()` and `wait()` on its `AsyncValue` before starting the next.
+
 ## 6.3.7. Common Pitfalls
 
 - Depending on mutable state in `CanExecute` without a trigger that raises
