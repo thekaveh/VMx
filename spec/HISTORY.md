@@ -1318,3 +1318,5 @@ v3.30.0 also records in chapter 04 §10.1 that `AsyncRelayCommand` has no typed-
 v3.30.0 also records that VMx adds no hook before the dispose cascade; construct-scoped reaction teardowns (ADR-0237) and members cover that need (ADR-0417, #1613). No conformance ID is added.
 
 v3.30.0 also records that VMx adds no disposed predicate; an async method compares the public status with `Disposed` after each await, and the lifecycle docs show the check in five flavors (ADR-0418, #1614). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no drain before dispose; an owner keeps the awaitables it starts, cancels them, awaits them, then disposes, as a checked Python recipe shows (ADR-0419, #1616). No conformance ID is added.
