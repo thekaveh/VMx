@@ -416,6 +416,29 @@ flavors (ADR-0178). Call it when the entry leaves the list. Dropping the entry
 does not make a kept command inert: a kept command still resolves the hub until
 its VM is disposed.
 
+Rules for an application-owned list:
+
+1. Keep one entry per pending notification, keyed by the notification's
+   identity (reference identity where the flavor has it).
+1. When an add makes the list longer than the application's cap, remove the
+   oldest entry, resolve its notification in the hub, and dispose the entry. A
+   notification that is hidden but still pending is rebuilt by the next
+   delivery.
+1. Remember each evicted notification until it leaves `Pending`, and
+   never rebuild an entry for it.
+1. Resolve evicted notifications after the list and the remembered set are
+   updated. A resolve publishes `Pending` again, and the delivery re-enters the
+   list update.
+1. When a notification leaves `Pending`, remove its entry and call `Dispose()`
+   on it exactly once. Dropping the entry is not enough (§8.1 above, ADR-0178).
+1. If `Pending` can deliver on more than one thread, serialize the list update
+   with one lock, and ignore deliveries after the owner closes.
+1. When the owner is disposed, end the `Pending` subscription first, then
+   dispose every entry.
+
+Each rule comes from a defect in a showcase copy; ADR-0422 records why VMx ships
+no list type.
+
 This pattern generalises to any service whose state is an observable collection
 of items. It is a documented composition recipe, not a normative spec addition —
 no new spec primitive is introduced.
