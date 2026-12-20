@@ -6,6 +6,16 @@ from reactivex.abc import SchedulerBase
 from reactivex.scheduler import HistoricalScheduler
 
 
+def _flush(scheduler: HistoricalScheduler) -> None:
+    try:
+        scheduler.start()
+    except BaseException:
+        # start() leaves the scheduler enabled when an item raises; reset it
+        # so the next flush runs the items that are still queued.
+        scheduler.stop()
+        raise
+
+
 class ManualDispatcher:
     """Dispatcher whose foreground and background queues run only on demand.
 
@@ -26,14 +36,22 @@ class ManualDispatcher:
         return self._background
 
     def flush_foreground(self) -> None:
-        """Run every queued foreground item, including delayed ones."""
+        """Run every queued foreground item, including delayed ones.
+
+        If a queued item raises, the flush stops and re-raises; items still
+        queued run on the next flush.
+        """
         if not self._disposed:
-            self._foreground.start()
+            _flush(self._foreground)
 
     def flush_background(self) -> None:
-        """Run every queued background item, including delayed ones."""
+        """Run every queued background item, including delayed ones.
+
+        If a queued item raises, the flush stops and re-raises; items still
+        queued run on the next flush.
+        """
         if not self._disposed:
-            self._background.start()
+            _flush(self._background)
 
     def flush_all(self) -> None:
         """Run the foreground queue, then the background queue."""
