@@ -590,7 +590,7 @@ child reaches `Constructed`. It does not say what happens when no reference to
 the waiting container remains (#1280).
 
 - **Rust**: a container's queued child steps and its settle callbacks hold the
-  container core through a `WeakComponentCore` (`langs/rust/src/runtime.rs`).
+  container core through a `WeakComponentCore` (`langs/rust/src/component_core.rs`).
   When the last handle and command of a waiting container drop, the core is
   freed and the transition is abandoned. The child still settles. The
   container publishes no terminal status: the hub carries only its

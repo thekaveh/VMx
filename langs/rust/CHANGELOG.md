@@ -212,6 +212,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 ### Changed
 
+- Internal: `runtime.rs` is split into per-area modules (errors, lifecycle, messages, services, tree, membership, child walks, component core), the crate root re-exports each public item by name instead of a glob, the `FormVm` engine types moved to `forms/engine.rs`, the notification view-models to `notification_vms.rs` and `Localizer` to `localization.rs`. Public paths are unchanged (#1950).
+
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). Rust already re-raises the deferred publication's panic after the transaction window closes; no source change.
 
 - `FilteredCompositeVm::visible()` returns the projection of the last recompute, so a predicate or score input change shows only after `refresh()` or `refresh_scores()`, and `visible()` and `current()` always agree, as `COMP-061` requires. A source membership change still shows at once. Before, `visible()` re-ran the predicate on every read (#1631, #2742).
