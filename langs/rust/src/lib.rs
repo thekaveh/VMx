@@ -153,6 +153,10 @@ mod errors;
 mod lifecycle;
 mod membership;
 mod messages;
+// The reactive graph core has no caller outside its tests until #2131 or a
+// later phase calls it; that phase removes this attribute.
+#[cfg_attr(not(test), allow(dead_code))]
+mod reactive;
 mod selection_inputs;
 mod services;
 mod sync_support;
