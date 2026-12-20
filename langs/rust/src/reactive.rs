@@ -1,8 +1,13 @@
-//! The reactive graph core of registered reactive state (phase 1,
-//! crate-private): nodes and versions, per-thread tracking frames, writes and
-//! settles, change scopes, the drain and the producer-flush primitive.
+//! Registered reactive state (crate-private until phase 10).
+//!
+//! Phase 1 is the graph core: nodes and versions, per-thread tracking frames,
+//! writes and settles, change scopes, the drain and the producer-flush
+//! primitive. Phase 2 puts it on the view-models: `vm.reactive()` registers
+//! state, signals, computeds and memos, and activation turns the registered
+//! computeds into memoized, announced nodes.
 //!
 //! Rules of `spec/proposals/2026-11-15-registered-reactive-state.md` §3:
+//! R3 (registration), R4.1 to R4.6 except trigger R4.2 (f) (activation),
 //! R5.1 to R5.6 (tracking), R6 (writes and settles), R7 (change scopes), R8
 //! (ordering), R9 (the drain; for R9.5 and R9.8 only the producer flush), R16
 //! (errors), R18.7 (frames are per thread), R19.11 and R19.13 (the development
@@ -10,7 +15,8 @@
 //!
 //! The graph knows no view-model type. A node's owner supplies its label, its
 //! disposal and its announcement through `NodeOwner`; a command or a reaction
-//! supplies its callback through `Frame`.
+//! supplies its callback through `Frame`. The view-model part keeps each
+//! view-model's registrations in its component core (`CoreReactive`).
 //!
 //! Algorithm (informative): push-pull coloring with an equality cut-off. A
 //! write commits, marks its direct dependents dirty and their transitive
@@ -35,8 +41,13 @@ use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread::{self, ThreadId};
 
-use crate::component_core::WeakComponentCore;
-use crate::{lock, ConstructionStatus, Dispatcher};
+use crate::component_core::{ComponentCore, WeakComponentCore};
+use crate::{
+    lock, AggregateVm1, AggregateVm2, AggregateVm3, AggregateVm4, AggregateVm5, AggregateVm6,
+    AsyncResourceVm, ComponentVm, CompositeVm, ConstructionStatus, Dispatcher,
+    ForwardingComponentVm, ForwardingCompositeVm, GroupVm, HierarchicalVm, ModeledCompositeVm,
+    NullDispatcher, ReadonlyComponentVm, VmNode, VmxError, VmxResult,
+};
 
 #[cfg(test)]
 mod tests;
@@ -704,11 +715,11 @@ impl<T: NodeValue> Derived<T> {
     /// Activates the computed at graph level: it becomes published and eager,
     /// and its baseline is evaluated silently (R4.1 step 3, R6.4 i).
     pub(crate) fn activate(&self) {
-        activate(&self.node);
+        activate_node(&self.node);
     }
 }
 
-fn activate(node: &Arc<Node>) {
+fn activate_node(node: &Arc<Node>) {
     lock(&node.data).activated = true;
     baseline(node);
 }
@@ -2059,3 +2070,835 @@ pub(crate) fn flush_producer(owner: &Arc<NodeOwner>) {
     drop(untracked);
     graph().flush_depth -= 1;
 }
+
+// ── Registered state on a view-model (R3, R4, R5.6) ──────────────────────────
+
+/// Maps a reactive error to the crate error: `VmxError::Other` with its text
+/// until phase 10 (§7.1). #2166 maps each kind to its own variant.
+pub(crate) fn vmx_error(error: ReactiveError) -> VmxError {
+    VmxError::Other(error.to_string())
+}
+
+/// The owner of a node made after its view-model's disposal started (R3.4),
+/// with the view-model's name. It is disposed from the start, so the node is
+/// inert: a read returns the initial value (a memo: its function's result,
+/// not memoized), a write is ignored, and nothing is announced.
+struct Released(Option<String>);
+
+impl OwnerCore for Released {
+    fn name(&self) -> Option<String> {
+        self.0.clone()
+    }
+
+    fn is_disposed(&self) -> bool {
+        true
+    }
+
+    fn announce(&self, _name: Cow<'static, str>) {}
+}
+
+/// A container's part of the activation cascade: it activates the
+/// container's current children, in container order (R4.1 step 2).
+type Cascade = Arc<dyn Fn() + Send + Sync>;
+
+/// The reactive part of a component core. The core owns it, so it lives
+/// exactly as long as the view-model (R3, R4, R13.3 step 1).
+pub(crate) struct CoreReactive {
+    /// The class of the view-model type that owns the core, in the labels of
+    /// its nodes (`Class(name).node`). A decorator has none of its own: it
+    /// labels with the class of the view-model it wraps (R3.8).
+    class: &'static str,
+    /// The core's key in `CORES`, once it was a container's child.
+    child_id: Option<usize>,
+    /// Set by the first activation, never reset (R4.3).
+    activated: bool,
+    /// Set when `dispose()` starts, before anything is disposed (R13.3 step 1).
+    disposal_started: bool,
+    /// The registrations, from the first one on.
+    state: Option<Arc<VmState>>,
+    /// A container's part of the cascade, set by the container.
+    cascade: Option<Cascade>,
+}
+
+impl CoreReactive {
+    pub(crate) fn new(class: &'static str) -> Self {
+        Self {
+            class,
+            child_id: None,
+            activated: false,
+            disposal_started: false,
+            state: None,
+            cascade: None,
+        }
+    }
+
+    /// From here nothing is registered or activated (R3.4, R4.3).
+    pub(crate) fn start_disposal(&mut self) {
+        self.disposal_started = true;
+    }
+
+    /// Marks the view-model activated and returns its cascade and its
+    /// computeds; `None` when it is activated already or its disposal
+    /// started (R4.3).
+    fn begin_activation(&mut self) -> Option<(Option<Cascade>, Vec<Arc<Node>>)> {
+        if self.activated || self.disposal_started {
+            return None;
+        }
+        self.activated = true;
+        let computeds = self
+            .state
+            .as_ref()
+            .map(|state| lock(&state.registry).computeds.clone())
+            .unwrap_or_default();
+        Some((self.cascade.clone(), computeds))
+    }
+}
+
+impl Drop for CoreReactive {
+    fn drop(&mut self) {
+        if let Some(id) = self.child_id {
+            let removed = lock(&CORES).remove(&id);
+            drop(removed);
+        }
+    }
+}
+
+/// A core that `CORES` reaches by id.
+trait Activate: Send + Sync {
+    fn activate(&self);
+}
+
+impl<D: Dispatcher> Activate for WeakComponentCore<D> {
+    fn activate(&self) {
+        if let Some(core) = self.upgrade() {
+            activate_core(&core);
+        }
+    }
+}
+
+/// The cores of container children by id, held weakly. A container reaches
+/// the core of a child whatever the child's type, because a decorator or a
+/// wrapper forwards its id and its parent link to the core it wraps (R4.1
+/// step 2, R4.2 c). A core enters at its first parent link and leaves when it
+/// is dropped, so a view-model that is never a child costs nothing here.
+static CORES: Mutex<BTreeMap<usize, Arc<dyn Activate>>> = Mutex::new(BTreeMap::new());
+
+/// Registers `core`, whose id is `id`, when a container first links it as a
+/// child.
+pub(crate) fn register_child<D: Dispatcher>(core: &ComponentCore<D>, id: usize) {
+    if core.with_reactive(|reactive| reactive.child_id.replace(id).is_none()) {
+        let target: Arc<dyn Activate> = Arc::new(core.downgrade());
+        lock(&CORES).insert(id, target);
+    }
+}
+
+/// Makes `class` the class of the view-model that owns `core`: a wrapper
+/// that makes its own inner view-model names itself (`CoreReactive::class`).
+pub(crate) fn set_class<D: Dispatcher>(core: &ComponentCore<D>, class: &'static str) {
+    core.with_reactive(|reactive| reactive.class = class);
+}
+
+/// Makes `cascade` the container part of the activation cascade of `core`.
+/// It must hold the container's children weakly.
+pub(crate) fn set_cascade<D: Dispatcher>(
+    core: &ComponentCore<D>,
+    cascade: impl Fn() + Send + Sync + 'static,
+) {
+    let cascade: Cascade = Arc::new(cascade);
+    core.with_reactive(|reactive| reactive.cascade = Some(cascade));
+}
+
+/// Activates `vm` (R4.2 e): idempotent, and nothing once its disposal
+/// started (R4.3). A forwarding decorator activates the view-model it wraps.
+pub(crate) fn activate(vm: &impl VmClass) {
+    if let Some(core) = vm.handle().core.upgrade() {
+        activate_core(&core);
+    }
+}
+
+/// Activates the container child `child` through `CORES` (R4.1 step 2).
+pub(crate) fn activate_child(child: &impl VmNode) {
+    let id = child.id();
+    let target = lock(&CORES).get(&id).cloned();
+    if let Some(target) = target {
+        target.activate();
+    }
+}
+
+/// Whether the view-model of `core` is activated (R4).
+pub(crate) fn is_activated<D: Dispatcher>(core: &ComponentCore<D>) -> bool {
+    core.with_reactive(|reactive| reactive.activated)
+}
+
+/// Trigger (c): `child`, just added to the container whose core is
+/// `container`, is activated when the container is (R4.2 c).
+pub(crate) fn activate_added<D: Dispatcher>(container: &ComponentCore<D>, child: &impl VmNode) {
+    if is_activated(container) {
+        activate_child(child);
+    }
+}
+
+/// The cascade of a hierarchical node: activates `children` and their
+/// materialized subtrees, depth-first, each node after its children, with an
+/// explicit stack (ADR-0247 D3). A node's own cascade is this walk, so it is
+/// not called again. A node that is activated already, or whose disposal
+/// started, is skipped with its subtree, as `activate_core` skips it.
+pub(crate) fn activate_subtree<N, D: Dispatcher>(
+    children: Vec<N>,
+    core: impl Fn(&N) -> ComponentCore<D>,
+    materialized: impl Fn(&N) -> Vec<N>,
+) {
+    // Each entry: a node whose activation began, and the rest of its parent's
+    // children.
+    let mut stack: Vec<(Vec<Arc<Node>>, std::vec::IntoIter<N>)> = Vec::new();
+    let mut pending = children.into_iter();
+    loop {
+        if let Some(child) = pending.next() {
+            let begun = core(&child).with_reactive(CoreReactive::begin_activation);
+            if let Some((_, computeds)) = begun {
+                for node in &computeds {
+                    lock(&node.data).activated = true;
+                }
+                let rest = std::mem::replace(&mut pending, materialized(&child).into_iter());
+                stack.push((computeds, rest));
+            }
+            continue;
+        }
+        let Some((computeds, rest)) = stack.pop() else {
+            break;
+        };
+        for node in &computeds {
+            baseline(node);
+        }
+        pending = rest;
+    }
+}
+
+/// Activates the view-model of `core` (R4.1), untracked and as one
+/// evaluation frame: first the cascade over the container's children,
+/// depth-first, then the baseline of each registered computed in index
+/// order. A baseline is silent and unreported (R16.3), and a computed that an
+/// earlier baseline brought up to date is not evaluated again. Idempotent;
+/// nothing once the disposal started (R4.3).
+pub(crate) fn activate_core<D: Dispatcher>(core: &ComponentCore<D>) {
+    let Some((cascade, computeds)) = core.with_reactive(CoreReactive::begin_activation) else {
+        return;
+    };
+    // From here a read of these computeds is memoized, also from the cascade
+    // or from an earlier baseline (R3.9).
+    for node in &computeds {
+        lock(&node.data).activated = true;
+    }
+    let _untracked = Untracked::enter();
+    let (activation, _) = with_record(RecordKind::Evaluation, || {
+        catch_unwind(AssertUnwindSafe(|| {
+            if let Some(cascade) = cascade {
+                cascade();
+            }
+            for node in &computeds {
+                baseline(node);
+            }
+        }))
+    });
+    if let Err(payload) = activation {
+        resume_unwind(payload);
+    }
+}
+
+/// The registrations of one view-model (R3).
+pub(crate) struct VmState {
+    owner: Arc<NodeOwner>,
+    registry: Mutex<Registry>,
+}
+
+#[derive(Default)]
+struct Registry {
+    /// Each registered name; a computed's holds its invalidation node (R3.3,
+    /// R6.1).
+    names: BTreeMap<String, Option<Version>>,
+    /// The registered computeds, in index order (R3.5, R4.1 step 3).
+    computeds: Vec<Arc<Node>>,
+}
+
+impl VmState {
+    /// Registers what `create` makes under `name`, or returns why `name` is
+    /// refused (R3.3). `create` runs under the registry lock, so it must run
+    /// no user code; it returns the handle, and for a computed its
+    /// invalidation node and its node.
+    fn register<R>(
+        &self,
+        name: &str,
+        library_names: &[&str],
+        create: impl FnOnce(&Arc<NodeOwner>) -> (R, Option<(Version, Arc<Node>)>),
+    ) -> Result<R, &'static str> {
+        let mut registry = lock(&self.registry);
+        if library_names.contains(&name) {
+            return Err("is a member of the VMx library type");
+        }
+        if registry.names.contains_key(name) {
+            return Err("is already registered");
+        }
+        let (handle, computed) = create(&self.owner);
+        let invalidation = computed.map(|(invalidation, node)| {
+            registry.computeds.push(node);
+            invalidation
+        });
+        registry.names.insert(name.to_owned(), invalidation);
+        Ok(handle)
+    }
+
+    /// The invalidation nodes of `names`, or the first name that is not a
+    /// registered computed (R3.3).
+    fn invalidations<'a>(&self, names: &[&'a str]) -> Result<Vec<Version>, &'a str> {
+        let registry = lock(&self.registry);
+        names
+            .iter()
+            .map(|name| match registry.names.get(*name) {
+                Some(Some(invalidation)) => Ok(invalidation.clone()),
+                _ => Err(*name),
+            })
+            .collect()
+    }
+
+    /// The invalidation nodes of every registered computed (R3.13).
+    fn every_invalidation(&self) -> Vec<Version> {
+        let registry = lock(&self.registry);
+        registry.names.values().flatten().cloned().collect()
+    }
+}
+
+/// The handle of a view-model's registered reactive state, `vm.reactive()`
+/// (§4.6). It holds the view-model's core weakly, so it keeps no view-model
+/// alive. A forwarding decorator's handle is the one of the view-model it
+/// wraps (R3.8): they share their registrations and their activation.
+pub(crate) struct Reactive<D: Dispatcher> {
+    core: WeakComponentCore<D>,
+    /// The class of the view-model, from its core.
+    class: &'static str,
+    /// The library member names of the type whose `reactive()` made the
+    /// handle (R3.3).
+    library_names: &'static [&'static str],
+}
+
+impl<D: Dispatcher> Clone for Reactive<D> {
+    fn clone(&self) -> Self {
+        Self {
+            core: self.core.clone(),
+            class: self.class,
+            library_names: self.library_names,
+        }
+    }
+}
+
+impl<D: Dispatcher> Reactive<D> {
+    /// The handle of the view-model of type `V` whose core is `core`.
+    pub(crate) fn new<V: VmClass<Dispatcher = D>>(core: &ComponentCore<D>) -> Self {
+        Self {
+            core: core.downgrade(),
+            class: core.with_reactive(|reactive| reactive.class),
+            library_names: V::LIBRARY_NAMES,
+        }
+    }
+
+    /// Registers public state `name` (R3.1). A read is tracked, a write is
+    /// one write, and the registration announces nothing. On an activated
+    /// view-model the registration is one write that evaluates every
+    /// registered computed again (R3.13); the state is registered whatever
+    /// that write's drain does, so an overflow of the drain (R9.6) goes to
+    /// the stream-fed route (R16.10) and the call returns the node. After the
+    /// disposal started it registers nothing and returns a released node
+    /// (R3.4).
+    ///
+    /// Errors: the usage error for a library member name or a registered name
+    /// (R3.3); inside an evaluation frame, which it marks failed, the write
+    /// error (R16.7).
+    pub(crate) fn observable<T: NodeValue>(&self, name: &str, initial: T) -> VmxResult<State<T>> {
+        self.state(name, initial, Equality::partial_eq::<T>())
+    }
+
+    /// [`Self::observable`] with a custom equality (R6.10).
+    pub(crate) fn observable_with<T: NodeValue>(
+        &self,
+        name: &str,
+        initial: T,
+        equals: impl Fn(&T, &T) -> bool + Send + Sync + 'static,
+    ) -> VmxResult<State<T>> {
+        self.state(name, initial, Equality::custom(equals))
+    }
+
+    /// A private signal (R3.11), never announced. Inside an evaluation frame,
+    /// which it marks failed, and after the disposal started it is released
+    /// (R16.7, R3.4).
+    pub(crate) fn signal<T: NodeValue>(&self, initial: T) -> Signal<T> {
+        State(Source::signal(
+            Some(&self.private_owner("signal()")),
+            "signal",
+            initial,
+        ))
+    }
+
+    /// Registers computed `name` (R3.2). Until the view-model is activated a
+    /// read calls `evaluate` (R3.10); from then on the computed is memoized
+    /// and announced (R3.9). Registered on an activated view-model, it takes
+    /// its silent baseline at once (R4.3). After the disposal started it
+    /// registers nothing, and a read calls `evaluate` (R3.4).
+    ///
+    /// Errors: as [`Self::observable`].
+    pub(crate) fn computed<T: NodeValue>(
+        &self,
+        name: &str,
+        evaluate: impl Fn() -> T + Send + Sync + 'static,
+    ) -> VmxResult<Computed<T>> {
+        self.derived(name, Equality::partial_eq::<T>(), evaluate)
+    }
+
+    /// [`Self::computed`] with a custom equality (R6.10).
+    pub(crate) fn computed_with<T: NodeValue>(
+        &self,
+        name: &str,
+        evaluate: impl Fn() -> T + Send + Sync + 'static,
+        equals: impl Fn(&T, &T) -> bool + Send + Sync + 'static,
+    ) -> VmxResult<Computed<T>> {
+        self.derived(name, Equality::custom(equals), evaluate)
+    }
+
+    /// A private memo (R3.11): evaluated lazily, never announced; `evaluate`
+    /// gets the previous value. Inside an evaluation frame, which it marks
+    /// failed, and after the disposal started it is released: a read calls
+    /// `evaluate` and memoizes nothing (R16.7, R3.4).
+    pub(crate) fn memo<T: NodeValue>(
+        &self,
+        evaluate: impl Fn(Option<&T>) -> T + Send + Sync + 'static,
+    ) -> Memo<T> {
+        Memo(Derived::memo(
+            Some(&self.private_owner("memo()")),
+            "memo",
+            evaluate,
+        ))
+    }
+
+    /// One write that evaluates the computeds `names` again (R6.1). Each one
+    /// that changed is announced, and every frame that read one of them as a
+    /// plain call before activation runs again (R3.10).
+    ///
+    /// Errors: the usage error for a name that is not a registered computed
+    /// of this view-model (R3.3); inside an evaluation frame, which it marks
+    /// failed, the write error (R16.7). A handle whose view-model is gone
+    /// invalidates nothing.
+    pub(crate) fn invalidate(&self, names: &[&str]) -> VmxResult<()> {
+        assert_writable("invalidate()").map_err(vmx_error)?;
+        let Some(core) = self.core.upgrade() else {
+            return Ok(());
+        };
+        let state = core.with_reactive(|reactive| reactive.state.clone());
+        let invalidations = match &state {
+            Some(state) => state.invalidations(names),
+            None => names.first().map_or(Ok(Vec::new()), |name| Err(*name)),
+        }
+        .map_err(|name| self.usage_error(name, "is not a registered computed"))?;
+        bump_versions(&invalidations.iter().collect::<Vec<_>>()).map_err(vmx_error)
+    }
+
+    /// Runs `body` as one change (R7): its writes settle and drain once, when
+    /// the outermost scope ends.
+    ///
+    /// Errors: inside an evaluation frame, which it marks failed, the write
+    /// error (R16.7); the overflow error of the drain (R9.6).
+    pub(crate) fn change<R>(&self, body: impl FnOnce() -> R) -> VmxResult<R> {
+        change(body).map_err(vmx_error)
+    }
+
+    fn state<T: NodeValue>(
+        &self,
+        name: &str,
+        initial: T,
+        equality: Equality,
+    ) -> VmxResult<State<T>> {
+        assert_writable("observable()").map_err(vmx_error)?;
+        let make = |owner: &Arc<NodeOwner>| {
+            Source::new(
+                NodeKind::State,
+                Some(owner),
+                name.to_owned(),
+                initial,
+                equality,
+            )
+        };
+        let Some(state) = self.open() else {
+            return Ok(State(make(&self.released_owner())));
+        };
+        let source = state
+            .register(name, self.library_names, |owner| (make(owner), None))
+            .map_err(|reason| self.usage_error(name, reason))?;
+        if self.is_activated() {
+            // R3.13: one write that evaluates every registered computed again.
+            // The state is registered already, so the call does not fail.
+            let invalidations = state.every_invalidation();
+            if let Err(error) = bump_versions(&invalidations.iter().collect::<Vec<_>>()) {
+                report_stream_fed(Failure::Error(error));
+            }
+        }
+        Ok(State(source))
+    }
+
+    fn derived<T: NodeValue>(
+        &self,
+        name: &str,
+        equality: Equality,
+        evaluate: impl Fn() -> T + Send + Sync + 'static,
+    ) -> VmxResult<Computed<T>> {
+        assert_writable("computed()").map_err(vmx_error)?;
+        let make = |owner: &Arc<NodeOwner>| {
+            Derived::new(
+                NodeKind::Computed,
+                Some(owner),
+                name.to_owned(),
+                equality,
+                move |_| evaluate(),
+            )
+        };
+        let Some(state) = self.open() else {
+            return Ok(Computed(make(&self.released_owner())));
+        };
+        let derived = state
+            .register(name, self.library_names, |owner| {
+                let derived = make(owner);
+                let entry = (derived.invalidation.clone(), Arc::clone(&derived.node));
+                (derived, Some(entry))
+            })
+            .map_err(|reason| self.usage_error(name, reason))?;
+        // R4.3: registered on an activated view-model, it takes its baseline.
+        if self.is_activated() {
+            activate_node(&derived.node);
+        }
+        Ok(Computed(derived))
+    }
+
+    /// The view-model's registrations, made at the first registration;
+    /// `None` once its disposal started or it is gone (R3.4).
+    fn open(&self) -> Option<Arc<VmState>> {
+        let core = self.core.upgrade()?;
+        // R19.11, the owner decision of 2026-12-13: the nodes follow the
+        // development switch of the view-model's hub.
+        let development_diagnostics = core.hub().development_diagnostics();
+        let owner_core = self.core.clone();
+        let class = self.class;
+        core.with_reactive(|reactive| {
+            if reactive.disposal_started {
+                return None;
+            }
+            let state = reactive.state.get_or_insert_with(|| {
+                Arc::new(VmState {
+                    owner: NodeOwner::new(owner_core, class, development_diagnostics),
+                    registry: Mutex::default(),
+                })
+            });
+            Some(Arc::clone(state))
+        })
+    }
+
+    fn is_activated(&self) -> bool {
+        self.core.upgrade().is_some_and(|core| is_activated(&core))
+    }
+
+    fn released_owner(&self) -> Arc<NodeOwner> {
+        let name = self.core.upgrade().map(|core| core.name());
+        NodeOwner::new(Released(name), self.class, false)
+    }
+
+    /// The owner of a signal or a memo: the view-model's, or a released one
+    /// inside an evaluation frame (which `what` marks failed) and after the
+    /// disposal started (R16.7, R3.4).
+    fn private_owner(&self, what: &str) -> Arc<NodeOwner> {
+        assert_writable(what)
+            .ok()
+            .and_then(|()| self.open())
+            .map_or_else(|| self.released_owner(), |state| Arc::clone(&state.owner))
+    }
+
+    /// The usage error for `name` (R3.3, §4.7): `Class(name): 'x' <reason>`.
+    fn usage_error(&self, name: &str, reason: &str) -> VmxError {
+        let vm = self
+            .core
+            .upgrade()
+            .map(|core| core.name())
+            .unwrap_or_default();
+        VmxError::InvalidArgument(format!("{}({vm}): '{name}' {reason}", self.class))
+    }
+}
+
+/// Registered public state, or a signal (R3.1, R3.11).
+#[derive(Clone)]
+pub(crate) struct State<T>(Source<T>);
+
+/// A private signal: the shape of a state node, never announced (R3.11).
+pub(crate) type Signal<T> = State<T>;
+
+impl<T: NodeValue> State<T> {
+    /// A tracked read (R5.1). After Disposed it records nothing (R5.6).
+    pub(crate) fn get(&self) -> T {
+        self.0.get()
+    }
+
+    /// An untracked read (R5.5).
+    pub(crate) fn peek(&self) -> T {
+        self.0.peek()
+    }
+
+    /// One write (R6.1): an equal value changes and announces nothing.
+    ///
+    /// Errors: inside an evaluation frame, which it marks failed, the write
+    /// error, and nothing is written (R16.7); the overflow error of the drain
+    /// (R9.6).
+    pub(crate) fn set(&self, value: T) -> VmxResult<()> {
+        self.0.set(value).map_err(vmx_error)
+    }
+}
+
+/// A registered computed (R3.2).
+#[derive(Clone)]
+pub(crate) struct Computed<T>(Derived<T>);
+
+impl<T: NodeValue> Computed<T> {
+    /// A tracked read. Before activation it calls the function directly, with
+    /// no frame of its own (R3.10); from activation on it is memoized (R3.9).
+    /// A computed in error state, a cycle included, panics with the error's
+    /// text (R16.1, R16.8).
+    pub(crate) fn get(&self) -> T {
+        match self.read(true) {
+            Ok(value) => typed(&value),
+            Err(error) => raise(error),
+        }
+    }
+
+    /// A tracked read that returns the error state instead of panicking.
+    pub(crate) fn try_get(&self) -> VmxResult<T> {
+        self.read(true)
+            .map(|value| typed(&value))
+            .map_err(vmx_error)
+    }
+
+    /// An untracked read (R5.5).
+    pub(crate) fn peek(&self) -> T {
+        match self.read(false) {
+            Ok(value) => typed(&value),
+            Err(error) => raise(error),
+        }
+    }
+
+    /// R3.10: before activation the read is a plain call, which also reads
+    /// the invalidation node and memoizes nothing, so it stays one after
+    /// Disposed (R5.6). An activated computed returns its last value then.
+    fn read(&self, track: bool) -> Result<Value, ReactiveError> {
+        let node = &self.0.node;
+        let activated = lock(&node.data).activated;
+        if activated {
+            read_derived(node, track)
+        } else {
+            call_directly(node, track)
+        }
+    }
+}
+
+/// A private memo (R3.11).
+#[derive(Clone)]
+pub(crate) struct Memo<T>(Derived<T>);
+
+impl<T: NodeValue> Memo<T> {
+    /// A tracked read that brings the memo up to date (R3.11). A memo in
+    /// error state panics with the error's text (R16.1).
+    pub(crate) fn get(&self) -> T {
+        self.0.get()
+    }
+
+    /// A tracked read that returns the error state instead of panicking.
+    pub(crate) fn try_get(&self) -> VmxResult<T> {
+        self.0.try_get().map_err(vmx_error)
+    }
+
+    /// An untracked read that still brings the memo up to date (R3.11).
+    pub(crate) fn peek(&self) -> T {
+        self.0.peek()
+    }
+
+    /// One write that makes the memo dirty (R3.11, R6.1).
+    ///
+    /// Errors: inside an evaluation frame, which it marks failed, the write
+    /// error (R16.7).
+    pub(crate) fn invalidate(&self) -> VmxResult<()> {
+        self.0.invalidate().map_err(vmx_error)
+    }
+}
+
+// ── View-model types (R3.3) ──────────────────────────────────────────────────
+
+/// What `vm.reactive()` and `activate(vm)` take from the type of `vm`.
+pub(crate) trait VmClass {
+    /// The dispatcher type of the view-model's core.
+    type Dispatcher: Dispatcher;
+    /// Every public method name of the type. A registration under one of them
+    /// is the usage error: a library property is a native node already
+    /// (R3.3, R15.1).
+    const LIBRARY_NAMES: &'static [&'static str];
+    /// The view-model's handle, `vm.reactive()`.
+    fn handle(&self) -> Reactive<Self::Dispatcher>;
+}
+
+macro_rules! vm_class {
+    ($class:ident<$($param:ident),+> { $($gen:tt)* } $dispatcher:ty, $names:ident) => {
+        impl<$($gen)*> VmClass for $class<$($param),+> {
+            type Dispatcher = $dispatcher;
+            const LIBRARY_NAMES: &'static [&'static str] = $names;
+
+            fn handle(&self) -> Reactive<$dispatcher> {
+                self.reactive()
+            }
+        }
+    };
+}
+
+/// A library-name slice: the members of every view-model type, then `$own`.
+/// The names are written as identifiers and stringified, so that each list
+/// stays as written.
+macro_rules! library_names {
+    ($($own:ident)*) => {
+        names!(
+            background_errors can_deselect can_select construct deselect deselect_command destruct
+            dispose hint hub id is_constructed is_current name new notify_property_changed
+            on_construct on_destruct on_dispose own own_member property_changed reconstruct
+            reconstruct_command select select_command select_next_command select_previous_command
+            status view_model_type
+            $($own)*
+        )
+    };
+}
+
+/// The names of `$name`, stringified.
+macro_rules! names {
+    ($($name:ident)*) => {
+        &[$(stringify!($name)),*]
+    };
+}
+
+/// The library names of a fixed aggregate with these slot accessors.
+macro_rules! aggregate_names {
+    ($($slot:ident)*) => {
+        library_names!(
+            builder collapse expand is_expanded is_selected parent_id toggle_expansion try_new
+            try_with_services with_services
+            $($slot)*
+        )
+    };
+}
+
+const COMPONENT_VM: &[&str] = library_names!(
+    builder collapse construct_with_children create destruct_with_children expand is_expanded
+    is_selected model modeled_hint on_construct_children on_destruct_children parent_id
+    reconstruct_with_children replace_model republish_model set_model toggle_expansion with_model
+    with_model_hint with_services
+);
+const READONLY_COMPONENT_VM: &[&str] = library_names!(
+    builder collapse expand is_expanded is_selected model modeled_hint parent_id republish_model
+    toggle_expansion with_model_hint
+);
+const COMPOSITE_VM: &[&str] = library_names!(
+    add batch_update builder can_select_component child_nodes clear collapse collection_changed
+    create current deselect_component expand get insert is_empty is_expanded is_expanded_for_walk
+    items len move_item on_current_changed parent_id remove remove_at replace select_component
+    set_async_selection set_auto_construct_on_add set_current set_current_selector
+    set_seal_probe_for_testing toggle_expansion with_destruct_order with_services
+);
+const MODELED_COMPOSITE_VM: &[&str] = library_names!(
+    add as_composite batch_update builder can_select_component clear collapse collection_changed
+    current deselect_component expand get insert is_empty is_expanded items len move_item
+    on_current_changed parent_id remove remove_at replace select_component set_async_selection
+    set_auto_construct_on_add set_current set_current_selector toggle_expansion
+);
+const GROUP_VM: &[&str] = library_names!(
+    add batch_update builder clear collapse collection_changed create expand get insert is_empty
+    is_expanded is_selected items len move_item parent_id remove remove_at replace
+    set_auto_construct_on_add set_last_scan_probe_for_testing set_seal_probe_for_testing
+    toggle_expansion with_destruct_order with_services
+);
+const ASYNC_RESOURCE_VM: &[&str] = library_names!(
+    cancel cancel_command collapse ensure_loaded_async error expand is_expanded is_selected
+    load_async load_command parent_id refresh_async reload_async reload_command reset
+    resource_status state toggle_expansion value with_hint with_initial_value with_options
+    with_services with_services_and_options
+);
+const FORWARDING_COMPONENT_VM: &[&str] = library_names!(
+    collapse expand inner is_expanded is_selected model modeled_hint parent_id replace_model
+    republish_model set_model toggle_expansion with_hint_override with_model_hint wrap
+);
+const FORWARDING_COMPOSITE_VM: &[&str] = library_names!(
+    add batch_update can_select_component clear collapse current deselect_component expand get inner
+    insert is_empty is_expanded items len move_item on_current_changed parent_id remove remove_at
+    replace select_component set_async_selection set_auto_construct_on_add set_current
+    set_current_selector toggle_expansion
+);
+const HIERARCHICAL_VM: &[&str] = library_names!(
+    add_child attach_many builder children compose_expansion depth expansion invalidate_children
+    invalidate_subtree is_children_materialized is_first is_last is_leaf is_root
+    materialized_subtree model node_data parent parked_attach_count path remove_child reparent_child
+    try_children with_children_factory with_node_data
+);
+const AGGREGATE_VM1: &[&str] = aggregate_names!(component_1 component1);
+const AGGREGATE_VM2: &[&str] = aggregate_names!(component_1 component1 component_2 component2);
+const AGGREGATE_VM3: &[&str] = aggregate_names!(
+    component_1 component1 component_2 component2 component_3 component3
+);
+const AGGREGATE_VM4: &[&str] = aggregate_names!(
+    component_1 component1 component_2 component2 component_3 component3 component_4 component4
+);
+const AGGREGATE_VM5: &[&str] = aggregate_names!(
+    component_1 component1 component_2 component2 component_3 component3 component_4 component4
+    component_5 component5
+);
+const AGGREGATE_VM6: &[&str] = aggregate_names!(
+    component_1 component1 component_2 component2 component_3 component3 component_4 component4
+    component_5 component5 component_6 component6
+);
+
+vm_class!(ComponentVm<M, D> { M: Clone + PartialEq + Send + 'static, D: Dispatcher } D, COMPONENT_VM);
+vm_class!(
+    ReadonlyComponentVm<M, D> { M: Clone + PartialEq + Send + 'static, D: Dispatcher }
+    D, READONLY_COMPONENT_VM
+);
+vm_class!(CompositeVm<T, D> { T: VmNode, D: Dispatcher } D, COMPOSITE_VM);
+vm_class!(
+    ModeledCompositeVm<M, T, D> { M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher }
+    D, MODELED_COMPOSITE_VM
+);
+vm_class!(GroupVm<T, D> { T: VmNode, D: Dispatcher } D, GROUP_VM);
+vm_class!(AsyncResourceVm<T, D> { T: Clone + Send + 'static, D: Dispatcher } D, ASYNC_RESOURCE_VM);
+vm_class!(
+    ForwardingComponentVm<M, D> { M: Clone + PartialEq + Send + 'static, D: Dispatcher }
+    D, FORWARDING_COMPONENT_VM
+);
+vm_class!(ForwardingCompositeVm<T, D> { T: VmNode, D: Dispatcher } D, FORWARDING_COMPOSITE_VM);
+vm_class!(
+    HierarchicalVm<M, N> { M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static }
+    NullDispatcher, HIERARCHICAL_VM
+);
+vm_class!(AggregateVm1<T1, D> { T1: VmNode, D: Dispatcher } D, AGGREGATE_VM1);
+vm_class!(AggregateVm2<T1, T2, D> { T1: VmNode, T2: VmNode, D: Dispatcher } D, AGGREGATE_VM2);
+vm_class!(
+    AggregateVm3<T1, T2, T3, D> { T1: VmNode, T2: VmNode, T3: VmNode, D: Dispatcher }
+    D, AGGREGATE_VM3
+);
+vm_class!(
+    AggregateVm4<T1, T2, T3, T4, D> { T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode, D: Dispatcher }
+    D, AGGREGATE_VM4
+);
+vm_class!(
+    AggregateVm5<T1, T2, T3, T4, T5, D> {
+        T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode, T5: VmNode, D: Dispatcher
+    }
+    D, AGGREGATE_VM5
+);
+vm_class!(
+    AggregateVm6<T1, T2, T3, T4, T5, T6, D> {
+        T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode, T5: VmNode, T6: VmNode, D: Dispatcher
+    }
+    D, AGGREGATE_VM6
+);

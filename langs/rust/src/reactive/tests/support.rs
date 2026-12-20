@@ -1,5 +1,6 @@
 //! Test support: the serial guard, a test view-model that owns nodes, an owner
-//! whose disposal a test controls, and recorders.
+//! whose disposal a test controls, recorders, and probes of a view-model's
+//! registrations.
 
 use std::any::Any;
 use std::borrow::Cow;
@@ -7,12 +8,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::reactive::{
-    activate, graph, payload_text, set_development_diagnostics, take_reports, Derived, Frame, Node,
-    NodeOwner, NodeValue, OwnerCore, Source,
+    activate_node, graph, payload_text, set_development_diagnostics, take_reports, Derived, Frame,
+    Node, NodeOwner, NodeValue, OwnerCore, Reactive, Source,
 };
 use crate::{
-    lock, ComponentVm, Message, MessageHub, MessageRecorder, NullDispatcher,
-    PropertyChangedSubscription, Subscription,
+    lock, ComponentVm, Dispatcher, Message, MessageHub, MessageRecorder, NullDispatcher,
+    PropertyChangedStream, PropertyChangedSubscription, Subscription, VmxError, VmxResult,
 };
 
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -161,7 +162,7 @@ impl TestVm {
     pub(super) fn activate(&self) {
         let computeds = lock(&self.computeds).clone();
         for node in &computeds {
-            activate(node);
+            activate_node(node);
         }
     }
 
@@ -180,20 +181,31 @@ impl TestVm {
 
     /// Records `hub:<sender>.<name>` and `local:<vm>.<name>` in delivery order.
     pub(super) fn deliveries(&self) -> Deliveries {
-        let log = Log::new();
-        let vm_name = self.vm.name();
-        let hub = self.vm.hub().subscribe(with!(log => move |message| {
-            if let Message::PropertyChanged(message) = message {
-                log.push(format!("hub:{}.{}", message.sender_name, message.property_name));
-            }
-        }));
-        let local =
-            self.on_local(with!(log => move |name| log.push(format!("local:{vm_name}.{name}"))));
-        Deliveries {
-            log,
-            _hub: hub,
-            _local: local,
+        deliveries(&self.vm.hub(), &self.vm.property_changed(), &self.vm.name())
+    }
+}
+
+/// Records `hub:<sender>.<name>` from `hub` and `local:<vm_name>.<name>` from
+/// `local` in delivery order. Subscribing to `local` activates its view-model
+/// (R4.2 b).
+pub(super) fn deliveries(
+    hub: &MessageHub,
+    local: &PropertyChangedStream,
+    vm_name: &str,
+) -> Deliveries {
+    let log = Log::new();
+    let hub = hub.subscribe(with!(log => move |message| {
+        if let Message::PropertyChanged(message) = message {
+            log.push(format!("hub:{}.{}", message.sender_name, message.property_name));
         }
+    }));
+    let vm_name = vm_name.to_string();
+    let local =
+        local.subscribe(with!(log => move |name| log.push(format!("local:{vm_name}.{name}"))));
+    Deliveries {
+        log,
+        _hub: hub,
+        _local: local,
     }
 }
 
@@ -306,6 +318,39 @@ pub(super) fn queued_announcements(owner: &Arc<NodeOwner>) -> usize {
 pub(super) fn idle() -> bool {
     let graph = graph();
     graph.queue.is_empty() && graph.drainer.is_none() && graph.queued_announcements.is_empty()
+}
+
+/// The names that the view-model of `reactive` registered, in name order.
+pub(super) fn registered<D: Dispatcher>(reactive: &Reactive<D>) -> Vec<String> {
+    let state = reactive
+        .core
+        .upgrade()
+        .and_then(|core| core.with_reactive(|reactive| reactive.state.clone()));
+    state.map_or_else(Vec::new, |state| {
+        lock(&state.registry).names.keys().cloned().collect()
+    })
+}
+
+/// The owner of the nodes that the view-model of `reactive` registers.
+pub(super) fn owner_of<D: Dispatcher>(reactive: &Reactive<D>) -> Arc<NodeOwner> {
+    let core = reactive.core.upgrade().expect("the view-model is alive");
+    let state = core.with_reactive(|reactive| reactive.state.clone());
+    Arc::clone(&state.expect("the view-model registered a node").owner)
+}
+
+/// The usage error of R3.3.
+pub(super) fn is_usage<T>(result: &VmxResult<T>) -> bool {
+    matches!(result, Err(VmxError::InvalidArgument(_)))
+}
+
+/// The write error of R16.7, as `VmxError::Other` until #2166.
+pub(super) fn is_write<T>(result: &VmxResult<T>) -> bool {
+    matches!(result, Err(VmxError::Other(text)) if text.contains("inside an evaluation frame"))
+}
+
+/// The cycle error of R16.8, as `VmxError::Other` until #2166.
+pub(super) fn is_cycle_error<T>(result: &VmxResult<T>) -> bool {
+    matches!(result, Err(VmxError::Other(text)) if text.contains("read during its own evaluation"))
 }
 
 /// The text of a panic that `f` raised.

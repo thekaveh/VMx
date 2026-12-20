@@ -677,9 +677,14 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         dispatcher: D,
         destruct_order: ChildOrder,
     ) -> Self {
-        let core = ComponentCore::new(name, hub.clone(), dispatcher);
+        let core = ComponentCore::new("CompositeVm", name, hub.clone(), dispatcher);
         let items: MemberList<T> =
             MemberList::new(ObservableList::with_owner_name(core.id(), core.name(), hub));
+        // R4.1 step 2: the activation cascade reaches the children.
+        let children = items.weak_reader();
+        crate::reactive::set_cascade(&core, move || {
+            children().iter().for_each(crate::reactive::activate_child);
+        });
         let current = Arc::new(Mutex::new(None));
         let async_selection = Arc::new(Mutex::new(false));
         let current_selector: Arc<Mutex<Option<CurrentSelector<T>>>> = Arc::new(Mutex::new(None));
@@ -1408,6 +1413,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// first. It disposes no child until that hook returns (LIFE-015). A
     /// second `dispose()` returns `Ok(())` at once.
     pub fn dispose(&self) -> VmxResult<()> {
+        self.core.start_disposal();
         self.core.abandon_child_settle();
         let snapshot = loop {
             let _gate = membership_section(&self.membership_gate);
@@ -2704,6 +2710,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         children_models: ModelFactory<M>,
         mapper: ChildModelMapper<M, T>,
     ) -> Self {
+        crate::reactive::set_class(&inner.core, "ModeledCompositeVm");
         let owner = inner.ownership.handle();
         let children: ChildrenFactory<T> = Arc::new(move || {
             let mut projected = Vec::new();

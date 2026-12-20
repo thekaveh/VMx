@@ -590,7 +590,7 @@ impl<D: Dispatcher> ComponentVm<(), D> {
 impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     /// Creates a modeled component with explicit services.
     pub fn with_model(name: impl Into<String>, model: M, hub: MessageHub, dispatcher: D) -> Self {
-        let core = ComponentCore::new(name, hub, dispatcher);
+        let core = ComponentCore::new("ComponentVm", name, hub, dispatcher);
         let walks = Arc::new(MemberWalks::new());
         // The command set is built on its first read (#2504).
         Self::assemble(core, model, walks, Some(Arc::new(LazyCommands::default())))
@@ -606,7 +606,7 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
         hub: MessageHub,
         dispatcher: D,
     ) -> Self {
-        let core = ComponentCore::new(name, hub, dispatcher);
+        let core = ComponentCore::new("ComponentVm", name, hub, dispatcher);
         let walks = Arc::new(MemberWalks::new());
         Self::assemble(core, model, walks, None)
     }
@@ -1248,9 +1248,13 @@ pub struct ReadonlyComponentVm<M: Clone + Send + 'static, D: Dispatcher = NullDi
 impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ReadonlyComponentVm<M, D> {
     /// Creates a read-only modeled component with explicit services.
     pub fn new(name: impl Into<String>, model: M, hub: MessageHub, dispatcher: D) -> Self {
-        Self {
-            inner: ComponentVm::with_model(name, model, hub, dispatcher),
-        }
+        Self::from_component(ComponentVm::with_model(name, model, hub, dispatcher))
+    }
+
+    /// The read-only view of `inner`, which it owns.
+    fn from_component(inner: ComponentVm<M, D>) -> Self {
+        crate::reactive::set_class(&inner.core, "ReadonlyComponentVm");
+        Self { inner }
     }
 
     /// Returns this component with a model-derived presentation hint.
@@ -1763,9 +1767,7 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ReadonlyComponentVmBu
 
     /// Validates required fields and creates a read-only component.
     pub fn build(self) -> VmxResult<ReadonlyComponentVm<M, D>> {
-        Ok(ReadonlyComponentVm {
-            inner: self.inner.build()?,
-        })
+        Ok(ReadonlyComponentVm::from_component(self.inner.build()?))
     }
 }
 

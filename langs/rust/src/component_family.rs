@@ -76,6 +76,15 @@ macro_rules! impl_component_family {
             ) {
                 self.node_core().notify_property_changed(property_name);
             }
+
+            /// The handle of this view model's registered reactive state
+            /// (#2126). A forwarding decorator's handle is the one of the view
+            /// model it wraps (R3.8).
+            pub(crate) fn reactive(
+                &self,
+            ) -> crate::reactive::Reactive<<Self as crate::reactive::VmClass>::Dispatcher> {
+                crate::reactive::Reactive::new::<Self>(self.node_core())
+            }
         }
     };
     (@own_member generic { $($gen:tt)* } $ty:ty) => {

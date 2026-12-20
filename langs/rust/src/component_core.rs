@@ -29,6 +29,7 @@ use crate::messages::{
     ConstructionStatusChangedMessage, Message, MessageHub, NullMessageHub, PropertyChangedMessage,
     PropertyChangedStream,
 };
+use crate::reactive::{activate_core, CoreReactive};
 use crate::services::{Dispatcher, LifecycleErrorStream, NullDispatcher};
 use crate::sync_support::{lock, next_id, wait_for_owner};
 use crate::tree::{
@@ -144,6 +145,9 @@ struct ComponentCoreInner<D: Dispatcher> {
     /// Members disposed before this component, in registration order.
     members: Vec<(usize, MemberDisposal)>,
     member_phase: MemberPhase,
+    /// The registered reactive state, the activation and the disposal start
+    /// of this component (R3, R4, R13.3 step 1).
+    reactive: CoreReactive,
 }
 
 impl<D: Dispatcher> ComponentCoreInner<D> {
@@ -202,7 +206,14 @@ impl<D: Dispatcher> Drop for ReleaseSettleWaiters<'_, D> {
 }
 
 impl<D: Dispatcher> ComponentCore<D> {
-    pub(crate) fn new(name: impl Into<String>, hub: MessageHub, dispatcher: D) -> Self {
+    /// A core for a view-model of type `class` (the class in the labels of its
+    /// reactive nodes).
+    pub(crate) fn new(
+        class: &'static str,
+        name: impl Into<String>,
+        hub: MessageHub,
+        dispatcher: D,
+    ) -> Self {
         let name: String = name.into();
         Self {
             inner: Arc::new(Mutex::new(ComponentCoreInner {
@@ -239,6 +250,7 @@ impl<D: Dispatcher> ComponentCore<D> {
                 settle_waiters: Vec::new(),
                 members: Vec::new(),
                 member_phase: MemberPhase::Open,
+                reactive: CoreReactive::new(class),
             })),
             hook_ready: Arc::new(Condvar::new()),
         }
@@ -621,6 +633,7 @@ impl<D: Dispatcher> ComponentCore<D> {
 
     fn run_background_hook(
         &self,
+        operation: LifecycleOperation,
         hook: Option<Hook>,
         body: Option<TransitionBody<D>>,
         generation: u64,
@@ -643,6 +656,10 @@ impl<D: Dispatcher> ComponentCore<D> {
         // The body (a member walk) runs after the hook inside the same hook
         // admission, as in the foreground transition (LIFE-015).
         let execution = catch_unwind(AssertUnwindSafe(|| {
+            if operation == LifecycleOperation::Construct {
+                // R4.2 (a): Constructing is published, the hook has not run.
+                activate_core(self);
+            }
             hook.map(|hook| (lock(&hook))())
                 .unwrap_or(Ok(()))
                 .and_then(|()| {
@@ -780,7 +797,7 @@ impl<D: Dispatcher> ComponentCore<D> {
         let scheduling_name = sender_name.clone();
         let action_dispatcher = dispatcher.clone();
         let background_action = Box::new(move || {
-            let Some(result) = core.run_background_hook(hook, body, generation) else {
+            let Some(result) = core.run_background_hook(operation, hook, body, generation) else {
                 return;
             };
             // A member walk still waiting on a child hands the terminal
@@ -1095,6 +1112,10 @@ impl<D: Dispatcher> ComponentCore<D> {
         }
 
         let execution = catch_unwind(AssertUnwindSafe(|| {
+            if operation == LifecycleOperation::Construct {
+                // R4.2 (a): Constructing is published, the hook has not run.
+                activate_core(self);
+            }
             let prelude_result = prelude();
             let hook_result = hook.map(|hook| (lock(&hook))()).unwrap_or(Ok(()));
             let action_allowed = operation == LifecycleOperation::Dispose || {
@@ -2477,6 +2498,15 @@ impl<D: Dispatcher> ComponentCore<D> {
         }
     }
 
+    /// Disposal starts at the `dispose()` call, before anything is disposed,
+    /// also when a membership transaction defers the rest of the disposal
+    /// (R13.3 step 1): from here nothing is registered or activated (R3.4,
+    /// R4.3). A container calls it first in its `dispose()`; the disposal
+    /// entries below call it too.
+    pub(crate) fn start_disposal(&self) {
+        lock(&self.inner).reactive.start_disposal();
+    }
+
     /// Disposes the component and then runs `terminal`, the wrapper's own
     /// last teardown step (its commands, spec/02 §7). `terminal` runs only
     /// after the dispose hook, owned resources, and streams finish: on this
@@ -2484,7 +2514,11 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// does, whether that finishes a disposal deferred behind an admitted hook
     /// (§2.4) or is a concurrent disposer whose hook is still running.
     pub(crate) fn dispose_then(&self, terminal: impl FnOnce() + Send + 'static) -> VmxResult<()> {
-        lock(&self.inner).terminal_cleanups.push(Box::new(terminal));
+        {
+            let mut inner = lock(&self.inner);
+            inner.reactive.start_disposal();
+            inner.terminal_cleanups.push(Box::new(terminal));
+        }
         self.finish_dispose()
     }
 
@@ -2508,6 +2542,7 @@ impl<D: Dispatcher> ComponentCore<D> {
     ) -> VmxResult<()> {
         let now = {
             let mut inner = lock(&self.inner);
+            inner.reactive.start_disposal();
             inner.terminal_cleanups.push(Box::new(terminal));
             inner.hook_admission_closed = true;
             match inner.active_hook_owner {
@@ -2640,13 +2675,18 @@ impl<D: Dispatcher> ComponentCore<D> {
     }
 
     pub(crate) fn set_parent_handle(&self, parent: Option<ParentHandle>) {
-        let changed = {
+        let adopted = parent.is_some();
+        let (changed, id) = {
             let mut inner = lock(&self.inner);
             let changed = !Self::same_parent(inner.parent.as_ref(), parent.as_ref());
             inner.parent = parent;
             inner.legacy_parent_id = None;
-            changed
+            (changed, inner.id)
         };
+        if adopted {
+            // A container reaches its child's core by id (R4.1 step 2, R4.2 c).
+            crate::reactive::register_child(self, id);
+        }
         // A changed link re-raises the selection commands after the lock is free (ADR-0242).
         if changed {
             self.raise_selection_inputs();
@@ -2699,7 +2739,21 @@ impl<D: Dispatcher> ComponentCore<D> {
     }
 
     pub(crate) fn property_changed_stream(&self) -> PropertyChangedStream {
-        lock(&self.inner).property_changed.clone()
+        let stream = lock(&self.inner).property_changed.clone();
+        let core = self.downgrade();
+        // R4.2 (b): the first subscription to the VM-local surface activates.
+        stream.on_first_subscribe(move || {
+            if let Some(core) = core.upgrade() {
+                activate_core(&core);
+            }
+        });
+        stream
+    }
+
+    /// Runs `f` on this component's reactive part, under the core lock: `f`
+    /// must run no user code.
+    pub(crate) fn with_reactive<R>(&self, f: impl FnOnce(&mut CoreReactive) -> R) -> R {
+        f(&mut lock(&self.inner).reactive)
     }
 
     /// The local trigger that built-in commands subscribe to. It fires after

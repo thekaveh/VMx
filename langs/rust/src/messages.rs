@@ -617,6 +617,12 @@ impl MessageHub {
         }
     }
 
+    /// Whether this hub applies the development drain bound. The reactive
+    /// nodes of a view-model follow its hub's switch (R19.11).
+    pub(crate) fn development_diagnostics(&self) -> bool {
+        self.inner.development_diagnostics
+    }
+
     /// Starts recording the messages this hub accepts, keeping the newest
     /// `capacity` of them.
     ///
@@ -1470,6 +1476,18 @@ struct PropertyChangedStreamInner {
     disposed: bool,
     active_notifications: usize,
     teardown_pending: bool,
+    first_subscribe: FirstSubscribe,
+}
+
+/// The action that the first subscription to a view-model's stream runs:
+/// the activation of R4.2 (b). Only a component core sets one; a
+/// collection's stream has none.
+#[derive(Default)]
+enum FirstSubscribe {
+    #[default]
+    Unset,
+    Pending(Box<dyn FnOnce() + Send>),
+    Done,
 }
 
 impl PropertyChangedStream {
@@ -1485,10 +1503,45 @@ impl PropertyChangedStream {
         inner.next_subscription_id += 1;
         let id = inner.next_subscription_id;
         inner.subscribers.insert(id, Arc::new(handler));
-        PropertyChangedSubscription {
+        self.admitted(inner, id)
+    }
+
+    /// The subscription `id` that `inner` just admitted. The first one runs
+    /// the first-subscribe action, after the lock is released (R4.2 b).
+    fn admitted(
+        &self,
+        mut inner: MutexGuard<'_, PropertyChangedStreamInner>,
+        id: usize,
+    ) -> PropertyChangedSubscription {
+        let first = std::mem::replace(&mut inner.first_subscribe, FirstSubscribe::Done);
+        drop(inner);
+        let subscription = PropertyChangedSubscription {
             id,
             stream: Arc::downgrade(&self.inner),
+        };
+        if let FirstSubscribe::Pending(action) = first {
+            action();
         }
+        subscription
+    }
+
+    /// Sets the action that the first subscription runs, once and with no
+    /// lock held (R4.2 b). It does nothing once an action is set or the
+    /// stream has had a subscription.
+    pub(crate) fn on_first_subscribe(&self, action: impl FnOnce() + Send + 'static) {
+        let mut inner = lock(&self.inner);
+        if matches!(inner.first_subscribe, FirstSubscribe::Unset) {
+            inner.first_subscribe = FirstSubscribe::Pending(Box::new(action));
+        }
+    }
+
+    /// Whether a first-subscribe action is waiting (tests only).
+    #[cfg(test)]
+    pub(crate) fn has_first_subscribe(&self) -> bool {
+        matches!(
+            lock(&self.inner).first_subscribe,
+            FirstSubscribe::Pending(_)
+        )
     }
 
     /// Returns the number of live change handlers on this stream, so a test
@@ -1522,10 +1575,7 @@ impl PropertyChangedStream {
         let id = inner.next_subscription_id;
         inner.subscribers.insert(id, Arc::new(handler));
         inner.completion_subscribers.insert(id, completion);
-        PropertyChangedSubscription {
-            id,
-            stream: Arc::downgrade(&self.inner),
-        }
+        self.admitted(inner, id)
     }
 
     /// Sends `property_name` to the current subscribers unless the stream is

@@ -1578,6 +1578,22 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         }
     }
 
+    /// Returns a reader like [`Self::reader`] that holds the list weakly:
+    /// once the list is dropped, it reads no item.
+    pub(crate) fn weak_reader(&self) -> impl Fn() -> Vec<T> + Send + Sync + 'static
+    where
+        T: Sync,
+    {
+        let inner = Arc::downgrade(&self.inner);
+        move || {
+            let Some(inner) = inner.upgrade() else {
+                return Vec::new();
+            };
+            let snapshot = Arc::clone(&lock(&inner));
+            snapshot.iter().map(|item| (**item).clone()).collect()
+        }
+    }
+
     /// Returns the stream of added items and their insertion indices.
     pub fn item_added(&self) -> EventStream<ItemAddedEvent<T>> {
         self.streams.item_added.clone()
@@ -2297,6 +2313,10 @@ impl<T: VmNode> MemberList<T> {
 
     pub(crate) fn reader(&self) -> impl Fn() -> Vec<T> + Send + Sync + 'static {
         self.list.reader()
+    }
+
+    pub(crate) fn weak_reader(&self) -> impl Fn() -> Vec<T> + Send + Sync + 'static {
+        self.list.weak_reader()
     }
 
     pub(crate) fn local_changes(&self) -> MessageHub {
