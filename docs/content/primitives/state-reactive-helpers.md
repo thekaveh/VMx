@@ -707,6 +707,7 @@ class StreamedResultsVM<T> extends ComponentVMOf<StreamState<T>> {
 
   /** Starts a new stream. It ends the previous one and clears its items. */
   async start(): Promise<void> {
+    if (this.status === ConstructionStatus.Disposed) return;
     const run = this.#begin();
     this.#replace({ status: "streaming", items: [] });
     try {
@@ -738,13 +739,17 @@ class StreamedResultsVM<T> extends ComponentVMOf<StreamState<T>> {
 
   /** Ends the stream and clears its items, as a change of context does. */
   reset(): void {
+    if (this.status === ConstructionStatus.Disposed) return;
     this.#begin();
     this.#run = null;
     this.#replace({ status: "idle", items: [] });
   }
 
   protected override _onDispose(): void {
-    this.reset();
+    this.#run?.abort();
+    this.#run = null;
+    // The model cannot change once disposed, so release the items directly.
+    this.model.items.forEach((item) => this.#options.release?.(item));
     super._onDispose();
   }
 
@@ -775,7 +780,8 @@ class StreamedResultsVM<T> extends ComponentVMOf<StreamState<T>> {
   never shown.
 - **Partial failure.** A failure keeps the items that arrived, with the error.
 - **Owned items.** `release` runs once for each item that leaves the
-  view-model, including at disposal.
+  view-model, including at disposal. After disposal, `start()`, `stop()` and
+  `reset()` do nothing.
 
 This recipe runs as `langs/typescript/tests/unit/streamedResultsRecipe.test.ts`.
 
