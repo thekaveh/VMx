@@ -122,7 +122,7 @@ fn reconstructable_trait_skips_the_construct_after_a_disposal() {
     let dispatcher = ManualDispatcher::new();
     let (vm, log) = constructed_background(&hub, &dispatcher);
 
-    Reconstructable::reconstruct(&vm);
+    Reconstructable::reconstruct(&vm).unwrap();
     assert_eq!(vm.status(), ConstructionStatus::Destructing);
     vm.dispose().unwrap();
     dispatcher.drain();
@@ -158,7 +158,7 @@ fn reconstructable_trait_skips_the_construct_after_a_subscriber_constructs() {
         })
     };
 
-    Reconstructable::reconstruct(&vm);
+    Reconstructable::reconstruct(&vm).unwrap();
     assert_eq!(vm.status(), ConstructionStatus::Destructing);
     dispatcher.drain();
 
@@ -169,4 +169,45 @@ fn reconstructable_trait_skips_the_construct_after_a_subscriber_constructs() {
         "the construct hook ran once after the destruct"
     );
     drop(subscription);
+}
+
+/// #1840 — the trait reconstruct returns `Ok(())` after a background
+/// destruct, and the deferred construct error reaches `background_errors`.
+#[test]
+fn reconstructable_trait_sends_a_deferred_construct_error_to_background_errors() {
+    let dispatcher = ManualDispatcher::new();
+    let runs = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&runs);
+    let vm: Background = ComponentVm::builder()
+        .name("background")
+        .model(1)
+        .background(true)
+        .on_construct(move || {
+            if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                Ok(())
+            } else {
+                Err(vmx::VmxError::Other("second construct failed".into()))
+            }
+        })
+        .services(MessageHub::new(), dispatcher.clone())
+        .build()
+        .unwrap();
+    vm.construct().unwrap();
+    dispatcher.drain();
+    let errors: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = Arc::clone(&errors);
+    let _errors = vm
+        .background_errors()
+        .subscribe(move |error| sink.lock().unwrap().push(error.to_string()));
+
+    assert!(Reconstructable::reconstruct(&vm).is_ok());
+    dispatcher.drain();
+
+    assert_eq!(vm.status(), ConstructionStatus::Destructed);
+    assert_eq!(
+        errors.lock().unwrap().len(),
+        1,
+        "{:?}",
+        errors.lock().unwrap()
+    );
 }

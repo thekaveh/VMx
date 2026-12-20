@@ -1283,6 +1283,8 @@ v3.30.0 also adds `ChangeSet.Pending` and `SelectionSet.Changed` to the chapter 
 
 v3.30.0 also records that Rust getters of private change channels return subscribe-only handles: `MessageStream` for a hub and `ReadOnlyValueStream<T>` for a typed stream, so a caller can subscribe but cannot send or dispose. Triggers and derived-property sources accept either form; the `hub()` getters are unchanged (ADR-0399, #1846). No conformance ID is added.
 
+v3.30.0 also makes the Rust `Constructable`, `Destructable` and `Reconstructable` traits return `VmxResult<()>` (ADR-0400, #1840). The blanket implementations return the transition error; a construct deferred behind a background destruct reports its error on the node's background failure stream. The other four flavors already raise, and no conformance ID is added.
+
 v3.30.0 also records that a tree node can also be one composite's child and its `Current`, with the tree link non-owning, and that `walk` yields a node once per path (ADR-0401, #1960, `HIER-052`, `UTIL-005`). No library behavior changes; Rust refuses the add.
 
 v3.30.0 also states one child rule for the tree walks: a view-model that is not a container or `HierarchicalVM` contributes children only through its flavor's tree-children hook, Swift gains the public `TreeChildrenProviding` protocol, and the aggregate accessor `components()` is not a hook. Python reads `components()` only from VMx aggregates; TypeScript keeps that route until 4.0 (ADR-0402, ADR-0009 §2.47, #1612, `UTIL-006`).
