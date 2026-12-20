@@ -4,15 +4,22 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from collections.abc import Callable
+
+import pytest
+from reactivex.scheduler import ImmediateScheduler
 
 from vmx.components.component_vm import ComponentVMOf
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.messages.collection_changed import CollectionChangedMessage
 from vmx.messages.construction_status_changed import ConstructionStatusChangedMessage
 from vmx.messages.property_changed import PropertyChangedMessage
+from vmx.messages.protocols import Message
+from vmx.services.dispatcher import RxDispatcher
 from vmx.services.message_hub import MessageHub
 from vmx.testing import (
     ManualDispatcher,
+    TestServices,
     create_test_services,
     record_collection_changes,
     record_property_changes,
@@ -31,6 +38,27 @@ def test_foreground_work_waits_for_flush_foreground() -> None:
     assert ran == []
     dispatcher.flush_foreground()
     assert ran == ["a"]
+
+
+@pytest.mark.parametrize("queue", ["foreground", "background"])
+def test_flush_after_a_raising_item_runs_the_remaining_and_later_work(queue: str) -> None:
+    dispatcher = ManualDispatcher()
+    scheduler = getattr(dispatcher, queue)
+    flush: Callable[[], None] = getattr(dispatcher, f"flush_{queue}")
+    ran: list[str] = []
+
+    def boom(_s: object, _st: object) -> None:
+        raise RuntimeError("boom")
+
+    scheduler.schedule(boom)
+    scheduler.schedule(lambda _s, _st: _append(ran, "a"))
+    with pytest.raises(RuntimeError):
+        flush()
+
+    scheduler.schedule(lambda _s, _st: _append(ran, "b"))
+    flush()
+
+    assert ran == ["a", "b"]
 
 
 def test_flush_foreground_runs_work_queued_by_flushed_work() -> None:
@@ -124,10 +152,27 @@ def test_create_test_services_pairs_hub_with_immediate_dispatcher() -> None:
     services = create_test_services()
 
     assert isinstance(services.hub, MessageHub)
-    assert services.dispatcher is not None
+    assert isinstance(services.dispatcher.foreground, ImmediateScheduler)
+    assert isinstance(services.dispatcher.background, ImmediateScheduler)
+    assert TestServices.__test__ is False
 
     services.dispose()
     services.dispose()  # second call is a no-op
+
+
+def test_test_services_dispose_disposes_the_hub_once() -> None:
+    disposals: list[int] = []
+
+    class _CountingHub(MessageHub[Message]):
+        def dispose(self) -> None:
+            disposals.append(1)
+            super().dispose()
+
+    services = TestServices(_CountingHub(), RxDispatcher.immediate())
+    services.dispose()
+    services.dispose()
+
+    assert len(disposals) == 1
 
 
 def test_property_recorder_keeps_only_the_given_sender() -> None:
@@ -165,6 +210,37 @@ def test_collection_recorder_keeps_only_listed_actions() -> None:
 
     assert recorder.actions == ["add", "remove"]
     recorder.dispose()
+
+
+def test_collection_recorder_keeps_only_the_given_sender() -> None:
+    hub: MessageHub = MessageHub()
+    first, second = object(), object()
+    recorder = record_collection_changes(hub, sender=first)
+
+    hub.send(CollectionChangedMessage(sender=first, action="add", new_items=(1,), index=0))
+    hub.send(CollectionChangedMessage(sender=second, action="add", new_items=(2,), index=0))
+
+    assert [r.sender for r in recorder.records] == [first]
+    recorder.dispose()
+
+
+def test_collection_recorder_clear_dispose_and_with_block() -> None:
+    hub: MessageHub = MessageHub()
+    sender = object()
+
+    recorder = record_collection_changes(hub)
+    hub.send(CollectionChangedMessage(sender=sender, action="reset"))
+    assert len(recorder.records) == 1
+    recorder.clear()
+    assert recorder.records == []
+    recorder.dispose()
+    hub.send(CollectionChangedMessage(sender=sender, action="reset"))
+    assert recorder.records == []
+
+    with record_collection_changes(hub) as inner:
+        hub.send(CollectionChangedMessage(sender=sender, action="reset"))
+    hub.send(CollectionChangedMessage(sender=sender, action="reset"))
+    assert len(inner.records) == 1
 
 
 def test_clear_empties_the_recorder() -> None:

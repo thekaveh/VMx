@@ -122,7 +122,8 @@ and the [disposal contract](../primitives/disposal-contract.md).
 `vmx.testing` gives Python tests the portable subset of the TypeScript testkit:
 
 - `ManualDispatcher` queues foreground and background work until the test calls
-  `flush_foreground()`, `flush_background()` or `flush_all()`.
+  `flush_foreground()`, `flush_background()` or `flush_all()`. If a queued item
+  raises, the flush stops and re-raises; items still queued run on the next flush.
 - `create_test_services()` returns a `TestServices` object: a new message hub and an
   immediate dispatcher. Call its `dispose()` when the test ends.
 - `record_property_changes(hub, sender=..., property_name=...)` keeps the
