@@ -122,6 +122,9 @@ open class ForwardingCompositeVM<Child: ComponentVMBase>: CompositeVM<Child> {
         _wrapped._awaitSettle(from: transient, callback)
     }
     override func _cancelSettleWait(_ id: UInt64) { _wrapped._cancelSettleWait(id) }
+    override func _isInTransition(_ transient: ConstructionStatus) -> Bool {
+        _wrapped._isInTransition(transient)
+    }
 
     // ── Selection (ComponentVMBase) ─────────────────────────────────────
     // Parented, the decorator is the child its parent holds: select through

@@ -127,6 +127,9 @@ open class ForwardingComponentVM<Model>: ComponentVMOf<Model> {
         _wrapped._awaitSettle(from: transient, callback)
     }
     override func _cancelSettleWait(_ id: UInt64) { _wrapped._cancelSettleWait(id) }
+    override func _isInTransition(_ transient: ConstructionStatus) -> Bool {
+        _wrapped._isInTransition(transient)
+    }
 
     // ── Selection ───────────────────────────────────────────────────────
     open override func canSelect() -> Bool {
