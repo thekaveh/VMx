@@ -1,13 +1,13 @@
 use super::support::eventually;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::channel;
-use std::thread;
+use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::thread::{self, ThreadId};
 use std::time::Duration;
 
 use vmx::{
     make_confirm, Command, ConfirmationVm, Message, MessageHub, Notification, NotificationHub,
     NotificationHubApi, NotificationReaction, NotificationType, NotificationVm,
-    NullNotificationHub, Scheduler, SystemScheduler, ValueStream, ValueSubscription,
+    NullNotificationHub, ReadOnlyValueStream, Scheduler, SystemScheduler, ValueSubscription,
     VirtualTimeScheduler,
 };
 
@@ -1562,6 +1562,26 @@ fn hub_dispose_with_a_failing_pending_completion_returns_and_completes_waiters()
 /// forever, so the bound turns the hang into a failure.
 const CYCLE_BOUND: Duration = Duration::from_secs(3);
 
+/// The bound on thread B's poll of the wait-for-graph seam (#2749).
+#[cfg(feature = "test-seams")]
+const SEAM_BOUND: Duration = Duration::from_secs(5);
+
+/// Returns once the drainer that `drainer` names waits to send on thread B's message hub
+/// batch, so B's next call waits for that drainer and closes a cycle (#2749). Only the
+/// `test-seams` feature exports the wait-for-graph seam, so a build without it sleeps.
+fn await_drainer_send_wait(drainer: Result<ThreadId, RecvTimeoutError>) {
+    #[cfg(feature = "test-seams")]
+    assert!(
+        drainer.is_ok_and(|id| eventually(SEAM_BOUND, || vmx::wait_registered_for_testing(id))),
+        "the drainer's send waits on thread B's batch"
+    );
+    #[cfg(not(feature = "test-seams"))]
+    {
+        let _ = drainer;
+        thread::sleep(Duration::from_millis(300));
+    }
+}
+
 /// The message that a notification subscriber sends on a message hub.
 fn cycle_ping() -> Message {
     Message::Custom {
@@ -1589,7 +1609,7 @@ fn resolve_waiting_on_the_drainer_through_a_message_batch_cycle_is_refused() {
     let _observer = hub.pending_stream().subscribe(move |pending| {
         seen.lock().unwrap().push(pending.clone());
         if pending == [observer_n2.clone()] {
-            let _ = delivering_tx.send(());
+            let _ = delivering_tx.send(thread::current().id());
             observer_messages.send(cycle_ping());
         }
     });
@@ -1602,8 +1622,7 @@ fn resolve_waiting_on_the_drainer_through_a_message_batch_cycle_is_refused() {
     let b = thread::spawn(move || {
         b_messages.batch(|| {
             let _ = batch_open_tx.send(());
-            let _ = delivering_rx.recv_timeout(CYCLE_BOUND);
-            thread::sleep(Duration::from_millis(300));
+            await_drainer_send_wait(delivering_rx.recv_timeout(CYCLE_BOUND));
             b_hub.resolve(b_id, NotificationReaction::Approve);
         });
         let _ = b_done_tx.send(());
@@ -1655,7 +1674,7 @@ fn second_dispose_waiting_on_the_drainer_through_a_message_batch_cycle_is_refuse
         seen.lock().unwrap().push(pending.clone());
         if pending.is_empty() {
             observer_hub.dispose();
-            let _ = disposed_tx.send(());
+            let _ = disposed_tx.send(thread::current().id());
             observer_messages.send(cycle_ping());
         }
     });
@@ -1667,8 +1686,7 @@ fn second_dispose_waiting_on_the_drainer_through_a_message_batch_cycle_is_refuse
     let b = thread::spawn(move || {
         b_messages.batch(|| {
             let _ = batch_open_tx.send(());
-            let _ = disposed_rx.recv_timeout(CYCLE_BOUND);
-            thread::sleep(Duration::from_millis(300));
+            await_drainer_send_wait(disposed_rx.recv_timeout(CYCLE_BOUND));
             b_hub.dispose();
         });
         let _ = b_done_tx.send(());
@@ -1720,7 +1738,7 @@ fn notification_expiry_on_the_timer_survives_a_message_batch_cycle() {
     let _observer = hub.pending_stream().subscribe(move |pending| {
         seen.lock().unwrap().push(pending.clone());
         if pending == [observer_n2.clone()] {
-            let _ = delivering_tx.send(());
+            let _ = delivering_tx.send(thread::current().id());
             observer_messages.send(cycle_ping());
         }
     });
@@ -1733,8 +1751,7 @@ fn notification_expiry_on_the_timer_survives_a_message_batch_cycle() {
     let b = thread::spawn(move || {
         b_messages.batch(|| {
             let _ = batch_open_tx.send(());
-            let _ = delivering_rx.recv_timeout(CYCLE_BOUND);
-            thread::sleep(Duration::from_millis(300));
+            await_drainer_send_wait(delivering_rx.recv_timeout(CYCLE_BOUND));
             b_hub.resolve(b_id, NotificationReaction::Approve);
         });
         let _ = b_done_tx.send(());
@@ -1780,7 +1797,7 @@ type PropertyNames = std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>;
 
 /// Records the property names that `changes` sends from now on.
 fn record_property_names(
-    changes: &ValueStream<&'static str>,
+    changes: &ReadOnlyValueStream<&'static str>,
 ) -> (ValueSubscription, PropertyNames) {
     let names = PropertyNames::default();
     let recorded = names.clone();
@@ -2074,5 +2091,30 @@ fn notif_026_no_expiry_notification_vm_never_auto_dismisses() {
         disposed.opacity(),
         1.0,
         "NOTIF-026: opacity keeps 1.0 after disposal"
+    );
+}
+
+/// NOTIF-027 — a post from synchronous code needs no event loop or async runtime.
+#[test]
+fn notif_027_post_from_synchronous_code_needs_no_async_runtime() {
+    let hub = NotificationHub::new();
+    let latest = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed = latest.clone();
+    let _subscription = hub
+        .pending_stream()
+        .subscribe(move |pending| *observed.lock().unwrap() = pending);
+
+    let notification = hub.post(NotificationType::Notification, "info");
+
+    assert!(
+        latest.lock().unwrap().contains(&notification),
+        "NOTIF-027: the latest Pending value holds the notification when post returns"
+    );
+    assert!(hub.pending().contains(&notification));
+    let null_waiter = NullNotificationHub::new().post_notification(notification);
+    assert_eq!(
+        null_waiter.wait(),
+        NotificationReaction::Approve,
+        "NOTIF-027: the null hub post returns an approved waiter"
     );
 }

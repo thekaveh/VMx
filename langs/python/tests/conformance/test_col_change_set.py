@@ -14,6 +14,7 @@ from collections.abc import Callable
 import pytest
 
 from vmx.collections.change_set import ChangeSet
+from vmx.collections.selection_set import SelectionSet
 
 _KINDS = ("added", "changed", "removed")
 
@@ -233,3 +234,45 @@ def test_COL_092_disposal_clears_the_set_and_completes_pending() -> None:
     assert sut.count == 0
     diff = sut.take()
     assert (diff.added, diff.changed, diff.removed) == ((), (), ())
+
+
+@pytest.mark.conformance("COL-098")
+def test_col_098_a_failing_subscriber_does_not_stop_the_others() -> None:
+    changes: ChangeSet[int] = ChangeSet()
+    a: list[None] = []
+    b: list[None] = []
+
+    def fail_first_a(_: None) -> None:
+        a.append(None)
+        if len(a) == 1:
+            raise RuntimeError("A")
+
+    changes.pending.subscribe(fail_first_a)
+    changes.pending.subscribe(lambda _: b.append(None))
+
+    with pytest.raises(RuntimeError, match="A"):
+        changes.mark_added(1)
+    changes.take()
+    changes.mark_added(2)
+
+    assert (len(a), len(b)) == (2, 2)
+
+    selection: SelectionSet[int] = SelectionSet()
+    c: list[tuple[int, ...]] = []
+    d: list[tuple[int, ...]] = []
+
+    def fail_first_c(items: tuple[int, ...]) -> None:
+        c.append(items)
+        if len(c) == 1:
+            raise RuntimeError("C")
+
+    selection.changed.subscribe(fail_first_c)
+    selection.changed.subscribe(d.append)
+
+    with pytest.raises(RuntimeError, match="C"):
+        selection.add(1)
+    selection.add(2)
+
+    assert (len(c), len(d)) == (2, 2)
+    changes.dispose()
+    selection.dispose()

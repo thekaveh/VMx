@@ -8,6 +8,8 @@ spec/04-commands.md §5.1 (ADR-0330), §8.1 to §8.3 and ADR-0331.
 
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 
 from vmx.commands import (
@@ -64,10 +66,29 @@ def test_CMDD_021_decorator_reports_inner_reason_then_none_when_disposed(kind: s
 @pytest.mark.parametrize("kind", ["decorator", "confirmation"])
 def test_CMDD_021_decorator_forwards_the_parameter_to_the_inner_reason(kind: str) -> None:
     inner = RelayCommandOf[object].builder().blocked_reason(_locked_for_x).build()
-    wrapper = _wrap(kind, inner)
+    # The wrappers are typed for ``Command``. A parameterized command takes a
+    # required parameter (#1594), so it is wrapped through a cast; the wrapper
+    # still forwards the parameter at run time.
+    wrapper = _wrap(kind, cast(Command, inner))
 
     assert wrapper.blocked_reason("x") == "locked"
     assert wrapper.blocked_reason("y") is None
+
+
+@pytest.mark.conformance("CMDD-021")
+@pytest.mark.parametrize("kind", ["decorator", "confirmation"])
+def test_CMDD_021_decorator_reports_none_when_the_inner_reason_read_disposes_it(kind: str) -> None:
+    wrappers: list[DecoratorCommand | ConfirmationDecoratorCommand] = []
+
+    def reason() -> str | None:
+        if wrappers:
+            wrappers[0].dispose()
+        return "locked"
+
+    inner = RelayCommand.builder().task(lambda: None).blocked_reason(reason).build()
+    wrappers.append(_wrap(kind, inner))
+
+    assert wrappers[0].blocked_reason() is None
 
 
 # ---------------------------------------------------------------------------
@@ -125,7 +146,8 @@ def test_CMDD_022_disposed_composite_reports_none_and_reads_no_child() -> None:
 @pytest.mark.conformance("CMDD-022")
 def test_CMDD_022_composite_forwards_the_parameter_to_its_children() -> None:
     inner = RelayCommandOf[object].builder().blocked_reason(_locked_for_x).build()
-    composite = CompositeCommand(inner)
+    # A parameterized command is wrapped through a cast, as in CMDD-021 (#1594).
+    composite = CompositeCommand(cast(Command, inner))
 
     assert composite.blocked_reason("x") == "locked"
     assert composite.blocked_reason("y") is None

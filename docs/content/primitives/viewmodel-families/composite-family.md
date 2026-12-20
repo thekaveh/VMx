@@ -166,6 +166,50 @@ const tabs = CompositeVM.builder<ComponentVM>()
   ADR-0173). Every flavor follows these rules, and the assignment is
   synchronous also with `AsyncSelection(true)`.
 
+### 6.2.6.3.3. Asking The Current Child Before A Switch
+
+The library never asks a child before a switch. It does not read `IClosable`
+([ADR-0425](../../../../spec/ADRs/0425-composite-leave-guards-stay-application-code.md)).
+A view-model that must ask wraps `selectComponent`, for example a dirty
+editor that confirms "Discard changes?":
+
+<!-- checked-snippet: langs/typescript/tests/unit/compositeLeaveGuardRecipe.test.ts#composite-leave-guard -->
+
+```typescript
+// Ask the current child before leaving it. True when `next` is current.
+async function selectGuarded<VM extends ComponentVM>(
+  composite: CompositeVM<VM>,
+  next: VM,
+  canLeave: (current: VM) => Promise<boolean>,
+): Promise<boolean> {
+  const from = composite.current;
+  if (from === next) return true;
+  if (from !== null && !(await canLeave(from))) return false; // Refused.
+  // A stale answer: the selection moved, or `next` can no longer be selected.
+  if (composite.current !== from || !composite.canSelectComponent(next)) {
+    return false;
+  }
+  composite.selectComponent(next);
+  return true;
+}
+```
+
+- **A refusal changes nothing.** `Current` stays on the child that refused.
+- **A stale answer changes nothing.** While the guard waited, the selection
+  moved, `next` left the composite, or the composite was disposed. The
+  recipe returns `false` and does not throw.
+- **The first consent wins.** When two switches from the same child overlap,
+  the answers that come later are stale.
+- **One prompt at a time.** Run `selectGuarded` inside an `AsyncRelayCommand`
+  task. The command drops a second start while one runs (spec/04 §10.2).
+- **Removal and `close()` do not ask.** They are the application's own
+  actions.
+
+The other flavors use the same steps with the names in
+[Cross-Language Surface](#6264-cross-language-surface). A `DiscriminatorVM`
+route has its own recipe:
+[Routes And Leave Guards](specialized/discriminator-vm.md#62936-routes-and-leave-guards).
+
 ## 6.2.6.4. Cross-Language Surface
 
 | Concept               | C#                                  | Python                               | TypeScript                 | Swift                     | Rust                                  |
@@ -173,6 +217,8 @@ const tabs = CompositeVM.builder<ComponentVM>()
 | Type                  | `CompositeVM<VM>`                   | `CompositeVM[VM]`                    | `CompositeVM<VM>`          | `CompositeVM<VM>`         | `CompositeVm<VM>`                     |
 | Modeled type          | `CompositeVMOfM<M, VM>`             | `CompositeVMOf[M, VM]`               | `CompositeVMOf<M, VM>`     | `CompositeVMOf<M, VM>`    | `ModeledCompositeVm<M, VM>`           |
 | Selection slot        | `Current`                           | `current`                            | `current`                  | `current`                 | `current()`                           |
+| Select a child        | `SelectComponent(vm)`               | `select_component(vm)`               | `selectComponent(vm)`      | `selectComponent(vm)`     | `select_component(&vm)`               |
+| Can select a child    | `CanSelectComponent(vm)`            | `can_select_component(vm)`           | `canSelectComponent(vm)`   | `canSelectComponent(vm)`  | `can_select_component(&vm)`           |
 | Initial selector hook | `Current(selector)`                 | `current(selector)`                  | `current(selector)`        | `current(selector)`       | `current(selector)`                   |
 | Reverse teardown      | `DestructOrder(ChildOrder.Reverse)` | `destruct_order(ChildOrder.REVERSE)` | `destructOrder("reverse")` | `destructOrder(.reverse)` | `destruct_order(ChildOrder::Reverse)` |
 

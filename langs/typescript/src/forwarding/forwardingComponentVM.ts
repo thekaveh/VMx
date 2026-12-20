@@ -1,11 +1,3 @@
-/**
- * ForwardingComponentVM<M> — forwarding decorator for IComponentVMOf<M>.
- *
- * Every member delegates to the wrapped VM by default.
- * Subclasses override individual members to customize behavior.
- *
- * See spec/09-forwarding.md §ForwardingComponentVM.
- */
 import type { Observable } from "rxjs";
 import type { ConstructionStatus } from "../lifecycle/status.js";
 import type { IComponentVMOf, ViewModelType } from "../components/types.js";
@@ -24,6 +16,14 @@ function requireComponentVMBase(wrapped: unknown, action: string): ComponentVMBa
   return wrapped;
 }
 
+/**
+ * ForwardingComponentVM<M> — forwarding decorator for IComponentVMOf<M>.
+ *
+ * Every member delegates to the wrapped VM by default.
+ * Subclasses override individual members to customize behavior.
+ *
+ * See spec/09-forwarding.md §ForwardingComponentVM.
+ */
 export class ForwardingComponentVM<M> extends ForwardingVMBase implements IComponentVMOf<M> {
   protected readonly _wrapped: IComponentVMOf<M>;
 

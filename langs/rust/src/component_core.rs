@@ -31,7 +31,9 @@ use crate::messages::{
 };
 use crate::services::{Dispatcher, LifecycleErrorStream, NullDispatcher};
 use crate::sync_support::{lock, next_id, wait_for_owner};
-use crate::tree::{walk_child_result, MemberCheck, ParentHandle, VmNode};
+use crate::tree::{
+    member_owners, walk_child_result, MemberCheck, MemberOwner, ParentHandle, ParentLookup, VmNode,
+};
 use crate::wait_for_graph::{waits, Resource};
 use std::sync::atomic::AtomicU8;
 
@@ -1493,14 +1495,34 @@ impl<D: Dispatcher> ComponentCore<D> {
 
     /// Registers a member disposed before this component (spec/02 §7.1).
     /// A registration after the members were disposed disposes the member
-    /// now. The component itself is rejected; a member already registered
-    /// is kept once.
-    pub(crate) fn own_member(&self, member_id: usize, dispose: MemberDisposal) -> VmxResult<()> {
+    /// now. The component itself and an owner above it are rejected with
+    /// `OwnershipCycle`; a member with a container parent or another member
+    /// owner is rejected with `InconsistentParent` (ADR-0403). A member
+    /// already registered is kept once. The member records this component as
+    /// its owner until this component takes its members for disposal.
+    pub(crate) fn own_member(
+        &self,
+        member_id: usize,
+        member_has_parent: bool,
+        dispose: MemberDisposal,
+    ) -> VmxResult<()> {
+        let own_id = self.id();
+        if member_id == own_id {
+            return Err(VmxError::OwnershipCycle);
+        }
+        self.refuse_member_cycle(member_id)?;
+        let registered_by = lock(member_owners()).get(&member_id).map(|o| o.owner_id);
+        if registered_by == Some(own_id) {
+            return Ok(());
+        }
+        if member_has_parent || registered_by.is_some() {
+            return Err(VmxError::InconsistentParent);
+        }
+        let weak = self.downgrade();
+        let owner_parent: ParentLookup =
+            Arc::new(move || weak.upgrade().and_then(|core| core.parent_handle()));
         let (now, duplicate) = {
             let mut inner = lock(&self.inner);
-            if member_id == inner.id {
-                return Err(VmxError::OwnershipCycle);
-            }
             if inner.member_phase != MemberPhase::Open
                 || inner.status == ConstructionStatus::Disposed
             {
@@ -1509,12 +1531,51 @@ impl<D: Dispatcher> ComponentCore<D> {
                 (None, Some(dispose))
             } else {
                 inner.members.push((member_id, dispose));
+                lock(member_owners()).insert(
+                    member_id,
+                    MemberOwner {
+                        owner_id: own_id,
+                        owner_parent,
+                    },
+                );
                 (None, None)
             }
         };
         // A member handle can be the last one; drop it outside the guard.
         drop(duplicate);
         now.map_or(Ok(()), |dispose| dispose())
+    }
+
+    /// Refuses `member_id` when it is an owner above this component: the walk
+    /// goes up through container parents and, where a component has none,
+    /// through the component that registered it as a member (ADR-0403).
+    fn refuse_member_cycle(&self, member_id: usize) -> VmxResult<()> {
+        let mut id = self.id();
+        let mut parent = self.parent_handle();
+        let mut visited = HashSet::from([id]);
+        loop {
+            let (next_id, next_parent) = if let Some(handle) = parent {
+                let Some(owner_id) = handle.id() else {
+                    return Ok(());
+                };
+                (owner_id, handle.parent())
+            } else {
+                let owner = lock(member_owners())
+                    .get(&id)
+                    .map(|o| (o.owner_id, Arc::clone(&o.owner_parent)));
+                let Some((owner_id, owner_parent)) = owner else {
+                    return Ok(());
+                };
+                (owner_id, owner_parent())
+            };
+            if next_id == member_id {
+                return Err(VmxError::OwnershipCycle);
+            }
+            if !visited.insert(next_id) {
+                return Ok(());
+            }
+            (id, parent) = (next_id, next_parent);
+        }
     }
 
     /// Takes the registered members for disposal, in registration order,
@@ -1526,20 +1587,24 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// component with no members never marks a cascade, so its disposal is
     /// unchanged.
     pub(crate) fn begin_member_disposal(&self) -> Option<Vec<MemberDisposal>> {
-        let mut inner = lock(&self.inner);
-        match inner.member_phase {
-            MemberPhase::Open if inner.members.is_empty() => {
-                inner.member_phase = MemberPhase::Done;
-                Some(Vec::new())
+        let (own_id, members) = {
+            let mut inner = lock(&self.inner);
+            match inner.member_phase {
+                MemberPhase::Open if inner.members.is_empty() => {
+                    inner.member_phase = MemberPhase::Done;
+                    return Some(Vec::new());
+                }
+                MemberPhase::Open => {
+                    inner.member_phase = MemberPhase::Running;
+                    (inner.id, std::mem::take(&mut inner.members))
+                }
+                MemberPhase::Running => return None,
+                MemberPhase::Done => return Some(Vec::new()),
             }
-            MemberPhase::Open => {
-                inner.member_phase = MemberPhase::Running;
-                let members = std::mem::take(&mut inner.members);
-                Some(members.into_iter().map(|(_, dispose)| dispose).collect())
-            }
-            MemberPhase::Running => None,
-            MemberPhase::Done => Some(Vec::new()),
-        }
+        };
+        // The members leave this owner (ADR-0403).
+        lock(member_owners()).retain(|_, owner| owner.owner_id != own_id);
+        Some(members.into_iter().map(|(_, dispose)| dispose).collect())
     }
 
     /// Marks the member cascade finished.

@@ -3,9 +3,9 @@
 This page pairs each misuse with the shipped primitive that replaces it.
 Entries 1 to 12 are anti-patterns. Each gives the code shape, the cost with a
 citation, the replacement in every flavor and a corrected snippet. Entries 13 to
-20 are patterns: each gives when to use the shape and a snippet. A snippet
-marked `checked-snippet` is compared with a tested source by `make docs-check`.
-Code shapes are illustrations and are not checked.
+21 are patterns: each gives when to use the shape and a snippet or a rule list.
+A snippet marked `checked-snippet` is compared with a tested source by
+`make docs-check`. Code shapes are illustrations and are not checked.
 
 Counts are scoped observations. Each names its repository, and a revision where
 the study gives one. Each comes from one study that used a prototype scanner or a
@@ -350,7 +350,7 @@ const saveCommand = RelayCommand.builder()
 
 **Cost.** Several booleans can hold two true values, or none. The one-key
 semantics and the modal stack must then be copied by hand. Spec 22 §3 defines
-both, and the discriminator page names the same pitfall (docs §6.2.9.3.6). That
+both, and the discriminator page names the same pitfall (docs §6.2.9.3.8). That
 a hand-written copy drifts is an inference. A study found 4 classes in aws-tui that
 keep a mode this way. The count needs type information, so it is a
 study count, not a scanner count.
@@ -433,8 +433,8 @@ a no-op (spec 02 §4), and the teardown section says not to add a consumer-side
 disposed flag to serialize teardown paths (docs §6.8.6). All four VMx starters
 keep such a flag, a count from a text search at this revision.
 
-**Replacement.** Read the base `Status`. Until #1614 decides a disposed predicate,
-the `Status` check is the replacement.
+**Replacement.** Read the base `Status`. VMx adds no disposed predicate
+(ADR-0418), so the `Status` check is the replacement.
 
 | Flavor     | Spelling                                   |
 | ---------- | ------------------------------------------ |
@@ -897,3 +897,23 @@ class NoteRowVM extends ComponentVMBase {
   }
 }
 ```
+
+## 6.10.21. View State Across Sessions
+
+**Use it when** a user expects the last selection, tab or navigation target
+back after a restart. VMx ships no store or capture contract (ADR-0426); the
+host owns both. Follow these rules:
+
+1. Capture plain data from public members: ids, keys and paths, never
+   view-model references or indices.
+1. Version the stored value. On a missing value, an unknown version or a parse
+   failure, start from the defaults and log once.
+1. Restore before you subscribe the writer that saves changes, so the restore
+   does not write the same value back.
+1. Resolve each saved id against the current data. Drop an id that no longer
+   exists and keep the default for it.
+1. Restore after the view-model is constructed, through the same members a
+   user action uses, so its rules and messages apply.
+1. A storage failure never breaks the view: catch it, log it and continue.
+1. Throttle frequent writes with a `DelayedTask` (chapter 11 §6.3), as the
+   draft-autosave recipe of the FormVM page does.

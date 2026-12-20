@@ -17,6 +17,7 @@ use crate::collections::{into_item, MemberList};
 use crate::components::{BuilderLifecycleHook, ComponentCommands, LazyCommands};
 use crate::selection_inputs::membership_section;
 use crate::{Message, Subscription, ValueStream};
+use crate::{MessageStream, ReadOnlyValueStream};
 use std::thread::{self, ThreadId};
 
 type CurrentChangedCallback<T> = Arc<dyn Fn(Option<T>) + Send + Sync>;
@@ -1496,8 +1497,8 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// first, then the equivalent message to [`hub`](Self::hub) (spec/06 §4,
     /// ADR-0208). A hub batch never defers this stream. A list batch sends one
     /// `Reset` when it completes. After disposal the composite sends nothing.
-    pub fn collection_changed(&self) -> MessageHub {
-        self.items.local_changes()
+    pub fn collection_changed(&self) -> MessageStream {
+        self.items.local_changes().into()
     }
 
     /// Rejects a membership or selection change after disposal, as `add`,
@@ -1706,11 +1707,15 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// # Errors
     ///
     /// [`VmxError::OwnershipCycle`] when `member` is this composite (the same
-    /// identity); the error of disposing a late member.
+    /// identity) or an owner above it, reached through container parents and
+    /// member owners; [`VmxError::InconsistentParent`] when `member` has a
+    /// container parent or another view model registered it (ADR-0403); the
+    /// error of disposing a late member.
     pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
         let member = member.clone();
+        let has_parent = member.parent_handle().is_some();
         self.core
-            .own_member(member.id(), Box::new(move || member.dispose()))
+            .own_member(member.id(), has_parent, Box::new(move || member.dispose()))
     }
 
     /// Returns the hot error stream for this container's deferred lifecycle
@@ -1836,6 +1841,10 @@ struct FilteredInner<T: VmNode, D: Dispatcher> {
     wrap: Mutex<bool>,
     disposed: Mutex<bool>,
     frozen: Mutex<Vec<T>>,
+    /// The projection of the last recompute. [`FilteredCompositeVm::visible`]
+    /// returns it, so a predicate or score input change shows only after
+    /// `refresh()` or `refresh_scores()` (COMP-061).
+    visible: Mutex<Vec<T>>,
     /// Source membership seen at the last reconciliation.
     source_ids: Mutex<Vec<usize>>,
     changed: ValueStream<()>,
@@ -1924,13 +1933,23 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// The start state matches a view built with an order: under
     /// [`SnapToFirst`](FilteredCursorPolicy::SnapToFirst) the first item of the
     /// ordered projection is current.
+    ///
+    /// Clones share one state, so this call can reach a view in use. There it is
+    /// a projection recompute: it resets the current item to the start state
+    /// and sends [`visible_changed`](Self::visible_changed) and then
+    /// [`changed`](Self::changed). To keep a visible current item, call
+    /// [`set_order`](Self::set_order) instead. A disposed view ignores the call
+    /// (spec/06 §9).
     pub fn with_order<F>(self, compare: F) -> Self
     where
         F: Fn(&T, &T) -> std::cmp::Ordering + Send + Sync + 'static,
     {
+        if *lock(&self.inner.disposed) {
+            return self;
+        }
         replace_locked(&self.inner.order, Some(Arc::new(compare)));
         replace_locked(&self.inner.current, None);
-        self.reconcile_current();
+        self.recompute();
         self
     }
 
@@ -1951,6 +1970,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
                 wrap: Mutex::new(false),
                 disposed: Mutex::new(false),
                 frozen: Mutex::new(Vec::new()),
+                visible: Mutex::new(Vec::new()),
                 source_ids: Mutex::new(Vec::new()),
                 changed: ValueStream::hot(()),
                 visible_changed: ValueStream::hot(()),
@@ -1996,8 +2016,8 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// before the source hub's `CollectionChanged`. A subscriber that mutates
     /// the source membership there gets
     /// [`VmxError::OwnershipTransactionInProgress`].
-    pub fn changed(&self) -> ValueStream<()> {
-        self.inner.changed.clone()
+    pub fn changed(&self) -> ReadOnlyValueStream<()> {
+        self.inner.changed.clone().into()
     }
 
     /// Returns the paging-source stream. It sends `()` once after each
@@ -2008,8 +2028,8 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// [`visible`](Self::visible) list. A pager made with
     /// [`PagedComposition::from_filtered`](crate::PagedComposition::from_filtered)
     /// subscribes here. [`dispose`](Self::dispose) completes the stream.
-    pub fn visible_changed(&self) -> ValueStream<()> {
-        self.inner.visible_changed.clone()
+    pub fn visible_changed(&self) -> ReadOnlyValueStream<()> {
+        self.inner.visible_changed.clone().into()
     }
 
     /// Returns a reader of the projection that holds the view weakly. The
@@ -2020,14 +2040,26 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
         move || state.upgrade().map(|inner| Self { inner }.visible())
     }
 
-    /// Returns the current visible projection or the frozen disposed snapshot.
+    /// Returns the visible projection of the last recompute, or the frozen
+    /// disposed snapshot.
     ///
     /// The items that pass the predicate are ordered by descending score on a
     /// scored view, then by the comparer when one is set, then by source order.
+    /// A source membership change shows at once. A predicate or score input
+    /// change shows only after [`refresh`](Self::refresh) or
+    /// [`refresh_scores`](Self::refresh_scores), so `visible()` and
+    /// [`current`](Self::current) always agree (COMP-061).
     pub fn visible(&self) -> Vec<T> {
         if *lock(&self.inner.disposed) {
             return lock(&self.inner.frozen).clone();
         }
+        self.reconcile_if_source_changed();
+        lock(&self.inner.visible).clone()
+    }
+
+    /// Computes the projection from the source and the current predicate,
+    /// scorer and comparer. Only a recompute stores it.
+    fn compute_visible(&self) -> Vec<T> {
         let predicate = lock(&self.inner.predicate).clone();
         let scorer = lock(&self.inner.scorer).clone();
         let order = lock(&self.inner.order).clone();
@@ -2167,13 +2199,15 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     }
 
     /// Re-evaluates visibility, reconciles current selection, and sends one
-    /// [`changed`](Self::changed) notification.
+    /// [`changed`](Self::changed) notification. A predicate input change shows
+    /// in [`visible`](Self::visible) only after this call (COMP-061).
     pub fn refresh(&self) {
         self.recompute();
     }
 
     /// Re-evaluates scores, reconciles current selection, and sends one
-    /// [`changed`](Self::changed) notification.
+    /// [`changed`](Self::changed) notification. A score input change shows in
+    /// [`visible`](Self::visible) only after this call.
     pub fn refresh_scores(&self) {
         self.recompute();
     }
@@ -2305,18 +2339,12 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
             return;
         }
         // Apply a source change no reconciliation has seen yet, so the frozen
-        // `current` is a member of the frozen `visible`.
+        // `current` is a member of the frozen `visible`. A predicate input
+        // change needs no reconciliation: `current` is always in the cached
+        // projection, which only a recompute replaces.
         self.reconcile_if_source_changed();
-        let visible = self.visible();
-        let current_is_visible = lock(&self.inner.current)
-            .as_ref()
-            .is_none_or(|current| visible.iter().any(|item| same_node(item, current)));
-        if !current_is_visible {
-            // A predicate input changed without a source change; apply the
-            // cursor policy so the frozen current item is still visible.
-            self.reconcile_current();
-        }
-        replace_locked(&self.inner.frozen, self.visible());
+        let visible = lock(&self.inner.visible).clone();
+        replace_locked(&self.inner.frozen, visible);
         *lock(&self.inner.disposed) = true;
         let subscription = lock(&self.inner.source_subscription).take();
         drop(subscription);
@@ -2349,9 +2377,13 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
         self.inner.changed.send(());
     }
 
+    /// Computes the projection once, stores it as the cached `visible`, and
+    /// reconciles `current` against it. Every recompute, the constructor,
+    /// `with_order` and an unseen source change reach this method.
     fn reconcile_current(&self) {
         replace_locked(&self.inner.source_ids, self.source_member_ids());
-        let visible = self.visible();
+        let visible = self.compute_visible();
+        replace_locked(&self.inner.visible, visible.clone());
         let current_is_visible = lock(&self.inner.current)
             .clone()
             .is_some_and(|current| visible.iter().any(|item| same_node(item, &current)));
@@ -2726,7 +2758,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
 
     /// Returns the local collection-change stream of the children (see
     /// [`CompositeVm::collection_changed`]).
-    pub fn collection_changed(&self) -> MessageHub {
+    pub fn collection_changed(&self) -> MessageStream {
         self.inner.collection_changed()
     }
 
@@ -3069,7 +3101,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
     /// # Errors
     ///
     /// [`VmxError::OwnershipCycle`] when `member` is this composite (the same
-    /// identity); the error of disposing a late member.
+    /// identity) or an owner above it, reached through container parents and
+    /// member owners; [`VmxError::InconsistentParent`] when `member` has a
+    /// container parent or another view model registered it (ADR-0403); the
+    /// error of disposing a late member.
     pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
         self.inner.own_member(member)
     }

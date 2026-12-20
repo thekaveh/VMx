@@ -1,6 +1,6 @@
 # ADR 0164 — `TreeSelection` tracks one current node of a hierarchy
 
-- **Status:** Accepted
+- **Status:** Accepted (§1 clarified by ADR-0401)
 - **Date:** 2026-10-27
 - **Spec version:** 3.30.0 (additive)
 

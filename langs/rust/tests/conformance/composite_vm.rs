@@ -1556,7 +1556,7 @@ fn comp_041_local_streams_order_a_transfer_and_skip_a_failed_one() {
     let destination =
         vmx::CompositeVm::with_services("destination", MessageHub::new(), NullDispatcher::new());
     let order = Arc::new(Mutex::new(Vec::new()));
-    let record = |stream: MessageHub, parent: &'static str| {
+    let record = |stream: vmx::MessageStream, parent: &'static str| {
         let order = Arc::clone(&order);
         stream.subscribe(move |message| {
             if let Message::CollectionChanged(change) = message {

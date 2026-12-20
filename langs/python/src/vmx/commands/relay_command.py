@@ -320,25 +320,25 @@ class RelayCommandOf(Generic[T]):
 
     def __init__(
         self,
-        task: Callable[[T | None], None] | None,
-        predicate: Callable[[T | None], bool] | None,
+        task: Callable[[T], None] | None,
+        predicate: Callable[[T], bool] | None,
         triggers: list[rx.Observable[object]],
-        blocked_reason: Callable[[T | None], str | None] | None = None,
+        blocked_reason: Callable[[T], str | None] | None = None,
     ) -> None:
-        self._core: _RelayCore[T | None] = _RelayCore(task, predicate, triggers, blocked_reason)
+        self._core: _RelayCore[T] = _RelayCore(task, predicate, triggers, blocked_reason)
 
     # ------------------------------------------------------------------
     # Command protocol implementation
     # ------------------------------------------------------------------
 
-    def can_execute(self, parameter: T | None = None) -> bool:
+    def can_execute(self, parameter: T) -> bool:
         """Return True if the predicate is absent or returns True for *parameter*.
 
         If the predicate raises, returns False (defensive).
         """
         return self._core.can_execute(parameter)
 
-    def execute(self, parameter: T | None = None) -> None:
+    def execute(self, parameter: T) -> None:
         """Invoke the task with *parameter* if and only if ``can_execute()`` is True.
 
         If no task was configured, this is a no-op.
@@ -346,7 +346,7 @@ class RelayCommandOf(Generic[T]):
         """
         self._core.execute(parameter)
 
-    def blocked_reason(self, parameter: T | None = None) -> str | None:
+    def blocked_reason(self, parameter: T) -> str | None:
         """Return the reason the command cannot run for *parameter*, or ``None``.
 
         The same *parameter* reaches the reason function as reaches the predicate
@@ -405,22 +405,20 @@ class RelayCommandOfBuilder(Generic[T]):
     (satisfies BLD-001).
     """
 
-    _task: Callable[[T | None], None] | None = dataclasses.field(default=None)
-    _predicate: Callable[[T | None], bool] | None = dataclasses.field(default=None)
+    _task: Callable[[T], None] | None = dataclasses.field(default=None)
+    _predicate: Callable[[T], bool] | None = dataclasses.field(default=None)
     _triggers: tuple[rx.Observable[object], ...] = dataclasses.field(default_factory=tuple)
-    _blocked_reason: Callable[[T | None], str | None] | None = dataclasses.field(default=None)
+    _blocked_reason: Callable[[T], str | None] | None = dataclasses.field(default=None)
 
-    def task(self, callable_: Callable[[T | None], None]) -> RelayCommandOfBuilder[T]:
+    def task(self, callable_: Callable[[T], None]) -> RelayCommandOfBuilder[T]:
         """Set the parameterized task. Returns a new builder."""
         return dataclasses.replace(self, _task=callable_)
 
-    def predicate(self, callable_: Callable[[T | None], bool]) -> RelayCommandOfBuilder[T]:
+    def predicate(self, callable_: Callable[[T], bool]) -> RelayCommandOfBuilder[T]:
         """Set the parameterized predicate. Returns a new builder."""
         return dataclasses.replace(self, _predicate=callable_)
 
-    def blocked_reason(
-        self, callable_: Callable[[T | None], str | None]
-    ) -> RelayCommandOfBuilder[T]:
+    def blocked_reason(self, callable_: Callable[[T], str | None]) -> RelayCommandOfBuilder[T]:
         """Set the parameterized reason function that gates can_execute. Returns a new builder."""
         return dataclasses.replace(self, _blocked_reason=callable_)
 

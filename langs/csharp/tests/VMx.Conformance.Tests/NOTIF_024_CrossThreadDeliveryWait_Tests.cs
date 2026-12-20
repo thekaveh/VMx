@@ -1,4 +1,5 @@
 using FluentAssertions;
+using VMx.Internal;
 using VMx.Messages;
 using VMx.Notifications;
 using VMx.Services;
@@ -34,15 +35,20 @@ public sealed class NOTIF_024_CrossThreadDeliveryWait_Tests
                 messages.Send(PropertyChangedMessage<object>.Create(new object(), "pending", "delivery"));
         });
         var batchOpen = new ManualResetEventSlim(false);
+        var drainerId = 0;
 
         var owner = Task.Run(() => messages.Batch(() =>
         {
             batchOpen.Set();
-            Thread.Sleep(300);
+            // The drainer's send must wait on this batch before this Resolve (#2749).
+            SpinWait.SpinUntil(
+                () => WaitForGraph.Shared.IsWaitingForTesting(Volatile.Read(ref drainerId)),
+                TimeSpan.FromSeconds(5)).Should().BeTrue("the drainer waits on the batch");
             hub.Resolve(n2, NotificationReaction.Approve);
         }));
         var drainer = Task.Run(() =>
         {
+            Volatile.Write(ref drainerId, Environment.CurrentManagedThreadId);
             batchOpen.Wait();
             hub.Resolve(n1, NotificationReaction.Approve);
         });
@@ -70,19 +76,24 @@ public sealed class NOTIF_024_CrossThreadDeliveryWait_Tests
         _ = hub.Post(n2);
         var firstDelivering = new ManualResetEventSlim(false);
         var delivered = new List<IReadOnlyList<Notification>>();
+        var waiterId = 0;
         var subscription = hub.Pending.Subscribe(list =>
         {
             lock (delivered) delivered.Add(list);
             if (list.Count == 1 && ReferenceEquals(list[0], n2))
             {
                 firstDelivering.Set();
-                Thread.Sleep(200);
+                // The waiter's Resolve must queue behind this delivery (#2749).
+                SpinWait.SpinUntil(
+                    () => WaitForGraph.Shared.IsWaitingForTesting(Volatile.Read(ref waiterId)),
+                    TimeSpan.FromSeconds(5)).Should().BeTrue("the waiter waits for the drainer");
             }
         });
 
         var drainer = Task.Run(() => hub.Resolve(n1, NotificationReaction.Approve));
         var waiter = Task.Run(() =>
         {
+            Volatile.Write(ref waiterId, Environment.CurrentManagedThreadId);
             firstDelivering.Wait();
             hub.Resolve(n2, NotificationReaction.Approve);
             lock (delivered) return delivered.Count > 0 && delivered[^1].Count == 0;

@@ -1,16 +1,3 @@
-/**
- * CompositeVMBase — abstract base for all CompositeVM variants.
- *
- * Extends ComponentVMBase with:
- * - Ordered children list
- * - current selection slot
- * - collectionChanged Observable
- * - Coordinated construct / destruct / dispose for child hierarchy
- * - Batch update support (spec/06-composite-vm.md §4.1)
- * - AutoConstructOnAdd support (spec/06-composite-vm.md §5.1)
- *
- * See spec/06-composite-vm.md.
- */
 import { Subject } from "rxjs";
 import type { Observable } from "rxjs";
 import { ComponentVMBase } from "../components/componentVMBase.js";
@@ -65,6 +52,19 @@ function nameOf(vm: ComponentVMBase | null | undefined): string {
   return isAbsent(vm) ? String(vm) : vm.name;
 }
 
+/**
+ * CompositeVMBase — abstract base for all CompositeVM variants.
+ *
+ * Extends ComponentVMBase with:
+ * - Ordered children list
+ * - current selection slot
+ * - collectionChanged Observable
+ * - Coordinated construct / destruct / dispose for child hierarchy
+ * - Batch update support (spec/06-composite-vm.md §4.1)
+ * - AutoConstructOnAdd support (spec/06-composite-vm.md §5.1)
+ *
+ * See spec/06-composite-vm.md.
+ */
 export abstract class CompositeVMBase<VM extends ComponentVMBase>
   extends ComponentVMBase
   implements
@@ -79,8 +79,9 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   readonly #autoConstructOnAdd: boolean;
   readonly #destructOrder: ChildOrder;
   /**
-   * The ordered children. Write it only through the container's methods; a
-   * direct write skips the membership index (#2503).
+   * The ordered children. Subclasses read it and must not write it. A direct
+   * write changes iteration and `count`, but not `containsChild`, selection or
+   * the population join, which read the membership index (#2503).
    */
   protected _children: VM[] = [];
   /**

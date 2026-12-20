@@ -40,7 +40,7 @@ pub use async_value::{AsyncValue, AsyncValuePanic};
 pub use observe_property::{
     observe_property, observe_property_with, PropertyValueObservable, PropertyValueSubscription,
 };
-pub use value_stream::{ValueStream, ValueSubscription};
+pub use value_stream::{ReadOnlyValueStream, ValueStream, ValueSubscription};
 #[cfg(feature = "test-seams")]
 #[doc(hidden)]
 pub use wait_for_graph::{container_wait_registered_for_testing, wait_registered_for_testing};
@@ -172,7 +172,7 @@ pub(crate) use membership::{
 };
 pub use messages::{
     CollectionChangeAction, CollectionChangedMessage, ConstructionStatusChangedMessage,
-    FormRevertedMessage, Message, MessageHub, MessageRecorder, NullMessageHub,
+    FormRevertedMessage, Message, MessageHub, MessageRecorder, MessageStream, NullMessageHub,
     PropertyChangedMessage, PropertyChangedStream, PropertyChangedSubscription,
     SubscribeValueOptions, Subscription, TreeStructureChange, TreeStructureChangedMessage,
 };
@@ -185,7 +185,7 @@ pub(crate) use sync_support::{
     HIERARCHY_TOPOLOGY_GATE,
 };
 pub(crate) use tree::{
-    begin_ownership_claim, begin_parent_transfer, ownership_claim_active,
+    begin_ownership_claim, begin_parent_transfer, has_member_owner, ownership_claim_active,
     retain_parent_transfer_commit, OwnershipClaim, ParentRegistration, ParentTransfer,
 };
 pub use tree::{ParentHandle, TreeNode, TreeNodeRef, VmNode};

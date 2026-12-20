@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use vmx::{
     wait_registered_for_testing, CollectionChangeAction, KeyedServicedObservableCollection,
-    Message, MessageHub, ServicedObservableCollection,
+    Message, MessageHub, MessageStream, ServicedObservableCollection,
 };
 
 /// The hang guard of every wait in this file.
@@ -22,7 +22,7 @@ const BOUND: Duration = Duration::from_secs(5);
 
 type Change = (CollectionChangeAction, Option<usize>);
 
-fn changes(stream: &MessageHub) -> (Arc<Mutex<Vec<Change>>>, vmx::Subscription) {
+fn changes(stream: &MessageStream) -> (Arc<Mutex<Vec<Change>>>, vmx::Subscription) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&seen);
     let subscription = stream.subscribe(move |message| {
@@ -58,7 +58,7 @@ fn a_push_whose_delivery_wait_closes_a_cycle_queues_its_change() {
     let hub = MessageHub::new();
     let list = ServicedObservableCollection::with_hub(1, hub.clone());
     let (local, _local) = changes(&list.collection_changed());
-    let (published, _hub) = changes(&hub);
+    let (published, _hub) = changes(&hub.clone().into());
     let deadline = Instant::now() + BOUND * 2;
 
     let a_thread = Slot::default();
@@ -125,7 +125,7 @@ fn a_refused_change_is_notified_after_a_drainer_subscriber_panics() {
             panic!("subscriber failure");
         }
     });
-    let (published, _hub) = changes(&hub);
+    let (published, _hub) = changes(&hub.clone().into());
     let deadline = Instant::now() + BOUND * 2;
 
     let a_thread = Slot::default();
@@ -183,7 +183,7 @@ fn a_keyed_push_whose_delivery_wait_closes_a_cycle_queues_its_change() {
     let hub = MessageHub::new();
     let list = KeyedServicedObservableCollection::with_hub(1, hub.clone(), |item: &i32| Ok(*item));
     let (local, _local) = changes(&list.collection_changed());
-    let (published, _hub) = changes(&hub);
+    let (published, _hub) = changes(&hub.clone().into());
     let deadline = Instant::now() + BOUND * 2;
 
     let a_thread = Slot::default();

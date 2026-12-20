@@ -1,8 +1,3 @@
-/**
- * AsyncResourceVM — one cancellable asynchronously acquired presentation value.
- *
- * Spec: spec/23-async-resource-vm.md; ADR-0100.
- */
 import type { IDispatcher } from "../services/dispatcher.js";
 import type { IMessageHub } from "../services/messageHub.js";
 import { AsyncRelayCommand } from "../commands/asyncRelayCommand.js";
@@ -98,6 +93,11 @@ function valueOf<T>(state: StableAsyncResourceState<T>): OptionalValue<T> {
   return ABSENT_VALUE;
 }
 
+/**
+ * AsyncResourceVM — one cancellable asynchronously acquired presentation value.
+ *
+ * Spec: spec/23-async-resource-vm.md; ADR-0100.
+ */
 export class AsyncResourceVM<T> extends ComponentVMBase {
   readonly #loader: (signal: AbortSignal) => Promise<T>;
   readonly #retention: AsyncResourceRetention;

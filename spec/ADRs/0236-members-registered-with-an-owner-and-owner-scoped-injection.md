@@ -1,6 +1,6 @@
 # ADR 0236 — Members registered with an owner, owner-scoped injection, and walks that visit members
 
-- **Status:** Accepted
+- **Status:** Accepted (§2.1 rule 5 amended by ADR-0403)
 - **Date:** 2026-11-15
 - **Spec version:** 3.30.0 (decision record; chapter 24 and the chapter edits
   land with the implementations)

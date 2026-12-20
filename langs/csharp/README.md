@@ -17,7 +17,9 @@ Two companion packages have their own version lines (ADR-0009, ADR-0013):
 - `VMx.Notifications` 1.2.0 adds the opt-in `INotificationHub`. Its minimum
   spec is 3.30.0.
 
-Each companion depends on `VMx` >= 3.30.0. Neither companion is on NuGet yet.
+The DI companion depends on `VMx` >= 3.30.0. `VMx.Notifications` depends on
+`VMx` `[3.30.0, 4.0.0)`, because it calls `VMx` internals (ADR-0411). Neither
+companion is on NuGet yet.
 See [`compatibility-matrix.md`](../../compatibility-matrix.md).
 
 ## 2. Install

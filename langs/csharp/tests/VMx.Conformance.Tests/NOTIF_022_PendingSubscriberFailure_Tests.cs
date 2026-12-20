@@ -1,4 +1,5 @@
 using FluentAssertions;
+using VMx.Internal;
 using VMx.Notifications;
 using Xunit;
 
@@ -85,13 +86,38 @@ public class NOTIF_022_PendingSubscriberFailure_Tests
         });
         threadA.Start();
         entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("thread A entered its delivery");
-        var postB = Task.Run(() => { hub.Post(n2); });
-        Thread.Sleep(100); // let thread B queue behind thread A's delivery
+        var threadBId = 0;
+        var postB = Task.Run(() =>
+        {
+            Volatile.Write(ref threadBId, Environment.CurrentManagedThreadId);
+            hub.Post(n2);
+        });
+        SpinWait.SpinUntil(
+            () => WaitForGraph.Shared.IsWaitingForTesting(Volatile.Read(ref threadBId)),
+            TimeSpan.FromSeconds(5)).Should().BeTrue("thread B queues behind thread A's delivery");
         release.Set();
         threadA.Join(TimeSpan.FromSeconds(5)).Should().BeTrue();
         var finished = await Task.WhenAny(postB, Task.Delay(TimeSpan.FromSeconds(5)));
         finished.Should().BeSameAs(postB, "thread B's Post returns once thread A's delivery ends");
         postAError.Should().BeOfType<InvalidOperationException>("thread A raises its own failure");
         postB.IsFaulted.Should().BeFalse("thread B does not raise thread A's failure");
+    }
+
+    /// <summary>NOTIF-022: a subscriber that throws stays attached and receives later snapshots.</summary>
+    [Fact, Trait("Conformance", "NOTIF-022")]
+    public void NOTIF_022_Failing_Pending_Subscriber_Stays_Attached()
+    {
+        using var hub = new NotificationHub();
+        var seen = new List<int>();
+        var armed = true;
+        using var sub = hub.Pending.Subscribe(list =>
+        {
+            seen.Add(list.Count);
+            if (armed && list.Count == 1) { armed = false; throw new InvalidOperationException("boom"); }
+        });
+        Action post1 = () => _ = hub.Post(new Notification(NotificationType.Notification, "n1"));
+        post1.Should().Throw<InvalidOperationException>();
+        _ = hub.Post(new Notification(NotificationType.Notification, "n2"));
+        string.Join(",", seen).Should().Be("0,1,2");
     }
 }

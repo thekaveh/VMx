@@ -11,6 +11,7 @@ use super::{
 use crate::clone_locked;
 use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
+use crate::MessageStream;
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 
@@ -324,8 +325,8 @@ where
     }
 
     /// Returns the always-present local collection-change stream.
-    pub fn collection_changed(&self) -> MessageHub {
-        self.local_hub.clone()
+    pub fn collection_changed(&self) -> MessageStream {
+        self.local_hub.clone().into()
     }
 
     /// Returns the number of items.
@@ -733,8 +734,8 @@ where
     }
 
     /// Returns the always-present local collection-change stream.
-    pub fn collection_changed(&self) -> MessageHub {
-        self.local_hub.clone()
+    pub fn collection_changed(&self) -> MessageStream {
+        self.local_hub.clone().into()
     }
 
     /// Returns the number of keyed memberships.
@@ -1552,8 +1553,8 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     /// sends one `Reset` at its outermost exit, and a no-op sends nothing
     /// (spec/21 §3.2). A batch of the list's hub does not defer this stream,
     /// which is a separate hub.
-    pub fn collection_changed(&self) -> MessageHub {
-        self.local_changes()
+    pub fn collection_changed(&self) -> MessageStream {
+        self.local_changes().into()
     }
 
     /// Returns the local collection-change stream. It receives each
@@ -2393,7 +2394,7 @@ impl<T: Clone + Send + 'static> ReadOnlyObservableList<T> {
 
     /// Returns the collection-change stream of the list it reads (see
     /// [`ObservableList::collection_changed`]).
-    pub fn collection_changed(&self) -> MessageHub {
+    pub fn collection_changed(&self) -> MessageStream {
         self.list.collection_changed()
     }
 
@@ -2989,8 +2990,8 @@ where
 
     /// Returns the local collection-change stream. It receives each
     /// `CollectionChangedMessage` before the hub does.
-    pub fn collection_changed(&self) -> MessageHub {
-        self.local.clone()
+    pub fn collection_changed(&self) -> MessageStream {
+        self.local.clone().into()
     }
 
     /// Hashes both keys, and the pair from the two key hashes, with no lock

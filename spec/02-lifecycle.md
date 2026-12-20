@@ -261,8 +261,8 @@ emission is marshalled onto `IDispatcher.Foreground` (`11-threading.md §4`). C#
 async callers receive the original exception through the returned `Task` after
 rollback; a caller that used the synchronous fire-and-forget entry point has no
 returned outcome surface. Non-C# flavors expose no async lifecycle waiter, and
-Swift's non-throwing scheduler closure cannot redeliver a background hook error
-to the already-returned caller (ADR-0053, ADR-0109). `OnDispose` is **not**
+Swift sends a background hook error on the VM's `backgroundErrors` publisher
+after rollback (ADR-0409). `OnDispose` is **not**
 subject to rollback — `dispose()` is terminal and idempotent.
 
 This behavior is verified by `LIFE-014`. Coordination between an admitted hook
@@ -571,15 +571,26 @@ The member-disposal rules are:
    `InvalidOperationException` in C#, `RuntimeError` in Python, `Error` in
    TypeScript, a trap in Swift (ADR-0009), and `VmxError::OwnershipCycle` in
    Rust.
+1. **Owned members.** Registering a view-model that has a composite, group or
+   aggregate parent, or that another view-model registered, is a usage error and
+   registers nothing: `InvalidOperationException` in C#, `ValueError` in
+   Python, `Error` in TypeScript, a trap in Swift, and
+   `VmxError::InconsistentParent` in Rust.
+   Registering an owner above the view-model is a usage error with the error of
+   self-registration. The walk to find it goes up through container parents and,
+   where a view-model has none, through the view-model that registered it.
+   Registering a member again with the same view-model keeps one registration.
 1. **Lifecycle calls.** Member disposal follows the cascade rule of §7.2. A
    member dispose hook can call `construct()` or `destruct()` on its leaf.
    That call gets the lifecycle error, and the leaf commits no status other
    than `Disposed` (`LIFE-021`).
 
 A member is not a container child. It has no parent link and no selection
-state, and registration does not construct it. A leaf that wants reverse
-teardown registers its members in reverse order. Resources registered with
-`own` (§2.3) are still released after the parent publishes `Disposed`.
+state, and registration does not construct it. It records the view-model that
+registered it until that view-model takes its members for disposal. A leaf that
+wants reverse teardown registers its members in reverse order. Resources
+registered with `own` (§2.3) are still released after the parent publishes
+`Disposed`.
 
 ### 7.2 Lifecycle calls during the inline cascade
 
@@ -646,6 +657,7 @@ of each ID.
 | `LIFE-016`, `LIFE-017`, `LIFE-019`, `LIFE-020` | §6.1 child-transition helper                               |
 | `LIFE-023`, `LIFE-024`                         | §6.1 walk that waits on itself (ADR-0255)                  |
 | `LIFE-018`                                     | §7.1 depth-first member disposal                           |
+| `LIFE-025`                                     | §7.1 member registration refusals (ADR-0403)               |
 | `LIFE-021`                                     | §7.2 lifecycle calls during the inline cascade             |
 | `LIFE-022`                                     | §6 container walks and a `Disposed` child                  |
 | `DISP-001`                                     | §7 repeated parent disposal (chapter 01 §4, ADR-0084)      |

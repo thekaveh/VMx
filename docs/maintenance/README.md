@@ -18,8 +18,8 @@ Maintainers keep these files current.
 - [Open cross-flavor decisions](2026-10-18-open-cross-flavor-decisions.md):
   known flavor differences and spec gaps that wait for an owner decision.
 - [Application starters](2026-10-27-application-starters.md): starter
-  decision, stop condition, pilot evidence and remaining channels (issue 410;
-  issues 1037 and 1038).
+  decision, stop condition, pilot evidence, delivery path and remaining
+  channels (issue 410; issues 1037, 1038 and 1719).
 - [Dependency lock regeneration](2026-11-09-dependency-lock-regeneration.md):
   the regeneration command of each lock file and the CI check that names it.
 

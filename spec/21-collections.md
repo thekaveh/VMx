@@ -1371,6 +1371,7 @@ behavior of each ID.
 | `COL-066`, `COL-069`, `COL-072`, `COL-073`                                                        | §2, §3, §4 and §6.2 failing subscribers (ADR-0171, ADR-0191, ADR-0220, ADR-0239)                               |
 | `COL-088`..`COL-092`                                                                              | §10 `ChangeSet<TKey>` (ADR-0309)                                                                               |
 | `COL-095`..`COL-097`                                                                              | §11 `SelectionSet<TKey>` (ADR-0324)                                                                            |
+| `COL-098`                                                                                         | §10.3 and §11.2 failing subscribers (ADR-0191, ADR-0398)                                                       |
 | `AGCH-001`..`AGCH-012`                                                                            | §9 dynamic aggregate change stream (ADR-0098, ADR-0192, ADR-0214)                                              |
 | `DISP-006`                                                                                        | §2.6, §5.6 and §6 repeated disposal of the collection, paging, batch, aggregate and projection helpers         |
 
@@ -1685,6 +1686,9 @@ lists.
 an empty set non-empty, and at no other time; `Take` emits nothing. A host
 subscribes to schedule one flush. A later mark can empty the set again
 (`MarkAdded`, then `MarkRemoved`), so a flush can take three empty lists.
+A subscriber that fails does not stop the delivery to the other subscribers and
+stays attached; the call that caused the emission is a call-fed delivery (chapter
+03 §3.6, ADR-0398).
 
 ### 10.4 Threading and disposal
 
@@ -1730,6 +1734,9 @@ emits nothing. Every subscriber receives the changes in the order they
 happened, and the last value it receives is the final `Items`. A subscriber may
 change the set while it receives a value; the helper finishes delivering that
 value to every subscriber before it delivers the new one.
+A subscriber that fails does not stop the delivery to the other subscribers and
+stays attached; the call that caused the emission is a call-fed delivery (chapter
+03 §3.6, ADR-0398).
 
 ### 11.3 Membership
 

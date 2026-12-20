@@ -73,9 +73,15 @@ render VMs:
 - Python: [notifications_vm.py](../../../../../examples/python/textual/notes_showcase/src/notes_showcase/viewmodels/notifications_vm.py)
 - TypeScript: [notificationsVM.ts](../../../../../examples/typescript/react/notes-showcase/src/viewmodels/notificationsVM.ts)
 - Swift: [NotificationsVM.swift](../../../../../examples/swift/notes-showcase/Sources/NotesShowcaseCore/ViewModels/NotificationsVM.swift)
+- Rust: [viewmodels.rs](../../../../../examples/rust/tui/notes-showcase/src/viewmodels.rs)
 
-Those VMs subscribe to `Pending`, build a bounded visible list, and let each
-`NotificationVM` manage its own fade and dismissal timing.
+The C#, Python, TypeScript and Swift VMs subscribe to `Pending` and follow the
+list rules of spec 16 §8.1: one entry per notification, a cap that resolves and
+disposes the oldest entry, no rebuild of an evicted entry, resolve after update,
+one `dispose()` per removed entry, one lock when deliveries can come from
+several threads, and unsubscribe before disposing entries. The Rust VM keeps
+its own list: it adds an entry when it posts, and under one lock it removes each
+resolved entry, which it then disposes once.
 
 === "C#"
 
@@ -131,6 +137,8 @@ Those VMs subscribe to `Pending`, build a bounded visible list, and let each
 - Forgetting to inject a deterministic scheduler in tests.
 - Using `NotificationVM` for prompts that require explicit approve/reject
   actions. That is `ConfirmationVM`.
+- Hiding an entry over the cap without resolving its notification. The next
+  `Pending` delivery rebuilds it.
 
 ## 6.2.9.4.7. Related Primitives
 

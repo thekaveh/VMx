@@ -1,8 +1,3 @@
-/**
- * GroupVM<VM> — ordered peer-child container viewmodel (no selection slot).
- *
- * See spec/07-group-vm.md.
- */
 import { Subject } from "rxjs";
 import type { Observable, Subscription } from "rxjs";
 import { ComponentVMBase } from "../components/componentVMBase.js";
@@ -80,6 +75,11 @@ export interface GroupVMInit {
   onDestruct?: (() => void) | null;
 }
 
+/**
+ * GroupVM<VM> — ordered peer-child container viewmodel (no selection slot).
+ *
+ * See spec/07-group-vm.md.
+ */
 export class GroupVM<VM extends ComponentVMBase>
   extends ComponentVMBase
   implements IBatchable, IVmCollection<VM>, ObservableMembershipSource<VM>
@@ -88,8 +88,9 @@ export class GroupVM<VM extends ComponentVMBase>
   readonly #destructOrder: ChildOrder;
   readonly #childrenFactory: (() => Iterable<VM>) | null;
   /**
-   * The ordered children. Write it only through the container's methods; a
-   * direct write skips the membership index (#2503).
+   * The ordered children. Subclasses read it and must not write it. A direct
+   * write changes iteration and `count`, but not `containsChild` or the
+   * population join, which read the membership index (#2503).
    */
   protected _children: VM[] = [];
   /**
@@ -580,6 +581,7 @@ function groupVMBuilderDefaults<VM extends ComponentVMBase>(): GroupVMBuilderSta
   };
 }
 
+/** Builds a {@link GroupVM}. Its build() validates the required fields (spec/10-builders.md). */
 export class GroupVMBuilder<VM extends ComponentVMBase> {
   #state: Readonly<GroupVMBuilderState<VM>>;
 

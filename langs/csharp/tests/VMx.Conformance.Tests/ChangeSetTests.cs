@@ -244,4 +244,43 @@ public class ChangeSetTests
         "changed" => diff.Changed,
         _ => diff.Removed,
     };
+
+    [Fact, Trait("Conformance", "COL-098")]
+    public void COL_098_A_Failing_Subscriber_Does_Not_Stop_The_Others()
+    {
+        using var changes = new ChangeSet<int>();
+        var a = 0;
+        var b = 0;
+        using var subscriptionA = changes.Pending.Subscribe(_ =>
+        {
+            a++;
+            if (a == 1) throw new InvalidOperationException("A");
+        });
+        using var subscriptionB = changes.Pending.Subscribe(_ => b++);
+
+        var firstMark = () => changes.MarkAdded(1);
+        firstMark.Should().Throw<InvalidOperationException>().WithMessage("A");
+        _ = changes.Take();
+        changes.MarkAdded(2);
+
+        a.Should().Be(2, "the failing subscriber stays attached");
+        b.Should().Be(2, "a failing subscriber does not stop a later one");
+
+        using var selection = new SelectionSet<int>();
+        var c = 0;
+        var d = 0;
+        using var subscriptionC = selection.Changed.Subscribe(_ =>
+        {
+            c++;
+            if (c == 1) throw new InvalidOperationException("C");
+        });
+        using var subscriptionD = selection.Changed.Subscribe(_ => d++);
+
+        var firstAdd = () => selection.Add(1);
+        firstAdd.Should().Throw<InvalidOperationException>().WithMessage("C");
+        selection.Add(2);
+
+        c.Should().Be(2, "the failing subscriber stays attached");
+        d.Should().Be(2, "a failing subscriber does not stop a later one");
+    }
 }

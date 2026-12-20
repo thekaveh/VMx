@@ -92,6 +92,7 @@ mod conformance {
     mod leaf_hook_disposal;
     mod lifecycle;
     mod localization;
+    mod member_registration_refusals;
     mod message_hub;
     mod message_names;
     mod message_recorder;

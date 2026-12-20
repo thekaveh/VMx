@@ -13,6 +13,7 @@ use super::{
 use crate::collections::{into_item, MemberList};
 use crate::components::{BuilderLifecycleHook, ComponentCommands, LazyCommands};
 use crate::selection_inputs::membership_section;
+use crate::MessageStream;
 use crate::{TreeNode, TreeNodeRef};
 
 type ChildrenFactory<T> = Arc<dyn Fn() -> Vec<T> + Send + Sync>;
@@ -695,8 +696,8 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
     /// first, then the equivalent message to [`hub`](Self::hub) (spec/06 §4,
     /// ADR-0208). A hub batch never defers this stream. A list batch sends one
     /// `Reset` when it completes. After disposal the group sends nothing.
-    pub fn collection_changed(&self) -> MessageHub {
-        self.items.local_changes()
+    pub fn collection_changed(&self) -> MessageStream {
+        self.items.local_changes().into()
     }
 
     /// Rejects a membership or selection change after disposal, as `add`,
@@ -896,11 +897,15 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
     /// # Errors
     ///
     /// [`VmxError::OwnershipCycle`] when `member` is this group (the same
-    /// identity); the error of disposing a late member.
+    /// identity) or an owner above it, reached through container parents and
+    /// member owners; [`VmxError::InconsistentParent`] when `member` has a
+    /// container parent or another view model registered it (ADR-0403); the
+    /// error of disposing a late member.
     pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
         let member = member.clone();
+        let has_parent = member.parent_handle().is_some();
         self.core
-            .own_member(member.id(), Box::new(move || member.dispose()))
+            .own_member(member.id(), has_parent, Box::new(move || member.dispose()))
     }
 
     /// Returns the hot error stream for this container's deferred lifecycle

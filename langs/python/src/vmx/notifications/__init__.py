@@ -10,6 +10,7 @@ from __future__ import annotations
 from vmx.notifications.confirm_helper import make_confirm
 from vmx.notifications.confirmation_vm import ConfirmationVM
 from vmx.notifications.notification import Notification
+from vmx.notifications.notification_future import NotificationFuture
 from vmx.notifications.notification_hub import INotificationHub, NotificationHub
 from vmx.notifications.notification_reaction import NotificationReaction
 from vmx.notifications.notification_type import NotificationType
@@ -24,6 +25,7 @@ __all__ = [
     "ConfirmationVM",
     "INotificationHub",
     "Notification",
+    "NotificationFuture",
     "NotificationHub",
     "NotificationReaction",
     "NotificationType",

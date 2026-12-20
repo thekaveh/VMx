@@ -2,11 +2,11 @@ import Combine
 //
 // TreeSelection<TModel, TVM> — opt-in "one current node per tree" helper.
 //
-// A tree node cannot be the current item of a container: its inherited
-// `select()` delegates to the container back-reference, which tree nodes never
-// set. A consumer that needs one current node per tree composes this helper on
-// the tree's root (ADR-0164). The helper adds no `HierarchicalVM` member and
-// implements no capability on the nodes.
+// A node that only a tree holds cannot be a container's current item: tree
+// attachment does not set the container back-reference that its inherited
+// `select()` reads. A consumer that needs one current node per tree composes
+// this helper on the tree's root (ADR-0164). The helper adds no
+// `HierarchicalVM` member and implements no capability on the nodes.
 //
 // Leave-tree detection (spec/18 §10.2): while a node is current, the helper
 // subscribes to the hub of every node on the path current..root (one

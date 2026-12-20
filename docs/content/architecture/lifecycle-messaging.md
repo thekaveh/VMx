@@ -80,3 +80,50 @@ a background hook or deferred child cascade fails, the VM publishes its
 transactional rollback first and the returned task then faults with the
 original exception (ADR-0109). If terminal disposal wins the race, the waiter
 completes at `Disposed` and the abandoned transition cannot overwrite it.
+
+## 5.4.4. Checking For Disposal After An Await
+
+An async method of a view-model can resume after the view-model was disposed.
+Compare the public status with the `Disposed` case after each await, and return
+without touching state. The status reads `Disposed` once `dispose()` has
+finished its inline cascade (spec 02 §7.2). Work that must stop before its
+await returns cancels its own operation from the dispose hook. Do not add a
+separate disposed flag (ADR-0418).
+
+=== "C#"
+
+    ```csharp
+    await _store.SaveAsync(note, cancellationToken);
+    if (Status == ConstructionStatus.Disposed) return; // in a subclass, IsDisposed() is the same check
+    ```
+
+=== "Python"
+
+    ```python
+    await self._store.save(note)
+    if self.status is ConstructionStatus.DISPOSED:
+        return
+    ```
+
+=== "TypeScript"
+
+    ```ts
+    await this.#store.save(note);
+    if (this.status === ConstructionStatus.Disposed) return;
+    ```
+
+=== "Swift"
+
+    ```swift
+    try await store.save(note)
+    if status == .disposed { return }
+    ```
+
+=== "Rust"
+
+    ```rust
+    let saved = store.save(&note)?; // on a worker thread
+    if vm.status() == ConstructionStatus::Disposed {
+        return Ok(());
+    }
+    ```

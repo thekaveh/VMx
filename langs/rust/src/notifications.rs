@@ -10,6 +10,7 @@ use super::{
 };
 use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
+use crate::{MessageStream, ReadOnlyValueStream};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Classifies a notification's presentation and interaction contract.
@@ -191,7 +192,7 @@ pub trait NotificationHubApi: Send + Sync {
     fn pending(&self) -> Vec<Notification>;
 
     /// Returns the replaying stream of committed pending snapshots.
-    fn pending_stream(&self) -> ValueStream<Vec<Notification>>;
+    fn pending_stream(&self) -> ReadOnlyValueStream<Vec<Notification>>;
 }
 
 impl<H: NotificationHubApi + ?Sized> NotificationHubApi for Arc<H> {
@@ -207,7 +208,7 @@ impl<H: NotificationHubApi + ?Sized> NotificationHubApi for Arc<H> {
         (**self).pending()
     }
 
-    fn pending_stream(&self) -> ValueStream<Vec<Notification>> {
+    fn pending_stream(&self) -> ReadOnlyValueStream<Vec<Notification>> {
         (**self).pending_stream()
     }
 }
@@ -335,13 +336,13 @@ impl NotificationHub {
     }
 
     /// Returns the hub that publishes committed pending-list changes.
-    pub fn pending_changed(&self) -> MessageHub {
-        self.pending_changed.clone()
+    pub fn pending_changed(&self) -> MessageStream {
+        self.pending_changed.clone().into()
     }
 
     /// Returns the replaying typed stream of committed pending snapshots.
-    pub fn pending_stream(&self) -> ValueStream<Vec<Notification>> {
-        self.pending_stream.clone()
+    pub fn pending_stream(&self) -> ReadOnlyValueStream<Vec<Notification>> {
+        self.pending_stream.clone().into()
     }
 
     /// Returns an empty list. The hub keeps no snapshot history (ADR-0211).
@@ -493,7 +494,7 @@ impl NotificationHubApi for NotificationHub {
         NotificationHub::pending(self)
     }
 
-    fn pending_stream(&self) -> ValueStream<Vec<Notification>> {
+    fn pending_stream(&self) -> ReadOnlyValueStream<Vec<Notification>> {
         NotificationHub::pending_stream(self)
     }
 }
@@ -545,10 +546,10 @@ impl NullNotificationHub {
     }
 
     /// Returns a stream that replays the empty list once and completes.
-    pub fn pending_stream(&self) -> ValueStream<Vec<Notification>> {
+    pub fn pending_stream(&self) -> ReadOnlyValueStream<Vec<Notification>> {
         let pending = ValueStream::new(Vec::new());
         pending.dispose();
-        pending
+        pending.into()
     }
 }
 
@@ -565,7 +566,7 @@ impl NotificationHubApi for NullNotificationHub {
         NullNotificationHub::pending(self)
     }
 
-    fn pending_stream(&self) -> ValueStream<Vec<Notification>> {
+    fn pending_stream(&self) -> ReadOnlyValueStream<Vec<Notification>> {
         NullNotificationHub::pending_stream(self)
     }
 }
@@ -634,7 +635,9 @@ mod hub_api_tests {
 
     /// Subscribes to `stream` and returns the values and completions that
     /// the subscription saw before it was dropped.
-    fn pending_values(stream: &ValueStream<Vec<Notification>>) -> (Snapshots, Arc<Mutex<usize>>) {
+    fn pending_values(
+        stream: &ReadOnlyValueStream<Vec<Notification>>,
+    ) -> (Snapshots, Arc<Mutex<usize>>) {
         let values = Arc::new(Mutex::new(Vec::new()));
         let completions = Arc::new(Mutex::new(0));
         let seen = values.clone();

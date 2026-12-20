@@ -37,7 +37,8 @@ _WRAPPER = (
     "tools/check-python-interpreter.py --venv langs/python/.venv --"
 )
 _MDFORMAT_EXCLUDE = (
-    r"grep -Ev '^(docs/content/examples/rust-tui-notes-showcase\.md|"
+    r"grep -Ev '^(docs/content/architecture/lifecycle-messaging\.md|"
+    r"docs/content/examples/rust-tui-notes-showcase\.md|"
     r"docs/content/primitives/(command-families|services-messages-dispatching)\.md|"
     r"docs/content/primitives/viewmodel-families/(composite-family|forwarding-wrapper-family"
     r"|hierarchical-family)\.md|"

@@ -1,6 +1,3 @@
-/**
- * FilteredCompositeVM — visible projection over a CompositeVM source.
- */
 import { Subject, Subscription } from "rxjs";
 import type { Observable } from "rxjs";
 import { makeCollectionChangedEvent } from "../collections/collectionChangedEvent.js";
@@ -21,6 +18,9 @@ export interface FilteredCompositeOptions<VM extends ComponentVMBase> {
   readonly deferInitialRecompute?: boolean;
 }
 
+/**
+ * FilteredCompositeVM — visible projection over a CompositeVM source.
+ */
 export class FilteredCompositeVM<VM extends ComponentVMBase> {
   protected readonly source: CompositeVMBase<VM>;
   protected predicate: (vm: VM) => boolean;

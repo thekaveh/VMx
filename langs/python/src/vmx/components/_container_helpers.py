@@ -9,6 +9,7 @@ spec/02 §6, spec/06 §5.1, spec/07).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from threading import Condition, Lock, get_ident
@@ -16,6 +17,7 @@ from typing import TYPE_CHECKING, Protocol, TypeVar
 
 from vmx._first_failure import run_every_step
 from vmx._refusals import container_disposing, transaction_in_progress
+from vmx._subscriber_failures import log_stream_fed_failure
 from vmx._wait_for_graph import WAITS
 from vmx.collections._vm_collection_hub_message import collection_changed_message_for
 from vmx.collections.batch import BatchUpdateHandle
@@ -43,6 +45,8 @@ if TYPE_CHECKING:
     from vmx.messages.protocols import Message
     from vmx.services.message_hub import MessageHubProto
 
+_logger = logging.getLogger(__name__)
+
 VM = TypeVar("VM", bound=_ComponentVMBase)
 # Contravariant: a method that takes a child sequence is what the protocol needs.
 VM_IN = TypeVar("VM_IN", bound=_ComponentVMBase, contravariant=True)
@@ -69,6 +73,8 @@ class ChildContainer(Protocol[VM]):
     _children: list[VM]
     _member_index: dict[int, VM]
     _late_starts: _LateChildStarts
+    # The stable ``vmx_channel`` of a deferred Reset failure on a failure path (ADR-0408).
+    _collection_changed_channel: str
 
     @property
     def name(self) -> str: ...
@@ -285,7 +291,9 @@ def end_membership_transaction(
 
     A batch Reset deferred behind this transaction is raised first, while
     the transaction is still held (ADR-0266). A failure of that Reset is
-    raised only when the operation succeeded, as a deferred dispose is.
+    raised only when the operation succeeded, as a deferred dispose is. On a
+    failure path the operation's own error is raised, and the Reset failure
+    is logged on the stream-fed route instead (spec/03 §3.6 rule 4, ADR-0408).
     The container's hooks run under the gate: ``_transaction_ending_locked``
     before each release attempt, and ``_dispose_gate_open_locked`` decides
     whether a deferred dispose runs after the release (spec/06 §4.2, #1064).
@@ -303,7 +311,14 @@ def end_membership_transaction(
         try:
             container._deliver_collection_changed(CollectionChangedEvent(action="reset"))
         except BaseException as error:
-            if reset_failure is None:
+            if not propagate_dispose_failure:
+                log_stream_fed_failure(
+                    _logger,
+                    container._collection_changed_channel,
+                    "%s deferred Reset failed after the operation failed; logging per ADR-0408",
+                    container._collection_changed_channel,
+                )
+            elif reset_failure is None:
                 reset_failure = error
     # Closes the scope after the gate is released: a queued Select and
     # Deselect notification runs with no container lock held (ADR-0242).

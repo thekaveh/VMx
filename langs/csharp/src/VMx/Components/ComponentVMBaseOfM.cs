@@ -21,7 +21,7 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
     private readonly Func<M, string> _modeledHinter;
     private readonly Func<M, M, bool> _modelEquals;
     private readonly Action<M>? _onModelChanged;
-    // Counts accepted assignments; a nested assignment makes an outer one stale (CVM-012).
+    // Counts accepted assignments; a nested assignment makes an outer one stale (CVM-013).
     private int _modelGeneration;
 
     /// <summary>Derived hint string computed from the current model.</summary>
@@ -134,7 +134,7 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
 
         // Prepare the hint first: a hinter failure propagates and changes nothing.
         // Then commit Model and ModeledHint together, so every observer sees a
-        // consistent pair (spec/05 §3, CVM-012).
+        // consistent pair (spec/05 §3, CVM-013).
         var newHint = _modeledHinter(value);
         var generation = ++_modelGeneration;
         _model = value;
@@ -145,7 +145,7 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
         ExceptionDispatchInfo? firstError = null;
         FirstFailure.Capture(ref firstError, () => NotifyPropertyChanged("Model"));
         // A nested assignment already published the newer hint and callback, so this
-        // outer call stops here (CVM-012).
+        // outer call stops here (CVM-013).
         if (generation == _modelGeneration)
         {
             if (!string.Equals(_modeledHint, _publishedHint, StringComparison.Ordinal))

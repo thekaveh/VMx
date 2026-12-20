@@ -316,6 +316,9 @@ class ComponentVMBase(ABC, _DisposalScope):
         self._owned_members: list[_Disposable] = []
         # Set when disposal starts; a later registration is disposed at once.
         self._members_released: bool = False
+        # The VM that registered this one with ``_own_member``, until that VM
+        # takes its members for disposal (spec/02 §7.1, ADR-0403).
+        self._member_owner: _ComponentVMBase | None = None
         # Set from dispose() entry until the member cascade and the terminal
         # publication finished. Any further dispose(), re-entrant or from
         # another thread, returns at once; the first call finishes the work.
@@ -1076,6 +1079,11 @@ class ComponentVMBase(ABC, _DisposalScope):
             with self._lifecycle_lock:
                 members = self._owned_members
                 self._owned_members = []
+            for member in members:
+                if isinstance(member, _ComponentVMBase):
+                    identity = member._ownership_identity
+                    if identity._member_owner is self:
+                        identity._member_owner = None
             member_error = _dispose_children(members)
             return first_error if first_error is not None else member_error
 
@@ -1363,14 +1371,19 @@ class ComponentVMBase(ABC, _DisposalScope):
 
         A member is not a container child: it gets no parent link and no
         selection, and registration does not construct it. Use
-        :meth:`_transition_children` to construct and destruct it.
+        :meth:`_transition_children` to construct and destruct it. The member
+        records this VM as its owner until this VM takes its members for
+        disposal; registering it again from this VM keeps one registration.
 
         Returns:
             ``member``, for inline field assignment.
 
         Raises:
             RuntimeError: When ``member`` is this VM (or a forwarding alias of
-                it).
+                it), or an owner above this VM, reached through container
+                parents and member owners (ADR-0403).
+            ValueError: When ``member`` has a composite, group or aggregate
+                parent, or another VM registered it. Nothing is registered.
         """
         # A forwarding decorator registers on the wrapped component (ADR-0151).
         owner = self._ownership_identity
@@ -1380,10 +1393,30 @@ class ComponentVMBase(ABC, _DisposalScope):
             raise RuntimeError("a view-model cannot register itself as its own member")
         if owner is not self:
             return owner._own_member(member)
+        identity: _ComponentVMBase | None = None
+        if isinstance(member, _ComponentVMBase):
+            identity = member._ownership_identity
+            cursor: _ComponentVMBase | None = self
+            visited: set[int] = set()
+            while cursor is not None and id(cursor) not in visited:
+                visited.add(id(cursor))
+                link = cursor._ownership_parent
+                if link is not None:
+                    cursor = link.owner._ownership_identity
+                else:
+                    cursor = cursor._member_owner
+                if cursor is identity:
+                    raise RuntimeError("member registration would create an ownership cycle")
+            if identity._member_owner is self:
+                return member
+            if identity._ownership_parent is not None or identity._member_owner is not None:
+                raise ValueError(f"member {member.name!r} already has an owner")
         with self._lifecycle_lock:
             dispose_now = self._status is ConstructionStatus.DISPOSED or self._members_released
             if not dispose_now:
                 self._owned_members.append(member)
+                if identity is not None:
+                    identity._member_owner = self
         if dispose_now:
             member.dispose()
         return member

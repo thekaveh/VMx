@@ -40,7 +40,9 @@ Each flavor ships an idiomatic default dispatcher whose channels are:
 > foreground (run inline when already on the main thread) and a `.userInitiated`
 > global background queue — is the Swift equivalent of `RxDispatcher.default()`
 > (shipped since v2.4.0). ADR-0061 §4 rejected adding `Scheduler`-typed
-> foreground/background properties, making the closure shape final.
+> foreground/background properties, making the closure shape final. A failed
+> background construct or destruct hook is sent on the VM's `backgroundErrors`
+> publisher after the foreground rollback (ADR-0409).
 
 > **Rust:** Rust's `Dispatcher` is likewise closure-based. `dispatch` is the
 > foreground channel and `dispatch_background` is the background channel.
@@ -177,8 +179,8 @@ Three normative guarantees apply to the background completion:
   cleared so the VM stays recoverable. A C# async lifecycle caller receives the
   original failure through its returned `Task` after rollback (ADR-0109).
   Fire-and-forget and non-C# surfaces follow their documented scheduler error
-  route; Swift has no awaiter and its non-throwing scheduler closure cannot
-  redeliver the error to the already-returned caller (ADR-0053).
+  route; Swift has no awaiter and sends the error on the VM's `backgroundErrors`
+  publisher after rollback (ADR-0409).
 
 Rust and C# additionally harden their rejectable custom-scheduler APIs: rejection
 before closure acceptance restores the prior settled state and clears admission.

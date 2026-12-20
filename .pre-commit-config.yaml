@@ -68,6 +68,7 @@ repos:
         # test_mdformat_scope.py fails when the two differ.
         exclude: |
           (?x)^(
+            docs/content/architecture/lifecycle-messaging\.md|
             docs/content/examples/rust-tui-notes-showcase\.md|
             docs/content/primitives/(command-families|services-messages-dispatching)\.md|
             docs/content/primitives/viewmodel-families/(composite-family|forwarding-wrapper-family|hierarchical-family)\.md|

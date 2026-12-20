@@ -949,3 +949,21 @@ async def test_second_awaiter_cancel_is_forwarded_to_the_body() -> None:
     assert run.cancelled()
     assert command.is_executing is False
     command.dispose()
+
+
+@pytest.mark.asyncio
+async def test_execute_async_ignores_a_passed_parameter() -> None:
+    """The task takes no argument, so a passed parameter never reaches it (spec 04 §10.1)."""
+    calls = 0
+
+    async def save() -> None:
+        nonlocal calls
+        calls += 1
+
+    command = AsyncRelayCommand.builder().task(save).build()
+
+    await command.execute_async("note-42")
+
+    assert calls == 1
+    assert command.is_executing is False
+    command.dispose()

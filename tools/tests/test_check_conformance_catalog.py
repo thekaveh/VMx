@@ -435,6 +435,48 @@ def test_catalog_with_a_six_letter_prefix_passes(
     assert code == 0, out
 
 
+def test_id_heading_under_a_section_of_another_prefix_is_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    catalog = _replace(
+        CATALOG,
+        "## 4. Groups (`GRP-NNN`)\n",
+        "## 4. Groups (`GRP-NNN`)\n\n### LIFE-003 — stray\n\n"
+        "**Given** a VM\n**When** it is built\n**Then** it is `Constructed`\n",
+    )
+    root = _repo(tmp_path, catalog=catalog)
+
+    code, out = _run(root, capsys)
+
+    assert code == 1
+    assert "LIFE-003 is under §4, which holds GRP IDs" in out
+
+
+def test_section_named_by_its_first_word_holds_its_prefix(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    catalog = _replace(CATALOG, "## 6. Theme (`THEME-NNN`)\n", "## 6. THEME — Theme scenario\n")
+    root = _repo(tmp_path, catalog=catalog)
+
+    code, out = _run(root, capsys)
+
+    assert code == 0, out
+
+
+def test_ids_of_one_prefix_out_of_ascending_order_are_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    catalog = _replace(
+        CATALOG, "### DISP-001 — repeated disposal", "### DISP-003 — repeated disposal"
+    )
+    root = _repo(tmp_path, catalog=catalog)
+
+    code, out = _run(root, capsys)
+
+    assert code == 1
+    assert "DISP-002 comes after DISP-003 in §5" in out
+
+
 def test_entry_without_given_is_reported(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

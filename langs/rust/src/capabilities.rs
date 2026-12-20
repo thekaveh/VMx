@@ -6,6 +6,7 @@ use super::{
     finish_with_first_failure, lock, retain_first_failure, Arc, AtomicBool, AtomicU64,
     ConstructionStatus, Message, MessageHub, Mutex, Ordering, RelayCommand, ValueStream, VmNode,
 };
+use crate::{MessageStream, ReadOnlyValueStream};
 
 /// Opt-in selection capability.
 pub trait Selectable {
@@ -422,8 +423,8 @@ impl ExpandableState {
     /// message name; use [`expansion_changes`](Self::expansion_changes) to
     /// receive the new value as a `bool`. The expansion commands use this hub
     /// as their trigger.
-    pub fn expanded_changed(&self) -> MessageHub {
-        self.core.expanded_changed.clone()
+    pub fn expanded_changed(&self) -> MessageStream {
+        self.core.expanded_changed.clone().into()
     }
 
     /// Returns a typed stream of the new expansion value, one value per
@@ -435,11 +436,11 @@ impl ExpandableState {
     /// publishes, the older value is skipped, so the stream ends on the
     /// current value.
     ///
-    /// The returned handle shares the state's stream. Callers subscribe to
-    /// it and must not call `send` on it: only this state sends, so that
-    /// every value matches [`is_expanded`](Self::is_expanded).
-    pub fn expansion_changes(&self) -> ValueStream<bool> {
-        self.core.expansion_changes.clone()
+    /// The returned handle shares the state's stream and is subscribe-only
+    /// (ADR-0399): only this state sends, so that every value matches
+    /// [`is_expanded`](Self::is_expanded).
+    pub fn expansion_changes(&self) -> ReadOnlyValueStream<bool> {
+        self.core.expansion_changes.clone().into()
     }
 
     /// Returns the command that runs [`ExpandableState::expand`] when

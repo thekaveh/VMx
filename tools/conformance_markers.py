@@ -302,6 +302,37 @@ def mask_rust_non_code(text: str) -> str:
     return "".join(masked)
 
 
+def mask_swift_block_comments(text: str) -> str:
+    """Blank the text of Swift block comments, keeping every line break.
+
+    Swift block comments nest, so ``/* outer /* inner */`` is still open until
+    a second ``*/`` closes it. Line comments are left intact, because ``///`` is
+    the marker syntax. String literals are not tracked.
+    """
+    masked = list(text)
+    depth = 0
+    index = 0
+    while index < len(text):
+        if depth == 0 and text.startswith("//", index):
+            newline = text.find("\n", index)
+            index = len(text) if newline == -1 else newline
+            continue
+        if text.startswith("/*", index):
+            depth += 1
+            width = 2
+        elif depth and text.startswith("*/", index):
+            depth -= 1
+            width = 2
+        else:
+            width = 1
+        if depth or width == 2:
+            for position in range(index, index + width):
+                if masked[position] != "\n":
+                    masked[position] = " "
+        index += width
+    return "".join(masked)
+
+
 def rust_marker_attaches_to_test(lines: list[str], marker_index: int) -> bool:
     """Return True when a Rust marker is part of a #[test] function doc block."""
     saw_test_attribute = False

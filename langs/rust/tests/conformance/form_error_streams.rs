@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use vmx::{CommandErrorStream, ValueStream, ValueSubscription, VmxError};
+use vmx::{CommandErrorStream, ReadOnlyValueStream, ValueSubscription, VmxError};
 
 /// The error map that `error_map_changes()` delivers.
 pub(super) type ErrorMap = BTreeMap<String, String>;
@@ -36,7 +36,7 @@ impl<T: Clone> StreamRecord<T> {
 }
 
 /// Records every error map that `stream` delivers from now on.
-pub(super) fn record_error_maps(stream: ValueStream<ErrorMap>) -> StreamRecord<ErrorMap> {
+pub(super) fn record_error_maps(stream: ReadOnlyValueStream<ErrorMap>) -> StreamRecord<ErrorMap> {
     let values = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&values);
     let subscription = stream.subscribe(move |map| sink.lock().unwrap().push(map));
@@ -60,7 +60,7 @@ pub(super) fn record_approve_errors(stream: CommandErrorStream) -> StreamRecord<
 /// Counts the error maps that `stream` delivers from now on, as `counter`
 /// counts a hub.
 pub(super) fn count_error_maps(
-    stream: &ValueStream<ErrorMap>,
+    stream: &ReadOnlyValueStream<ErrorMap>,
 ) -> (Arc<AtomicUsize>, ValueSubscription) {
     let count = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&count);

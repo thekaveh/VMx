@@ -1,12 +1,12 @@
-"""Conformance tests: UTIL-001..004 (spec v1.1 — Tree utilities)."""
+"""Conformance tests: UTIL-001..004, UTIL-005 and UTIL-006 (spec v1.1 — Tree utilities)."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 
 import pytest
 
-from vmx.aggregates.aggregate_vm import AggregateVM3, AggregateVM6
+from vmx.aggregates.aggregate_vm import AggregateVM3, AggregateVM6, _AggregateVMBase
 from vmx.aggregates.builders import AggregateVM3Builder, AggregateVM6Builder
 from vmx.components.base import _ComponentVMBase
 from vmx.components.builders import ComponentVMBuilder
@@ -125,12 +125,13 @@ def test_UTIL_002_walk_descends_via_typed_components_accessor_beyond_arity_6() -
     accessor, not a ``range(1, 7)`` ``component_{i}`` probe — so an aggregate
     with MORE than six slots (a future AggregateVM7+) is traversed in full. The
     old probe would have silently dropped slot 7 and beyond with no test
-    failure."""
+    failure. The walks read ``components()`` only from VMx aggregates
+    (ADR-0402), so the fixture subclasses the shared aggregate base."""
     h = _hub()
     d = _dispatcher()
     children = [_leaf(f"c{i}", h, d) for i in range(1, 8)]  # seven slots
 
-    class _Arity7Aggregate(_ComponentVMBase):
+    class _Arity7Aggregate(_AggregateVMBase):
         @property
         def type(self) -> ViewModelType:
             return ViewModelType.AGGREGATE
@@ -322,3 +323,78 @@ def test_walk_propagates_type_error_from_iter_instead_of_reading_components() ->
         list(walk_expanded(node))
     with pytest.raises(TypeError, match="iter rejected"):
         find(node, lambda _: False)
+
+
+@pytest.mark.conformance("UTIL-005")
+def test_UTIL_005_walk_yields_a_node_once_per_path_that_reaches_it() -> None:
+    """UTIL-005: a tree node that a composite also holds is yielded once per
+    path, in pre-order, and find returns the first match (spec/13 §2, ADR-0401)."""
+    h = _hub()
+    d = _dispatcher()
+    n = _leaf_node("n")
+    root = _WalkNode("root", lambda _: [n])
+    _ = root.children
+    _ = n.children
+    favorites: CompositeVM[_WalkNode] = CompositeVM(name="favorites", hub=h, dispatcher=d)
+    favorites.add(n)
+    app: CompositeVM[_ComponentVMBase] = CompositeVM(name="app", hub=h, dispatcher=d)
+    app.add(root)
+    app.add(favorites)
+
+    assert [vm.name for vm in walk(app)] == ["app", "root", "n", "favorites", "n"]
+    assert find(app, lambda vm: vm is n) is n
+
+
+class _Panel(ComponentVM):
+    """A view-model that is not a container and lists its children through
+    ``__iter__``, its tree-children hook (spec/13 §2, ADR-0402)."""
+
+    def __init__(
+        self, name: str, kids: list[ComponentVMProto], hub: MessageHub, disp: RxDispatcher
+    ) -> None:
+        super().__init__(name=name, hub=hub, dispatcher=disp)
+        self._kids = kids
+
+    def __iter__(self) -> Iterator[ComponentVMProto]:
+        return iter(self._kids)
+
+
+@pytest.mark.conformance("UTIL-006")
+def test_UTIL_006_a_view_model_contributes_children_through_its_tree_children_hook() -> None:
+    """UTIL-006: walk, find and walk_expanded read a non-container view-model's
+    children from ``__iter__``, and a view-model without one is a leaf
+    (spec/13 §2, ADR-0402)."""
+    h = _hub()
+    d = _dispatcher()
+    b = _leaf("B", h, d)
+    c = _leaf("C", h, d)
+    a = _Panel("A", [c], h, d)
+    panel = _Panel("Panel", [a, b], h, d)
+    plain = _leaf("D", h, d)
+
+    assert [vm.name for vm in walk(panel)] == ["Panel", "A", "C", "B"]
+    assert find(panel, lambda vm: vm.name == "C") is c
+    assert [vm.name for vm in walk_expanded(panel)] == ["Panel", "A", "C", "B"]
+    assert [vm.name for vm in walk(plain)] == ["D"]
+
+
+def test_walks_read_components_only_from_aggregates() -> None:
+    """ADR-0402: ``components()`` on a view-model that is not a VMx aggregate is
+    not a tree-children hook, so the view-model is a leaf for each walk."""
+    h = _hub()
+    d = _dispatcher()
+    slot = _leaf("slot", h, d)
+
+    class _ComponentsOnly(_ComponentVMBase):
+        @property
+        def type(self) -> ViewModelType:
+            return ViewModelType.COMPONENT
+
+        def components(self) -> list[ComponentVMProto]:
+            return [slot]
+
+    node = _ComponentsOnly(name="node", hint="", hub=h, dispatcher=d)
+
+    assert [vm.name for vm in walk(node)] == ["node"]
+    assert [vm.name for vm in walk_expanded(node)] == ["node"]
+    assert find(node, lambda vm: vm is slot) is None

@@ -503,3 +503,35 @@ fn panicking_projector_disposes_the_children_already_projected() {
     assert!(composite.is_empty());
     assert_eq!(composite.status(), ConstructionStatus::Destructed);
 }
+
+/// AGG-009 — a lazy slot whose factory returns a registered member is refused
+/// with the owned-component error; the member keeps its status, and the fresh
+/// candidate is still disposed. A panicking second factory keeps it too.
+#[test]
+fn refused_construct_keeps_a_registered_member() {
+    let holder = text("holder");
+    let member = text("member");
+    holder.own_member(&member).unwrap();
+    let fresh = text("fresh");
+    let first = member.clone();
+    let second = fresh.clone();
+    let aggregate = vmx::AggregateVm2::builder()
+        .name("aggregate")
+        .services(MessageHub::new(), NullDispatcher::new())
+        .component_1(move || first.clone())
+        .component_2(move || second.clone())
+        .build()
+        .unwrap();
+
+    assert_eq!(aggregate.construct(), Err(VmxError::InconsistentParent));
+
+    assert_eq!(member.status(), ConstructionStatus::Destructed);
+    assert_eq!(fresh.status(), ConstructionStatus::Disposed);
+
+    // A panicking second factory (ADR-0288) also leaves the member alone.
+    assert!(panics(|| panicking_second_slot(member.clone()).construct()));
+    assert_eq!(member.status(), ConstructionStatus::Destructed);
+
+    holder.dispose().unwrap();
+    assert_eq!(member.status(), ConstructionStatus::Disposed);
+}

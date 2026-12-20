@@ -1,3 +1,13 @@
+import { Observable, Subject } from "rxjs";
+import type { Subscription } from "rxjs";
+import type { IMessageHub } from "../services/messageHub.js";
+import { CollectionChangedMessage } from "../messages/collectionChanged.js";
+import type { ObservableMembershipSource } from "./observableMembership.js";
+import { emittedIndex, indexOutOfRange } from "./emittedIndex.js";
+import { resolveSpliceStart } from "./spliceStart.js";
+
+export { CollectionChangedMessage };
+
 /**
  * ServicedObservableCollection<T> — observable array that optionally publishes
  * CollectionChangedMessage events to an IMessageHub.
@@ -10,16 +20,6 @@
  *
  * See spec/21-collections.md §2, ADR-0024, and ADR-0096.
  */
-import { Observable, Subject } from "rxjs";
-import type { Subscription } from "rxjs";
-import type { IMessageHub } from "../services/messageHub.js";
-import { CollectionChangedMessage } from "../messages/collectionChanged.js";
-import type { ObservableMembershipSource } from "./observableMembership.js";
-import { emittedIndex, indexOutOfRange } from "./emittedIndex.js";
-import { resolveSpliceStart } from "./spliceStart.js";
-
-export { CollectionChangedMessage };
-
 export class ServicedObservableCollection<T>
   implements ObservableMembershipSource<T>
 {

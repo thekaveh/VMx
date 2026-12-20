@@ -27,12 +27,12 @@ TVM = TypeVar("TVM", bound="HierarchicalVM[Any, Any]")
 class TreeSelection(Generic[TVM]):
     """Holds one current node of the materialized tree under a root node.
 
-    A tree node cannot be the ``current`` item of a container, so a VM that
-    needs one current node per tree composes this helper on the tree's root
-    (spec/18 §10). The helper adds no ``HierarchicalVM`` member and never
-    navigates: :meth:`select` and :meth:`clear` do not materialize, expand,
-    construct, move or dispose a node, do not change ``is_current``, and
-    publish nothing to a message hub.
+    A node that only a tree holds has no container that can make it
+    ``current``, so a VM that needs one current node per tree composes this
+    helper on the tree's root (spec/18 §10). The helper adds no
+    ``HierarchicalVM`` member and never navigates: :meth:`select` and
+    :meth:`clear` do not materialize, expand, construct, move or dispose a
+    node, do not change ``is_current``, and publish nothing to a message hub.
 
     While a node is current, the helper subscribes to the hub of every node
     on the path from that node to the root (one subscription per distinct

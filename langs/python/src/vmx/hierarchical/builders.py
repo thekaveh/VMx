@@ -8,10 +8,9 @@ The ``name``, ``hint`` and ``services`` setters and their state come from
 :class:`vmx.builders._serviced._ServicedBuilder`. ``services`` is overridden here
 only to keep its hub parameter typed ``MessageHubProto[Any]``.
 
-In Python, ``HierarchicalVM[TModel, TVM]`` is concrete-enough to instantiate
-directly (unlike the C# variant), so the builder constructs a plain
-``HierarchicalVM`` by default. Consumers with a concrete subclass set a
-``vm_factory`` callable to wire their subclass instead.
+``build()`` requires ``vm_factory``, as in C#, TypeScript and Swift
+(spec/18-hierarchical-vm.md §2.1). Pass ``HierarchicalVM`` itself to build plain
+nodes, or a subclass to build subclass nodes.
 
 See spec/10-builders.md §3 (the HierarchicalVM required-fields row) and
 spec/18-hierarchical-vm.md.
@@ -40,11 +39,11 @@ class HierarchicalVMBuilder(_ServicedBuilder, Generic[TModel, TVM]):
     """Immutable fluent builder for :class:`HierarchicalVM`.
 
     Required fields: ``model(TModel)``, ``children_factory(callable)``,
-    ``services(hub, dispatcher)``.
+    ``services(hub, dispatcher)``, ``vm_factory(callable)``.
 
     Optional: ``name`` (default: the concrete class name), ``hint``,
-    ``eager_children``, ``vm_factory`` (override the concrete VM class), plus the
-    ``with_default_services`` Wither (default-services opt-in) per ADR-0035 §2 H2.
+    ``eager_children``, plus the ``with_default_services`` Wither
+    (default-services opt-in) per ADR-0035 §2 H2.
 
     Usage::
 
@@ -53,6 +52,7 @@ class HierarchicalVMBuilder(_ServicedBuilder, Generic[TModel, TVM]):
             .model(root_model)
             .children_factory(lambda parent: [...])
             .services(hub, dispatcher)
+            .vm_factory(HierarchicalVM)
             .eager_children(True)
             .build()
         )
@@ -104,8 +104,8 @@ class HierarchicalVMBuilder(_ServicedBuilder, Generic[TModel, TVM]):
     def vm_factory(self, factory: Callable[..., TVM]) -> HierarchicalVMBuilder[TModel, TVM]:
         """Set the concrete VM class (or factory callable) to instantiate.
 
-        Default: ``HierarchicalVM`` itself. Consumers with a subclass should
-        set this to that subclass. The factory is invoked with keyword args
+        Required. Pass ``HierarchicalVM`` for plain nodes or a subclass for
+        subclass nodes. The factory is invoked with keyword args
         ``model``, ``children_factory``, ``hub``, ``dispatcher``, ``name``,
         ``hint``, ``eager_children``.
         """
@@ -130,16 +130,14 @@ class HierarchicalVMBuilder(_ServicedBuilder, Generic[TModel, TVM]):
         Raises
         ------
         BuilderValidationError
-            If ``model``, ``children_factory``, or ``services`` is not set.
+            If ``model``, ``children_factory``, ``services`` or ``vm_factory`` is not set.
         """
-        from vmx.hierarchical.hierarchical_vm import HierarchicalVM
-
         if not self._model_set:
             raise BuilderValidationError("model")
         children_factory = _validation.require_field(self._children_factory, "children_factory")
         hub, dispatcher = _validation.require_services(self._hub, self._dispatcher)
 
-        factory: Callable[..., Any] = self._vm_factory or HierarchicalVM
+        factory = _validation.require_field(self._vm_factory, "vm_factory")
         result: TVM = factory(
             model=self._model,
             children_factory=children_factory,

@@ -224,7 +224,7 @@ ADR-0190, `COMP-049`).
 
 Rust `CompositeVm`, `GroupVm`, and `ModeledCompositeVm` expose the local
 stream as `collection_changed()`, the name that `ServicedObservableCollection`
-uses. It returns a `MessageHub` that receives each `CollectionChangedMessage`
+uses. It returns a `MessageStream` that receives each `CollectionChangedMessage`
 before the container's hub. A hub batch never defers it (ADR-0208).
 
 ### 4.1 Batch updates (spec v1.1)
@@ -248,7 +248,9 @@ No hub message is published while a batch scope is active (`COMP-043`).
 message while it holds the membership transaction, as §4.2 requires for publication.
 It opens the transaction when none is open, and ends it after the publication. If a
 membership transaction is already open when the batch completes, the `Reset` and its
-hub message are deferred until that transaction ends.
+hub message are deferred until that transaction ends. When the operation that ends the
+transaction failed, its own failure is raised, and a failure of the deferred `Reset`
+goes to the stream-fed route of chapter 03 §3.6 rule 4 (ADR-0408).
 
 ### 4.2 Atomic child ownership transfer (spec v3.21)
 
@@ -662,9 +664,10 @@ Identical to `CompositeVM<VM>` except the children come from a model factory:
 - When the projector throws, the composite disposes the children it already
   projected for that population and keeps no children. It applies the
   candidate-cleanup rule of chapter 08 §2 (ADR-0224): it skips a child that has
-  a parent, that another ownership transaction holds, or that is an owner on
-  the composite's ancestor chain, and it disposes each canonical ownership
-  identity once. The projector's failure propagates. Swift projectors
+  a parent, that another view-model registered as its member, that another
+  ownership transaction holds, or that is an owner on the composite's ancestor
+  chain, and it disposes each canonical ownership identity once. The
+  projector's failure propagates. Swift projectors
   return plain values and cannot fail. A Rust projector fails by panicking: the
   composite applies the same cleanup, and the panic then resumes (ADR-0288).
 - When the attach step refuses the projected population before any child's
@@ -1001,6 +1004,7 @@ the behavior of each ID.
 | `COMP-060`                                     | §9 scored order: descending score, then the comparer, then source order (ADR-0306)              |
 | `COMP-061`                                     | §9 `Refresh()` recompute without a source change (ADR-0307)                                     |
 | `COMP-062`..`COMP-065`                         | §9 first, last and wrap moves (ADR-0333)                                                        |
+| `COMP-066`                                     | §4.1 batch exit after a failed operation (ADR-0408)                                             |
 | `SRCH-001`..`SRCH-008`                         | §8, §8.1 and §8.2 source changes, timing and ownership (ADR-0198)                               |
 | `SRCH-009`                                     | §8.2 failing predicate or subscriber (ADR-0191)                                                 |
 | `SRCH-010`                                     | §8.2 failed post-subscribe reconcile releases the signal (ADR-0232)                             |

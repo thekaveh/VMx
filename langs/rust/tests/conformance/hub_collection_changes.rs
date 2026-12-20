@@ -15,7 +15,8 @@ use std::sync::{Arc, Mutex};
 
 use vmx::{
     CollectionChangeAction, ConstructionStatus, ForwardingCompositeVm, Message, MessageHub,
-    MessageRecorder, NullDispatcher, ParentHandle, Subscription, VmNode, VmxError, VmxResult,
+    MessageRecorder, MessageStream, NullDispatcher, ParentHandle, Subscription, VmNode, VmxError,
+    VmxResult,
 };
 
 type Child = vmx::ComponentVm<&'static str>;
@@ -221,9 +222,9 @@ struct Paired {
 }
 
 impl Paired {
-    fn on(local: &MessageHub, hub: &MessageHub, sender: usize) -> Self {
+    fn on(local: &MessageStream, hub: &MessageHub, sender: usize) -> Self {
         let log = Arc::new(Mutex::new(Vec::new()));
-        let record = |stream: &MessageHub, label: &'static str| {
+        let record = |stream: &MessageStream, label: &'static str| {
             let sink = Arc::clone(&log);
             stream.subscribe(move |message| {
                 if let Some(change) = change_of(message).filter(|change| change.0 == sender) {
@@ -231,7 +232,10 @@ impl Paired {
                 }
             })
         };
-        let subscriptions = [record(local, "local"), record(hub, "hub")];
+        let subscriptions = [
+            record(local, "local"),
+            record(&MessageStream::from(hub.clone()), "hub"),
+        ];
         Self {
             log,
             _subscriptions: subscriptions,

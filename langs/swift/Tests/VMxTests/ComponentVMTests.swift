@@ -748,6 +748,28 @@ final class ComponentVMTests: XCTestCase {
         XCTAssertEqual(vm.model.title, "fixed")
     }
 
+    /// The read-only builder keeps the `==` default for an `Equatable` model, so
+    /// an equal internal assignment publishes nothing (#1598).
+    func testReadonlyBuilderKeepsEquatableDefault() throws {
+        let hub = MessageHub()
+        let vm = try ReadonlyComponentVMOfBuilder<Tab>()
+            .name("tab")
+            .model(Tab(title: "fixed"))
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
+            .build()
+        var seen: [String] = []
+        let cancel = hub.messages
+            .compactMap { ($0 as? PropertyChangedMessage)?.propertyName }
+            .sink { seen.append($0) }
+
+        vm._setModel(Tab(title: "fixed"))
+        XCTAssertFalse(seen.contains("model"), "an equal model publishes nothing")
+
+        vm._setModel(Tab(title: "other"))
+        XCTAssertTrue(seen.contains("model"), "a changed model publishes")
+        cancel.cancel()
+    }
+
     /// CVM-014 — observeProperty emits the current value during subscribe, then each changed value, and ignores other names.
     func testCvm014TypedPropertyStreamStartsWithCurrentValue() {
         let vm = NotificationProbeVM(

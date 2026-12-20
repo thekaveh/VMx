@@ -494,3 +494,89 @@ fn forwarding_composite_decorator_is_a_tree_node_whose_children_walk() {
     assert_eq!(decorator.id(), wrapped.id());
     assert_eq!(nodes[2].id(), leaf.id());
 }
+
+/// UTIL-005 — walk yields a node once per path that reaches it. Rust refuses
+/// to add a node that has a tree parent to a composite with
+/// `InconsistentParent` (ADR-0401, ADR-0009 §2.46), so `n` keeps its tree
+/// parent, has one path, and `walk` yields it once.
+#[test]
+fn walk_yields_a_node_once_per_path_and_a_composite_refuses_a_tree_node() {
+    let mut names = Names::default();
+    let root = names.hierarchy("root");
+    let n = names.hierarchy("n");
+    root.add_child(n.clone()).unwrap();
+    let favorites = names.composite("favorites");
+    let app = names.composite("app");
+
+    assert!(matches!(
+        favorites.add(Node::Hierarchy(n.clone())),
+        Err(VmxError::InconsistentParent)
+    ));
+    assert_eq!(n.parent().map(|parent| parent.id()), Some(root.id()));
+
+    app.add(Node::Hierarchy(root.clone())).unwrap();
+    app.add(Node::Composite(favorites)).unwrap();
+
+    assert_eq!(
+        names.of(&walk(&app).unwrap()),
+        vec!["app", "root", "n", "favorites"]
+    );
+    let found = find(&app, |node| node.id() == n.id()).unwrap().unwrap();
+    assert_eq!(found.id(), n.id());
+}
+
+/// A view-model that is not a container and lists its children through
+/// `TreeNode::try_children_nodes`, its tree-children hook (spec/13 §2,
+/// ADR-0402).
+#[derive(Clone)]
+struct Panel {
+    component: ComponentVm,
+    children: Vec<Panel>,
+}
+
+vmx::delegate_vm_node!(Panel => component);
+
+impl TreeNode for Panel {
+    fn try_children_nodes(&self) -> VmxResult<Vec<TreeNodeRef>> {
+        Ok(self
+            .children
+            .iter()
+            .map(|child| TreeNodeRef::new(child.clone()))
+            .collect())
+    }
+}
+
+impl Names {
+    fn panel(&mut self, name: &'static str, children: Vec<Panel>) -> Panel {
+        let component = self.leaf(name);
+        Panel {
+            component,
+            children,
+        }
+    }
+}
+
+/// UTIL-006 — A view-model contributes children through its tree-children hook
+#[test]
+fn a_view_model_contributes_children_through_its_tree_children_hook() {
+    let mut names = Names::default();
+    let b = names.panel("B", Vec::new());
+    let c = names.panel("C", Vec::new());
+    let a = names.panel("A", vec![c.clone()]);
+    let panel = names.panel("Panel", vec![a, b]);
+    let d = names.leaf("D");
+
+    assert_eq!(
+        names.of(&walk(&panel).unwrap()),
+        vec!["Panel", "A", "C", "B"]
+    );
+    let found = find(&panel, |node| names.0[&node.id()] == "C")
+        .unwrap()
+        .unwrap();
+    assert!(found.downcast::<Panel>() == Some(c));
+    assert_eq!(
+        names.of(&walk_expanded(&panel).unwrap()),
+        vec!["Panel", "A", "C", "B"]
+    );
+    assert_eq!(names.of(&walk(&d).unwrap()), vec!["D"]);
+}

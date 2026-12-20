@@ -16,7 +16,19 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Added
 
+Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
+
+Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
+
 Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
+
+Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
+
+- `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current` in the other flavors, and `walk` yields a node once per path. Rust keeps its refusal: `CompositeVm::add` of a node that has a tree parent returns `Err(VmxError::InconsistentParent)`, and the node keeps its tree parent (ADR-0401, ADR-0009 §2.46, #1960).
+
+- `UTIL-006` conformance test: `walk`, `find` and `walk_expanded` read the children of a view-model that is not a container from its `TreeNode::try_children_nodes`, its tree-children hook, and a view-model without one is a leaf (spec/13 §2, ADR-0402, #1612).
+
+Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
 
 - `CVM-017` tests the existing model equality.
 
@@ -83,6 +95,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 - `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
 
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
+
+- `ARES-021` conformance test: a `reset` whose cleanup callback starts a load publishes one `state` change, the load's own (ADR-0410, #2747). No source change: Rust already published only while the reset was the latest change.
 
 - `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
 
@@ -198,6 +212,10 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 ### Changed
 
+- Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). Rust already re-raises the deferred publication's panic after the transaction window closes; no source change.
+
+- `FilteredCompositeVm::visible()` returns the projection of the last recompute, so a predicate or score input change shows only after `refresh()` or `refresh_scores()`, and `visible()` and `current()` always agree, as `COMP-061` requires. A source membership change still shows at once. Before, `visible()` re-ran the predicate on every read (#1631, #2742).
+
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
 
 - Container membership checks use an identity index (#2503).
@@ -294,12 +312,18 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 - **Breaking:** `CompositeVmBuilder`, `GroupVmBuilder` and `AggregateVm1Builder`-`AggregateVm6Builder` `services` accept any `Dispatcher` and return a builder of that dispatcher type, so a builder-populated container can use a real dispatcher. Existing `NullDispatcher` calls compile unchanged; code that names the builder type after `services` may need the new type parameter (#1602).
 
+- **Breaking:** Getters of private change channels return subscribe-only handles, so a caller can subscribe but can no longer `send` on or `dispose` a channel that the type owns (ADR-0399, #1846). The new `MessageStream` wraps a `MessageHub` (`subscribe`, `subscribe_with_completion`, `record`), and the new `ReadOnlyValueStream<T>` wraps a `ValueStream<T>` (`value`, `subscribe`, `subscribe_with_completion`); each converts from the writable type with `From`. Getters that returned `MessageHub` now return `MessageStream`: `can_execute_changed()` on `RelayCommand`, `RelayCommandOf<T>` and `AsyncRelayCommand`, the deprecated `errors()` on `AsyncRelayCommand` and `ConfirmationDecoratorCommand`, `collection_changed()` on `ObservableList`, `ReadOnlyObservableList`, `ServicedObservableCollection`, `KeyedServicedObservableCollection`, `ObservableMultiDictionary`, `CompositeVm`, `ModeledCompositeVm` and `GroupVm`, `DerivedProperty::value_changed()`, `ExpandableState::expanded_changed()`, the deprecated `FormVm::errors_changed()` and `FormVm::approve_errors()`, `SearchableState::filtered_changed()`, `DiscriminatorVm::active_changed()` and `NotificationHub::pending_changed()`. Getters that returned `ValueStream<T>` now return `ReadOnlyValueStream<T>`: `DerivedProperty::value_changes()`, `ExpandableState::expansion_changes()`, `FilteredCompositeVm::changed()` and `visible_changed()`, `FormVm::error_map_changes()`, `DiscriminatorVm::active_key_changes()`, `TreeSelection::current_changed()`, `pending_stream()` on `NotificationHub` and `NullNotificationHub`, `property_changes()` on `NotificationVm` and `ConfirmationVm`, `SelectionSet::changed()` and `ChangeSet::pending()`. The trait methods `Command::can_execute_changed`, `CommandOf<T>::can_execute_changed` and `NotificationHubApi::pending_stream` change the same way. The `trigger` and `trigger_when` steps of the three command builders take `impl Into<MessageStream>`, and `DerivedProperty::from_one` to `from_five`, `from_sources` and `from_sources_with_write_back` take `impl Into<ReadOnlyValueStream<S>>` sources, so a `MessageHub`, a `ValueStream` or a returned handle is accepted. The `hub()` getters still return the shared `MessageHub`.
+
 ### Removed
 
 - `NotificationVm::advance_by_ms` and `ConfirmationVm::advance_by_ms`. Advance
   a `VirtualTimeScheduler` instead (ADR-0219, #1265).
 
 ### Fixed
+
+A fixed aggregate slot refuses a view model that another view model registered with `own_member`, with `VmxError::InconsistentParent`, before it changes any slot. A refused population, a panicking slot factory, and a refused or panicking `ModeledCompositeVm` projection no longer dispose such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
+
+`own_member` returns `VmxError::InconsistentParent` for a view model that has a composite, group or aggregate parent, or that another view model registered, and `VmxError::OwnershipCycle` for an owner above the registering view model, so an ancestor member no longer forms a strong reference cycle; a refused call registers nothing. Each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 
 - The shared child-transition helper joins a child construct that another
   thread started after the walk read the status, as it joins a raced destruct.
@@ -575,6 +599,10 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 - A hub handler that a later handler detaches during the same message drops before the next subscriber runs, so a subscription it owns is skipped for that message, as the #766 rule requires. Before, the handler lived until the message ended, and that subscription still received it (`hub_drops_a_handler_detached_by_a_later_handler_before_the_next_subscriber_runs`, #2499, #2738).
 
 - `attach_many` rejects a resent parked item once when its key or parent-key selector fails, in the classify phase and in the index phase. Before, the parked copy and the incoming copy each got a `SelectorFailed` rejection (`HIER-029`, ADR-0281, #2739).
+
+- `CompositeCommand::blocked_reason` stops at the child whose reason read disposes the composite and returns `None`, so no later child reason is read. Before, it read every child first (spec 04 §8.4, #2552, #2740).
+
+- `FilteredCompositeVm::with_order` ignores a call on a disposed view, and on a live view runs a projection recompute: it resets the current item to the start state and sends `visible_changed` and `changed`, so a `from_filtered` pager shows the new order. Before, it changed a disposed view's frozen current item, and a live reorder sent no notification (spec/06 §9, #2564, #2741).
 
 ## [0.36.0] — unreleased source version
 

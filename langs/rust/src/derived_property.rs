@@ -8,6 +8,7 @@ use super::{
 };
 use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
+use crate::{MessageStream, ReadOnlyValueStream};
 
 #[derive(Default)]
 struct GateHolder {
@@ -121,13 +122,14 @@ macro_rules! typed_from {
     ) => {
         $(#[$doc])*
         pub fn $name<$($source_type,)+ F>(
-            $($source: ValueStream<$source_type>,)+
+            $($source: impl Into<ReadOnlyValueStream<$source_type>>,)+
             transform: F,
         ) -> Self
         where
             $($source_type: Clone + Send + 'static,)+
             F: Fn($($source_type),+) -> T + Send + Sync + 'static,
         {
+            $(let $source: ReadOnlyValueStream<$source_type> = $source.into();)+
             let latest = Arc::new(Mutex::new(($($source.value(),)+)));
             let source_revision = Arc::new(AtomicUsize::new(0));
             let transform = Arc::new(transform);
@@ -215,11 +217,12 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
     }
 
     /// Creates a derived property from one replaying source.
-    pub fn from_one<S, F>(source: ValueStream<S>, transform: F) -> Self
+    pub fn from_one<S, F>(source: impl Into<ReadOnlyValueStream<S>>, transform: F) -> Self
     where
         S: Clone + Send + 'static,
         F: Fn(S) -> T + Send + Sync + 'static,
     {
+        let source: ReadOnlyValueStream<S> = source.into();
         let transform = Arc::new(transform);
         let property = Self::new(transform(source.value()));
         let target = property.clone();
@@ -270,17 +273,21 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
     ///
     /// Panics when `sources` is empty, since there is nothing to derive from.
     /// C# throws `ArgumentException` and Swift traps for the same input.
-    pub fn from_sources<S, F>(sources: Vec<ValueStream<S>>, transform: F) -> Self
+    pub fn from_sources<S, F>(sources: Vec<impl Into<ReadOnlyValueStream<S>>>, transform: F) -> Self
     where
         S: Clone + Send + 'static,
         F: Fn(Vec<S>) -> T + Send + Sync + 'static,
     {
+        let sources: Vec<ReadOnlyValueStream<S>> = sources.into_iter().map(Into::into).collect();
         assert!(
             !sources.is_empty(),
             "derived property requires at least one source"
         );
         let latest = Arc::new(Mutex::new(
-            sources.iter().map(ValueStream::value).collect::<Vec<_>>(),
+            sources
+                .iter()
+                .map(ReadOnlyValueStream::value)
+                .collect::<Vec<_>>(),
         ));
         let source_revision = Arc::new(AtomicUsize::new(0));
         let transform = Arc::new(transform);
@@ -296,7 +303,7 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
     /// Panics when `sources` is empty, since there is nothing to derive from.
     /// C# throws `ArgumentException` and Swift traps for the same input.
     pub fn from_sources_with_write_back<S, F, Validate, WriteBack>(
-        sources: Vec<ValueStream<S>>,
+        sources: Vec<impl Into<ReadOnlyValueStream<S>>>,
         transform: F,
         validator: Validate,
         write_back: WriteBack,
@@ -307,12 +314,16 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
         Validate: Fn(&T) -> bool + Send + Sync + 'static,
         WriteBack: Fn(T) + Send + Sync + 'static,
     {
+        let sources: Vec<ReadOnlyValueStream<S>> = sources.into_iter().map(Into::into).collect();
         assert!(
             !sources.is_empty(),
             "derived property requires at least one source"
         );
         let latest = Arc::new(Mutex::new(
-            sources.iter().map(ValueStream::value).collect::<Vec<_>>(),
+            sources
+                .iter()
+                .map(ReadOnlyValueStream::value)
+                .collect::<Vec<_>>(),
         ));
         let source_revision = Arc::new(AtomicUsize::new(0));
         let transform = Arc::new(transform);
@@ -326,7 +337,7 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
     /// commits every transform result of that snapshot through `property`.
     fn subscribe_sources<S, F>(
         property: &Self,
-        sources: Vec<ValueStream<S>>,
+        sources: Vec<ReadOnlyValueStream<S>>,
         latest: Arc<Mutex<Vec<S>>>,
         source_revision: Arc<AtomicUsize>,
         transform: Arc<F>,
@@ -502,8 +513,8 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
     }
 
     /// Returns the hub that publishes changes to the derived value.
-    pub fn value_changed(&self) -> MessageHub {
-        self.value_changed.clone()
+    pub fn value_changed(&self) -> MessageStream {
+        self.value_changed.clone().into()
     }
 
     /// Returns a typed stream of the committed values, without replaying the
@@ -516,8 +527,8 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
     /// value it received: for example, when a commit of `1` is overtaken by a
     /// commit back to `0` before it publishes, a subscriber that last
     /// received `0` receives `0` again. See [`recompute`](Self::recompute).
-    pub fn value_changes(&self) -> ValueStream<T> {
-        self.value_changes.clone()
+    pub fn value_changes(&self) -> ReadOnlyValueStream<T> {
+        self.value_changes.clone().into()
     }
 
     /// Reports whether `value` is accepted for write-back in the current state.

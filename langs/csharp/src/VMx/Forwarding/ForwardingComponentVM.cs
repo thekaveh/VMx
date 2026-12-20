@@ -179,6 +179,12 @@ public abstract class ForwardingComponentVM<M> : IComponentVM<M>, IComponentVMIn
 
     IComponentVM IComponentVMInternals.OwnershipIdentity => _membership.OwnershipIdentity;
 
+    IComponentVM? IComponentVMInternals.MemberOwner
+    {
+        get => _membership.OwnershipIdentity.GetMemberOwner();
+        set => _membership.OwnershipIdentity.SetMemberOwner(value);
+    }
+
     void IComponentVMInternals.SetParent(IParentCompositeVM? parent) => _membership.SetParent(parent);
 
     bool IComponentVMInternals.CommitIsCurrent(bool value) => _membership.CommitIsCurrent(value);

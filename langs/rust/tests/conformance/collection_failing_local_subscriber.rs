@@ -16,7 +16,7 @@
 use std::sync::{Arc, Mutex};
 
 use vmx::{
-    CollectionChangeAction, KeyedServicedObservableCollection, Message, MessageHub,
+    CollectionChangeAction, KeyedServicedObservableCollection, Message, MessageHub, MessageStream,
     ObservableMultiDictionary, ServicedObservableCollection,
 };
 
@@ -39,7 +39,7 @@ fn observe_hub(
 }
 
 /// Subscribes a local subscriber that panics on every delivery.
-fn fail_locally(local: &MessageHub, order: &Order) -> vmx::Subscription {
+fn fail_locally(local: &MessageStream, order: &Order) -> vmx::Subscription {
     let order = order.clone();
     local.subscribe(move |_| {
         order.lock().unwrap().push("local");
@@ -164,7 +164,7 @@ fn dictionary_publishes_once_despite_failing_local_subscriber() {
 
 /// Subscribes A (panics on every delivery) then B on `local`; returns the
 /// per-subscriber change counts and keeps both subscriptions alive.
-fn record_two(local: &MessageHub) -> (Arc<Mutex<[usize; 2]>>, [vmx::Subscription; 2]) {
+fn record_two(local: &MessageStream) -> (Arc<Mutex<[usize; 2]>>, [vmx::Subscription; 2]) {
     let seen = Arc::new(Mutex::new([0_usize; 2]));
     let (a_seen, b_seen) = (seen.clone(), seen.clone());
     let a = local.subscribe(move |_| {

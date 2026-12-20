@@ -243,3 +243,30 @@ To retire a starter, remove its job, its template directory and its docs link in
 
 1. C#: after #56, add a console template and check `dotnet list package` for symbol and framework choice. Tracked in #1037.
 1. Rust: after #67, add a binary template and check `cargo tree` for crate and import naming. Tracked in #1038.
+
+## 1.15. Delivery without a checkout
+
+Date: 2026-12-18. Issue: #1719.
+
+Starters keep one delivery path: `tools/create-starter.py` in a VMx checkout. VMx publishes no npm initializer (`@thekaveh/create-vmx`), no rendered starter tree and no single-file sample. §1.9 item 5 stays: the repository tracks no manifest in `starters/`.
+
+The reasons:
+
+1. The generator and the weekly `starters.yml` jobs meet the need in §1.13, and a copy without a checkout adds no proof.
+1. An issue search for "starter" on 2026-12-03 found only issues that maintainers filed and no consumer request.
+1. An npm initializer needs its own tag, release job and npm publishing environment, and a rendered tree needs Dependabot coverage and a drift check.
+1. A second delivery path per channel doubles the upkeep that the stop condition in §1.12 counts.
+1. A reader without a checkout can already install a public package and follow a getting-started page.
+
+The candidates considered and rejected:
+
+1. An npm initializer package (`npm init @thekaveh/vmx`): a new published package with no recorded demand.
+1. A rendered tree in the repository: it reverses §1.9 item 5 and needs Dependabot coverage and a drift check.
+1. A rendered tree on a branch or as a release asset: a second copy to keep equal to the generator, with no consumer.
+1. A single-file PEP 723 Python sample: it covers one channel and drops the smoke test and the lockfile checks that the generator runs.
+
+Reopen this decision when an issue, discussion or consumer report asks for a starter without a VMx checkout. The change that reopens it names:
+
+1. The channel.
+1. The new artifact and its release step.
+1. A CI check that the artifact's output equals the generator output for the same version.

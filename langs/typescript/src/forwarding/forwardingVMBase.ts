@@ -1,3 +1,6 @@
+import type { IComponentVM } from "../components/types.js";
+import { ComponentVMBase } from "../components/componentVMBase.js";
+
 /**
  * ForwardingVMBase — the forwarding members that every decorator shares.
  *
@@ -9,9 +12,6 @@
  *
  * See spec/09-forwarding.md §ForwardingComponentVM.
  */
-import type { IComponentVM } from "../components/types.js";
-import { ComponentVMBase } from "../components/componentVMBase.js";
-
 export abstract class ForwardingVMBase extends ComponentVMBase {
   /** The wrapped VM that the members below delegate to. */
   protected abstract readonly _wrapped: IComponentVM;

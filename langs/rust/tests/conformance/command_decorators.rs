@@ -423,11 +423,6 @@ fn confirmation_decorator_disposal_stops_in_flight_and_late_emissions() {
     confirming.dispose();
     decision.resolve(true);
     execution.join().unwrap();
-    errors.send(vmx::Message::Custom {
-        sender_id: 0,
-        sender_name: "test".into(),
-        name: "late".to_string(),
-    });
     confirming.execute();
 
     assert!(log.lock().unwrap().is_empty());
@@ -1035,24 +1030,16 @@ fn trait_eligibility_matches_inherent_before_during_and_after_execution() {
         AsyncRelayCommand::can_execute(command)
     );
     assert!(as_trait.can_execute());
-    // Same hub identity: a message sent on the inherent hub reaches a
+    // Same hub identity: a raise on the inherent command reaches a
     // subscriber of the trait hub.
     let (probe_tx, probe) = mpsc::channel();
     let probe_tx = Mutex::new(probe_tx);
-    let _probe = as_trait.can_execute_changed().subscribe(move |message| {
-        if let Message::Custom { name, .. } = message {
-            if name == "identity-probe" {
-                probe_tx.lock().unwrap().send(()).unwrap();
-            }
-        }
+    let _probe = as_trait.can_execute_changed().subscribe(move |_| {
+        let _ = probe_tx.lock().unwrap().send(());
     });
-    AsyncRelayCommand::can_execute_changed(command).send(Message::Custom {
-        sender_id: 0,
-        sender_name: "test".into(),
-        name: "identity-probe".to_string(),
-    });
+    command.raise_can_execute_changed();
     probe.recv_timeout(SIGNAL_TIMEOUT).unwrap();
-    changed.recv_timeout(SIGNAL_TIMEOUT).unwrap(); // the probe itself
+    changed.recv_timeout(SIGNAL_TIMEOUT).unwrap(); // the raise itself
 
     as_trait.execute();
     gated.started.recv_timeout(SIGNAL_TIMEOUT).unwrap();
@@ -1356,4 +1343,37 @@ fn composite_reports_a_reason_only_when_every_child_is_blocked() {
 
     assert!(composite.can_execute());
     assert_eq!(composite.blocked_reason(), None);
+}
+
+/// CMDD-022 — a child reason read that disposes the composite ends the read.
+#[test]
+fn composite_reads_no_later_child_reason_after_a_child_reason_disposes_it() {
+    let slot = Arc::new(Mutex::new(std::sync::Weak::<CompositeCommand>::new()));
+    let later_reads = Arc::new(AtomicUsize::new(0));
+    let first = RelayCommand::noop()
+        .with_can_execute(|| false)
+        .with_blocked_reason({
+            let slot = Arc::clone(&slot);
+            move || {
+                let composite = slot.lock().unwrap().upgrade();
+                if let Some(composite) = composite {
+                    composite.dispose();
+                }
+                None
+            }
+        });
+    let second = RelayCommand::noop()
+        .with_can_execute(|| false)
+        .with_blocked_reason({
+            let later_reads = Arc::clone(&later_reads);
+            move || {
+                later_reads.fetch_add(1, Ordering::SeqCst);
+                Some("b".to_string())
+            }
+        });
+    let composite = Arc::new(CompositeCommand::from_commands(vec![first, second]));
+    *slot.lock().unwrap() = Arc::downgrade(&composite);
+
+    assert_eq!(composite.blocked_reason(), None);
+    assert_eq!(later_reads.load(Ordering::SeqCst), 0);
 }

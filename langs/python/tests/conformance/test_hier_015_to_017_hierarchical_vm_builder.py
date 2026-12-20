@@ -64,6 +64,19 @@ def test_HIER_015_missing_services_raises() -> None:
     assert exc_info.value.missing_field in {"hub", "dispatcher"}
 
 
+@pytest.mark.conformance("HIER-015")
+def test_HIER_015_missing_vm_factory_raises() -> None:
+    with pytest.raises(BuilderValidationError) as exc_info:
+        (
+            HierarchicalVMBuilder[str, HierarchicalVM[str, Any]]()
+            .model("root")
+            .children_factory(lambda _parent: [])
+            .services(_hub(), _dispatcher())
+            .build()
+        )
+    assert exc_info.value.missing_field == "vm_factory"
+
+
 # ---------------------------------------------------------------------------
 # HIER-016 — Repeated identical Build() calls
 # ---------------------------------------------------------------------------
@@ -89,6 +102,7 @@ def test_HIER_016_repeated_build_produces_distinct_equivalent_nodes() -> None:
         .model("root")
         .children_factory(factory)
         .services(h, d)
+        .vm_factory(HierarchicalVM)
         .hint("h")
         .eager_children(True)
     )
@@ -134,6 +148,7 @@ def test_HIER_017_defaults_applied_when_not_set() -> None:
         .model("child")
         .children_factory(lambda _p: [])
         .services(h, d)
+        .vm_factory(HierarchicalVM)
         .build()
     )
 
@@ -147,6 +162,7 @@ def test_HIER_017_defaults_applied_when_not_set() -> None:
         .model("root")
         .children_factory(factory)
         .services(h, d)
+        .vm_factory(HierarchicalVM)
         .build()
     )
     assert node.hint == ""
@@ -177,6 +193,7 @@ def test_with_default_services_wires_defaults() -> None:
         .model("root")
         .children_factory(lambda _parent: [])
         .with_default_services()
+        .vm_factory(HierarchicalVM)
         .build()
     )
     assert node.model == "root"
@@ -192,6 +209,7 @@ def test_with_default_services_returns_new_builder_instance() -> None:
         HierarchicalVMBuilder[str, HierarchicalVM[str, Any]]()
         .model("root")
         .children_factory(lambda _parent: [])
+        .vm_factory(HierarchicalVM)
     )
     b2 = b1.with_default_services()
     assert b1 is not b2

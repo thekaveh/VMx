@@ -186,9 +186,11 @@ version that its own feature surface implements.
 | `VMx.Notifications`                    | 1.2.0   | 3.30.x |
 
 The **Spec** column is the spec revision that each companion's own feature
-surface implements. It is not the core dependency floor: both companions
-reference the `VMx` 3.30.0 core project and pack with a `VMx >= 3.30.0` NuGet
-dependency.
+surface implements. It is not the core dependency: both companions reference
+the `VMx` 3.30.0 core project. `VMx.Extensions.DependencyInjection` packs with
+the minimum `VMx >= 3.30.0`. `VMx.Notifications` calls `VMx` internals, so it
+packs with `VMx` `[3.30.0, 4.0.0)` and accepts only the VMx major it was built
+against. Each VMx major needs a `VMx.Notifications` release (ADR-0411).
 
 The DI companion is at packaging-only patch 2.1.1 because the historical core
 tag `csharp-v2.1.0` is immutable. Companion releases now use the

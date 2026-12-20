@@ -392,6 +392,22 @@ usage error, with `g` and `leaf` both `Destructed`
 
 > Normatively defined in `02-lifecycle.md §6.1`. See ADR-0255.
 
+### LIFE-025 — Member registration refuses a view-model that has an owner
+
+**Given** a constructed composite `container` with a child `child`, and leaf VMs
+`leaf`, `other` and `shared`, where `other` registered `shared` twice
+**When** `leaf` registers `child`, `leaf` registers `shared`, and `child`
+registers `container`
+**Then** the first two raise the owned-member error and the third the
+self-registration error (Swift: the refusal check reports each); none registers
+**And** after `leaf.dispose()`, `child` is `Constructed` in `container` and
+`shared` keeps its status; `child.dispose()` leaves `container` `Constructed`
+**And** `other.dispose()` disposes `shared`
+**And** in Rust, dropping a child and its container after the refused cycle
+frees both
+
+> Normatively defined in `02-lifecycle.md §7.1`. See ADR-0403.
+
 ______________________________________________________________________
 
 ## 4. Message hub (`HUB-NNN`)
@@ -1433,6 +1449,21 @@ its status and parent
 
 (Added in spec 3.30.0 per ADR-0224 and ADR-0226.)
 
+### AGG-009 — An aggregate refuses a registered member, and no failed population disposes it
+
+**Given** a leaf VM `holder` that registered a leaf VM `member` with the
+member-disposal helper, and a fresh leaf VM `fresh`
+**When** an `AggregateVM2` whose factories return `member` and `fresh` is
+constructed
+**Then** the ownership preflight refuses the population with the error for an
+owned component, `member` keeps its status, and `fresh` is `Disposed`
+**And** in C#, Python, TypeScript and Rust, when the first factory returns
+`member` and the second fails (a throw, or a panic in Rust), the failure
+propagates and `member` keeps its status
+**And** `holder.dispose()` disposes `member`
+
+(Added in spec 3.30.0 per ADR-0407.)
+
 ______________________________________________________________________
 
 ## 11. Forwarding (`FWD-NNN`)
@@ -1669,6 +1700,28 @@ three times
 **Then** it returns `A` and does not invoke `B`'s factory
 **When** the factory then returns a valid snapshot
 **Then** `walk(root)` yields `root`, `A`, `B` and the new children
+
+### UTIL-005 — `walk` yields a node once per path that reaches it
+
+**Given** a tree `root` with child `n`, both materialized, a `CompositeVM` `favorites` that holds `n`, and a `CompositeVM` `app` with children `[root, favorites]`
+**When** `walk(app)` is materialized
+**Then** the sequence is `[app, root, n, favorites, n]`
+**And** `find(app, x => x is n)` returns `n`
+
+> Spec: `13-tree-utilities.md` §2, ADR-0401. Rust refuses to add `n` to
+> `favorites` with `InconsistentParent` (ADR-0009 §2.46), so `n` has one path.
+
+### UTIL-006 — A view-model contributes children through its tree-children hook
+
+**Given** a view-model `Panel` that is not a container, aggregate or `HierarchicalVM` and whose
+tree-children hook yields `A` then `B`, where `A`'s hook yields `C`, and a plain view-model `D`
+**When** `walk(Panel)`, `find(Panel, name == "C")`, `walk_expanded(Panel)` and `walk(D)` run
+**Then** `walk` yields `Panel, A, C, B`; `find` returns `C`; `walk_expanded` yields the same as `walk`;
+and `walk(D)` yields only `D`
+
+> Spec: `13-tree-utilities.md` §2 and §5, ADR-0402. The hook is C#
+> `IEnumerable<IComponentVM>`, Python `__iter__`, TypeScript `[Symbol.iterator]`,
+> Swift `TreeChildrenProviding` and Rust `TreeNode::try_children_nodes`.
 
 ______________________________________________________________________
 
@@ -2664,6 +2717,20 @@ and `RemainingTime` and `Opacity` are still 60 s and 1.0
 
 > Spec: `16-notifications.md` §6, ADR-0320.
 
+### NOTIF-027 — A post from synchronous code needs no event loop or async runtime — spec v3.30.0
+
+**Given** a `NotificationHub` with a `Pending` subscriber, and a calling thread
+with no running event loop or async runtime
+**When** a synchronous function posts a `Notification` `n`
+**Then** the call returns without raising
+**And** the latest `Pending` value contains `n`
+**And** a post of `n` to `NullNotificationHub` from the same function returns
+without raising
+
+Swift posts with `postWithoutWaiting(_:)`.
+
+> Spec: `16-notifications.md` §2.1 and §3, ADR-0406.
+
 ______________________________________________________________________
 
 ## 20. CompositeVM additions and SearchableState (`COMP-NNN`, `SRCH-NNN`)
@@ -3319,6 +3386,26 @@ still the one named when the prompt opened.
 
 > Spec: `06-composite-vm.md` §9, ADR-0333.
 
+### COMP-066 — A deferred batch Reset failure after a failed operation takes the stream-fed route
+
+Per spec/06-composite-vm.md §4.1, spec/03-messages.md §3.6 rule 4, and ADR-0266 and ADR-0408.
+
+**Given** a `CompositeVM<VM>` `p` built with `AutoConstructOnAdd(true)`, with constructed
+children `X` and `Y`, and a batch scope on `p` with one `Move`
+**And** a publication of `p`'s `Reset` that fails: a local `Reset` subscriber that raises in
+C# and Python, a hub `Send` of the `Reset` message that throws in TypeScript, and a publish
+cycle that makes the hub panic in Rust
+**And** a child `V` whose construct hook disposes the batch and then fails
+**When** `p.Add(V)` is called
+**Then** the add fails with the construct hook's failure, and `V` is not a child of `p`
+**And** the deferred `Reset` is delivered once
+**And** the `Reset` failure takes the stream-fed route: C# discards it, Python logs one
+`ERROR` record whose `vmx_channel` is `CompositeVM.collection_changed`, TypeScript reports it
+through `config.onUnhandledError`, and Rust re-raises the panic after the transaction window
+closes
+**And** in Swift, where subscribers cannot fail, the failed add delivers the deferred `Reset`
+once
+
 ### SRCH-001 — source signal refreshes an unchanged search term
 
 **Given** a `SearchableState` over `["one"]` with an optional source-change
@@ -3575,6 +3662,22 @@ that calls `g.Remove(W)` and records the error
 **When** `g.Add(V)` is called
 **Then** the batch's `Reset` and its hub message wait until the add's transaction ends, and are
 published after the add's own `CollectionChanged` and hub message
+
+### GRP-019 — A deferred batch Reset failure after a failed operation takes the stream-fed route
+
+Per spec/07-group-vm.md §5, spec/03-messages.md §3.6 rule 4, and ADR-0266 and ADR-0408.
+
+**Given** a `GroupVM<VM>` `g` built with `AutoConstructOnAdd(true)`, with constructed children
+`X` and `Y`, and a batch scope on `g` with one `Move`
+**And** the failing `Reset` publication of `COMP-066`, on `g`
+**And** a child `V` whose construct hook disposes the batch and then fails
+**When** `g.Add(V)` is called
+**Then** the add fails with the construct hook's failure, and `V` is not a child of `g`
+**And** the deferred `Reset` is delivered once
+**And** the `Reset` failure takes the stream-fed route of `COMP-066`; the Python record's
+`vmx_channel` is `GroupVM.collection_changed`
+**And** in Swift, where subscribers cannot fail, the failed add delivers the deferred `Reset`
+once
 
 ______________________________________________________________________
 
@@ -4606,20 +4709,22 @@ failure
 
 > Spec: `21-collections.md` §6.2 and §8, ADR-0261.
 
-### COL-094 — a failed fetch changes nothing and reaches the caller
+### COL-076 — each paging trigger publishes its property sequence in order
 
-**Given** a token pager with one loaded page and token `t1`
-**When** the next fetch fails, through the load command and through the refresh
-command
-**Then** `Items`, `CurrentToken` and `HasMore` are unchanged, and the pager
-publishes no message
-**And** the failure reaches the command's error route: C#, Python and
-TypeScript reject the awaited execute; Swift's throwing execute throws; Rust's
-`execute_async()` joins `Err`, `execute()` sends it once to `error_stream()`,
-and `refresh()` and `load_next()` return it
-**And** a later successful load commits normally
-
-> Spec: `21-collections.md` §6.2, ADR-0321.
+**Given** a `PagedComposition<TVM>` over a six-item source that it observes (Swift
+and Rust: a stored array updated by the §5.2 calls), with `PageSize` 2, and a
+recorder of its property-change names
+**When** the same `PageSize` is written and a previous-page move runs on the
+first page
+**Then** nothing is recorded
+**And** setting `PageSize` to 3 records `PageSize`, `IsPagingEnabled`,
+`PageCount`, `CurrentPageIndex`, `Items`
+**And** a next-page move records `CurrentPageIndex`, `Items`
+**And** a delivered source change that keeps the page count records
+`PageCount`, `Items`
+**And** a delivered source change that clamps the index records `PageCount`,
+`CurrentPageIndex`, `Items`
+**And** `Count` is never recorded; names follow the flavor idiom (chapter 21 §5.7)
 
 ### COL-077 — a token pager never disposes the items it holds or drops
 
@@ -4631,6 +4736,17 @@ loaded a page of two component VMs
 `Constructed`
 
 > Spec: `21-collections.md` §6.2 and §8, ADR-0273.
+
+### COL-078 — a token-paged load of an empty page publishes no Reset
+
+**Given** a token-paged composition with collection-changed and
+property-changed subscribers
+**When** a load returns a page with no items and a terminal token
+**Then** no collection event is emitted
+**And** the `Items`, `CurrentToken` and `HasMore` property notifications are
+emitted in that order, and `HasMore` is false
+
+> Spec: `21-collections.md` §6.2 and §8, ADR-0287.
 
 ### COL-079 — cleanupItem runs once for each displaced and each held item
 
@@ -4782,6 +4898,21 @@ stream, and appends `"b"` to the list
 
 > Spec: `21-collections.md` §3.7 and §8, ADR-0313.
 
+### COL-094 — a failed fetch changes nothing and reaches the caller
+
+**Given** a token pager with one loaded page and token `t1`
+**When** the next fetch fails, through the load command and through the refresh
+command
+**Then** `Items`, `CurrentToken` and `HasMore` are unchanged, and the pager
+publishes no message
+**And** the failure reaches the command's error route: C#, Python and
+TypeScript reject the awaited execute; Swift's throwing execute throws; Rust's
+`execute_async()` joins `Err`, `execute()` sends it once to `error_stream()`,
+and `refresh()` and `load_next()` return it
+**And** a later successful load commits normally
+
+> Spec: `21-collections.md` §6.2, ADR-0321.
+
 ### COL-095 — each selection-set operation emits once, and nothing when unchanged
 
 **Given** an empty `SelectionSet` with a `Changed` subscriber
@@ -4813,35 +4944,23 @@ returned false, and `Items` is empty and `Count` is 0
 
 > Spec: `21-collections.md` §11.4 and §8, ADR-0324.
 
+### COL-098 — a failing ChangeSet or SelectionSet subscriber does not stop the others
+
+**Given** a `ChangeSet` with two `Pending` subscribers A then B, where A fails on its
+first signal, and a `SelectionSet` with two `Changed` subscribers C then D, where C
+fails on its first value
+**When** key 1 is marked added, the set is taken, and key 2 is marked added
+**And** key 1 is added to the selection set, then key 2
+**Then** A and B each received two signals, and C and D each received two values
+**And** C# and Python raised the first failure from the first mark and the first add,
+after both subscribers ran, while TypeScript and Rust returned normally
+
+A flavor whose subscribers cannot fail (Swift) asserts that every subscriber receives
+each signal and value.
+
+> Spec: `03-messages.md` §3.6, `21-collections.md` §10.3 and §11.2, ADR-0398.
+
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
-
-### COL-078 — a token-paged load of an empty page publishes no Reset
-
-**Given** a token-paged composition with collection-changed and
-property-changed subscribers
-**When** a load returns a page with no items and a terminal token
-**Then** no collection event is emitted
-**And** the `Items`, `CurrentToken` and `HasMore` property notifications are
-emitted in that order, and `HasMore` is false
-
-> Spec: `21-collections.md` §6.2 and §8, ADR-0287.
-
-### COL-076 — each paging trigger publishes its property sequence in order
-
-**Given** a `PagedComposition<TVM>` over a six-item source that it observes (Swift
-and Rust: a stored array updated by the §5.2 calls), with `PageSize` 2, and a
-recorder of its property-change names
-**When** the same `PageSize` is written and a previous-page move runs on the
-first page
-**Then** nothing is recorded
-**And** setting `PageSize` to 3 records `PageSize`, `IsPagingEnabled`,
-`PageCount`, `CurrentPageIndex`, `Items`
-**And** a next-page move records `CurrentPageIndex`, `Items`
-**And** a delivered source change that keeps the page count records
-`PageCount`, `Items`
-**And** a delivered source change that clamps the index records `PageCount`,
-`CurrentPageIndex`, `Items`
-**And** `Count` is never recorded; names follow the flavor idiom (chapter 21 §5.7)
 
 ### HIER-001 — Recursive generic constraint compiles
 
@@ -4986,6 +5105,12 @@ but no `Model`
 `ChildrenFactory`
 **When** `.Build()` is called
 **Then** the exception message identifies `ChildrenFactory`
+
+**Given** a builder configured with `Model(m)` + `ChildrenFactory(f)` +
+`Services(hub, dispatcher)` but no VM factory, in a flavor that has one (C#,
+Python, TypeScript, Swift)
+**When** `.Build()` is called
+**Then** the exception message identifies the VM factory
 
 ### HIER-016 — `HierarchicalVMBuilder<M, VM>` repeated identical Build calls
 
@@ -5398,6 +5523,20 @@ and no message is published
 ones included, and neither read throws
 
 > Spec: `18-hierarchical-vm.md` §4.1 and §9, ADR-0337.
+
+### HIER-052 — A tree node can also be a composite child and its `Current`
+
+**Given** a tree `root` with child `a`, both materialized, and a constructed `CompositeVM` `favorites`
+**And** `a.CanSelect()` is `false` while only the tree holds `a`
+**When** `favorites.Add(a)`, `a.Construct()` and `a.Select()` run
+**Then** `favorites.Current` is `a`, `a.IsCurrent` is `true`, and `a`'s tree parent is `root`
+**When** `favorites.Remove(a)` runs
+**Then** `favorites.Current` is null, `a.IsCurrent` is `false`, `a` is not `Disposed`, and `root.Children` still contains `a` with tree parent `root`
+**When** `favorites.Add(a)` and `favorites.Dispose()` run
+**Then** `a` is `Disposed`, and `root.Children` still contains `a` with tree parent `root`
+
+> Spec: `18-hierarchical-vm.md` §10, ADR-0401. Rust refuses `favorites.Add(a)`
+> with `InconsistentParent`, and `a` keeps its tree parent (ADR-0009 §2.46).
 
 ## 26. DIA — IDialogService (chapter 19) — spec v2.1
 
@@ -7077,6 +7216,16 @@ retained value, `Ready`, and `Error` without and with a retained value
 the fallback for the other shapes
 **And** a carried value that is the host's null value is returned, not the
 fallback
+
+### ARES-021 — A reset whose cleanup starts a load publishes one State change
+
+**Given** a `Ready(v1)` async resource VM and a counter of its `State` changes
+**And** a loader that does not complete until the test releases it
+**And** a cleanup callback that starts a load and waits until the counter sees
+that load's change
+**When** `Reset` is called
+**Then** the counter holds exactly one `State` change since the call
+**And** `State` is `Loading`
 
 ______________________________________________________________________
 
