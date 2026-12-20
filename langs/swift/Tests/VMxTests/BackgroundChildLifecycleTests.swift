@@ -114,6 +114,76 @@ final class BackgroundChildLifecycleTests: XCTestCase {
         XCTAssertEqual(g2.status, .destructed)
     }
 
+    /// A container waits for a forwarding decorator whose wrapped VM runs
+    /// its hooks in the background (spec/02 §6, spec/09 §1).
+    func testCompositeWaitsForBackgroundChildBehindDecorator() throws {
+        let inner = try ComponentVMOf<Int>.builder()
+            .name("c1")
+            .model(1)
+            .services(hub: hub, dispatcher: dispatcher)
+            .background(true)
+            .build()
+        let child = ForwardingComponentVM(inner)
+        let parent = CompositeVM<ComponentVMBase>(name: "comp", hub: hub, dispatcher: dispatcher)
+        parent.add(child)
+
+        try parent.construct()
+        XCTAssertEqual(parent.status, .constructing)
+        pump()
+        XCTAssertEqual(parent.status, .constructed)
+        XCTAssertEqual(child.status, .constructed)
+
+        try parent.destruct()
+        XCTAssertEqual(parent.status, .destructing)
+        pump()
+        XCTAssertEqual(parent.status, .destructed)
+        XCTAssertEqual(child.status, .destructed)
+    }
+
+    /// A group waits for a forwarding decorator whose wrapped VM runs its
+    /// hooks in the background (spec/02 §6, spec/09 §1).
+    func testGroupWaitsForBackgroundChildBehindDecorator() throws {
+        let inner = try ComponentVMOf<Int>.builder()
+            .name("g1")
+            .model(1)
+            .services(hub: hub, dispatcher: dispatcher)
+            .background(true)
+            .build()
+        let child = ForwardingComponentVM(inner)
+        let parent = GroupVM<ComponentVMBase>(name: "grp", hub: hub, dispatcher: dispatcher)
+        parent.add(child)
+
+        try parent.construct()
+        XCTAssertEqual(parent.status, .constructing)
+        pump()
+        XCTAssertEqual(parent.status, .constructed)
+        XCTAssertEqual(child.status, .constructed)
+
+        try parent.destruct()
+        XCTAssertEqual(parent.status, .destructing)
+        pump()
+        XCTAssertEqual(parent.status, .destructed)
+        XCTAssertEqual(child.status, .destructed)
+    }
+
+    /// A composite waits for a decorated composite whose leaf runs its hooks
+    /// in the background (spec/02 §6, spec/09 §1).
+    func testCompositeWaitsForDecoratedCompositeWithBackgroundLeaf() throws {
+        let leaf = background("leaf")
+        let inner = CompositeVM<ComponentVM>(name: "inner", hub: hub, dispatcher: dispatcher)
+        inner.add(leaf)
+        let decorated = ForwardingCompositeVM(inner)
+        let outer = CompositeVM<ComponentVMBase>(name: "outer", hub: hub, dispatcher: dispatcher)
+        outer.add(decorated)
+
+        try outer.construct()
+        XCTAssertEqual(outer.status, .constructing)
+        pump()
+        XCTAssertEqual(outer.status, .constructed)
+        XCTAssertEqual(decorated.status, .constructed)
+        XCTAssertEqual(leaf.status, .constructed)
+    }
+
     func testAggregateWaitsForBackgroundComponents() throws {
         let aggregate = AggregateVM2<ComponentVM, ComponentVM>(
             name: "agg", hub: hub, dispatcher: dispatcher,
