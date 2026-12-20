@@ -643,7 +643,8 @@ Reference code: `prototype/src/graph.ts` (`change`).
     like hand-written ones.
   - A flush delivers synchronously, at the send that caused it. Flushes nest at
     most 32 deep. Past that depth the entries keep their queue order, and the
-    development bound (R9.6) applies.
+    development bound (R9.6) applies. A delivery that a flush makes
+    counts toward the R9.6 bound of the active drain.
   - A send of a VM with nothing queued costs one lookup: the drain keeps a count
     of queued announcements per VM.
 

@@ -3,7 +3,7 @@ import { captureRxUnhandledErrors } from "../../setup.js";
 import { MessageHub } from "../../../src/index.js";
 import { setReactiveDevelopmentDiagnostics } from "../../../src/reactive/diagnostics.js";
 import { ReactiveOverflowError } from "../../../src/reactive/errors.js";
-import { flushProducer, writeSources } from "../../../src/reactive/graph.js";
+import { flushProducer, type NodeOwner, ReactiveNode, writeSources } from "../../../src/reactive/graph.js";
 import {
   activateForTest,
   computedNode,
@@ -254,6 +254,56 @@ describe("drain (R8, R9, R16.10, R19.11)", () => {
     ]);
 
     expect(events).toEqual(["Q:q1", "P:p1", "P:p2", "raise", "effect"]);
+  });
+
+  it("R9.6, R9.8 a producer flush counts its deliveries toward the development bound", () => {
+    /** Each delivery of p1 writes p1 again; the q1 observer flushes p, so the loop runs inside one flush. */
+    const flushLoop = (diagnostics: boolean): { error: unknown; p1: unknown } => {
+      setReactiveDevelopmentDiagnostics(diagnostics);
+      const q = new TestVM("q");
+      const p = new TestVM("p");
+      const q1 = stateNode(q, "q1", 0);
+      const p1 = stateNode(p, "p1", 0);
+      q.propertyChanged.subscribe((name) => {
+        if (name === "q1") flushProducer(p.owner);
+      });
+      p.propertyChanged.subscribe((name) => {
+        const current = peek(p1) as number;
+        if (name === "p1" && current < 12_000) write(p1, current + 1);
+      });
+      const error = thrownBy(() => {
+        writeSources([
+          [q1, 1],
+          [p1, 1],
+        ]);
+      });
+      return { error, p1: peek(p1) };
+    };
+
+    const on = flushLoop(true);
+    expect(on.error).toBeInstanceOf(ReactiveOverflowError);
+    expect((on.error as Error).message).toMatch(/cycle involving: TestVM\(p\)\.p1 x10001/);
+
+    const off = flushLoop(false);
+    expect(off.error).toBeUndefined();
+    expect(off.p1).toBe(12_000);
+  });
+
+  it("R9.6 a fan-out to many view-models with one class and name is delivered in full", () => {
+    setReactiveDevelopmentDiagnostics(true);
+    let delivered = 0;
+    const nodes: ReactiveNode[] = [];
+    for (let i = 0; i < 10_001; i += 1) {
+      const owner: NodeOwner = { disposing: false, label: "Row(row)", developmentDiagnostics: true };
+      const node = new ReactiveNode("state", owner, "s", 0, Object.is);
+      node.publish = () => {
+        delivered += 1;
+      };
+      nodes.push(node);
+    }
+
+    expect(writeSources(nodes.map((node) => [node, 1] as const))).toBe(true);
+    expect(delivered).toBe(10_001);
   });
 
   it("R16.10 a failing run goes to the stream-fed route, and the drain delivers the rest of the queue", async () => {
