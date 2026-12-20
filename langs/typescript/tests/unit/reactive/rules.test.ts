@@ -170,6 +170,7 @@ describe("rules without a ported case", () => {
       kind: "announce",
       owner: vm.owner,
       key: "announce",
+      identity: {},
       run: () => {
         order.push("announce");
       },
@@ -178,6 +179,7 @@ describe("rules without a ported case", () => {
       kind: "run",
       owner: vm.owner,
       key: "run",
+      identity: {},
       run: () => {
         order.push("run");
       },
@@ -186,6 +188,7 @@ describe("rules without a ported case", () => {
       kind: "raise",
       owner: vm.owner,
       key: "raise",
+      identity: {},
       run: () => {
         order.push("raise");
       },
@@ -201,6 +204,7 @@ describe("rules without a ported case", () => {
       kind: "announce",
       owner,
       key: "queued",
+      identity: {},
       run: () => {
         delivered.push("queued");
       },

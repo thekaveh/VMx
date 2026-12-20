@@ -166,6 +166,7 @@ export class StubCommand extends Frame {
       kind: "raise",
       owner: this.owner,
       key: `${this.owner.label}:command#${String(this.index)}`,
+      identity: this,
       run: this.onRaise,
     };
   }

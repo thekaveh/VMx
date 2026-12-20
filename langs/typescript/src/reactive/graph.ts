@@ -71,6 +71,8 @@ export interface QueueEntry {
   readonly owner: NodeOwner | null;
   /** Names the entry in the overflow diagnostic (R9.6). */
   readonly key: string;
+  /** The bound counts by this field (R9.6): the node of an announcement, the frame of a raise or a run. */
+  readonly identity: object;
   run(): void;
 }
 
@@ -190,7 +192,7 @@ export abstract class ReactionFrame extends Frame {
 
   /** The run entry: delivered by the drain, and skipped when the frame is no longer dirty (R9.2). */
   runEntry(): QueueEntry {
-    return { kind: "run", owner: this.owner, key: this.key, run: () => this.process() };
+    return { kind: "run", owner: this.owner, key: this.key, identity: this, run: () => this.process() };
   }
 
   /**
@@ -702,7 +704,9 @@ function settle(): void {
   announced.sort(byHeightThenIndex);
   for (const node of announced) {
     const publish = node.publish;
-    if (publish !== null) enqueue({ kind: "announce", owner: node.owner, key: describe(node), run: publish });
+    if (publish !== null) {
+      enqueue({ kind: "announce", owner: node.owner, key: describe(node), identity: node, run: publish });
+    }
   }
 
   // (b) command raises, then (c) reaction runs, each by index (R6.6 b, c). The edges are installed at read time, so
@@ -757,16 +761,42 @@ function dequeued(entry: QueueEntry): void {
   else queuedAnnouncements.delete(entry.owner);
 }
 
-function overflowMessage(counts: ReadonlyMap<string, number>): string {
-  const repeats = [...counts.entries()]
-    .filter(([, count]) => count > 1)
-    .sort((a, b) => b[1] - a[1])
+/** How often the active drain processed one entry (R9.6). */
+interface Repetition {
+  readonly key: string;
+  count: number;
+}
+/** The repetitions of the active drain by entry identity; null while no drain runs or its bound is off. */
+let drainCounts: Map<object, Repetition> | null = null;
+/** Set when a delivery of the active drain passed the bound; the drain throws it (R9.6). */
+let drainOverflow: ReactiveOverflowError | null = null;
+
+function overflowMessage(repetitions: Iterable<Repetition>): string {
+  const repeats = [...repetitions]
+    .filter(({ count }) => count > 1)
+    .sort((a, b) => b.count - a.count)
     .slice(0, 10)
-    .map(([key, count]) => `${key} x${String(count)}`);
+    .map(({ key, count }) => `${key} x${String(count)}`);
   return (
     `Reactive drain processed one entry more than ${String(DRAIN_LIMIT)} times; cycle involving: ` +
     repeats.join(", ")
   );
+}
+
+/** Counts one delivery of the active drain (R9.6, R9.8). Returns false when the entry passed the bound. */
+function countDelivery(entry: QueueEntry): boolean {
+  if (drainOverflow !== null) return false;
+  const counts = drainCounts;
+  if (counts === null) return true;
+  let repetition = counts.get(entry.identity);
+  if (repetition === undefined) {
+    repetition = { key: entry.key, count: 0 };
+    counts.set(entry.identity, repetition);
+  }
+  repetition.count += 1;
+  if (repetition.count <= DRAIN_LIMIT) return true;
+  drainOverflow = new ReactiveOverflowError(overflowMessage(counts.values()));
+  return false;
 }
 
 /**
@@ -790,26 +820,27 @@ export function drain(): void {
   tracker = null;
   // R9.6: a cycle detector counts repetitions of one entry. One write that fans out to many distinct entries is finite
   // and is never cut; an entry that keeps coming back is. The bound applies only when the owner's diagnostics are on.
-  const counts = developmentDiagnosticsFor(bound) ? new Map<string, number>() : null;
+  drainCounts = developmentDiagnosticsFor(bound) ? new Map<object, Repetition>() : null;
   try {
     while (head < queue.length) {
       const entry = queue[head];
       head += 1;
       if (entry === undefined) continue;
       dequeued(entry);
-      if (counts !== null) {
-        const count = (counts.get(entry.key) ?? 0) + 1;
-        counts.set(entry.key, count);
-        if (count > DRAIN_LIMIT) throw new ReactiveOverflowError(overflowMessage(counts));
-      }
+      if (!countDelivery(entry)) break;
       if (entry.owner !== null && entry.owner.disposing) continue;
       try {
         entry.run();
       } catch (error) {
         reportStreamFed(error);
       }
+      // A producer flush inside the run passed the bound (R9.8).
+      if (drainOverflow !== null) break;
     }
+    if (drainOverflow !== null) throw drainOverflow;
   } finally {
+    drainCounts = null;
+    drainOverflow = null;
     // An abandoned rest of the queue (the development overflow) leaves no pending count behind.
     for (let i = head; i < queue.length; i += 1) {
       const entry = queue[i];
@@ -840,6 +871,9 @@ export function flushProducer(owner: NodeOwner): void {
     for (let i = head; i < queue.length && queuedAnnouncements.has(owner); i += 1) {
       const entry = queue[i];
       if (entry === undefined || entry.kind !== "announce") continue;
+      // Over the bound the entry stays queued and the drain throws (R9.6). The flush does not throw: it usually runs in
+      // an rxjs observer, which would report the error later instead of failing the write.
+      if (!countDelivery(entry)) break;
       queue[i] = undefined;
       dequeued(entry);
       if (entry.owner !== null && entry.owner.disposing) continue;
