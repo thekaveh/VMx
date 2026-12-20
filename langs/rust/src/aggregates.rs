@@ -573,16 +573,18 @@ macro_rules! define_fixed_aggregate {
                 let mut ids = HashSet::new();
                 let mut claims = Vec::new();
                 $(validate_fixed_aggregate_child(&$field, &mut ids, &mut claims)?;)+
-                let core = ComponentCore::new(name, hub, dispatcher);
+                let core = ComponentCore::new(stringify!($name), name, hub, dispatcher);
                 let ownership = fixed_aggregate_parent(&core, ids);
                 let parent = ownership.handle();
                 $(attach_fixed_aggregate_child(&$field, &parent);)+
-                Ok(Self {
+                let aggregate = Self {
                     core,
                     commands: Arc::new(OnceLock::new()),
                     ownership,
                     $($field: AggregateSlot::eager($field),)+
-                })
+                };
+                aggregate.set_cascade();
+                Ok(aggregate)
             }
 
             #[allow(clippy::too_many_arguments)]
@@ -593,16 +595,32 @@ macro_rules! define_fixed_aggregate {
                 dispatcher: D,
                 $($field: AggregateFactory<$T>),+
             ) -> Self {
-                let core = ComponentCore::new(name, hub, dispatcher);
+                let core = ComponentCore::new(stringify!($name), name, hub, dispatcher);
                 if let Some(hint) = hint {
                     core.set_hint(hint);
                 }
-                Self {
+                let aggregate = Self {
                     ownership: fixed_aggregate_parent(&core, HashSet::new()),
                     core,
                     commands: Arc::new(OnceLock::new()),
                     $($field: AggregateSlot::lazy($field),)+
-                }
+                };
+                aggregate.set_cascade();
+                aggregate
+            }
+
+            /// Makes the filled slots, held weakly, the container part of the
+            /// activation cascade (R4.1 step 2).
+            fn set_cascade(&self) {
+                $(let $field = Arc::downgrade(&self.$field.value);)+
+                crate::reactive::set_cascade(&self.core, move || {
+                    $(
+                        let child = $field.upgrade().and_then(|slot| lock(&slot).clone());
+                        if let Some(child) = child {
+                            crate::reactive::activate_child(&child);
+                        }
+                    )+
+                });
             }
 
             $(
@@ -675,6 +693,12 @@ macro_rules! define_fixed_aggregate {
                             return finish_with_first_error(first_error);
                         }
                         self.ownership.replace_ids(ids);
+                        // R4.2 (c): the slots populated in an activated aggregate.
+                        $(
+                            if self.$field.is_lazy() {
+                                crate::reactive::activate_added(&self.core, &$field);
+                            }
+                        )+
                         if let Err(error) = finish_with_first_error(first_error) {
                             $(self.core.notify_property_changed($property);)+
                             return Err(error);
@@ -704,6 +728,7 @@ macro_rules! define_fixed_aggregate {
 
             /// Disposes every aggregate component while preserving the first failure.
             pub fn dispose(&self) -> VmxResult<()> {
+                self.core.start_disposal();
                 let deferred = self.clone();
                 if !self.ownership.begin_dispose(move || deferred.dispose()) {
                     return Ok(());
@@ -1250,6 +1275,11 @@ macro_rules! impl_fixed_aggregate_baseline {
             /// Registers an owned cleanup action with the aggregate.
             pub fn own<F: FnOnce() + Send + 'static>(&self, cleanup: F) {
                 self.core.own(cleanup);
+            }
+
+            /// The handle of this aggregate's registered reactive state (#2126).
+            pub(crate) fn reactive(&self) -> crate::reactive::Reactive<D> {
+                crate::reactive::Reactive::new::<Self>(&self.core)
             }
 
             /// Returns the aggregate name.

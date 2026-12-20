@@ -282,11 +282,27 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                     hub.clone(),
                     NullDispatcher::new(),
                 );
+                crate::reactive::set_class(component.node_core(), "HierarchicalVm");
+                let children: Arc<Mutex<Option<HierChildren<M, N>>>> = Arc::new(Mutex::new(None));
+                // R4.1 step 2: the activation cascade reaches the materialized
+                // subtree, held weakly.
+                let materialized = Arc::downgrade(&children);
+                crate::reactive::set_cascade(component.node_core(), move || {
+                    let children = materialized
+                        .upgrade()
+                        .and_then(|children| lock(&children).clone())
+                        .unwrap_or_default();
+                    crate::reactive::activate_subtree(
+                        children,
+                        |node: &Self| node.node_core().clone(),
+                        |node: &Self| lock(&node.inner.children).clone().unwrap_or_default(),
+                    );
+                });
                 HierarchicalVmInner {
                     component,
                     commands: LazyCommands::default(),
                     node_data,
-                    children: Arc::new(Mutex::new(None)),
+                    children,
                     materializing_children: Arc::new((
                         Mutex::new(ChildrenMaterializationState::default()),
                         Condvar::new(),
@@ -597,6 +613,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         // The structure message goes first; the child's Parent message follows,
         // so a change made by a Parent subscriber is published after it (ADR-0284).
         child.publish_parent_changed();
+        // R4.2 (c): a child added under an activated node is activated.
+        if crate::reactive::is_activated(self.node_core()) {
+            crate::reactive::activate_core(child.node_core());
+        }
         Ok(())
     }
 
@@ -1185,6 +1205,14 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         // the first lazy children() access. The other four flavors assign the
         // parent silently on hydration (see the C# note in HierarchicalVM); real
         // reparents/detaches still emit via publish_parent_changed elsewhere.
+        if let Ok(children) = &committed {
+            // R4.2 (c): children that materialize under an activated node.
+            if crate::reactive::is_activated(self.node_core()) {
+                for child in children {
+                    crate::reactive::activate_core(child.node_core());
+                }
+            }
+        }
         committed
     }
 

@@ -361,6 +361,7 @@ where
     {
         let component = ComponentVm::with_services(name, hub, dispatcher);
         component.core.set_hint(hint.into());
+        crate::reactive::set_class(&component.core, "AsyncResourceVm");
         let (state, stable) = match initial {
             Some(value) => {
                 let stable = StableState::Ready(value);
