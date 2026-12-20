@@ -1539,6 +1539,40 @@ public sealed class AsyncResourceVMConformanceTests
         commandErrors.Should().BeEmpty();
     }
 
+    [Fact, Trait("Conformance", "ARES-021")]
+    public async Task ARES_021_Reset_Whose_Cleanup_Starts_A_Load_Publishes_One_State_Change()
+    {
+        using var hub = new MessageHub();
+        var release = NewSource<int>();
+        var calls = 0;
+        var stateChanges = 0;
+        Task? started = null;
+        AsyncResourceVM<int> vm = null!;
+        vm = Create(hub, _ => ++calls == 1 ? Task.FromResult(1) : release.Task, cleanup: value =>
+        {
+            if (value != 1 || started is not null) return;
+            // The load publishes Loading on this thread before its first await.
+            started = vm.LoadAsync();
+            SpinWait.SpinUntil(() => Volatile.Read(ref stateChanges) == 1, HangGuard);
+        });
+        await vm.LoadAsync();
+        vm.State.Status.Should().Be(AsyncResourceStatus.Ready);
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(vm.State)) Interlocked.Increment(ref stateChanges);
+        };
+
+        vm.Reset();
+
+        Volatile.Read(ref stateChanges).Should().Be(1);
+        vm.State.Status.Should().Be(AsyncResourceStatus.Loading);
+        started.Should().NotBeNull();
+
+        release.SetResult(2);
+        await started!.WaitAsync(HangGuard);
+        vm.Dispose();
+    }
+
     [Fact, Trait("Conformance", "ARES-018")]
     public async Task ARES_018_Seeded_VM_Starts_Ready_Without_Loading()
     {

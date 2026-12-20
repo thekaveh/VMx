@@ -10,9 +10,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
+
+Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
+
 Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
 
 Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
+
+- `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current`, and `walk` yields a node once per path (ADR-0401, #1960).
+
+- `UTIL-006` conformance test: `walk`, `find` and `walkExpanded` read the children of a view-model that is not a container from its `[Symbol.iterator]`, its tree-children hook, and a view-model without one is a leaf (spec/13 §2, ADR-0402, #1612).
+
+Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
+
+Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592).
 
 - `npm run check:size` and per-entry gzip size budgets (`size-budgets.json`), checked in CI (#1720).
 
@@ -87,6 +99,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 - `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
 
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
+
+- `ARES-021` conformance test: a `reset()` whose cleanup callback starts a load publishes one `state` change, the load's own (ADR-0410, #2747). No source change: TypeScript already published only while the reset was the latest change.
 
 - `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
 
@@ -285,7 +299,7 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - `isPropertyChanged`, `isCollectionChanged` and `isConstructionStatusChanged` also match a message from a second copy of the package by its exact own fields; `whenPropertyChanged`, `propertyValueChangedMessagesFor`, the testing recorders and the DevTools classifier classify through them (ADR-0342, #1666).
 
-- Container membership checks use an identity index (#2503).
+- Container membership checks use an identity index (#2503). `containsChild`, `selectChild`, the `current` setter and the population join read the index, not the protected `_children` array. A subclass that assigns or mutates `_children` changes iteration but not these checks. Change children only through the container's methods.
 
 - `clear()` on an empty `ObservableDictionary`, `CompositeVM` or `GroupVM` no longer raises a local `Reset`, publishes a hub `Reset` or dirties a batch (ADR-0292, #1781).
 
@@ -401,6 +415,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - `MessageHub.messages` returns one cached `Observable` instead of building a new one on every read, and a subscription no longer adds a second rxjs subscriber layer. Delivery order and subscriber isolation are unchanged (#2499).
 
+- Every exported class has a doc comment, so editors show a description on hover (#1683).
+
 ### Deprecated
 
 - The owning-parent members of `CompositeVMBase` (`owner`, `ownerParent`,
@@ -424,8 +440,13 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
   to `factory6` stay as `@deprecated` constructor overloads, which 4.0.0
   removes. The option types `ComponentVMOfInit`, `CompositeVMInit`,
   `CompositeVMOfInit`, `GroupVMInit` and `AggregateVMInit` are exported (#2559).
+- The tree walks' `components()` route for view-models that are not VMx aggregates: `walk`, `walkExpanded` and `find` still read a `components()` function from a view-model that has no `[Symbol.iterator]`. Use `[Symbol.iterator]` to list a view-model's children; `@thekaveh/vmx` 4.0 removes the route (ADR-0009 §2.47, ADR-0402, #1612, #2788).
 
 ### Fixed
+
+A fixed aggregate slot refuses a view-model that another view-model registered with `ownMember`, with the `Error` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
+
+`ownMember` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, and an owner above the registering view-model, with an `Error`; a refused call registers nothing. Each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 
 `DerivedProperty` keeps its last value and stays subscribed when its transform or source fails; the failure is reported on the stream-fed route (spec 15 §4.2, ADR-0358, #374). No version bump: no public API changes.
 
@@ -1047,6 +1068,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 - `attachMany` rejects a resent parked item once when its key or parent-key selector fails, in the classify phase and in the index phase. Before, the parked copy and the incoming copy each got a `SelectorFailed` rejection (`HIER-029`, ADR-0281, #2739).
 
 - `DecoratorCommand.blockedReason`, `ConfirmationDecoratorCommand.blockedReason` and `CompositeCommand.blockedReason` return `null` when a reason read disposes the wrapper. Before, they returned that reason (spec 04 §8.4, #2552, #2740).
+
+- A `CompositeVM` or `GroupVM` batch `Reset` that waited for a membership transaction, and whose publication failed after the operation that ended the transaction failed, is now reported through rxjs `config.onUnhandledError`. The operation's own error is still the one thrown. Before, the publication failure, such as a hub `send` that throws, was dropped (spec 06 §4.1, spec 07 §5, ADR-0408, `COMP-066`, `GRP-019`, #2592).
 
 ### Documentation
 

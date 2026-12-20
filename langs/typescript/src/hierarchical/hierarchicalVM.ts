@@ -1066,6 +1066,7 @@ function hierarchicalVMBuilderDefaults<
   };
 }
 
+/** Builds a {@link HierarchicalVM}. Its build() validates the required fields (spec/10-builders.md). */
 export class HierarchicalVMBuilder<
   TModel,
   TVM extends HierarchicalVM<TModel, TVM>,

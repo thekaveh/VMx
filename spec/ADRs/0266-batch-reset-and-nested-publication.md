@@ -1,6 +1,6 @@
 # ADR 0266 — A batch Reset waits for an open membership transaction
 
-- **Status:** Accepted
+- **Status:** Accepted (item 7 amended by ADR-0408)
 - **Date:** 2026-12-05
 - **Spec version:** 3.30.0 (chapter 06 §4.1 and §4.2; chapter 07 §1.1 and §5; `COMP-055` and `GRP-018`)
 - **Related:** [ADR-0264](0264-nested-structural-calls-during-container-publication.md) (Option A; this ADR decides its section 5 gap),

@@ -148,7 +148,9 @@ normally, if any mutations occurred a single
 scope or for a batch without mutations (`GRP-013`). Nested batches are
 ref-counted. The outermost completion raises the `Reset` and its hub message while
 it holds the membership transaction. If a transaction is already open when the batch
-completes, the `Reset` is deferred until it ends (chapter 06 §4.1, ADR-0266).
+completes, the `Reset` is deferred until it ends (chapter 06 §4.1, ADR-0266). When the
+operation that ends the transaction failed, its own failure is raised, and a failure of the
+deferred `Reset` goes to the stream-fed route of chapter 03 §3.6 rule 4 (ADR-0408).
 
 A same-index move is not a mutation and does not dirty the batch. A non-no-op
 move inside a batch contributes to the one outer `Reset`. `Clear()` on an empty
@@ -179,6 +181,7 @@ behavior of each ID.
 | `GRP-015`                       | §2 and §4 the construct walk counts members only                     |
 | `GRP-016`, `GRP-017`            | §1.1 atomic child ownership transfer (ADR-0187, ADR-0218)            |
 | `GRP-018`                       | §1.1 publication, §5 batch exit                                      |
+| `GRP-019`                       | §5 batch exit after a failed operation (ADR-0408)                    |
 | `COMP-038`..`COMP-041`          | §1.1 transfer, rejection and rollback (chapter 06 §4.2)              |
 | `COMP-049`                      | §1 disposal during publication (ADR-0190)                            |
 | `COMP-057`                      | §1.2 membership changes after disposal (chapter 06 §4.4)             |

@@ -1,8 +1,3 @@
-/**
- * CompositeVM<VM> — non-modeled composite viewmodel.
- *
- * See spec/06-composite-vm.md.
- */
 import { CompositeVMBase } from "./compositeVMBase.js";
 import { ComponentVMBase } from "../components/componentVMBase.js";
 import type { IMessageHub } from "../services/messageHub.js";
@@ -31,6 +26,11 @@ export interface CompositeVMInit<VM extends ComponentVMBase> {
   onCurrentChanged?: ((vm: VM | null) => void) | null;
 }
 
+/**
+ * CompositeVM<VM> — non-modeled composite viewmodel.
+ *
+ * See spec/06-composite-vm.md.
+ */
 export class CompositeVM<VM extends ComponentVMBase> extends CompositeVMBase<VM> {
   readonly #childrenFactory: (() => Iterable<VM>) | null;
 
@@ -181,6 +181,7 @@ function compositeVMBuilderDefaults<VM extends ComponentVMBase>(): CompositeVMBu
   };
 }
 
+/** Builds a {@link CompositeVM}. Its build() validates the required fields (spec/10-builders.md). */
 export class CompositeVMBuilder<VM extends ComponentVMBase> {
   #state: Readonly<CompositeVMBuilderState<VM>>;
 

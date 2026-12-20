@@ -63,6 +63,11 @@ open class ForwardingCompositeVM<Child: ComponentVMBase>: CompositeVM<Child> {
     open override var propertyChanged: AnyPublisher<String, Never> {
         _wrapped.propertyChanged
     }
+    /// The wrapped VM runs the lifecycle hooks, so its publisher carries a
+    /// background hook failure (ADR-0409).
+    open override var backgroundErrors: AnyPublisher<Error, Never> {
+        _wrapped.backgroundErrors
+    }
 
     /// Raises `propertyName` on the wrapped VM's local channel only. The
     /// decorator's `propertyChanged` is the wrapped VM's publisher, so the

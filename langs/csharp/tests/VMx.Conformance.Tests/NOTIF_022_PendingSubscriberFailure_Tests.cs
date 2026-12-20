@@ -1,4 +1,5 @@
 using FluentAssertions;
+using VMx.Internal;
 using VMx.Notifications;
 using Xunit;
 
@@ -85,8 +86,15 @@ public class NOTIF_022_PendingSubscriberFailure_Tests
         });
         threadA.Start();
         entered.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue("thread A entered its delivery");
-        var postB = Task.Run(() => { hub.Post(n2); });
-        Thread.Sleep(100); // let thread B queue behind thread A's delivery
+        var threadBId = 0;
+        var postB = Task.Run(() =>
+        {
+            Volatile.Write(ref threadBId, Environment.CurrentManagedThreadId);
+            hub.Post(n2);
+        });
+        SpinWait.SpinUntil(
+            () => WaitForGraph.Shared.IsWaitingForTesting(Volatile.Read(ref threadBId)),
+            TimeSpan.FromSeconds(5)).Should().BeTrue("thread B queues behind thread A's delivery");
         release.Set();
         threadA.Join(TimeSpan.FromSeconds(5)).Should().BeTrue();
         var finished = await Task.WhenAny(postB, Task.Delay(TimeSpan.FromSeconds(5)));

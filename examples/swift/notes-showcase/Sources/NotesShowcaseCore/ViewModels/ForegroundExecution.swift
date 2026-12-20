@@ -1,5 +1,6 @@
 import VMx
 
+// docs-snippet:start swift-foreground-hop
 /// Bridges VM state work onto the injected foreground dispatcher and resumes
 /// only after the work has completed. The example keeps UI executor policy in
 /// the host dispatcher instead of imposing `MainActor` on VMx protocols.
@@ -13,6 +14,7 @@ func performOnForeground<Value: Sendable>(
         }
     }
 }
+// docs-snippet:end swift-foreground-hop
 
 func performThrowingOnForeground<Value: Sendable>(
     using dispatcher: Dispatcher,

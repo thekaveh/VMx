@@ -1,10 +1,10 @@
+import { ConstructionStatus } from "./status.js";
+
 /**
  * StatusTransitionError — raised when a lifecycle operation is forbidden.
  *
  * See spec/02-lifecycle.md §Invariants 3 and 5.
  */
-import { ConstructionStatus } from "./status.js";
-
 export class StatusTransitionError extends Error {
   readonly currentStatus: ConstructionStatus;
   readonly attemptedOperation: string;

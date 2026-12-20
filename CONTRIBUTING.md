@@ -253,7 +253,7 @@ uv --project langs/python run python tools/check-python-interpreter.py --venv la
 # mdformat --check of the tracked spec/ and docs/ pages and the release CHANGELOGs, with CI's exclusions.
 git ls-files 'spec/*.md' 'docs/*.md' \
   ':(glob)langs/*/CHANGELOG.md' 'packages/react/CHANGELOG.md' \
-  | grep -Ev '^(docs/content/examples/rust-tui-notes-showcase\.md|docs/content/primitives/(command-families|services-messages-dispatching)\.md|docs/content/primitives/viewmodel-families/(composite-family|forwarding-wrapper-family|hierarchical-family)\.md|docs/content/primitives/viewmodel-families/specialized/(confirmation-vm|discriminator-vm|form-vm|modal-vm|notification-vm)\.md)$' \
+  | grep -Ev '^(docs/content/architecture/lifecycle-messaging\.md|docs/content/examples/rust-tui-notes-showcase\.md|docs/content/primitives/(command-families|services-messages-dispatching)\.md|docs/content/primitives/viewmodel-families/(composite-family|forwarding-wrapper-family|hierarchical-family)\.md|docs/content/primitives/viewmodel-families/specialized/(confirmation-vm|discriminator-vm|form-vm|modal-vm|notification-vm)\.md)$' \
   | xargs uv --project langs/python run \
       --with "mdformat==0.7.22" --with "mdformat-gfm==1.0.0" --with "mdformat-tables==1.0.0" \
       python tools/check-python-interpreter.py --tool-context -- -m mdformat --check

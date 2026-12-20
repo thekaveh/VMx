@@ -29,6 +29,45 @@ The core message families are:
   (containers: one message per local change, and one `Reset` per batch that
   changes the collection, ADR-0142)
 
+### 6.6.2.1. Passing Services At A Composition Root
+
+Builders of root VMs require a hub and a dispatcher. VMx has no default
+dispatcher on them (ADR-0412), because the scheduler is the host's choice.
+
+Create the hub and the dispatcher once, at the composition root. Then apply
+them to each root builder with a helper:
+
+<!-- checked-snippet: langs/typescript/tests/unit/compositionRootServicesRecipe.test.ts#composition-root-services -->
+
+```ts
+interface AcceptsServices<B> {
+  services(hub: IMessageHub, dispatcher: IDispatcher): B;
+}
+
+// Created once at the composition root.
+function createAppServices(dispatcher: IDispatcher = RxDispatcher.immediate()) {
+  const hub = new MessageHub();
+  return {
+    hub,
+    dispatcher,
+    apply<B extends AcceptsServices<B>>(builder: B): B {
+      return builder.services(hub, dispatcher);
+    },
+  };
+}
+```
+
+The other flavors use the same pattern:
+
+- C#: call `builder.Services(hub, dispatcher)` inside a static helper, or call
+  `Services(IServiceProvider)` with dependency injection.
+- Python:
+  `def with_app_services(builder): return builder.services(hub, dispatcher)`.
+- Swift and Rust: a helper that calls `services(hub, dispatcher)`.
+
+Members registered with `member()` take the owner's dispatcher (ADR-0236;
+#669 implements it). The helper is only for VMs that the host builds itself.
+
 ## 6.6.3. Lifecycle And Messaging
 
 Important runtime rules from the spec:
@@ -141,6 +180,86 @@ action on it. The action runs where the scheduler runs it, never through
 `IDispatcher`. A host that needs UI-thread delivery passes a UI scheduler.
 See [Delayed Work By Flavor](state-reactive-helpers.md#6532-delayed-work-by-flavor)
 for the schedulers and recipes.
+
+### 6.6.3.3. Returning To The Foreground After Awaited Work
+
+VMx does not move a continuation back to the foreground (spec/11 §3.1,
+ADR-0195). After awaited work, schedule the state change on the dispatcher's
+foreground target. The view-model may be disposed before the work runs, so
+check its status first. The immediate and null dispatchers run the work
+inline. VMx adds no helper for this hop (ADR-0420).
+
+=== "C#"
+
+    ```csharp
+    var notes = await _store.LoadAsync(id, ct).ConfigureAwait(false);
+    Dispatcher.Foreground.Schedule(() =>
+    {
+        if (Status == ConstructionStatus.Disposed) return; // the hop can run after dispose
+        Notes = notes;
+    });
+    ```
+
+=== "Python"
+
+    ```python
+    notes = await self._store.load(note_id)
+
+    def apply(_scheduler: object, _state: object) -> None:
+        if self.status is ConstructionStatus.DISPOSED:
+            return
+        self.notes = notes
+
+    self._dispatcher.foreground.schedule(apply)
+    ```
+
+=== "TypeScript"
+
+    ```typescript
+    const notes = await this.#store.load(noteId);
+    this._dispatcher.foreground.schedule(() => {
+      if (this.status === ConstructionStatus.Disposed) return;
+      this.notes = notes;
+    });
+    ```
+
+=== "Swift"
+
+    Swift view-models that await work can copy this bridge from the flagship;
+    it resumes after the foreground work ran.
+
+    <!-- checked-snippet: examples/swift/notes-showcase/Sources/NotesShowcaseCore/ViewModels/ForegroundExecution.swift#swift-foreground-hop -->
+
+    ```swift
+    /// Bridges VM state work onto the injected foreground dispatcher and resumes
+    /// only after the work has completed. The example keeps UI executor policy in
+    /// the host dispatcher instead of imposing `MainActor` on VMx protocols.
+    func performOnForeground<Value: Sendable>(
+        using dispatcher: Dispatcher,
+        _ work: @escaping () -> Value
+    ) async -> Value {
+        await withCheckedContinuation { continuation in
+            dispatcher.scheduleForeground {
+                continuation.resume(returning: work())
+            }
+        }
+    }
+    ```
+
+    Inside the work, check `status == .disposed` before you change state.
+
+=== "Rust"
+
+    ```rust
+    let notes = store.load(note_id)?; // on a worker thread
+    let target = vm.clone();
+    dispatcher.dispatch(Box::new(move || {
+        if target.status() == ConstructionStatus::Disposed {
+            return;
+        }
+        target.set_notes(notes);
+    }));
+    ```
 
 ## 6.6.4. Cross-Language Surface
 

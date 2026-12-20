@@ -1,8 +1,3 @@
-/**
- * AggregateVM3<VM1, VM2, VM3> — arity-3 aggregate viewmodel.
- *
- * See spec/08-aggregate-vm.md.
- */
 import { ComponentVMBase } from "../components/componentVMBase.js";
 import { ViewModelType } from "../components/types.js";
 import type { IMessageHub } from "../services/messageHub.js";
@@ -18,6 +13,11 @@ import {
 } from "./ownership.js";
 import { disposeBestEffort } from "../components/disposal.js";
 
+/**
+ * AggregateVM3<VM1, VM2, VM3> — arity-3 aggregate viewmodel.
+ *
+ * See spec/08-aggregate-vm.md.
+ */
 export class AggregateVM3<
   VM1 extends ComponentVMBase,
   VM2 extends ComponentVMBase,
@@ -152,6 +152,7 @@ function aggregateVM3BuilderDefaults<VM1 extends ComponentVMBase, VM2 extends Co
   };
 }
 
+/** Builds an {@link AggregateVM3}. Its build() validates the required fields (spec/10-builders.md). */
 export class AggregateVM3Builder<
   VM1 extends ComponentVMBase,
   VM2 extends ComponentVMBase,

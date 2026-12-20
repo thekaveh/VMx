@@ -1,11 +1,11 @@
+import type { IMessage } from "./types.js";
+import { ConstructionStatus } from "../lifecycle/status.js";
+
 /**
  * ConstructionStatusChangedMessage — emitted on every legal lifecycle transition.
  *
  * See spec/03-messages.md §ConstructionStatusChangedMessage.
  */
-import type { IMessage } from "./types.js";
-import { ConstructionStatus } from "../lifecycle/status.js";
-
 export class ConstructionStatusChangedMessage implements IMessage {
   readonly sender: object;
   readonly senderName: string;

@@ -1,8 +1,8 @@
 # 13 — Tree utilities
 
-VMx instances form a tree rooted at any `IComponentVM` and reachable through the
-children of `CompositeVM`, `GroupVM`, and `AggregateVM`. Two helpers walk that
-tree without requiring knowledge of any specific container type.
+VMx instances form a tree rooted at any `IComponentVM`, with the children that
+§2 defines. Three helpers walk that tree without requiring knowledge of any
+specific container type.
 
 This module shipped in spec v1.1.
 
@@ -21,20 +21,36 @@ Yields `root` first, then every descendant in depth-first **pre-order**:
 ```
 walk(root) =
     yield root
-    if root is CompositeVM:    for child in root.children: walk(child)
-    if root is GroupVM:        for child in root.children: walk(child)
-    if root is AggregateVMN:    for slot in root.components: if slot != null: walk(slot)
+    for child in children(root): walk(child)
+
+children(node) =
+    if node is HierarchicalVM:          node.children                  (§6)
+    elif node is CompositeVM or GroupVM: node.children
+    elif node is AggregateVMN:           non-null slots, Component1, Component2, … order
+    elif node has a tree-children hook:  the view-models the hook yields, in its order
+    else:                                none
 ```
+
+A view-model that is not a container or `HierarchicalVM` contributes children
+only through its flavor's tree-children hook: C# `IEnumerable<IComponentVM>`;
+Python `__iter__`; TypeScript `[Symbol.iterator]`; Swift
+`TreeChildrenProviding`; Rust `TreeNode::try_children_nodes` (ADR-0402).
+Python and TypeScript skip items that are not view-models. A view-model
+without a hook is a leaf and yields exactly itself. The aggregate slot accessor
+(`components()`) is not a hook (ADR-0009 §2.47 records a TypeScript 3.x
+exception). An error raised while a hook yields children propagates to the
+caller (ADR-0212).
 
 Properties:
 
-- The iteration is lazy in C#, Python, and TypeScript. Consumers MAY stop
-  iterating early without traversing the rest of the tree. Swift and Rust
-  return a materialized array or `Vec` (§4).
+- The iteration is lazy in C#, Python, and TypeScript; §4 gives the Swift and
+  Rust return shapes. Consumers MAY stop iterating early.
 - The order is deterministic given a stable children sequence. For
   `AggregateVMN`, slots are visited in `Component1, Component2, …` order;
   empty slots (`null` / `None`) are skipped.
-- A leaf `ComponentVM` yields exactly itself.
+- `walk` keeps no visited set. A node that two paths reach, such as a tree
+  node that a composite also holds (chapter 18 §10), is yielded once per path,
+  in pre-order; `find` returns the first match in that order (ADR-0401).
 
 `walk` does NOT trigger any lifecycle transition; it is a pure read.
 
@@ -84,31 +100,20 @@ walk_expanded(root) =
     yield root
     if root is IExpandable AND root.IsExpanded == false:
         return                  # do not descend
-    if root is CompositeVM:     for child in root.children: walk_expanded(child)
-    if root is GroupVM:         for child in root.children: walk_expanded(child)
-    if root is AggregateVMN:    for slot in root.components: if slot != null: walk_expanded(slot)
+    for child in children(root): walk_expanded(child)   # §2
 ```
 
 Properties:
 
-- `walk_expanded` descends into the **same container set** as `walk` — the
-  children of a `CompositeVM` / `GroupVM` **and** the non-null slots of an
-  `AggregateVMN` (in `Component1, Component2, …` order) — gated only by the
-  `IExpandable` check. The reference implementations share one descent helper
-  between `walk` and `walk_expanded`, so an aggregate-rooted (or
-  aggregate-containing) tree is traversed identically except for the expansion
-  gate. An earlier revision of this pseudocode wrote "`if root has children`",
-  which read as composites/groups only; the aggregate-slot descent the
-  implementations have always performed is now explicit (clarified in v3 via
-  ADR-0051).
+- `walk_expanded` reads children with the §2 `children` rule, gated only by
+  the `IExpandable` check.
 - A node that does NOT implement `IExpandable` is treated as always-expanded
   (i.e., the traversal descends as `walk` would).
 - A node that DOES implement `IExpandable` gates descent on `IsExpanded`:
   collapsed nodes contribute themselves to the iteration but contribute none
   of their descendants.
 - Like `walk`, the iteration is deterministic and triggers no lifecycle
-  transitions. It is lazy in C#, Python, and TypeScript; Swift and Rust return
-  a materialized array or `Vec`.
+  transitions.
 
 This helper enables tree-view consumers to render only the visible portion
 of the VM tree without writing their own descent logic.
@@ -162,10 +167,11 @@ Chapter 12 §14 holds the `UTIL` IDs, and §22 holds the `EXP` IDs. The table
 maps each ID to the rules of this chapter, and chapter 12 states the behavior
 of each ID.
 
-| IDs                    | Rules                                              |
-| ---------------------- | -------------------------------------------------- |
-| `UTIL-001`, `UTIL-002` | §2 `walk`                                          |
-| `UTIL-003`             | §3 `find`                                          |
-| `UTIL-004`             | §6.1 invalid factory output                        |
-| `EXP-005`              | §5 expand-aware traversal                          |
-| `EXP-001`..`EXP-004`   | chapter 05 §8 `ExpandableState`, which §5 composes |
+| IDs                                | Rules                                              |
+| ---------------------------------- | -------------------------------------------------- |
+| `UTIL-001`, `UTIL-002`, `UTIL-005` | §2 `walk`                                          |
+| `UTIL-006`                         | §2 tree-children hook                              |
+| `UTIL-003`                         | §3 `find`                                          |
+| `UTIL-004`                         | §6.1 invalid factory output                        |
+| `EXP-005`                          | §5 expand-aware traversal                          |
+| `EXP-001`..`EXP-004`               | chapter 05 §8 `ExpandableState`, which §5 composes |

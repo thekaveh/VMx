@@ -5,9 +5,9 @@ See spec/16-notifications.md and ADR-0013.
 
 from __future__ import annotations
 
-import asyncio
 import threading
 from collections import deque
+from concurrent.futures import InvalidStateError
 from dataclasses import dataclass, field
 from typing import Protocol, cast, runtime_checkable
 
@@ -20,6 +20,7 @@ from reactivex.internal.exceptions import DisposedException
 from vmx._subscriber_failures import FanOutBehaviorSubject
 from vmx._wait_for_graph import WAITS
 from vmx.notifications.notification import Notification
+from vmx.notifications.notification_future import NotificationFuture
 from vmx.notifications.notification_reaction import NotificationReaction
 
 
@@ -39,32 +40,12 @@ def _delivery_depth() -> int:
     return cast(int, getattr(_delivery_context, "depth", 0))
 
 
-def _complete_waiter(
-    future: asyncio.Future[NotificationReaction], reaction: NotificationReaction
-) -> None:
-    """Complete ``future`` on its owning loop; ``set_result`` is not thread-safe."""
-    if future.done():
-        return
+def _complete_waiter(future: NotificationFuture, reaction: NotificationReaction) -> None:
+    """Complete ``future`` unless a caller cancelled it; safe from any thread."""
     try:
-        future.get_loop().call_soon_threadsafe(_complete_future_if_pending, future, reaction)
-    except RuntimeError:
-        # The waiter's loop is already closed (typical shutdown ordering); the
-        # C# parity model (TrySetResult) never throws here either.
-        pass
-
-
-def _complete_future_if_pending(
-    future: asyncio.Future[NotificationReaction],
-    reaction: NotificationReaction,
-) -> None:
-    """Set ``future.set_result(reaction)`` iff the future is not already done.
-
-    Routed via ``loop.call_soon_threadsafe`` from :meth:`NotificationHub.resolve`
-    so the actual ``set_result`` call always runs on the future's owning event
-    loop thread (``asyncio.Future`` is not thread-safe).
-    """
-    if not future.done():
         future.set_result(reaction)
+    except InvalidStateError:
+        pass
 
 
 @runtime_checkable
@@ -74,8 +55,11 @@ class INotificationHub(Protocol):
     @property
     def pending(self) -> Observable[list[Notification]]: ...
 
-    def post(self, notification: Notification) -> asyncio.Future[NotificationReaction]:
-        """Posts a notification; returns a future that completes on resolve."""
+    def post(self, notification: Notification) -> NotificationFuture:
+        """Posts a notification; returns a future that completes on resolve.
+
+        Posts at once, from any thread, with or without a running event loop.
+        """
         ...
 
     def resolve(self, notification: Notification, reaction: NotificationReaction) -> None:
@@ -84,18 +68,18 @@ class INotificationHub(Protocol):
 
 
 class NotificationHub:
-    """Default INotificationHub implementation backed by asyncio.Future.
+    """Default INotificationHub implementation.
 
-    Thread-safety: :meth:`post` must be called from within a running asyncio
-    event loop (the returned future is bound to that loop). :meth:`resolve`
-    may be called from any thread; the future's ``set_result`` is scheduled
-    on the owning loop via ``call_soon_threadsafe``.
+    :meth:`post`, :meth:`resolve` and :meth:`dispose` may be called from any
+    thread, with or without a running asyncio event loop. The returned
+    :class:`NotificationFuture` can be awaited on any running loop or read with
+    ``result(timeout)``.
     """
 
     def __init__(self) -> None:
         self._lock = threading.Condition(threading.RLock())
         self._pending: list[Notification] = []
-        self._waiters: dict[Notification, asyncio.Future[NotificationReaction]] = {}
+        self._waiters: dict[Notification, NotificationFuture] = {}
         self._pending_subject: FanOutBehaviorSubject[list[Notification]] = FanOutBehaviorSubject([])
         self._disposed = False
         self._emissions: deque[_PendingEmission] = deque()
@@ -128,15 +112,13 @@ class NotificationHub:
         observer.on_completed()
         return Disposable()
 
-    def post(self, notification: Notification) -> asyncio.Future[NotificationReaction]:
+    def post(self, notification: Notification) -> NotificationFuture:
         """Post a notification and return a future that resolves on Resolve.
 
-        MUST be called from within a running asyncio event loop; raises
-        :class:`RuntimeError` otherwise. The returned future is created on
-        the running loop and is intended to be awaited from async code.
+        Posts at once, from any thread, with or without a running event loop.
+        The notification is in the pending list when the call returns.
         """
-        loop = asyncio.get_running_loop()
-        future: asyncio.Future[NotificationReaction] = loop.create_future()
+        future = NotificationFuture()
         with self._lock:
             # Post after dispose resolves PENDING and does not enqueue,
             # matching dispose()'s shutdown semantics (NOTIF-017).

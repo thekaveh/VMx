@@ -398,4 +398,23 @@ public class AsyncRelayCommandTests
         command.IsExecuting.Should().BeFalse("admission is refused when the reason function throws");
         ran.Should().BeFalse("the task must not run when the reason function throws");
     }
+
+    // spec 04 §10.1, ADR-0416: the task receives only the cancellation token.
+    [Fact]
+    public async Task ExecuteAsync_Ignores_A_Passed_Parameter()
+    {
+        var calls = 0;
+        var command = AsyncRelayCommand.Builder()
+            .Task(_ =>
+            {
+                calls++;
+                return Task.CompletedTask;
+            })
+            .Build();
+
+        await command.ExecuteAsync("note-42");
+
+        calls.Should().Be(1, "the parameter is ignored and the task runs once");
+        command.IsExecuting.Should().BeFalse();
+    }
 }

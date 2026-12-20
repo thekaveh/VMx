@@ -479,6 +479,58 @@ Disposing the modal resolves it with its cancellation result, `false`, so the ta
 command never disposes the dialog service. Keep `ConfirmationDecoratorCommand` for a command you
 did not build when one prompt per call is acceptable.
 
+### 6.3.6.4. Async Actions With An Argument
+
+`AsyncRelayCommand` has no typed-parameter variant. Its task receives only the cancellation
+channel. C# and Python accept a parameter on `Execute`, `ExecuteAsync` and `BlockedReason`, and
+ignore it (spec 04 §10.1). An async action that needs an argument reads it from view-model state,
+or each item view-model owns its own command. Each item then has its own in-flight gate, so a save
+on one row does not block the others (ADR-0416). Each `NoteVM` in the notes showcase owns its
+save command:
+
+```ts
+this.#saveCommand = this.own(
+  AsyncRelayCommand.builder()
+    .predicate(() => this.canSave(this))
+    .task(async () => { await this.#performSave(this); })
+    .build(),
+);
+```
+
+### 6.3.6.5. Running Async Steps In Order
+
+`CompositeCommand`, `PrecedeWith` and `SucceedWith` start their commands in order and do not
+wait for async work (spec 04 §8.1). To finish one async step before the next starts, await each
+step in one async command (ADR-0427):
+
+<!-- checked-snippet: langs/typescript/tests/unit/asyncStepsRecipe.test.ts#required-steps -->
+
+```ts
+function inOrder(save: IAsyncCommand, refresh: IAsyncCommand): AsyncRelayCommand {
+  return AsyncRelayCommand.builder()
+    // The sequence can start when its first step can.
+    .predicate(() => save.canExecute())
+    .task(async (signal) => {
+      // Each await waits until the step finishes. A failure rejects here,
+      // so the later step never starts.
+      await save.executeAsync(signal);
+      if (signal.aborted || !refresh.canExecute()) return;
+      await refresh.executeAsync(signal);
+    })
+    .triggers(save.canExecuteChanged)
+    .triggers(refresh.canExecuteChanged)
+    .build();
+}
+```
+
+- A failure rejects the awaited `executeAsync` and stops the sequence.
+- Cancel the sequence, not a step. A step's own `cancel()` resolves quietly, so the sequence goes
+  on. Build the step with `throwOnCancel()` if its cancellation must stop the sequence.
+- Bind the sequence's `isExecuting` for busy state.
+- The same shape works in C# (`await save.ExecuteAsync(null, token)`), Python
+  (`await save.execute_async()`) and Swift (`try await save.executeAsync()`). In Rust, start
+  each step with `as_async()` and `wait()` on its `AsyncValue` before starting the next.
+
 ## 6.3.7. Common Pitfalls
 
 - Depending on mutable state in `CanExecute` without a trigger that raises
@@ -494,6 +546,8 @@ did not build when one prompt per call is acceptable.
 - Clearing a busy flag in a `DecoratorCommand` post-action around an async command.
   The post-action runs when the work starts. Bind the async command's
   `IsExecuting`, or release resources in a `try`/`finally` inside the async task.
+- Passing an argument to `AsyncRelayCommand.ExecuteAsync` in C# or Python and
+  expecting the task to receive it.
 
 ## 6.3.8. Related Primitives
 

@@ -1,13 +1,3 @@
-/**
- * MessageHub — hot Subject-backed pub/sub stream for IMessage events.
- *
- * See spec/03-messages.md for the hub contract (HUB-001..HUB-013).
- *
- * HUB-007: a subscriber throwing in its next handler must not break other
- * subscribers or stop the hub. rxjs v7 isolates observer failures and reports
- * them through config.onUnhandledError asynchronously; tests that intentionally
- * throw opt into scoped suppression in tests/setup.ts.
- */
 import { Subject, Observable } from "rxjs";
 import { canonicalSender } from "../messages/canonicalSender.js";
 import type { IMessage } from "../messages/types.js";
@@ -44,6 +34,16 @@ const NODE_DEVELOPMENT_DIAGNOSTICS = NODE_ENV === "development" || NODE_ENV === 
 /** Test seam: reads a hub's sender-keyed route. Set by the class static block below. */
 let readRouteForTesting: ((hub: MessageHub) => ReadonlyMap<unknown, unknown>) | undefined;
 
+/**
+ * MessageHub — hot Subject-backed pub/sub stream for IMessage events.
+ *
+ * See spec/03-messages.md for the hub contract (HUB-001..HUB-013).
+ *
+ * HUB-007: a subscriber throwing in its next handler must not break other
+ * subscribers or stop the hub. rxjs v7 isolates observer failures and reports
+ * them through config.onUnhandledError asynchronously; tests that intentionally
+ * throw opt into scoped suppression in tests/setup.ts.
+ */
 export class MessageHub implements ITransactionalMessageHub {
   static {
     readRouteForTesting = (hub) => hub.#route;

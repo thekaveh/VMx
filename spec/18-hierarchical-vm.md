@@ -83,9 +83,9 @@ graph TD
 
 `HierarchicalVMBuilder<M, VM>` follows the builder rules of chapter 10
 (ADR-0035). `Build()` requires `Model`, `ChildrenFactory`, and
-`Services(hub, dispatcher)`. C#, TypeScript, and Swift also require the VM
-factory (`VmFactory` / `vmFactory`). Python's `vm_factory` is optional and
-defaults to `HierarchicalVM`, and Rust has no VM factory.
+`Services(hub, dispatcher)`. C#, Python, TypeScript, and Swift also require the
+VM factory (`VmFactory` / `vm_factory` / `vmFactory`); Rust has no VM factory
+(ADR-0404).
 
 A missing required field raises `BuilderValidationException` (C#),
 `BuilderValidationError` (Python, TypeScript, Swift), or
@@ -427,12 +427,19 @@ TreeStructureChangedMessage:
 
 ## 10. Tree selection
 
-A tree node cannot be the `Current` item of a container: its inherited
-`Select()` delegates to the container back-reference (chapter 05 §6.1), which
-tree nodes never set. A consumer that needs one current node per tree composes
-the opt-in `TreeSelection` helper on a tree node, its **root** (ADR-0164). The
+Tree attachment does not set a node's container back-reference (chapter 05
+§6.1), so a node that only a tree holds cannot be selected: its inherited
+`CanSelect()` is false and `Select()` does nothing. A tree node MAY also be
+the child of one `CompositeVM` or `GroupVM`. That container is its only owner
+(ADR-0107), and its ownership and selection rules apply: the node can be the
+composite's `Current`, and `IsCurrent` reads that composite. The tree link
+stays non-owning (ADR-0105): removing the node from the container, or
+disposing the container, does not detach it from its tree parent
+(ADR-0401). A consumer that needs one current node per tree composes the
+opt-in `TreeSelection` helper on a tree node, its **root** (ADR-0164). The
 helper adds no `HierarchicalVM` member and implements no capability on the
-nodes.
+nodes. Rust refuses the add of a node that has a tree parent with
+`InconsistentParent` (ADR-0401).
 
 ```
 TreeSelection<TVM>:                     # constructed on a root node
@@ -558,6 +565,7 @@ this chapter, and chapter 12 states the behavior of each ID.
 | `HIER-019`..`HIER-022`                                                 | §5 child-cache invalidation                                |
 | `HIER-023`..`HIER-030`, `HIER-042`..`HIER-044`, `HIER-047`, `HIER-048` | §6 key-aware batch attachment (ADR-0212, ADR-0281)         |
 | `HIER-033`..`HIER-040`                                                 | §10 tree selection (ADR-0164)                              |
+| `HIER-052`                                                             | §10 tree node as a container child (ADR-0401)              |
 | `HIER-041`                                                             | §7.1 disposed nodes (ADR-0190)                             |
 | `HIER-045`                                                             | §3 eager construction uses the child walk (ADR-0258)       |
 | `HIER-046`                                                             | §10.3 subscriber failures (ADR-0191, ADR-0277)             |

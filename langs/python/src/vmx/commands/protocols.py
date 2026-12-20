@@ -44,11 +44,11 @@ class ParameterizedCommand(Protocol[T]):
     value of type ``T``.
     """
 
-    def can_execute(self, parameter: T | None = None) -> bool:
+    def can_execute(self, parameter: T) -> bool:
         """Return whether the command can execute with the given parameter."""
         ...
 
-    def execute(self, parameter: T | None = None) -> None:
+    def execute(self, parameter: T) -> None:
         """Execute the command with the given parameter (gated on ``can_execute``)."""
         ...
 

@@ -376,7 +376,7 @@ def map_csharp(directory: Path) -> dict[tuple[str, str], set[str]]:
 def map_swift(directory: Path) -> dict[tuple[str, str], set[str]]:
     mapping: dict[tuple[str, str], set[str]] = {}
     for path in sorted(directory.rglob("*.swift")):
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = cm.mask_swift_block_comments(path.read_text(encoding="utf-8")).splitlines()
         owner = ""
         for index, line in enumerate(lines):
             declared = _SWIFT_TEST_TYPE.match(line)

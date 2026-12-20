@@ -1,6 +1,6 @@
 # ADR 0109 — Propagate lifecycle failures through C# async entry points
 
-**Status:** Accepted (2026-07-15)
+**Status:** Accepted (2026-07-15) (Swift limitation lifted by ADR-0409)
 **Spec version:** clarified in 3.22.0
 **Supersedes:** the completion-only implementation detail in
 [ADR-0008](0008-async-lifecycle-methods.md) and the C# error-routing wording in

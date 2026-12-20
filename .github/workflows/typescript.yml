@@ -26,6 +26,7 @@ on:
       - "tools/conformance_markers.py"
       - "tools/check-typescript-schema-sync.py"
       - "tools/check-typescript-api.py"
+      - "tools/check-type-doc-comments.py"
       # The npm ci steps run through this script (#1836).
       - "tools/ci-retry.mjs"
   pull_request:
@@ -103,6 +104,10 @@ jobs:
 
       - name: Lint
         run: npm run lint
+
+      - name: Check type doc comments
+        if: matrix.os == 'ubuntu-latest' && matrix.node-version == '26'
+        run: python3 ../../tools/check-type-doc-comments.py --flavor typescript
 
       - name: Build
         run: npm run build

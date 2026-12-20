@@ -11,6 +11,10 @@ export interface IDispatcher {
   readonly background: SchedulerLike;
 }
 
+/**
+ * An `IDispatcher` built from two Rx schedulers, one for foreground and one
+ * for background work. See spec/11-threading.md §1 and §2.
+ */
 export class RxDispatcher implements IDispatcher {
   readonly foreground: SchedulerLike;
   readonly background: SchedulerLike;

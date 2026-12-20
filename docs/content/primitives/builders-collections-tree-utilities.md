@@ -445,6 +445,43 @@ into the outermost Reset. If the batch body fails after replacement, the scope
 still closes, publishes that completed mutation once, and rethrows the original
 failure. This is list-local batching; it does not suppress VM container events.
 
+### 6.7.9.1. Appending Chunks And Bounded Tails
+
+To append a chunk of lines, append them inside one batch scope; the list
+publishes one Reset, then `Count` if the length changed.
+
+<!-- checked-snippet: langs/python/tests/unit/collections/test_observable_list_tail_recipe.py#observable-list-chunk -->
+
+```python
+def append_chunk(lines: ObservableList[str], chunk: list[str]) -> None:
+    with lines.batch_update():  # one Reset, then Count if the length changed
+        for line in chunk:
+            lines.append(line)
+```
+
+To keep a bounded tail, call `replace_all` once per chunk with the last `cap`
+lines; the list publishes one Reset, then `Count` only while the length grows.
+
+<!-- checked-snippet: langs/python/tests/unit/collections/test_observable_list_tail_recipe.py#observable-list-tail -->
+
+```python
+def append_tail(lines: ObservableList[str], chunk: list[str], cap: int) -> None:
+    if not chunk:
+        return  # an empty chunk publishes nothing
+    items = [*lines, *chunk]
+    lines.replace_all(items[max(len(items) - cap, 0) :])
+```
+
+The other flavors use `BatchUpdate` and `ReplaceAll` in C#, `withBatch` and
+`replaceAll` in TypeScript and Swift, and `batch_update` and `replace_all` in
+Rust.
+
+A bounded tail drops old lines; show that the head was dropped if users need
+complete history.
+
+`ObservableList` has no range append and no capacity bound
+([ADR-0421](../../../spec/ADRs/0421-observable-list-range-append-and-capacity-rejected.md)).
+
 ## 6.7.10. Paged Composition Sources
 
 In C#, Python and TypeScript, `PagedComposition` decorates a live source. The
@@ -671,6 +708,14 @@ Representative traversal contract:
 - `find(root, predicate)` returns the first match in walk order. In TypeScript,
   a type-guard predicate (`vm is T`) narrows the result to `T | null`.
 - `walk_expanded(root)` respects `IExpandable` boundaries
+- A view-model that is not a container or `HierarchicalVM` lists its children
+  through its flavor's tree-children hook: C# `IEnumerable<IComponentVM>`,
+  Python `__iter__`, TypeScript `[Symbol.iterator]`, Swift
+  `TreeChildrenProviding`, and Rust `TreeNode::try_children_nodes`. A
+  view-model without a hook is a leaf. `components()` is the aggregate slot
+  accessor, not a hook; TypeScript 3.x still reads it from any view-model, and
+  4.0 removes that route
+  ([spec/13 §2](../../../spec/13-tree-utilities.md#2-walk)).
 - `walk`, `walk_expanded`, and `find` report a children factory's invalid
   output as an error and leave the node retryable. Swift `walk`,
   `walkExpanded`, and `find` are `throws` functions, so each call needs `try`.

@@ -1,3 +1,13 @@
+import type { Observable } from "rxjs";
+
+import type { CollectionChangedEvent } from "./collectionChangedEvent.js";
+import type {
+  ItemAddedEvent,
+  ItemRemovedEvent,
+  ItemReplacedEvent,
+  ObservableList,
+} from "./observableList.js";
+
 /**
  * ReadOnlyObservableList<T> — read-only facade over an ObservableList<T>.
  *
@@ -11,17 +21,6 @@
  *
  * See spec/21-collections.md §4.2 and ADR-0193.
  */
-
-import type { Observable } from "rxjs";
-
-import type { CollectionChangedEvent } from "./collectionChangedEvent.js";
-import type {
-  ItemAddedEvent,
-  ItemRemovedEvent,
-  ItemReplacedEvent,
-  ObservableList,
-} from "./observableList.js";
-
 export class ReadOnlyObservableList<T> implements Iterable<T> {
   readonly #source: ObservableList<T>;
 

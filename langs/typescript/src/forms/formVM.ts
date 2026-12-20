@@ -1104,6 +1104,7 @@ function formVMBuilderDefaults<TM>(): FormVMBuilderState<TM> {
   };
 }
 
+/** Builds a {@link FormVM}. Its build() validates the required fields (spec/10-builders.md). */
 export class FormVMBuilder<TM> {
   #state: Readonly<FormVMBuilderState<TM>>;
 

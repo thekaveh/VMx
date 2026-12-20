@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  CompositeVM,
   ConstructionStatus,
   HierarchicalVM,
   MessageHub,
@@ -320,5 +321,42 @@ describe("HIER-046", () => {
     expect(values).toEqual(["A", "nil", "AA", "nil"]);
     expect(completed).toBe(true);
     expect(selection.current).toBeNull();
+  });
+});
+
+describe("HIER-052", () => {
+  it("a tree node can also be a composite child and its current", () => {
+    const { hub, root, a } = buildTree();
+    const favorites = CompositeVM.builder<Node>()
+      .name("favorites")
+      .services(hub, RxDispatcher.immediate())
+      .children(() => [])
+      .build();
+    favorites.construct();
+    expect(a.canSelect()).toBe(false);
+
+    favorites.add(a);
+    a.construct();
+    a.select();
+
+    // Identity checks only: a deep equality on a node iterates its children.
+    expect(favorites.current).toBe(a);
+    expect(a.isCurrent).toBe(true);
+    expect(a.parent).toBe(root);
+
+    favorites.remove(a);
+
+    expect(favorites.current).toBeNull();
+    expect(a.isCurrent).toBe(false);
+    expect(a.status).not.toBe(ConstructionStatus.Disposed);
+    expect(root.children.includes(a)).toBe(true);
+    expect(a.parent).toBe(root);
+
+    favorites.add(a);
+    favorites.dispose();
+
+    expect(a.status).toBe(ConstructionStatus.Disposed);
+    expect(root.children.includes(a)).toBe(true);
+    expect(a.parent).toBe(root);
   });
 });

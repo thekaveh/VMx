@@ -1,8 +1,3 @@
-/**
- * AggregateVM1<VM1> — arity-1 aggregate viewmodel.
- *
- * See spec/08-aggregate-vm.md and ADR-0007.
- */
 import { ComponentVMBase } from "../components/componentVMBase.js";
 import { ViewModelType } from "../components/types.js";
 import type { IMessageHub } from "../services/messageHub.js";
@@ -13,6 +8,11 @@ import { NOT_SET, patchState } from "../builders/builderState.js";
 import { AggregateParent, replaceAggregateSlots, type AggregateVMInit } from "./ownership.js";
 import { disposeBestEffort } from "../components/disposal.js";
 
+/**
+ * AggregateVM1<VM1> — arity-1 aggregate viewmodel.
+ *
+ * See spec/08-aggregate-vm.md and ADR-0007.
+ */
 export class AggregateVM1<VM1 extends ComponentVMBase> extends ComponentVMBase {
   readonly #aggregateParent: AggregateParent;
   readonly #factory1: () => VM1;
@@ -114,6 +114,7 @@ function aggregateVM1BuilderDefaults<VM1 extends ComponentVMBase>(): AggregateVM
   };
 }
 
+/** Builds an {@link AggregateVM1}. Its build() validates the required fields (spec/10-builders.md). */
 export class AggregateVM1Builder<VM1 extends ComponentVMBase> {
   #state: Readonly<AggregateVM1BuilderState<VM1>>;
 

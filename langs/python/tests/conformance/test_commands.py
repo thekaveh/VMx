@@ -306,9 +306,7 @@ def test_CMD_013_disposed_relay_command_is_inert() -> None:
 @pytest.mark.conformance("CMD-013")
 def test_CMD_013_disposed_parameterized_relay_command_is_inert() -> None:
     called: list[int] = []
-    cmd: RelayCommandOf[int] = (
-        RelayCommandOf.builder().task(lambda p: called.append(p or 0)).build()
-    )
+    cmd: RelayCommandOf[int] = RelayCommandOf.builder().task(lambda p: called.append(p)).build()
 
     cmd.dispose()
     cmd.execute(42)
@@ -628,11 +626,11 @@ def test_CMD_025_disposing_an_idle_command_notifies_once_while_inert(kind: str) 
     if kind == "relay":
         command = RelayCommand.builder().build()
     elif kind == "relay_of":
-        command = RelayCommandOf.builder().build()
+        command = RelayCommandOf[int].builder().build()
     else:
         command = AsyncRelayCommand.builder().build()
     seen: list[bool] = []
-    command.can_execute_changed.subscribe(lambda _: seen.append(command.can_execute(None)))
+    command.can_execute_changed.subscribe(lambda _: seen.append(command.can_execute(0)))
 
     command.dispose()
     command.dispose()
@@ -741,11 +739,11 @@ def test_CMD_028_disposed_command_reports_no_reason_and_skips_the_function(kind:
         cmd = RelayCommandOf[int].builder().blocked_reason(reason).build()
     else:
         cmd = AsyncRelayCommand.builder().blocked_reason(reason).build()
-    assert cmd.blocked_reason() == "busy"
+    assert cmd.blocked_reason(0) == "busy"
     assert calls == [1]
 
     cmd.dispose()
-    assert cmd.blocked_reason() is None
+    assert cmd.blocked_reason(0) is None
     assert calls == [1], "a disposed command must not call the reason function"
 
 

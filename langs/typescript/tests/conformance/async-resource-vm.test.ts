@@ -1592,6 +1592,48 @@ describe("AsyncResourceVM conformance", () => {
     });
   });
 
+  describe("ARES-021", () => {
+    it("publishes one State change, the load's own, when the cleanup callback starts a load", async () => {
+      const release = deferred<number>();
+      let calls = 0;
+      let stateChanges = 0;
+      let changesWhenCleanupReturned = -1;
+      let started: Promise<void> | undefined;
+      const vm: AsyncResourceVM<number> = new AsyncResourceVM<number>({
+        name: "resource",
+        hub: new MessageHub(),
+        dispatcher: NullDispatcher.INSTANCE,
+        cleanupValue: (value) => {
+          if (value !== 1 || started !== undefined) return;
+          // The load publishes Loading before its first await, so on one thread the
+          // counter already holds that change when the cleanup returns.
+          started = vm.load();
+          changesWhenCleanupReturned = stateChanges;
+        },
+        loader: () => {
+          calls += 1;
+          return calls === 1 ? Promise.resolve(1) : release.promise;
+        },
+      });
+      await vm.load();
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 1 });
+      vm.propertyChanged.subscribe((name) => {
+        if (name === "state") stateChanges += 1;
+      });
+
+      vm.reset();
+
+      expect(changesWhenCleanupReturned).toBe(1);
+      expect(stateChanges).toBe(1);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Loading });
+
+      release.resolve(2);
+      await started;
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 2 });
+      vm.dispose();
+    });
+  });
+
   describe("ARES-018", () => {
     it("starts in Ready with the seed, calls no loader and publishes nothing", () => {
       const hub = new MessageHub();

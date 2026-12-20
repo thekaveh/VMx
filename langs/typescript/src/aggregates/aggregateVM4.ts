@@ -1,8 +1,3 @@
-/**
- * AggregateVM4<VM1..VM4> — arity-4 aggregate viewmodel.
- *
- * See spec/08-aggregate-vm.md.
- */
 import { ComponentVMBase } from "../components/componentVMBase.js";
 import { ViewModelType } from "../components/types.js";
 import type { IMessageHub } from "../services/messageHub.js";
@@ -18,6 +13,11 @@ import {
 } from "./ownership.js";
 import { disposeBestEffort } from "../components/disposal.js";
 
+/**
+ * AggregateVM4<VM1..VM4> — arity-4 aggregate viewmodel.
+ *
+ * See spec/08-aggregate-vm.md.
+ */
 export class AggregateVM4<
   VM1 extends ComponentVMBase,
   VM2 extends ComponentVMBase,
@@ -173,6 +173,7 @@ function aggregateVM4BuilderDefaults<VM1 extends ComponentVMBase, VM2 extends Co
   };
 }
 
+/** Builds an {@link AggregateVM4}. Its build() validates the required fields (spec/10-builders.md). */
 export class AggregateVM4Builder<
   VM1 extends ComponentVMBase,
   VM2 extends ComponentVMBase,

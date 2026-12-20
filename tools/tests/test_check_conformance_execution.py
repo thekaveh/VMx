@@ -642,6 +642,28 @@ def test_swift_xctskip_in_an_unmarked_helper_names_the_file_and_line(
     assert "langs/swift/Tests/VMxTests/HelperTests.swift:4: XCTSkip outside" in err
 
 
+def test_swift_block_commented_test_maps_to_no_entry(tmp_path: Path) -> None:
+    directory = tmp_path / "VMxTests"
+    _write(
+        directory / "LifecycleTests.swift",
+        """\
+        import XCTest
+
+        final class LifecycleTests: XCTestCase {
+            /*
+            /// LIFE-001 — disabled
+            func testLife001Disabled() {}
+            */
+
+            /// LIFE-002 — live
+            func testLife002Live() {}
+        }
+        """,
+    )
+
+    assert cce.map_swift(directory) == {("LifecycleTests", "testLife002Live"): {"LIFE-002"}}
+
+
 RUST_SOURCE = """\
 /// LIFE-001 — construct transitions
 #[test]

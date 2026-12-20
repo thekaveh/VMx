@@ -1284,3 +1284,57 @@ v3.30.0 also adds `ChangeSet.Pending` and `SelectionSet.Changed` to the chapter 
 v3.30.0 also records that Rust getters of private change channels return subscribe-only handles: `MessageStream` for a hub and `ReadOnlyValueStream<T>` for a typed stream, so a caller can subscribe but cannot send or dispose. Triggers and derived-property sources accept either form; the `hub()` getters are unchanged (ADR-0399, #1846). No conformance ID is added.
 
 v3.30.0 also makes the Rust `Constructable`, `Destructable` and `Reconstructable` traits return `VmxResult<()>` (ADR-0400, #1840). The blanket implementations return the transition error; a construct deferred behind a background destruct reports its error on the node's background failure stream. The other four flavors already raise, and no conformance ID is added.
+
+v3.30.0 also records that a tree node can also be one composite's child and its `Current`, with the tree link non-owning, and that `walk` yields a node once per path (ADR-0401, #1960, `HIER-052`, `UTIL-005`). No library behavior changes; Rust refuses the add.
+
+v3.30.0 also states one child rule for the tree walks: a view-model that is not a container or `HierarchicalVM` contributes children only through its flavor's tree-children hook, Swift gains the public `TreeChildrenProviding` protocol, and the aggregate accessor `components()` is not a hook. Python reads `components()` only from VMx aggregates; TypeScript keeps that route until 4.0 (ADR-0402, ADR-0009 §2.47, #1612, `UTIL-006`).
+
+v3.30.0 also makes member registration refuse a view-model that has a container parent or another owner, and an owner above the registering view-model; a repeat keeps one registration (ADR-0403, #1961, `LIFE-025`).
+
+v3.30.0 also makes the Python `HierarchicalVMBuilder.build()` require `vm_factory`, as C#, TypeScript and Swift do (chapter 18 §2.1, ADR-0404, #1592, `HIER-015`). Before, it fell back to `HierarchicalVM`.
+
+v3.30.0 also makes the Python parameterized command take a parameter of type `T` with no default, as the spec states and the other flavors do (ADR-0405, #1594). No spec text changes.
+
+v3.30.0 also lets a caller post a notification from synchronous code: `Post` needs no running event loop or async runtime, and the notification is pending when the call returns. Python `post` returns `NotificationFuture`, which can be awaited on any running loop or read with `result(timeout)`, instead of `asyncio.Future` (ADR-0406, #1857). `NOTIF-027` covers the rule in every flavor.
+
+v3.30.0 also makes a fixed aggregate slot refuse a view-model that another view-model registered as its member; a failed population no longer disposes such a member (ADR-0407, #1961, `AGG-009`).
+
+v3.30.0 also amends ADR-0266 item 7: when the operation that ends a membership transaction fails, a failure of the batch `Reset` deferred behind it goes to the stream-fed route of chapter 03 §3.6 rule 4, so Python logs it and TypeScript reports it (ADR-0408, #2592). `COMP-066` and `GRP-019` are added.
+
+v3.30.0 also gives Swift a reporting route for a failed background construct or destruct hook: `ComponentVMBase.backgroundErrors` sends the hook error once after the foreground rollback, and the forwarding decorators return the wrapped VM's publisher (ADR-0409, #2593). Chapter 02 §2.5 and chapter 11 §2 and §4 replace the Swift limitation, and ADR-0109 records it as lifted. No conformance ID is added.
+
+v3.30.0 also amends ADR-0303 §2 item 2: a `Reset` whose cleanup callback starts an operation or disposes the resource publishes nothing further, so observers get one `State` change per state change (chapter 23 §4, ADR-0410, #2747). C# and Swift gain the guard that Python, TypeScript and Rust already had. The new ID is `ARES-021`.
+
+v3.30.0 also amends ADR-0280 §2 item 3: the C# `VMx.Notifications` package, which calls `VMx` internals, packs its `VMx` dependency as `[3.30.0, 4.0.0)`, a range that ends before the next VMx major, and each VMx major needs a `VMx.Notifications` release built against it (ADR-0411, #2779). No conformance ID is added.
+
+v3.30.0 also records that root view-model builders keep an explicit dispatcher; a host applies its hub and dispatcher with a composition-root helper (ADR-0412, #144). No conformance ID is added.
+
+v3.30.0 also records that TypeScript 4.0 declares `ICommandOf<in T>` and `RelayCommandOf<in T>`, and that 3.x keeps its declarations (ADR-0413, #1985). No behavior changes in this release on account of it.
+
+v3.30.0 also records that `DerivedProperty` keeps a push-only contract, with no pull recompute and no `model` alias; a refresh source covers inputs that are not streams (ADR-0414, #142). No conformance ID is added.
+
+v3.30.0 also records that the `DiscriminatorVM` modal stack stays key-only; a consumer keeps per-modal data in its own frame array (ADR-0415, #143). No conformance ID is added.
+
+v3.30.0 also records in chapter 04 §10.1 that `AsyncRelayCommand` has no typed-parameter variant and ignores a passed parameter, as `RelayCommand` does; an async action with an argument uses a per-item view-model's own command (ADR-0416, #1595). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no hook before the dispose cascade; construct-scoped reaction teardowns (ADR-0237) and members cover that need (ADR-0417, #1613). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no disposed predicate; an async method compares the public status with `Disposed` after each await, and the lifecycle docs show the check in five flavors (ADR-0418, #1614). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no drain before dispose; an owner keeps the awaitables it starts, cancels them, awaits them, then disposes, as a checked Python recipe shows (ADR-0419, #1616). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no foreground-hop helper; the services page shows, per flavor, how a view-model schedules its post-await state change on the foreground and skips it once disposed, with the Swift bridge as a checked snippet (ADR-0420, #1621). No conformance ID is added.
+
+v3.30.0 also records the rejection of an `ObservableList` range append and capacity bound, with recipes in the docs (ADR-0421, #1633). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no `NotificationListVM` and writes seven rules for an application-owned notification list into the chapter 16 §8.1 recipe, with no conformance ID (ADR-0422, #1639).
+
+v3.30.0 also records that VMx ships no key-binding table package; key bindings stay in the host application, next to its action ids (ADR-0423, #1646). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no job item, job queue or progress view-model; the state-helpers page documents the progress-item rules as a recipe (ADR-0424, #1647). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no `CompositeVM` leave guard or asynchronous `IClosable`; the composite-family page documents a guarded-selection recipe (ADR-0425, #1648). No conformance ID is added.
+
+v3.30.0 also states in chapter 00 §2 what "persistence" covers: storage, wire formats and a general capture and restore contract on view-models (ADR-0426, #1649). No conformance ID is added.
+
+v3.30.0 also states that a `CompositeCommand` does not wait for an asynchronous child, and records that ordered async steps use one async command that awaits each step (ADR-0427, #363). No conformance ID is added.

@@ -324,7 +324,7 @@ jobs:
         run: >-
           python3 tools/check-coverage-floor.py --flavor rust --report rust-coverage.json
           --provenance rust-coverage-provenance.json --commit "${{ github.sha }}"
-          --toolchain "$(rustc --version); $(cargo llvm-cov --version)"
+          --toolchain "$(rustc --version); $(cargo llvm-cov --version)" --list-files
 
       - name: Publish coverage evidence
         if: always()

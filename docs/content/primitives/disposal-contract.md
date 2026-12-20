@@ -89,6 +89,13 @@ model.
   in registration order, after a container's own children. For a dispose that
   is not foreign, this happens before the parent publishes `Disposed`
   (`LIFE-018`, spec 02 §7.1).
+- No hook runs before the dispose cascade (ADR-0417). Register a view-model
+  that must dispose first as a member. A teardown that must run before the
+  children and members belongs in a construct-scoped reaction (ADR-0237) once
+  the flavor ships it. Until then, an override of the public `dispose()` must
+  start with a repeat-dispose guard, as the C# notes showcase does. Do not
+  override a TypeScript `GroupVM.dispose()`: it can defer, and the override
+  then runs while the tree is alive.
 - A terminal cascade does not stop at a failing child or subclass hook. The
   teardown of every sibling still runs. The base teardown of the parent also
   runs. Flavors that throw or return results report the first failure only
@@ -188,6 +195,9 @@ move, or a selection. These changes can refuse after disposal; the flavor
 exceptions below state the result in each flavor. The refusal of `add`,
 `remove`, `clear` and `move` is normative as `COMP-057` (chapter 06 §4.4).
 A refused `CompositeVMOf` projection disposes the candidates nobody owns, as `COMP-058` (chapter 06 §6) states.
+That cleanup, like the cleanup of a failed aggregate population, skips a
+view-model that another view-model registered as its member, and an aggregate
+slot refuses such a member (`AGG-009`, chapter 08 §2).
 Every other change is inert.
 
 In the `AggregateChangeStream` row, a reconciliation that runs at the same
@@ -407,6 +417,32 @@ test cleanup ┘
 Do not add a second consumer-side disposed flag merely to serialize those
 paths. Keep ownership explicit: dispose the root and any independently owned
 services, but do not dispose caller-owned objects through non-owning wrappers.
+For async work, check the status after each await instead ([Checking For Disposal After An Await](../architecture/lifecycle-messaging.md#544-checking-for-disposal-after-an-await)).
 
 The owned-resource contract is covered by `DISP-007..013` and ADR-0090. Inert
 modeled assignment is covered by `DISP-014` and ADR-0091.
+
+### 6.8.6.1. Draining Async Work Before Dispose
+
+`dispose()` requests cancellation and returns; it does not wait. A cancelled
+run can still be in its cleanup when `dispose()` returns.
+
+An owner that must wait for its work keeps each awaitable that it starts. At
+shutdown it cancels the work, awaits those awaitables, then disposes. VMx has
+no drain member for this (ADR-0419).
+
+<!-- checked-snippet: langs/python/tests/unit/commands/test_drain_before_dispose_recipe.py#drain-before-dispose -->
+
+```python
+# The owner keeps each awaitable that it starts.
+run = asyncio.ensure_future(export_command.execute_async())
+await asyncio.sleep(0)
+
+# Shutdown: cancel, wait for the run to end, then dispose.
+export_command.cancel()
+await asyncio.gather(run, return_exceptions=True)
+export_command.dispose()
+```
+
+A disposed `AsyncResourceVM` ignores a late loader result (spec 23 §10), so a
+loader releases its own application resources in `finally`.

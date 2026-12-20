@@ -130,6 +130,10 @@ class RelayCore<A extends unknown[]> {
 // RelayCommand (non-parameterized)
 // ---------------------------------------------------------------------------
 
+/**
+ * The concrete `ICommand` implementation, built with the immutable
+ * {@link RelayCommandBuilder}. See spec/04-commands.md §5.
+ */
 export class RelayCommand implements ICommand {
   readonly #core: RelayCore<[]>;
 
@@ -176,6 +180,7 @@ export class RelayCommand implements ICommand {
   }
 }
 
+/** Builds a {@link RelayCommand}. Its build() validates the required fields (spec/10-builders.md). */
 export class RelayCommandBuilder {
   readonly #task: (() => void) | null;
   readonly #predicate: (() => boolean) | null;
@@ -230,6 +235,10 @@ export class RelayCommandBuilder {
 // RelayCommandOf<T> (parameterized)
 // ---------------------------------------------------------------------------
 
+/**
+ * The parameterized form of {@link RelayCommand}: its task, predicate and
+ * blocked reason take a parameter of type `T`. See spec/04-commands.md §5.
+ */
 export class RelayCommandOf<T> implements ICommandOf<T> {
   readonly #core: RelayCore<[parameter: T]>;
 
@@ -281,6 +290,7 @@ export class RelayCommandOf<T> implements ICommandOf<T> {
   }
 }
 
+/** Builds a {@link RelayCommandOf}. Its build() validates the required fields (spec/10-builders.md). */
 export class RelayCommandOfBuilder<T> {
   readonly #task: ((p: T) => void) | null;
   readonly #predicate: ((p: T) => boolean) | null;

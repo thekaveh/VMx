@@ -1,3 +1,11 @@
+import { Subject, Subscription } from "rxjs";
+import type { Observable } from "rxjs";
+import type { IAsyncCommand } from "./types.js";
+
+/** The asynchronous work of an `AsyncRelayCommand`. `signal` aborts when the run is cancelled. */
+export type AsyncTask = (signal: AbortSignal) => Promise<void>;
+type CancellationOrigin = "command" | "external";
+
 /**
  * AsyncRelayCommand — a cancellable async ICommand implementation.
  *
@@ -22,14 +30,6 @@
  *   an unhandled rejection (mirrors ConfirmationDecoratorCommand, ADR-0049).
  * - Builder is immutable (BLD-001): every setter returns a NEW builder instance.
  */
-import { Subject, Subscription } from "rxjs";
-import type { Observable } from "rxjs";
-import type { IAsyncCommand } from "./types.js";
-
-/** The asynchronous work of an `AsyncRelayCommand`. `signal` aborts when the run is cancelled. */
-export type AsyncTask = (signal: AbortSignal) => Promise<void>;
-type CancellationOrigin = "command" | "external";
-
 export class AsyncRelayCommand implements IAsyncCommand {
   readonly #task: AsyncTask | null;
   readonly #predicate: (() => boolean) | null;
@@ -221,6 +221,7 @@ export class AsyncRelayCommand implements IAsyncCommand {
   }
 }
 
+/** Builds an {@link AsyncRelayCommand}. Its build() validates the required fields (spec/10-builders.md). */
 export class AsyncRelayCommandBuilder {
   readonly #task: AsyncTask | null;
   readonly #predicate: (() => boolean) | null;

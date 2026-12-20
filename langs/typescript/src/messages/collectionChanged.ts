@@ -1,14 +1,3 @@
-/**
- * CollectionChangedMessage — published to the hub when a collection mutates, by
- * ServicedObservableCollection, KeyedServicedObservableCollection,
- * ObservableDictionary and, with the container as sender, by CompositeVM and
- * GroupVM after each local collection change.
- *
- * A CompositeVM or GroupVM message carries the container's name as its sender
- * name. Other senders default to their runtime type name (ADR-0194).
- *
- * See spec/21-collections.md §2, spec/01-concepts.md §1.4, ADR-0024 and ADR-0142.
- */
 import type { IMessage } from "./types.js";
 
 /** Mutation action for a serviced collection message. */
@@ -36,6 +25,17 @@ export interface ICollectionChangedMessage<T> extends IMessage {
   readonly newIndex?: number;
 }
 
+/**
+ * CollectionChangedMessage — published to the hub when a collection mutates, by
+ * ServicedObservableCollection, KeyedServicedObservableCollection,
+ * ObservableDictionary and, with the container as sender, by CompositeVM and
+ * GroupVM after each local collection change.
+ *
+ * A CompositeVM or GroupVM message carries the container's name as its sender
+ * name. Other senders default to their runtime type name (ADR-0194).
+ *
+ * See spec/21-collections.md §2, spec/01-concepts.md §1.4, ADR-0024 and ADR-0142.
+ */
 export class CollectionChangedMessage<T> implements ICollectionChangedMessage<T> {
   readonly sender: object;
   /**

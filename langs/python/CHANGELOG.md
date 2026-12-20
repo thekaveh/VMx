@@ -18,9 +18,21 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
+
+Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
+
 Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
 
 Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
+
+- `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current`, and `walk` yields a node once per path (ADR-0401, #1960).
+
+- `UTIL-006` conformance test: `walk`, `find` and `walk_expanded` read the children of a view-model that is not a container from its `__iter__`, its tree-children hook, and a view-model without one is a leaf (spec/13 §2, ADR-0402, #1612).
+
+Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
+
+Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592).
 
 - `vmx.testing`: `ManualDispatcher`, `create_test_services()`, and property and collection change recorders (ADR-0351, #367).
 
@@ -87,6 +99,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 - `FORM-009` conformance test for the awaited approve of a clean strict form (ADR-0291, #1803).
 
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
+
+- `ARES-021` conformance test: a `reset()` whose cleanup callback starts a load publishes one `state` change, the load's own (ADR-0410, #2747). No source change: Python already published only while the reset was the latest change.
 
 - `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
 
@@ -250,6 +264,12 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 ### Changed
 
+- **BREAKING:** the tree walks read `components()` only from VMx aggregates; define `__iter__` to list a view-model's children (ADR-0402, #1612). Before, `walk`, `walk_expanded` and `find` also read a `components()` method from any view-model without `__iter__`; such a view-model that is not an aggregate is now a leaf (spec/13 §2).
+
+- **BREAKING:** `HierarchicalVMBuilder.build()` requires `vm_factory`, as C#, TypeScript and Swift do (ADR-0404, #1592). Before, it fell back to `HierarchicalVM` and returned that object typed as the builder's node type, so a subclass builder without a factory returned the wrong class. Migration: add `.vm_factory(HierarchicalVM)` for plain nodes.
+
+- **BREAKING:** `RelayCommandOf[T]`, its builder and `ParameterizedCommand[T]` type the parameter as `T`, and `execute`, `can_execute` and `blocked_reason` require an argument (ADR-0405, #1594). Migration: declare `RelayCommandOf[T | None]` when `None` is valid, and pass the argument. A parameterized command no longer matches the `Command` protocol statically, so wrapping one in a command wrapper takes a cast.
+
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
 
 - The package publishes no extras. The maintainer dependencies `test`, `typing`, `lint`, `tools` and `dev` are now dependency groups (PEP 735), which are not part of the wheel or sdist metadata (#1869). `pip install "vmx[tools]"` and the other four forms now install `vmx` alone, with a pip warning. From a source checkout or sdist, install them with `uv sync --all-groups` or `uv sync --group <name>`, or with `pip install --group <name>` (pip 25.1+).
@@ -264,7 +284,7 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - `clear()` on an empty `ObservableDictionary`, `CompositeVM` or `GroupVM` no longer raises a local `Reset`, publishes a hub `Reset` or dirties a batch (ADR-0292, #1781).
 
-- A `TokenPagedComposition` load whose page is empty no longer publishes a `Reset` collection event. It still publishes the `Items`, `CurrentToken` and `HasMore` notifications and re-signals both commands (ADR-0287, spec/21 §6.2, `COL-078`, #2310).
+- A `TokenPagedComposition` load whose page is empty no longer publishes a `Reset` collection event. It still publishes the `items`, `current_token` and `has_more` notifications and re-signals both commands (ADR-0287, spec/21 §6.2, `COL-078`, #2310).
 
 - `COMP-057`: a disposed composite or group refuses membership changes (ADR-0285, #1800).
 
@@ -359,12 +379,28 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - Internal: the container ownership code and child walk moved from `components/base.py` into private modules, builder and view-model modules follow one import rule, and batch-named unit tests moved to their area folders. Public API and behavior are unchanged (#1942).
 
+- **BREAKING:** `NotificationHub.post`, `NullNotificationHub.post` and
+  `INotificationHub.post` return `NotificationFuture`, a thread-safe
+  `concurrent.futures.Future` that can be awaited on any running event loop,
+  instead of `asyncio.Future` (ADR-0406, spec/16 §2.1, `NOTIF-027`, #1857). `post`
+  no longer needs a running event loop. Migration: `await hub.post(n)` is
+  unchanged; `result()` on a pending future now blocks instead of raising
+  `InvalidStateError`, so pass a timeout or check `done()` first; replace
+  `asyncio.Future[NotificationReaction]` annotations with `NotificationFuture`;
+  `get_loop()` no longer exists.
+
+- `AsyncRelayCommand` documents that it ignores a passed parameter (ADR-0416, #1595).
+
 ### Deprecated
 
 - `from_many` is deprecated; use `from_sources` (ADR-0327, #1586). It warns with `DeprecationWarning` and is removed in the major release after the one that ships this marker.
 - View-model constructors take the builder's option names: `model`, `children`, `current`, `child_model_to_child_view_model` and `component_1` to `component_6` (ADR-0325, #1593). The old keywords `initial_model`, `children_factory`, `current_selector`, `child_model_to_child_vm` and `factory1` to `factory6` still work and raise `DeprecationWarning`; the major release after the one that ships this warning removes them.
 
 ### Fixed
+
+A fixed aggregate slot refuses a view-model that another view-model registered with `_own_member`, with the `ValueError` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
+
+`_own_member` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, with `ValueError`, and an owner above the registering view-model with `RuntimeError`; a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 
 `DerivedProperty` keeps its last value and stays subscribed when its transform or source fails; the failure is reported on the stream-fed route (spec 15 §4.2, ADR-0358, #374). No version bump: no public API changes.
 
@@ -1138,6 +1174,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 - `DecoratorCommand.blocked_reason` and `ConfirmationDecoratorCommand.blocked_reason` return `None` when the inner reason read disposes the decorator. Before, they returned the inner reason (spec 04 §8.4, #2552, #2740).
 
 - `FilteredCompositeVM` delivers its `Reset` and then `on_changed` to every subscriber when one raises, and raises the first failure after both steps. Before, one raising `Reset` subscriber skipped the later ones and `on_changed`, also when a source mutation caused the recompute (spec/06 §9, #2784).
+
+- A `CompositeVM` or `GroupVM` batch `Reset` that waited for a membership transaction, and failed after the operation that ended the transaction failed, is now logged at level `ERROR` on the `CompositeVM.collection_changed` or `GroupVM.collection_changed` channel. The operation's own error is still the one raised. Before, the `Reset` failure was dropped (spec 06 §4.1, spec 07 §5, ADR-0408, `COMP-066`, `GRP-019`, #2592).
 
 ## [3.29.0] — unreleased source version
 

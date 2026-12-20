@@ -362,6 +362,9 @@ final class NotificationHubConcurrencyTests: XCTestCase {
             }
         ).store(in: &cancellables)
 
+        // Thread A's send registers its wait on the batch before thread B's Resolve or Dispose.
+        let aWaits = DispatchSemaphore(value: 0)
+        messages.onWaitRegisteredForTesting = { aWaits.signal() }
         let threadA = expectation(description: "NOTIF-024: thread A returned")
         let threadB = expectation(description: "NOTIF-024: thread B returned")
         DispatchQueue.global().async {
@@ -374,8 +377,9 @@ final class NotificationHubConcurrencyTests: XCTestCase {
                 try messages.batch {
                     batchOpened.signal()
                     _ = deliveringSecond.wait(timeout: .now() + bound)
-                    // Lets thread A's send register its wait before this Resolve or Dispose.
-                    Thread.sleep(forTimeInterval: 0.3)
+                    XCTAssertEqual(
+                        aWaits.wait(timeout: .now() + bound), .success,
+                        "thread A waits on the batch")
                     onSecond(hub, second)
                 }
             } catch {
@@ -386,6 +390,7 @@ final class NotificationHubConcurrencyTests: XCTestCase {
 
         // A cycle that is not refused leaves a thread blocked; this wait then fails the test.
         await fulfillment(of: [threadA, threadB], timeout: bound)
+        messages.onWaitRegisteredForTesting = nil
         let (values, completions) = trace.snapshot()
         return CycleOutcome(
             first: first,

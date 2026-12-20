@@ -2,9 +2,10 @@
 // NestedStructuralPublicationConformanceTests.swift — a structural call on a
 // container made during its own publication is refused, and a batch Reset
 // waits for an open membership transaction (spec/07-group-vm.md §1.1 item 7
-// and §5, spec/06-composite-vm.md §4.1 and §4.2; ADR-0264, ADR-0266).
+// and §5, spec/06-composite-vm.md §4.1 and §4.2; ADR-0264, ADR-0266). A
+// failed add still delivers a Reset that waited for it once (ADR-0408).
 //
-// Claimed IDs: GRP-018, COMP-055.
+// Claimed IDs: GRP-018, COMP-055, GRP-019, COMP-066.
 //
 // NOTE: `swift test` cannot run on a CommandLineTools-only host (no XCTest
 // module); this target is CI-verified only (`swift.yml` on macos-15).
@@ -98,6 +99,27 @@ private func replay(
 
 private func identities(_ children: [ComponentVMBase]) -> [ObjectIdentifier] {
     children.map(ObjectIdentifier.init)
+}
+
+/// The failure of a construct hook that fails an add.
+private enum DeferredResetTestError: Error {
+    case constructFailed
+}
+
+/// Checks that `result` is the add failure of a construct hook that threw
+/// `DeferredResetTestError.constructFailed`.
+private func assertConstructFailure(
+    _ result: Result<Void, ContainerOwnershipError>,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) {
+    guard case .failure(.attachmentFailed(let inner)) = result else {
+        return XCTFail(
+            "expected the construct hook's failure, got \(result)", file: file, line: line)
+    }
+    XCTAssertEqual(
+        inner as? DeferredResetTestError, .constructFailed,
+        "the add fails with its construct hook's failure", file: file, line: line)
 }
 
 final class GroupNestedStructuralPublicationTests: XCTestCase {
@@ -288,6 +310,52 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
         XCTAssertEqual(refusals, [false], "the nested Remove from the Reset subscriber is refused")
         XCTAssertEqual(g.count, 4)
     }
+
+    /// GRP-019 — a batch Reset that waited for a failed add's transaction is delivered once, and the add reports its own failure.
+    func testGrp019FailedAddDeliversTheDeferredResetOnce() throws {
+        let hub = MessageHub()
+        let g = GroupVM<ComponentVMBase>(
+            name: "g",
+            hub: hub,
+            dispatcher: ImmediateDispatcher.shared,
+            autoConstructOnAdd: true
+        )
+        let x = child(hub, "x")
+        let y = child(hub, "y")
+        for item in [x, y] { g.add(item) }
+        try g.construct()
+        let timeline = DeliveryTimeline(
+            local: g.collectionChanged,
+            sender: g,
+            hub: hub,
+            retaining: &cancellables
+        )
+        let batch = g.batchUpdate()
+        // One Move inside the batch: its own event is suppressed until the batch ends.
+        try g.move(from: 0, to: 1)
+        // V's construct hook ends the batch inside the add's transaction, so the
+        // Reset waits for that transaction, and then fails the add.
+        let v = ComponentVM(
+            name: "v", hub: hub, dispatcher: ImmediateDispatcher.shared,
+            onConstruct: {
+                batch.dispose()
+                throw DeferredResetTestError.constructFailed
+            })
+
+        let result = g.addResult(v)
+
+        assertConstructFailure(result)
+        XCTAssertEqual(
+            timeline.entries,
+            ["local:reset", "hub:reset"],
+            "the failed add publishes nothing, and the deferred Reset is delivered once"
+        )
+        XCTAssertEqual(
+            identities(g.snapshot()),
+            [y, x].map(ObjectIdentifier.init),
+            "the batch's Move applies, and the failed add leaves V out"
+        )
+    }
 }
 
 final class CompositeNestedStructuralPublicationTests: XCTestCase {
@@ -428,5 +496,51 @@ final class CompositeNestedStructuralPublicationTests: XCTestCase {
         )
         XCTAssertEqual(refusals, [false], "the nested Remove from the Reset subscriber is refused")
         XCTAssertEqual(p.count, 4)
+    }
+
+    /// COMP-066 — a batch Reset that waited for a failed add's transaction is delivered once, and the add reports its own failure.
+    func testComp066FailedAddDeliversTheDeferredResetOnce() throws {
+        let hub = MessageHub()
+        let p = CompositeVM<ComponentVMBase>(
+            name: "p",
+            hub: hub,
+            dispatcher: ImmediateDispatcher.shared,
+            autoConstructOnAdd: true
+        )
+        let x = child(hub, "x")
+        let y = child(hub, "y")
+        for item in [x, y] { p.add(item) }
+        try p.construct()
+        let timeline = DeliveryTimeline(
+            local: p.collectionChanged,
+            sender: p,
+            hub: hub,
+            retaining: &cancellables
+        )
+        let batch = p.batchUpdate()
+        // One Move inside the batch: its own event is suppressed until the batch ends.
+        try p.move(from: 0, to: 1)
+        // V's construct hook ends the batch inside the add's transaction, so the
+        // Reset waits for that transaction, and then fails the add.
+        let v = ComponentVM(
+            name: "v", hub: hub, dispatcher: ImmediateDispatcher.shared,
+            onConstruct: {
+                batch.dispose()
+                throw DeferredResetTestError.constructFailed
+            })
+
+        let result = p.addResult(v)
+
+        assertConstructFailure(result)
+        XCTAssertEqual(
+            timeline.entries,
+            ["local:reset", "hub:reset"],
+            "the failed add publishes nothing, and the deferred Reset is delivered once"
+        )
+        XCTAssertEqual(
+            identities(p.snapshot()),
+            [y, x].map(ObjectIdentifier.init),
+            "the batch's Move applies, and the failed add leaves V out"
+        )
     }
 }

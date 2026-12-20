@@ -11,13 +11,14 @@ from pathlib import Path
 
 import yaml
 
-from scripts.docs.manifest import Manifest, Section, load_manifest
+from scripts.docs.manifest import Manifest, Section, load_manifest, walk_sections
 from scripts.docs.opener import load_opener
 from scripts.docs.transforms import (
     DIAGRAM_ASSET_SUFFIXES,
     WIKI_DIAGRAM_ASSET_SUFFIXES,
     build_source_map,
     rewrite_for_surface,
+    site_path,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -26,9 +27,14 @@ GENERATED_ROOT = REPO_ROOT / "generated"
 DIAGRAMS_DIR = REPO_ROOT / "docs/assets/diagrams"
 
 
+SITE_URL = "https://thekaveh.github.io/VMx/"
+SITE_DESCRIPTION = "Language-neutral MVVM framework in C#, Python, TypeScript, Swift, and Rust"
+# Manifest section ids whose pages llms-full.txt leaves out: contributor process, not usage.
+LLMS_FULL_EXCLUDED_IDS: tuple[str, ...] = ("contributing-releases",)
+
 MKDOCS_TEMPLATE = """site_name: VMx
-site_description: Language-neutral MVVM framework in C#, Python, TypeScript, Swift, and Rust
-site_url: https://thekaveh.github.io/VMx/
+site_description: {site_description}
+site_url: {site_url}
 copyright: "VMx · Apache-2.0 · built from commit {revision}"
 docs_dir: generated/site
 site_dir: site
@@ -149,6 +155,43 @@ def render_site(
     copy_project_poster(out_dir, repo_root)
     copy_diagrams(out_dir, repo_root)
     (out_dir / "revision.txt").write_text(f"{revision}\n", encoding="utf-8")
+    render_llms(manifest, out_dir)
+
+
+def page_url(section: Section) -> str:
+    """Return the absolute site URL of a manifest page (MkDocs directory URLs)."""
+    path = site_path(section).as_posix()
+    if path == "index.md":
+        return SITE_URL
+    if path.endswith("/index.md"):
+        return SITE_URL + path.removesuffix("index.md")
+    return SITE_URL + path.removesuffix(".md") + "/"
+
+
+def _manifest_pages(section: Section) -> list[Section]:
+    return [item for item in walk_sections((section,)) if item.source is not None]
+
+
+def render_llms(manifest: Manifest, out_dir: Path) -> None:
+    """Write llms.txt and llms-full.txt from the site pages already in out_dir."""
+    index = [
+        "# VMx",
+        "",
+        f"> {SITE_DESCRIPTION}.",
+        "",
+        f"Full text of these pages: [llms-full.txt]({SITE_URL}llms-full.txt)",
+    ]
+    full = ["# VMx", "", f"> {SITE_DESCRIPTION}.", ""]
+    for section in manifest.sections:
+        index += ["", f"## {section.label}", ""]
+        for page in _manifest_pages(section):
+            index.append(f"- [{page.label}]({page_url(page)})")
+            if page.id in LLMS_FULL_EXCLUDED_IDS:
+                continue
+            text = (out_dir / site_path(page)).read_text(encoding="utf-8").rstrip()
+            full += ["---", "", f"Source: {page_url(page)}", "", text, ""]
+    (out_dir / "llms.txt").write_text("\n".join(index) + "\n", encoding="utf-8")
+    (out_dir / "llms-full.txt").write_text("\n".join(full), encoding="utf-8")
 
 
 def _wiki_sidebar(
@@ -209,7 +252,15 @@ def render_mkdocs_yml(manifest: Manifest, path: Path, *, revision: str) -> None:
     nav = [_nav_item(section, source_map) for section in manifest.sections]
     nav_yaml = yaml.safe_dump(nav, sort_keys=False, allow_unicode=True).rstrip()
     indented = "\n".join(f"  {line}" for line in nav_yaml.splitlines())
-    path.write_text(MKDOCS_TEMPLATE.format(nav=indented, revision=revision[:12]), encoding="utf-8")
+    path.write_text(
+        MKDOCS_TEMPLATE.format(
+            nav=indented,
+            revision=revision[:12],
+            site_url=SITE_URL,
+            site_description=SITE_DESCRIPTION,
+        ),
+        encoding="utf-8",
+    )
 
 
 def _file_hashes(root: Path) -> dict[str, str]:

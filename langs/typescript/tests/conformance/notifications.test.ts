@@ -869,3 +869,20 @@ describe("NOTIF-026", () => {
     expect(vm.opacity, "NOTIF-026: Opacity keeps 1.0 after dispose").toBe(1.0);
   });
 });
+
+describe("NOTIF-027", () => {
+  it("a post from synchronous code needs no event loop or async runtime", () => {
+    const hub = new NotificationHub();
+    let last: readonly Notification[] = [];
+    hub.pending.subscribe((s) => {
+      last = s;
+    });
+    const n = new Notification(NotificationType.Notification, "info");
+
+    expect(() => void hub.post(n)).not.toThrow();
+
+    expect(last, "NOTIF-027: the notification is pending when post returns").toContain(n);
+    expect(() => void NullNotificationHub.INSTANCE.post(n)).not.toThrow();
+    hub.dispose();
+  });
+});

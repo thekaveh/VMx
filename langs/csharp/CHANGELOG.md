@@ -21,9 +21,19 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
+
+Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
+
 Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
 
 Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
+
+- `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current`, and `walk` yields a node once per path (ADR-0401, #1960).
+
+- `UTIL-006` conformance test: `Walk`, `Find` and `WalkExpanded` read the children of a view-model that is not a container from its `IEnumerable<IComponentVM>` implementation, its tree-children hook, and a view-model without one is a leaf (spec/13 §2, ADR-0402, #1612).
+
+Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
 
 - `ExpandableState.SetExpanded(bool expanded)` sets the expansion from a Boolean: true has the effect of `Expand()` and false of `Collapse()` (spec/05 §8, ADR-0339, EXP-010). A call with the current value emits nothing on `IsExpandedChanged` and re-evaluates no command, and a call after `Dispose()` does nothing. `IsExpanded` stays read-only.
 
@@ -86,6 +96,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
   carry `RequiresUnreferencedCode` and `RequiresDynamicCode`.
 
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
+
+- `ARES-021` conformance test: a `Reset()` whose cleanup callback starts a load publishes one `State` change, the load's own (ADR-0410, #2747).
 
 - `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
 
@@ -249,6 +261,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 ### Changed
 
+- Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). C# already discards the `Reset` failure on that path, its stream-fed route; no source change.
+
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
 
 - Container membership checks use an identity index (#2503).
@@ -410,6 +424,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - Factory population checks duplicate child identities with one identity set, so the check is linear instead of comparing each candidate with every earlier one. The exception and its message are unchanged (#2503, #2743).
 
+- `AsyncRelayCommand` documents that it ignores a passed parameter (ADR-0416, #1595).
+
 ### Deprecated
 
 - `DerivedProperty.FromMany`: use `FromSources` (ADR-0327, #1586).
@@ -419,6 +435,10 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 ### Fixed
 
 - `ChangeSet.Pending` reaches every subscriber when one throws, and a failing subscriber stays attached. The mark or `Dispose` call rethrows the first failure after every subscriber ran, as `SelectionSet` already did. Before, the first failure stopped the later subscribers, detached the failing one, and left a host's flush unscheduled (spec/03 §3.6, ADR-0398, `COL-098`, #2783).
+
+A fixed aggregate slot refuses a view-model that another view-model registered with `OwnMember`, with the `InvalidOperationException` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
+
+`OwnMember` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, and an owner above the registering view-model, with `InvalidOperationException`; a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 
 `DerivedProperty` keeps its last value and stays subscribed when its transform or source fails; the failure is reported on the stream-fed route (spec 15 §4.2, ADR-0358, #374). No version bump: no public API changes.
 
@@ -437,7 +457,7 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - Batch attachment: a structural root that gains a parent hands its parked items to the new structural root, and a resent parked instance is reported once (ADR-0281, `HIER-047`, `HIER-048`, #1880).
 
-- A cross-thread notification-hub `Post`, `Resolve` or `Dispose` wait joins the wait-for graph. A cyclic wait is refused and returns at once; its snapshot is delivered later, in order (ADR-0280, `NOTIF-024`, #1877). The `WaitForGraph` members that `VMx.Notifications` calls stay internal and frozen until the next VMx major.
+- A cross-thread notification-hub `Post`, `Resolve` or `Dispose` wait joins the wait-for graph. A cyclic wait is refused and returns at once; its snapshot is delivered later, in order (ADR-0280, `NOTIF-024`, #1877). The `WaitForGraph` members that `VMx.Notifications` calls stay internal and keep their signatures within the VMx major; `VMx.Notifications` accepts only the VMx major it was built against (ADR-0411, #2779).
 
 - `ConfirmationVM` and `NotificationVM` raise their resolution changes even when the hub's `Resolve` throws, as `Dismiss` does (ADR-0278, `NOTIF-023`, #1847).
 
@@ -1260,6 +1280,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - A new `NotificationHub.Pending` subscriber receives its replay before any snapshot that another thread delivers, as with the `BehaviorSubject` of 3.29. A delivery gate serializes the replay with deliveries; a replay handler that blocks until another thread's drainer runs can deadlock, as in 3.29 (#1876, #2776).
 
+- `AsyncResourceVM<T>.Reset()` publishes nothing further when its cleanup callback starts an operation or disposes the resource. Before, a load started from the callback was followed by a second `State` change, which read `Loading`, and three more `CanExecuteChanged` raises (spec/23 §4, ADR-0410, `ARES-021`, #2747).
+
 ## [VMx.Notifications 1.2.0] — unreleased source version
 
 First NuGet release of `VMx.Notifications`. No earlier version of this package
@@ -1323,9 +1345,11 @@ was published. Its earlier changes are recorded inside the `VMx` sections of
   its dependency on `VMx` (#351).
 
 - Changed: the independently versioned notification package is prepared for
-  its first public NuGet artifact, including symbols. It depends on
-  `VMx >= 3.30.0`, the version of the `VMx` package built from the same
-  source. The public API does not change.
+  its first public NuGet artifact, including symbols. It depends on `VMx`
+  `[3.30.0, 4.0.0)`, from the version of the `VMx` package built from the same
+  source up to, but not including, the next VMx major. The package calls `VMx`
+  internals, so each VMx major needs a `VMx.Notifications` release built against
+  it (ADR-0411, #2779). The public API does not change.
 
 - The `netstandard2.0` dependency floors move to the 10.0.14 servicing releases
   of `System.Text.Json`, `System.Collections.Immutable`, and

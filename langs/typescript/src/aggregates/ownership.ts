@@ -1,5 +1,6 @@
 import { ComponentVMBase } from "../components/componentVMBase.js";
 import { disposeBestEffort } from "../components/disposal.js";
+import { memberOwnerOf } from "../components/memberOwners.js";
 import { disposeUnownedCandidates } from "../components/unownedCandidates.js";
 import { withSelectionScope } from "../components/selectionInputScope.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
@@ -73,7 +74,7 @@ export function validateAggregateSlots(
       throw new Error("Aggregate factories returned duplicate canonical identity");
     }
     seen.add(identity);
-    if (child._parent !== null) {
+    if (child._parent !== null || memberOwnerOf(identity) !== null) {
       throw new Error(`Cannot populate aggregate with '${child.name}': already owned`);
     }
     let cursor: IOwningParentVM | null = parent;

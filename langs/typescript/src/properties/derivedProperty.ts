@@ -1,8 +1,3 @@
-/**
- * DerivedProperty — value derived from N source observables.
- *
- * See spec/15-derived-properties.md and ADR-0011.
- */
 import { combineLatest, Observable, OperatorFunction, Subject, Subscription } from "rxjs";
 import { reportUnhandled } from "../services/reportUnhandled.js";
 
@@ -40,6 +35,11 @@ function guardedMap<T, R>(project: (value: T) => R): OperatorFunction<T, R> {
     );
 }
 
+/**
+ * DerivedProperty — value derived from N source observables.
+ *
+ * See spec/15-derived-properties.md and ADR-0011.
+ */
 export class DerivedProperty<TValue> {
   #value: TValue | undefined;
   #hasValue = false;

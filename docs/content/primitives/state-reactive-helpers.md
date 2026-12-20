@@ -779,6 +779,29 @@ class StreamedResultsVM<T> extends ComponentVMOf<StreamState<T>> {
 
 This recipe runs as `langs/typescript/tests/unit/streamedResultsRecipe.test.ts`.
 
+### 6.5.3.9. Progress And Job Items
+
+VMx ships no job view-model
+([ADR-0424](../../../spec/ADRs/0424-no-job-item-package.md)). Build one item
+from a component view-model that holds the progress state and a gated cancel
+`RelayCommand`, and hold the items in a `CompositeVM`. Follow these rules:
+
+1. **A terminal state is final.** After succeeded, failed or cancelled, ignore
+   any report that is not terminal, and disable the cancel command.
+1. **Unknown totals stay unknown.** When the total is absent, the fraction and
+   the remaining time are absent too. A queue total is absent when any item
+   total is absent.
+1. **Rate comes from the scheduler.** Take the scheduler at construction
+   (chapter 11 §6.1) and keep samples of `(now, done)` in a fixed window. Report
+   no rate below two samples or below a minimum span. Tests advance the
+   virtual-time scheduler; they never read a wall clock.
+1. **Bound finished items.** Keep at most N finished items. Remove the oldest
+   finished items first and dispose each removed item.
+1. **Separate the task owner.** The item presents progress. The object that
+   runs the task owns it, cancels it on request and drains it before dispose.
+1. **Do not reuse `AsyncResourceVM` for progress.** Its cancellation restores the
+   saved stable state (chapter 23 §7), so a cancelled job would show no outcome.
+
 ## 6.5.4. Reactive Search Sources
 
 `SearchableState<TItem>` always keeps its existing lazy item supplier. Add the
@@ -1256,6 +1279,38 @@ const replay = (count: number): NoteState =>
   replays its simulation; commands only push orders.
 
 This recipe runs as `langs/typescript/tests/unit/reducerRecipe.test.ts`.
+
+### 6.5.5.7. Recomputing When An Input Is Not A Stream
+
+A `DerivedProperty` recomputes only when a source emits; it has no recompute
+method (ADR-0414). When an input is a plain value, add a refresh source and
+push to it after the value changes:
+
+<!-- checked-snippet: langs/typescript/tests/unit/propertyMessageRecipes.test.ts#derived-refresh -->
+
+```typescript
+// `taxRate` lives in a plain object, not in a stream.
+const settings = { taxRate: 0.1 };
+const net$ = new BehaviorSubject(100);
+// A refresh source: push to it to recompute with current inputs.
+const refresh$ = new BehaviorSubject<void>(undefined);
+const gross = fromTwo(net$, refresh$, (net) => net * (1 + settings.taxRate));
+
+settings.taxRate = 0.2;
+refresh$.next(); // gross.value is now 120
+```
+
+- **Equal results are skipped** as usual. A refresh that gives the same value
+  emits nothing on `valueChanged`.
+- **Disposal.** `dispose()` releases the refresh source.
+- **Rust.** Use `ValueStream::new(())` as the refresh source with
+  `DerivedProperty::from_two`, and call `send(())` on it.
+- **C#, Python and Swift.** Use a `BehaviorSubject` (C# `System.Reactive`,
+  Python `reactivex`) or a `CurrentValueSubject<Void, Never>` (Swift) the same
+  way.
+
+For state registered with a view-model, use the registered computed
+`invalidate()` of ADR-0234 instead; it lands with chapter 24.
 
 ## 6.5.6. Cross-Language Surface
 

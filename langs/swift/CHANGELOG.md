@@ -18,9 +18,23 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
+
+Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
+
 Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
 
 Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
+
+- `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current`, and `walk` yields a node once per path (ADR-0401, #1960).
+
+- `TreeChildrenProviding` lets a view-model list the children that `walk`, `find` and `walkExpanded` visit. A view-model that is not a VMx container conforms with a `treeChildren` property, and an error that it throws propagates from the walk; a view-model that neither is a container nor conforms stays a leaf (spec/13 §2, ADR-0402, #1612).
+
+- `UTIL-006` conformance test: `walk`, `find` and `walkExpanded` read the children of a view-model that is not a container from `TreeChildrenProviding`, its tree-children hook, and a view-model without one is a leaf (ADR-0402, #1612).
+
+Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
+
+- `ComponentVMBase.backgroundErrors` reports a failed background construct or destruct hook (ADR-0409, spec/11 §2, #2593). With `background: true`, the VM rolls back on the foreground as before, then sends the hook error on this publisher, once; before, the error was discarded. The publisher is hot and finishes on disposal, so a failure whose rollback runs after `dispose()` is not sent. A container does not forward a child's error. `ForwardingComponentVM` and `ForwardingCompositeVM` return the wrapped VM's publisher. The member is new, so a subclass that declares a member of that name must rename it.
 
 - `ManualDispatcher` reports `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCount`, as the Rust `ManualDispatcher` does (#1670).
 
@@ -127,6 +141,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 - `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
 
 - `CMDD-020` conformance test: the composite runs its children in order; a Swift child cannot throw (ADR-0269).
+
+- `ARES-021` conformance test: a `reset()` whose cleanup callback starts a load publishes one `state` change, the load's own (ADR-0410, #2747).
 
 - `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
 
@@ -320,6 +336,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 ### Changed
 
+- Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). Swift subscribers cannot fail, and the tests check that the failed add delivers the `Reset` once; no source change.
+
 - Internal: a property change no longer copies the subscriber array of its local `propertyChanged` stream. `VMxConcurrentSubject.send(_:)` iterates a copy-on-write snapshot of the entries, so the notification allocates no array. No public member changes (#2501).
 
 - An overflow of an enabled development drain bound with no `diagnosticHandler` calls `preconditionFailure`, so it traps in every build, not only DEBUG (#2502). A default DEBUG hub traps as before; a release hub has the bound off by default.
@@ -425,6 +443,18 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
   construct the VMs are not affected. ADR-0225 records this decision and its
   version consequence: the change ships in this major release.
 
+- **BREAKING:** `ReadonlyComponentVMOfBuilder` no longer has `modelEquals(_:)` or
+  `onModelChanged(_:)`. Their closures ran only on an internal model change,
+  so a consumer could set them with no effect (they shipped from 2.6.0 to
+  3.24.0). `Equatable` models still use `==` to suppress equal assignments.
+  Remove the calls. (#1598)
+
+- **BREAKING:** `TokenPagedComposition.loadMoreCommand` and `refreshCommand`
+  are now `public private(set) var` (#2316). Assigning either command from
+  outside the pager no longer compiles. An assigned command was never
+  disposed by the pager. Migration: remove the assignment, and build the
+  pager with the fetch and options you need.
+
 - `CMD-021` disposal step and `NOTIF-023` conformance tests (#1847).
 
 - `DISP-015` conformance tests (#1839).
@@ -456,6 +486,10 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 - `INSTANCE` on `NullMessageHub`, `NullDispatcher`, `ImmediateDispatcher`, `NullDialogService`, `NullLocalizer` and `NullNotificationHub`: use `shared` (ADR-0348, #1948).
 
 ### Fixed
+
+A fixed aggregate slot refuses a view-model that another view-model registered with `ownMember(_:)`, with `ContainerOwnershipError.inconsistentParent`, before it changes any slot. A refused population, and a refused `CompositeVMOf` attach, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
+
+`ownMember(_:)` traps on a view-model that has a composite, group or aggregate parent, or that another view-model registered, and on an owner above the registering view-model (ADR-0009); a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal. The internal `ownMemberRefusal(_:)` reports each refusal for tests (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).
 
@@ -1383,6 +1417,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 - `attachMany` rejects a resent parked item once when its key or parent-key selector fails, in the classify phase and in the index phase. Before, the parked copy and the incoming copy each got a `.selectorFailed` rejection (`HIER-029`, ADR-0281, #2739).
 
 - A keyed `messages(from:)` subscriber skips the delivery during which it subscribed, and receives each message once while the hub's router re-attaches. Each keyed delivery carries the number of its hub delivery, and a router that is no longer the attached one delivers nothing (spec 03 §3.1, §3.7 rules 1 and 4, `HUB-016`, #2785).
+
+- `AsyncResourceVM.reset()` publishes nothing further when its cleanup callback starts an operation or disposes the resource. Before, a load started from the callback was followed by a second `state` change, which read `Loading`, and three more `canExecuteChanged` sends (spec/23 §4, ADR-0410, `ARES-021`, #2747).
 
 ## [3.31.0] — unreleased source version
 

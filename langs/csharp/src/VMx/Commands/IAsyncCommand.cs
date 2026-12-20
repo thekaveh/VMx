@@ -32,6 +32,11 @@ public interface IAsyncCommand : ICommand
     /// semantics are preserved (spec/04 §10.3). Opt into throwing on our own cancel
     /// via the builder's ThrowOnCancel().
     /// </summary>
+    /// <param name="parameter">
+    /// The command parameter. <see cref="AsyncRelayCommand"/> ignores it; its task receives only
+    /// the cancellation token (spec 04 §10.1).
+    /// </param>
+    /// <param name="cancellationToken">A caller token linked to the task's token (spec 04 §10.1).</param>
     Task ExecuteAsync(object? parameter = null, CancellationToken cancellationToken = default);
 
     /// <summary>Requests cancellation of the in-flight execution; a no-op when idle.</summary>

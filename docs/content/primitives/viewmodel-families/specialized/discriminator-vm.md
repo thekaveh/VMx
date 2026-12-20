@@ -150,7 +150,73 @@ VMx ships no router adapter or navigation stack. The
 [navigation decision](../../../../../spec/ADRs/0386-navigation-stays-an-application-concern.md)
 records why.
 
-## 6.2.9.3.7. Common Pitfalls
+## 6.2.9.3.7. Keeping Data Per Modal
+
+The modal stack holds keys only. Keep per-modal data in your own frame array
+that follows `ModalDepth`. The
+[payloads decision](../../../../../spec/ADRs/0415-discriminator-modal-payloads-not-adopted.md)
+records why.
+
+<!-- checked-snippet: langs/typescript/tests/unit/discriminatorFramesRecipe.test.ts#modal-frames -->
+
+```ts
+/** Keeps one consumer frame per open modal of a DiscriminatorVM. */
+class ModalFrames<TKey, TFrame> {
+  readonly #mode: DiscriminatorVM<TKey>;
+  readonly #frames: TFrame[] = [];
+
+  constructor(mode: DiscriminatorVM<TKey>) {
+    this.#mode = mode;
+  }
+
+  /** Open every modal through this method, so each one has a frame. */
+  open(modalKey: TKey, frame: TFrame): void {
+    this.#trim();
+    this.#frames.push(frame); // before the open, so change handlers see it
+    this.#mode.modalOpen(modalKey);
+    this.#trim(); // a disposed discriminator ignores the open
+  }
+
+  /** Close the innermost modal and return its frame. */
+  close(): TFrame | undefined {
+    this.#trim();
+    if (this.#mode.modalDepth === 0) return undefined;
+    const frame = this.#frames.pop(); // before the close, for the same reason
+    this.#mode.modalClose();
+    return frame;
+  }
+
+  /** The frame of the innermost open modal. */
+  peek(): TFrame | undefined {
+    this.#trim();
+    return this.#frames[this.#frames.length - 1];
+  }
+
+  // setActiveKey, clearModals and dispose empty the stack: drop freed frames.
+  #trim(): void {
+    if (this.#frames.length > this.#mode.modalDepth) {
+      this.#frames.length = this.#mode.modalDepth;
+    }
+  }
+}
+```
+
+- Open every modal through the wrapper, so each modal has a frame.
+- `SetActiveKey`, `ClearModals` and `Dispose` empty the stack. The wrapper
+  trims its frames to `ModalDepth` before each use, so it drops the freed ones.
+- The wrapper pushes a frame before the open and pops it before the close. A
+  handler of `ActiveChanged` then sees one frame per open modal.
+- To restore a different key when the only modal closes, call
+  `SetActiveKey(target)` instead of `ModalClose()`. It drains the stack and
+  emits at most one change.
+- The same wrapper works in every flavor with a list and the flavor's depth
+  member: `ModalDepth` (C#), `modal_depth` (Python), `modalDepth` (TypeScript
+  and Swift) and `modal_depth()` (Rust).
+
+Navigation history with routes and back stacks is out of scope here. See
+[Routes And Leave Guards](#62936-routes-and-leave-guards) and #403.
+
+## 6.2.9.3.8. Common Pitfalls
 
 - Using a discriminator as a container. It coordinates keys; it does not own
   child VMs.
@@ -163,7 +229,7 @@ records why.
 - Treating a non-modal set as a modal close. It deliberately abandons every
   saved frame; use `ModalClose()` when restoration is intended.
 
-## 6.2.9.3.8. Related Primitives
+## 6.2.9.3.9. Related Primitives
 
 - Alternatives: [`CompositeVM`](../composite-family.md) when the panes are child
   view-models with one current child; [`ModalVM`](modal-vm.md) for a modal with a

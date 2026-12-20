@@ -10,9 +10,10 @@ using Xunit;
 namespace VMx.Conformance.Tests;
 
 /// <summary>
-/// LIFE-001..024 — see spec/12-conformance.md. LIFE-015 lives in the container
+/// LIFE-001..025 — see spec/12-conformance.md. LIFE-015 lives in the container
 /// conformance files, LIFE-016..020 in LIFE_016_to_020_ChildTransitionHelper_Tests,
-/// and LIFE-021 in LIFE_021_InlineDisposeCascade_Tests.
+/// LIFE-021 in LIFE_021_InlineDisposeCascade_Tests, and LIFE-025 in
+/// LIFE_025_MemberRegistrationRefusals_Tests.
 ///
 /// Every LIFE-* id is exercised by a self-contained test that drives a
 /// real VM instance and asserts that id's own normative behavior (the

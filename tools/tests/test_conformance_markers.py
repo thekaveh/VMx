@@ -34,6 +34,7 @@ SHARED_NAMES = (
     "swift_marker_attaches_to_test",
     "rust_marker_attaches_to_test",
     "mask_rust_non_code",
+    "mask_swift_block_comments",
 )
 
 
@@ -43,6 +44,24 @@ def test_shared_names_are_public_in_conformance_markers():
     missing = [name for name in SHARED_NAMES if not hasattr(markers, name)]
 
     assert missing == []
+
+
+def test_mask_swift_block_comments_blanks_nested_comments_and_keeps_line_breaks():
+    markers = importlib.import_module("conformance_markers")
+    nested = "/* a /* b */ c */"
+    disabled = "/// LIFE-001 — disabled"
+    live = "/// LIFE-002 — live"
+
+    masked = markers.mask_swift_block_comments(f"{nested}\n/*\n{disabled}\n*/\n{live}\n")
+
+    assert masked.split("\n") == [
+        " " * len(nested),
+        "  ",
+        " " * len(disabled),
+        "  ",
+        live,
+        "",
+    ]
 
 
 def test_no_tool_defines_its_own_coverage_loader():

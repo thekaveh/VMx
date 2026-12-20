@@ -1,8 +1,9 @@
 //
 // TreeSelection conformance and unit tests.
 //
-// Claimed IDs: HIER-033..HIER-040 (spec/18 §10, ADR-0164). The
-// `TreeSelectionUnitTests` class below adds API checks that claim no ID.
+// Claimed IDs: HIER-033..HIER-040 (spec/18 §10, ADR-0164) and HIER-052
+// (ADR-0401). The `TreeSelectionUnitTests` class below adds API checks that
+// claim no ID.
 //
 import Combine
 import XCTest
@@ -352,6 +353,42 @@ final class HierarchicalTreeSelectionTests: XCTestCase {
         XCTAssertEqual(second.values, ["A", "nil", "AA", "nil"])
         XCTAssertTrue(first.completed)
         XCTAssertTrue(second.completed)
+    }
+
+    /// HIER-052 — a tree node can also be a composite child and its `current`;
+    /// removing it or disposing the composite keeps its tree link (ADR-0401).
+    func testHier052TreeNodeCanBeACompositeChildAndItsCurrent() throws {
+        let tree = makeTree()
+        let favorites = CompositeVM<SelectionNode>(
+            name: "favorites",
+            hub: tree.hub,
+            dispatcher: ImmediateDispatcher.shared
+        )
+        try favorites.construct()
+        XCTAssertFalse(tree.a.canSelect())
+
+        favorites.add(tree.a)
+        try tree.a.construct()
+        tree.a.select()
+
+        XCTAssertTrue(favorites.current === tree.a)
+        XCTAssertTrue(tree.a.isCurrent)
+        XCTAssertTrue(tree.a.parent === tree.root)
+
+        XCTAssertTrue(favorites.remove(tree.a))
+
+        XCTAssertNil(favorites.current)
+        XCTAssertFalse(tree.a.isCurrent)
+        XCTAssertNotEqual(tree.a.status, .disposed)
+        XCTAssertTrue(tree.root.children.contains(where: { $0 === tree.a }))
+        XCTAssertTrue(tree.a.parent === tree.root)
+
+        favorites.add(tree.a)
+        favorites.dispose()
+
+        XCTAssertEqual(tree.a.status, .disposed)
+        XCTAssertTrue(tree.root.children.contains(where: { $0 === tree.a }))
+        XCTAssertTrue(tree.a.parent === tree.root)
     }
 }
 

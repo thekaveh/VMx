@@ -185,6 +185,7 @@ class AsyncRelayCommand:
         ``None`` while an execution is in flight or the command is disposed (the
         function is not called), when no reason function is set, and when the
         function returns ``None`` or raises. The function is evaluated on each call.
+        ``parameter`` is ignored; the reason function takes no argument (spec 04 §10.1).
         """
         with self._gate:
             if self._disposed or self._is_executing:
@@ -203,7 +204,8 @@ class AsyncRelayCommand:
         No-op when ``can_execute()`` is False or no task is configured. By default
         a cancellation requested via :meth:`cancel` is swallowed and this coroutine
         returns normally; with ``throw_on_cancel=True`` the ``CancelledError`` is
-        re-raised to the awaiter.
+        re-raised to the awaiter. ``parameter`` is ignored; the task takes no
+        argument (spec 04 §10.1).
         """
         task_factory = self._admit()
         if task_factory is None:
@@ -314,6 +316,7 @@ class AsyncRelayCommand:
 
         A faulting task is routed to the :attr:`errors` channel instead of being
         swallowed; a cancellation is already swallowed by the non-throwing default.
+        ``parameter`` is ignored; the task takes no argument (spec 04 §10.1).
         """
         # Admit before returning, so is_executing is already True and a second
         # execute() or a cancel() acts on this run (spec/04 §10.2).

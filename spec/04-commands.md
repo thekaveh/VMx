@@ -254,6 +254,9 @@ Aggregates N inner commands. The composite's behavior:
 - `Execute` visits the inner commands in the order the constructor received
   them, and invokes each one whose `CanExecute` currently returns `true`. Inner
   commands whose `CanExecute` returns `false` are skipped.
+- `Execute` does not wait for an asynchronous child. It calls the child's
+  `Execute`, which starts the child's work, and then moves on to the next child.
+  The order in which asynchronous children complete is not specified (ADR-0427).
 - An exception from an inner command's `Execute` propagates to the caller, and
   the later inner commands do not run (ADR-0269). A Swift `Command.execute()`
   cannot throw (ADR-0184). Disposal also ends the loop (§8.4).
@@ -553,6 +556,11 @@ cmd.SucceedWith(other)
 
 `cmd` executes first; `other` executes second.
 
+In §9.2 and §9.3, "first" and "second" are invocation order (§8.1). To run
+asynchronous commands one after another, each starting when the previous one has
+completed, await each command's `ExecuteAsync` inside one asynchronous command
+(ADR-0427).
+
 ### 9.4 `WrapWith(predicate?, pre?, post?)`
 
 ```
@@ -625,6 +633,16 @@ The task receives a **cancellation channel** appropriate to the flavor (chapter
 `CancellationToken` (Rust). The channel is linked to both `Cancel()` and any
 cancellation token supplied to `ExecuteAsync` where the flavor has an explicit
 caller-supplied token.
+
+`AsyncRelayCommand` has no typed-parameter variant. Its task receives only the
+cancellation channel, and a parameter passed to `Execute`, `ExecuteAsync` or
+`BlockedReason` (§5.1) is ignored, as `RelayCommand` ignores it (§3). C# and
+Python keep the parameter on these entry points for the host command interface
+and so that wrappers such as `ConfirmationDecoratorCommand` (§8.3) can forward
+it; TypeScript, Swift and Rust omit it. An async action that needs an argument
+reads it from view-model state, or each item view-model owns its own
+`AsyncRelayCommand`, which also gives each item its own in-flight gate
+(ADR-0416).
 
 ### 10.2 In-flight state and `CanExecute`
 
