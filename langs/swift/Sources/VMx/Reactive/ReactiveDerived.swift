@@ -25,8 +25,9 @@ class ReactiveDerivedNode: ReactiveNode {
     /// The settle that last failed the node: a failed node is evaluated again
     /// at most once per settle (R3.9).
     var errorSettle: UInt64 = 0
-    /// A published computed of an activated owner (R6.4 i). #2125 sets it at
-    /// activation.
+    /// A published computed of an activated owner (R6.4 i). The owner's
+    /// activation sets it before the cascade, so that from then on a read is
+    /// memoized (R3.9, `ReactiveActivation`).
     var isActivated = false
 
     override var isPublished: Bool { kind == .computed && isActivated && hasOwner }
@@ -109,13 +110,6 @@ class ReactiveDerivedNode: ReactiveNode {
         }
         rebase()
     }
-
-    /// Activates the computed at graph level: it becomes published and eager,
-    /// and its baseline is evaluated (R4.1 step 3, R6.4 i).
-    func activate() {
-        isActivated = true
-        baseline()
-    }
 }
 
 /// A computed or a memo with its value (R3.2, R3.11).
@@ -185,25 +179,37 @@ final class ReactiveDerived<Value>: ReactiveDerivedNode {
     /// an evaluation, a read that fails returns the node's last value and fails
     /// the running frame; a read that closes a cycle fails every frame of the
     /// cycle. Outside every evaluation, or with no last value, it traps.
-    func read() -> Value { plainRead(tracked: true) }
+    func read() -> Value { plain(resolve(tracked: true)) }
 
     /// An untracked read (R3.11, R5.5): brings the node up to date and records
     /// nothing. It fails as `read()` does.
-    func peek() -> Value { plainRead(tracked: false) }
+    func peek() -> Value { plain(resolve(tracked: false)) }
 
     /// The throwing read of §4.5 (`Reactive.read`): a node in error state
     /// throws its error, and a read that closes a cycle throws
     /// `ReactiveError.cycle` (R16.1, R16.8). The node whose evaluation was
     /// read again still fails, also when the caller catches the error.
     func readThrowing() throws -> Value {
-        switch resolve(tracked: true) {
-        case .value(let value): return value
-        case .failure(let failure): throw failure.error
-        }
+        try throwing(resolve(tracked: true))
     }
 
-    private func plainRead(tracked: Bool) -> Value {
-        switch resolve(tracked: tracked) {
+    /// A read of a registered computed whose owner is not activated (R3.10):
+    /// the function is called directly. The call has no frame of its own and
+    /// memoizes nothing, so its reads, the invalidation node first, belong to
+    /// the caller's frame. A read of the node during the call closes a cycle
+    /// (R16.8); with no last value that traps, as `read()` does.
+    func readUnactivated() -> Value { plain(callDirectly(tracked: true)) }
+
+    /// The throwing form of `readUnactivated()` (`Reactive.read`).
+    func readUnactivatedThrowing() throws -> Value {
+        try throwing(callDirectly(tracked: true))
+    }
+
+    /// The value of a plain read. A failure inside an evaluation returns the
+    /// last value and fails the running frames; outside every evaluation, or
+    /// with no last value, it traps (R16.8).
+    private func plain(_ outcome: Outcome) -> Value {
+        switch outcome {
         case .value(let value):
             return value
         case .failure(let failure):
@@ -211,6 +217,13 @@ final class ReactiveDerived<Value>: ReactiveDerivedNode {
                 preconditionFailure(failure.error.description)
             }
             return value
+        }
+    }
+
+    private func throwing(_ outcome: Outcome) throws -> Value {
+        switch outcome {
+        case .value(let value): return value
+        case .failure(let failure): throw failure.error
         }
     }
 
@@ -243,10 +256,11 @@ final class ReactiveDerived<Value>: ReactiveDerivedNode {
         return callDirectly(tracked: tracked)
     }
 
-    /// R5.6: a node of a disposed owner that was never evaluated has no last
-    /// value, so the read calls its function directly, without memoizing
-    /// (R3.10). The call is no frame of its own: its reads belong to the
-    /// caller's frame. A read of the node during the call is a cycle (R16.8).
+    /// Calls the function directly, without memoizing (R3.10): for a computed
+    /// whose owner is not activated, and for a node of a disposed owner that
+    /// was never evaluated, which has no last value (R5.6). The call is no
+    /// frame of its own: its reads belong to the caller's frame. A read of the
+    /// node during the call is a cycle (R16.8).
     private func callDirectly(tracked: Bool) -> Outcome {
         if evaluating { return .failure(.closingCycle(at: self)) }
         evaluating = true

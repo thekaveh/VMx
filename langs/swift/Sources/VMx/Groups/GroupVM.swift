@@ -245,6 +245,12 @@ open class GroupVM<Child: ComponentVMBase>:
     // on failure) is recorded in ADR-0060.
     @discardableResult
     public func addResult(_ child: Child) -> Result<Void, ContainerOwnershipError> {
+        // R4.2 c: after the membership transaction, an attached child of an
+        // activated group is activated.
+        _activateAttached([child], after: addAttached(child))
+    }
+
+    private func addAttached(_ child: Child) -> Result<Void, ContainerOwnershipError> {
         membership.attachChild(
             child,
             parent: groupParent,
@@ -280,6 +286,13 @@ open class GroupVM<Child: ComponentVMBase>:
 
     @discardableResult
     public func insertResult(
+        _ child: Child,
+        at index: Int
+    ) -> Result<Void, ContainerOwnershipError> {
+        _activateAttached([child], after: insertAttached(child, at: index))
+    }
+
+    private func insertAttached(
         _ child: Child,
         at index: Int
     ) -> Result<Void, ContainerOwnershipError> {
@@ -368,6 +381,13 @@ open class GroupVM<Child: ComponentVMBase>:
 
     @discardableResult
     public func replaceResult(
+        at index: Int,
+        with child: Child
+    ) -> Result<Void, ContainerOwnershipError> {
+        _activateAttached([child], after: replaceAttached(at: index, with: child))
+    }
+
+    private func replaceAttached(
         at index: Int,
         with child: Child
     ) -> Result<Void, ContainerOwnershipError> {
@@ -585,7 +605,7 @@ open class GroupVM<Child: ComponentVMBase>:
     private func attachPopulation(
         _ candidates: [Child]
     ) -> Result<Void, ContainerOwnershipError> {
-        membership.attachPopulation(
+        let attachment = membership.attachPopulation(
             candidates,
             parent: groupParent,
             hooks: membershipHooks,
@@ -624,7 +644,9 @@ open class GroupVM<Child: ComponentVMBase>:
                     }
                 }
             }
-        ).result
+        )
+        // R4.2 c: a population that committed is activated with the group.
+        return _activateAttached(candidates, after: attachment.result)
     }
 
     open override func _onDestruct() throws {
@@ -643,6 +665,9 @@ open class GroupVM<Child: ComponentVMBase>:
     }
 
     open override func dispose() {
+        // R13.3 step 1: the disposal starts at this call, also when a
+        // membership transaction defers the rest.
+        _startReactiveDisposal()
         let caller = ThreadWaitGraph.currentThread
         while true {
             var waitForTransaction: DispatchGroup?

@@ -52,6 +52,9 @@ open class AggregateVM3<
                         component3 = c3
                     })
             else { return }
+            // R4.2 c: the populated slots of an activated aggregate are
+            // activated, before their own construct.
+            _activateAttached([c1, c2, c3])
             _notifyPropertyChanged("component1")
             _notifyPropertyChanged("component2")
             _notifyPropertyChanged("component3")

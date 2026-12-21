@@ -1,0 +1,311 @@
+//
+// ReactiveViewModel — registered reactive state on the view-model (phase 2,
+// internal): the per-view-model flags and state, the binding of the
+// `Observed` and `Computed` wrappers, the owner protocol of
+// `ComponentVMBase`, the start of the disposal, the forwarding decorators
+// that follow an identity, and the helpers `signal`, `memo`, `invalidate` and
+// `change`.
+//
+// Rules of spec/proposals/2026-11-15-registered-reactive-state.md §3: R3.1 to
+// R3.11 (registration), R4.3 (no activation once the disposal started), R5.6,
+// R6.2, R13.3 step 1 and R19.11 (the switch follows the hub).
+//
+// Lock order: each view-model's `_reactiveLock` is a leaf. It guards that
+// view-model's `_reactiveFlags`, its `_reactiveStorage` and the nodes stored
+// in its wrappers. No user code runs, no graph call is made, no other lock is
+// taken and no reference that the state drops is released while it is held.
+//
+import Foundation
+
+/// The reactive flags of one view-model, guarded by its `_reactiveLock`.
+struct ReactiveVMFlags {
+    /// Set when the view-model bound its wrappers (R3.1, R3.2).
+    var isBound = false
+    /// Set by the first activation, never reset (R4.3).
+    var isActivated = false
+    /// Set at the start of `dispose()` (R13.3 step 1). From here the
+    /// view-model is not activated, and a node first created or bound is
+    /// released (R3.4, R4.3).
+    var disposalStarted = false
+}
+
+/// The registered reactive state of one view-model, created when there is
+/// something to keep: bound wrappers or forwarding decorators. Every field is
+/// read and written under the view-model's `_reactiveLock`.
+final class ReactiveVMState {
+    /// The bound computeds, in index order and by name (R3.2, R3.5, R4.1 step
+    /// 3, R6.1).
+    var computeds: [ReactiveComputedEntry] = []
+    /// The forwarding decorators that follow this identity, held weakly
+    /// (R3.8).
+    var decorators: [ReactiveWeak<ComponentVMBase>] = []
+    /// Set when a decorator joined this identity after its activation; the
+    /// next activation trigger of the identity activates it (R3.8, R4.3).
+    var hasUnactivatedDecorators = false
+    /// The owner of the wrappers bound after the disposal started (R3.4).
+    /// Nodes hold their owner weakly, so the state keeps it.
+    var releasedOwner: ReactiveReleasedOwner?
+}
+
+/// A bound computed: its name, its node and its invalidation node (R3.2,
+/// R3.10).
+struct ReactiveComputedEntry {
+    let name: String
+    let node: ReactiveDerivedNode
+    let invalidation: ReactiveVersion
+}
+
+/// The owner of a node first created or bound after its view-model's disposal
+/// started (R3.4). It counts as disposed, so a read returns the initial value
+/// (a computed or a memo: its function's result, not memoized), a write is
+/// ignored and nothing is announced. It keeps the view-model's label.
+final class ReactiveReleasedOwner: ReactiveOwner {
+    let reactiveLabel: String
+
+    init(label: String) {
+        self.reactiveLabel = label
+    }
+
+    var hasPublishedDisposed: Bool { true }
+
+    var developmentDiagnostics: Bool { false }
+
+    func announce(_ name: String) {}
+}
+
+extension ComponentVMBase: ReactiveOwner {
+    /// True once the ownership identity published Disposed (R5.6, R6.2). A
+    /// forwarding decorator follows the view-model it wraps (R3.8).
+    var hasPublishedDisposed: Bool { _ownershipIdentity._hasPublishedDisposed() }
+
+    /// `Class(name)`: this view-model's class and name (R9.6).
+    var reactiveLabel: String { "\(Swift.type(of: self))(\(name))" }
+
+    /// The switch of the hub (R19.11; the owner decision of 2026-12-13 to
+    /// follow the hub): the `developmentDiagnostics` of a `MessageHub`; any
+    /// other hub takes the `DEBUG` default. `Reactive.developmentDiagnostics`
+    /// overrides it (R19.13).
+    var developmentDiagnostics: Bool {
+        (hub as? MessageHub)?.developmentDiagnostics ?? Reactive.defaultDevelopmentDiagnostics
+    }
+
+    /// One announcement through the helper: one hub message, then one
+    /// VM-local name (R8.3). A forwarding decorator's helper reports through
+    /// the wrapped view-model (ADR-0221).
+    func announce(_ name: String) {
+        _notifyPropertyChanged(name)
+    }
+}
+
+extension ComponentVMBase {
+    // ── Flags and state ─────────────────────────────────────────────────
+
+    /// True once the first activation ran (R4).
+    var _reactiveActivated: Bool {
+        _reactiveLock.withLock { _reactiveFlags.isActivated }
+    }
+
+    /// True once the disposal of the ownership identity started (R13.3 step
+    /// 1). A forwarding decorator follows the view-model it wraps (R3.8).
+    var _reactiveDisposalStarted: Bool {
+        let identity = _ownershipIdentity
+        return identity._reactiveLock.withLock { identity._reactiveFlags.disposalStarted }
+    }
+
+    /// Starts the disposal (R13.3 step 1). From here this view-model is not
+    /// activated, and a signal, memo or wrapper first created or bound is
+    /// released (R3.4, R4.3). Each `dispose()` of the library calls it before
+    /// it disposes anything, also when a membership transaction defers the
+    /// rest of a container's disposal.
+    func _startReactiveDisposal() {
+        _reactiveLock.withLock { _reactiveFlags.disposalStarted = true }
+    }
+
+    /// The state, created now when there is none. Call under `_reactiveLock`.
+    private func _reactiveStateLocked() -> ReactiveVMState {
+        if let state = _reactiveStorage { return state }
+        let state = ReactiveVMState()
+        _reactiveStorage = state
+        return state
+    }
+
+    // ── Binding (R3.1, R3.2, R3.5, §4.5) ────────────────────────────────
+
+    /// Binds every `Observed` and `Computed` wrapper of this view-model once:
+    /// at its first helper call, activation or wrapper access. The wrappers
+    /// bind superclass first and in declaration order, and their nodes take
+    /// their indices then (R3.5). Binding announces nothing, evaluates
+    /// nothing and activates nothing. A wrapper bound after the disposal
+    /// started gets released nodes (R3.4). `ReactiveWrappers.declared(by:)`
+    /// says why a view-model is bound before it is shared with other threads.
+    func _bindReactiveWrappers() {
+        if _reactiveLock.withLock({ _reactiveFlags.isBound }) { return }
+        let released = _reactiveDisposalStarted ? ReactiveReleasedOwner(label: reactiveLabel) : nil
+        let owner: any ReactiveOwner = released ?? self
+        // The nodes are made outside the lock. When another thread binds
+        // first, these are dropped after the lock.
+        let bindings = ReactiveWrappers.declared(by: self).map {
+            $0.wrapper.binding(on: self, owner: owner, name: $0.name)
+        }
+        _reactiveLock.withLock {
+            guard !_reactiveFlags.isBound else { return }
+            _reactiveFlags.isBound = true
+            guard !bindings.isEmpty else { return }
+            let state = _reactiveStateLocked()
+            state.releasedOwner = released
+            for binding in bindings {
+                binding.install()
+                if let computed = binding.computed { state.computeds.append(computed) }
+            }
+        }
+    }
+
+    /// The bound computeds, in index order (R3.5).
+    var _reactiveComputeds: [ReactiveComputedEntry] {
+        _reactiveLock.withLock { _reactiveStorage?.computeds ?? [] }
+    }
+
+    // ── Forwarding decorators (R3.8) ────────────────────────────────────
+
+    /// Adds this forwarding decorator to the weak list of its ownership
+    /// identity, so that the identity's activation reaches it (R4.1 step 2).
+    /// When the identity is activated already, its next activation trigger
+    /// activates the decorator. The decorators call it at the end of their
+    /// initializer. The released entries are dropped here.
+    func _followReactiveIdentity() {
+        let identity = _ownershipIdentity
+        guard identity !== self else { return }
+        // The live decorators are returned, so their strong references are
+        // released after the lock.
+        _ = identity._reactiveLock.withLock { () -> [ComponentVMBase] in
+            let state = identity._reactiveStateLocked()
+            let live = state.decorators.compactMap(\.object)
+            state.decorators = (live + [self]).map { ReactiveWeak(object: $0) }
+            if identity._reactiveFlags.isActivated { state.hasUnactivatedDecorators = true }
+            return live
+        }
+    }
+
+    /// The live forwarding decorators that follow this view-model, in the
+    /// order they were made (R3.8). With `pendingOnly`, only when one joined
+    /// after the activation, and then the mark is cleared. The released
+    /// entries are dropped.
+    func _reactiveDecorators(pendingOnly: Bool = false) -> [ComponentVMBase] {
+        _reactiveLock.withLock { () -> [ComponentVMBase] in
+            guard let state = _reactiveStorage else { return [] }
+            if pendingOnly {
+                guard state.hasUnactivatedDecorators else { return [] }
+                state.hasUnactivatedDecorators = false
+            }
+            let live = state.decorators.compactMap(\.object)
+            if live.count < state.decorators.count {
+                state.decorators = live.map { ReactiveWeak(object: $0) }
+            }
+            // The strong references are released after the lock.
+            return live
+        }
+    }
+
+    // ── Private values and scopes (R3.11, R6.1, R7) ─────────────────────
+
+    /// A private signal (R3.11): a read of `value` is tracked, an assignment
+    /// is one write, and `peek()` records nothing. It is never announced. A
+    /// signal created after the disposal started is released (R3.4). Inside
+    /// an evaluation frame the call traps (R16.7, §4.5).
+    func signal<Value: Equatable>(_ initial: Value) -> Signal<Value> {
+        makeSignal(initial, equality: .equatable)
+    }
+
+    /// A private signal with a custom equality (R3.11, R6.10).
+    func signal<Value>(
+        _ initial: Value, equals: @escaping (Value, Value) -> Bool
+    ) -> Signal<Value> {
+        makeSignal(initial, equality: ReactiveEquality(equals))
+    }
+
+    /// A private memo (R3.11): evaluated lazily, when a read finds it dirty,
+    /// and never announced. `evaluate` receives the previous value, `nil`
+    /// before the first evaluation. A memo created after the disposal started
+    /// is released: a read calls `evaluate` and memoizes nothing (R3.4).
+    /// Inside an evaluation frame the call traps (R16.7, §4.5).
+    func memo<Value: Equatable>(_ evaluate: @escaping (Value?) -> Value) -> Memo<Value> {
+        makeMemo(evaluate, equality: .equatable)
+    }
+
+    /// A private memo with a custom equality (R3.11, R6.10).
+    func memo<Value>(
+        _ evaluate: @escaping (Value?) -> Value, equals: @escaping (Value, Value) -> Bool
+    ) -> Memo<Value> {
+        makeMemo(evaluate, equality: ReactiveEquality(equals))
+    }
+
+    /// One write that evaluates the computeds `names` of this view-model
+    /// again (R6.1). Each one that changed is announced, and every frame that
+    /// read one of them, also as a plain call before activation, runs again
+    /// (R3.10).
+    ///
+    /// Throws `ReactiveError.write` inside an evaluation frame (R16.7), and
+    /// `ReactiveError.usage` for a name that is not a registered computed of
+    /// this view-model (R3.3); either way it applies nothing.
+    func invalidate(_ names: String...) throws {
+        try ReactiveTracking.assertWritable("invalidate()")
+        _bindReactiveWrappers()
+        let computeds = _reactiveComputeds
+        let nodes = try names.map { name in
+            guard let entry = computeds.first(where: { $0.name == name }) else {
+                throw ReactiveError.usage(
+                    "\(reactiveLabel): '\(name)' is not a registered computed")
+            }
+            return entry.invalidation
+        }
+        try Reactive.bump(nodes)
+    }
+
+    /// Runs `body` as one change (R7): its writes settle and drain once, when
+    /// the outermost scope exits. A throwing body keeps its writes, and its
+    /// error is rethrown after the drain; an overflow is reported and does not
+    /// replace it (R7.3, §4.5). Inside an evaluation frame it throws
+    /// `ReactiveError.write` and runs nothing (R7.4).
+    @discardableResult
+    func change<T>(_ body: () throws -> T) throws -> T {
+        _bindReactiveWrappers()
+        return try Reactive.change(body)
+    }
+
+    /// The owner of a signal or a memo created now: this view-model, or a
+    /// released owner once the disposal started (R3.4). A registration
+    /// inside an evaluation frame traps (R16.7, §4.5).
+    private func registrationOwner(_ what: String) -> any ReactiveOwner {
+        do {
+            try ReactiveTracking.assertWritable(what)
+        } catch {
+            preconditionFailure(String(describing: error))
+        }
+        _bindReactiveWrappers()
+        if _reactiveDisposalStarted { return ReactiveReleasedOwner(label: reactiveLabel) }
+        return self
+    }
+
+    private func makeSignal<Value>(
+        _ initial: Value, equality: ReactiveEquality<Value>
+    ) -> Signal<Value> {
+        let owner = registrationOwner("signal()")
+        let node = ReactiveSource(
+            .signal, owner: owner, name: "signal", initial: initial, equality: equality)
+        return Signal(node, releasedOwner: owner as? ReactiveReleasedOwner)
+    }
+
+    private func makeMemo<Value>(
+        _ evaluate: @escaping (Value?) -> Value, equality: ReactiveEquality<Value>
+    ) -> Memo<Value> {
+        let owner = registrationOwner("memo()")
+        let invalidation = ReactiveVersion(owner: owner, name: "memo:invalidate")
+        let node = ReactiveDerived(.memo, owner: owner, name: "memo", equality: equality) {
+            previous in
+            invalidation.read()
+            return evaluate(previous)
+        }
+        return Memo(
+            node, invalidation: invalidation, releasedOwner: owner as? ReactiveReleasedOwner)
+    }
+}

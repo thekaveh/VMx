@@ -11,37 +11,31 @@ import XCTest
 
 @testable import VMx
 
-/// A view-model that owns graph nodes: the graph's test owner. #2125 makes
-/// `ComponentVMBase` itself conform. `developmentDiagnostics` is the owner's
-/// switch (R19.11).
+/// A view-model that owns graph nodes directly: the graph's test owner.
+/// `ComponentVMBase` is the owner (R3), and the owner's switch is the
+/// `developmentDiagnostics` of its hub (R19.11).
 ///
-/// Nodes hold their owner weakly, as a view-model will own its nodes, and an
+/// Nodes hold their owner weakly, as a view-model owns its nodes, and an
 /// optimized build may release a local owner after its last use. So each
 /// test view-model stays alive until the test ends, in `liveOwners`.
-final class ReactiveTestVM: ComponentVMBase, ReactiveOwner {
+final class ReactiveTestVM: ComponentVMBase {
     /// The test view-models of the running test; `ReactiveTestCase` clears it.
     static var liveOwners: [ReactiveTestVM] = []
 
-    let developmentDiagnostics: Bool
     /// The computeds in creation order; `activate()` baselines them.
     private var computeds: [ReactiveDerivedNode] = []
     /// The invalidation node of each computed and memo, by node index.
     private var invalidations: [UInt64: ReactiveVersion] = [:]
 
-    init(
-        _ name: String, hub: MessageHubProtocol = MessageHub(), developmentDiagnostics: Bool = true
-    ) {
-        self.developmentDiagnostics = developmentDiagnostics
-        super.init(name: name, hub: hub, dispatcher: ImmediateDispatcher.shared)
-        Self.liveOwners.append(self)
+    /// A view-model on a new `MessageHub(developmentDiagnostics:)`.
+    convenience init(_ name: String, developmentDiagnostics: Bool = true) {
+        self.init(name, hub: MessageHub(developmentDiagnostics: developmentDiagnostics))
     }
 
-    var hasPublishedDisposed: Bool { status == .disposed }
-
-    var reactiveLabel: String { "ReactiveTestVM(\(name))" }
-
-    func announce(_ name: String) {
-        _notifyPropertyChanged(name)
+    /// A view-model on `hub`, whose switch decides (R19.11).
+    init(_ name: String, hub: MessageHubProtocol) {
+        super.init(name: name, hub: hub, dispatcher: ImmediateDispatcher.shared)
+        Self.liveOwners.append(self)
     }
 
     /// A published state node (R3.1).
@@ -85,9 +79,11 @@ final class ReactiveTestVM: ComponentVMBase, ReactiveOwner {
         return node
     }
 
-    /// A private memo (R3.11): it reads its invalidation node first and is
-    /// never announced.
-    func memo<Value: Equatable>(_ compute: @escaping (Value?) -> Value) -> ReactiveDerived<Value> {
+    /// A private memo node (R3.11): it reads its invalidation node first and
+    /// is never announced. (`memo(_:)` is the view-model's helper.)
+    func memoNode<Value: Equatable>(
+        _ compute: @escaping (Value?) -> Value
+    ) -> ReactiveDerived<Value> {
         let invalidation = ReactiveVersion(owner: self, name: "memo:invalidate")
         let node = ReactiveDerived(.memo, owner: self, name: "memo") { previous in
             invalidation.read()
@@ -146,6 +142,54 @@ final class ReactiveTestVM: ComponentVMBase, ReactiveOwner {
     /// Calls `observer` with each local name of this VM (R8.3).
     func onLocal(_ observer: @escaping (String) -> Void) -> AnyCancellable {
         propertyChanged.sink(receiveValue: observer)
+    }
+}
+
+/// Registered state `a` and `b`, and a computed `label` that counts its
+/// evaluations and also reads the plain `suffix`, which only `invalidate`
+/// covers (R6.1).
+final class ReactivePair: ComponentVM {
+    @Observed var a = 1
+    @Observed var b = "x"
+    @Computed(\ReactivePair.labelValue) var label: String
+    var labelCalls = 0
+    var suffix = ""
+
+    init(_ name: String, hub: MessageHubProtocol) {
+        super.init(name: name, hub: hub, dispatcher: ImmediateDispatcher.shared)
+    }
+
+    private var labelValue: String {
+        labelCalls += 1
+        return "\(b)\(a)\(suffix)"
+    }
+}
+
+/// A registered computed over another view-model's computed, which counts its
+/// evaluations.
+final class ReactiveShouter: ComponentVM {
+    let inner: ReactivePair
+    @Computed(\ReactiveShouter.shoutValue) var shout: String
+    var shoutCalls = 0
+
+    init(_ name: String, hub: MessageHubProtocol, inner: ReactivePair) {
+        self.inner = inner
+        super.init(name: name, hub: hub, dispatcher: ImmediateDispatcher.shared)
+    }
+
+    private var shoutValue: String {
+        shoutCalls += 1
+        return inner.label.uppercased()
+    }
+}
+
+extension ReactiveDerivedNode {
+    /// Activates the computed at graph level: it becomes published and eager,
+    /// and its baseline is evaluated (R4.1 step 3, R6.4 i). A view-model's
+    /// activation does this for its registered computeds.
+    func activate() {
+        isActivated = true
+        baseline()
     }
 }
 
@@ -237,12 +281,34 @@ final class ReactiveOverflowReports: @unchecked Sendable {
     }
 }
 
+/// The property-change messages of `hub` as `sender.name`, in delivery order.
+/// Only the hub is observed, so no view-model is activated by it (R4.2 b).
+func reactiveHubLog(_ hub: MessageHubProtocol) -> ReactiveLog<String> {
+    let log = ReactiveLog<String>()
+    log.keep(
+        hub.messages.sink { message in
+            guard let message = message as? PropertyChangedMessage else { return }
+            log.append("\(message.senderName).\(message.propertyName)")
+        })
+    return log
+}
+
 /// The base of the reactive tests: it captures the overflow reports, and
 /// afterwards resets the development override (R19.13), restores the overflow
 /// handler, checks that the graph is idle and releases the test view-models.
 class ReactiveTestCase: XCTestCase {
     let overflows = ReactiveOverflowReports()
     private var savedHandler: (@Sendable (MessageHubOverflowError) -> Void)?
+    /// The objects that `keep(_:)` holds until the test ends.
+    private var kept: [AnyObject] = []
+
+    /// Keeps `object` alive until the test ends. Nodes hold their view-model
+    /// weakly, and an optimized build may release a local after its last use.
+    @discardableResult
+    func keep<Object: AnyObject>(_ object: Object) -> Object {
+        kept.append(object)
+        return object
+    }
 
     override func setUp() {
         super.setUp()
@@ -257,6 +323,7 @@ class ReactiveTestCase: XCTestCase {
         XCTAssertTrue(
             ReactiveGraph.shared.withLock { $0.isIdle }, "the graph is idle after the test")
         ReactiveTestVM.liveOwners.removeAll()
+        kept.removeAll()
         super.tearDown()
     }
 }

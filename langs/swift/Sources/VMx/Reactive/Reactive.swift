@@ -30,8 +30,9 @@
 //
 import Foundation
 
-/// The owner of nodes, frames and drain entries: a view-model (R3). #2125
-/// makes `ComponentVMBase` conform. Nodes and frames hold their owner weakly.
+/// The owner of nodes, frames and drain entries: a view-model (R3).
+/// `ComponentVMBase` conforms (ReactiveViewModel.swift). Nodes and frames hold
+/// their owner weakly.
 protocol ReactiveOwner: AnyObject {
     /// True once the owner published Disposed: its writes are ignored, its
     /// nodes evaluate nothing and its queued entries are dropped (R5.6, R6.2,

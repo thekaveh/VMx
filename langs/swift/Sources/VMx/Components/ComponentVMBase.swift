@@ -200,6 +200,16 @@ open class ComponentVMBase {
     /// concurrent `dispose()` returns at once, and `ownMember` disposes a new
     /// member at once (spec/02 §7.1).
     private var baseDisposeStarted = false
+    /// Guards `_reactiveFlags`, `_reactiveStorage` and the nodes stored in
+    /// this view-model's reactive wrappers (#2125). A leaf lock: no user code
+    /// runs, no graph call is made and no other lock is taken while it is
+    /// held.
+    final let _reactiveLock = NSLock()
+    /// Bound, activated, disposal started (R3, R4.3, R13.3 step 1).
+    final var _reactiveFlags = ReactiveVMFlags()
+    /// The registered reactive state, created when there are bound wrappers
+    /// or forwarding decorators to keep (ReactiveViewModel.swift).
+    final var _reactiveStorage: ReactiveVMState?
 
     private final class LifecyclePublication {
         let status: ConstructionStatus
@@ -471,7 +481,14 @@ open class ComponentVMBase {
     // ── propertyChanged publisher ───────────────────────────────────────
 
     public var propertyChanged: AnyPublisher<String, Never> {
-        propertyChangedSubject.eraseToAnyPublisher()
+        propertyChangedSubject
+            .handleEvents(receiveSubscription: { [weak self] _ in
+                // R4.2 b: a subscription activates this view-model. A forwarding
+                // decorator returns the wrapped view-model's publisher, so a
+                // subscription through it activates the wrapped identity.
+                if let self { Reactive.activate(self) }
+            })
+            .eraseToAnyPublisher()
     }
 
     // ── backgroundErrors publisher ──────────────────────────────────────
@@ -659,10 +676,19 @@ open class ComponentVMBase {
                 transient: transition.transient,
                 idempotent: transition.settled
             )
-        else { return }
+        else {
+            // A construct of a constructed view-model still reaches activation,
+            // which activates a forwarding decorator made since (R3.8, R4.3).
+            if transition.settled == .constructed { Reactive.activate(self) }
+            return
+        }
         _publishLifecycle(admission.plan)
         let generation = admission.generation
         let current = admission.current
+        // R4.2 a, R13.1 step 2: the first construct activates this view-model
+        // after Constructing is published and before `_onConstruct`, on the
+        // inline and the background path. Activation is idempotent.
+        if transition.settled == .constructed { Reactive.activate(self) }
 
         if background {
             dispatcher.scheduleBackground { [weak self] in
@@ -1209,6 +1235,8 @@ open class ComponentVMBase {
     /// Disposed now. The cascade then runs in `_finishDisposalNow` when that
     /// hook's lease is released, also on a wait cycle.
     private func _disposeAtHookBoundary(children: (() -> [ComponentVMBase])?) {
+        // R13.3 step 1: the disposal starts before anything is disposed.
+        _startReactiveDisposal()
         lifecycleLock.lock()
         if baseDisposeStarted || disposalRequested || _status == .disposed {
             lifecycleLock.unlock()
@@ -1475,6 +1503,14 @@ open class ComponentVMBase {
     private func _statusSnapshot() -> ConstructionStatus {
         return lifecycleLock.withLock {
             return _status
+        }
+    }
+
+    /// True once this VM published Disposed (R13.3 step 5): from here its
+    /// reactive nodes accept no write and evaluate nothing (R5.6, R6.2).
+    final func _hasPublishedDisposed() -> Bool {
+        return lifecycleLock.withLock {
+            return _status == .disposed
         }
     }
 

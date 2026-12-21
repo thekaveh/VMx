@@ -178,7 +178,7 @@ final class ReactiveCycleTests: ReactiveTestCase {
         // R16.8, R3.11 (prototype: errors)
         let vm = ReactiveTestVM("self")
         var own: ReactiveDerived<Int>!
-        own = vm.memo { (_: Int?) in ((try? own.readThrowing()) ?? 0) + 1 }
+        own = vm.memoNode { (_: Int?) in ((try? own.readThrowing()) ?? 0) + 1 }
 
         assertCycle(try own.readThrowing())
     }
@@ -191,7 +191,7 @@ final class ReactiveCycleTests: ReactiveTestCase {
         let linked = left.state("linked", false)
         let base = left.state("base", 1)
         var total: ReactiveDerived<Int>!
-        let mirror = left.memo { (_: Int?) in linked.read() ? total.read() : base.read() }
+        let mirror = left.memoNode { (_: Int?) in linked.read() ? total.read() : base.read() }
         total = right.computed("total") { mirror.read() + 10 }
         right.activate()
         XCTAssertEqual(total.peek(), 11)

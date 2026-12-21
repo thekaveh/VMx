@@ -174,6 +174,20 @@ enum ReactiveTracking {
         return try body()
     }
 
+    /// Runs the baselines of an activation (R4.1, R4.4): untracked, and
+    /// inside an evaluation frame of no node, so a write there outside a
+    /// baseline's own frame throws `.write`. Each baseline runs in its own
+    /// evaluation frame inside it.
+    static func asActivation(_ body: () -> Void) {
+        let thread = ReactiveThread.current
+        let saved = thread.tracker
+        thread.tracker = nil
+        thread.records.append(ReactiveFrameRecord(.evaluation, node: nil))
+        body()
+        thread.records.removeLast()
+        thread.tracker = saved
+    }
+
     /// Runs a custom equality in its own context (R6.10): untracked, and as an
     /// evaluation frame that has no outcome to fail.
     static func inEquality(_ body: () -> Bool) -> Bool {
