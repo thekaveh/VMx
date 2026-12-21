@@ -8,7 +8,7 @@ namespace VMx.Conformance.Tests;
 /// A throwing <c>Pending</c> subscriber must not strand the waiters that
 /// <c>Resolve</c> and <c>Dispose</c> have already removed from the hub.
 /// </summary>
-public sealed class NotificationHubSubscriberFailureTests
+public sealed class NotificationHubSubscriberFailureConformanceTests
 {
     [Fact]
     public async Task Resolve_completes_the_waiter_when_a_pending_subscriber_throws()
@@ -113,5 +113,55 @@ public sealed class NotificationHubSubscriberFailureTests
         recorded.Should().HaveCount(2, "the replay comes first and the newer snapshot last")
             .And.ContainInOrder(0, 1);
         subscription?.Dispose();
+    }
+
+    private sealed class CountingObserver : IObserver<IReadOnlyList<Notification>>
+    {
+        public int Count { get; private set; }
+
+        public bool ThrowOnNext { get; set; }
+
+        public void OnNext(IReadOnlyList<Notification> value)
+        {
+            Count++;
+            if (ThrowOnNext) throw new InvalidOperationException("subscriber");
+        }
+
+        public void OnError(Exception error) { }
+
+        public void OnCompleted() { }
+    }
+
+    [Fact]
+    public void Disposing_One_Of_Two_Subscriptions_Of_One_Observer_Keeps_The_Other()
+    {
+        var hub = new NotificationHub();
+        var observer = new CountingObserver();
+        var first = hub.Pending.Subscribe(observer);
+        using var second = hub.Pending.Subscribe(observer);
+        observer.Count.Should().Be(2, "each subscription receives its replay");
+
+        first.Dispose();
+        first.Dispose();
+        _ = hub.Post(new Notification(NotificationType.Notification, "saved"));
+
+        observer.Count.Should().Be(3, "the second subscription still receives snapshots");
+    }
+
+    [Fact]
+    public void A_Failed_Replay_Of_A_Second_Subscription_Keeps_The_First()
+    {
+        var hub = new NotificationHub();
+        var observer = new CountingObserver();
+        using var first = hub.Pending.Subscribe(observer);
+        observer.ThrowOnNext = true;
+        var subscribeAgain = () => hub.Pending.Subscribe(observer);
+        subscribeAgain.Should().Throw<InvalidOperationException>();
+        observer.ThrowOnNext = false;
+        var before = observer.Count;
+
+        _ = hub.Post(new Notification(NotificationType.Notification, "saved"));
+
+        (observer.Count - before).Should().Be(1, "the first subscription stays attached");
     }
 }
