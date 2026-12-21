@@ -82,6 +82,10 @@ describe("validation-rule recipes", () => {
   it("required gives one error per named field; firstError passes a valid value", () => {
     const form = buildForm();
     expect(form.errors).toEqual({ bucket: "Required", region: "Required", endpoint: "Required" });
+    form.setModel({ ...form.model, endpoint: "s3.example" });
+    expect(form.fieldError("endpoint")).toBe("Not a URL");
+    form.setModel({ ...form.model, endpoint: "https://" });
+    expect(form.fieldError("endpoint")).toBe("Not a URL");
     form.setModel({ ...form.model, endpoint: "https://s3.example" });
     expect(form.fieldError("endpoint")).toBeUndefined();
     form.dispose();
