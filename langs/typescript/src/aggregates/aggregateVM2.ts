@@ -13,6 +13,7 @@ import {
 } from "./ownership.js";
 import { disposeBestEffort } from "../components/disposal.js";
 import { markLibraryClass } from "../reactive/library.js";
+import { nativeTracking } from "../reactive/nativeSwitch.js";
 
 /** Set once the first instance has marked this library class for registered reactive state (R3.3). */
 let libraryClassMarked = false;
@@ -60,8 +61,9 @@ export class AggregateVM2<VM1 extends ComponentVMBase, VM2 extends ComponentVMBa
   }
 
   get type(): ViewModelType { return ViewModelType.Aggregate; }
-  get component1(): VM1 | null { return this.#component1; }
-  get component2(): VM2 | null { return this.#component2; }
+  // Each slot is a native node of registered reactive state (R15.1).
+  get component1(): VM1 | null { nativeTracking?.track(this, "component1"); return this.#component1; }
+  get component2(): VM2 | null { nativeTracking?.track(this, "component2"); return this.#component2; }
 
   /**
    * Component slots in declaration order (null slots omitted). Tree
@@ -90,8 +92,6 @@ export class AggregateVM2<VM1 extends ComponentVMBase, VM2 extends ComponentVMBa
       this._notifyPropertyChanged("component1");
       this._notifyPropertyChanged("component2");
     })) return;
-    this._notifyPropertyChanged("component1");
-    this._notifyPropertyChanged("component2");
 
     this._transitionChildren([next1, next2], true);
   }
@@ -101,6 +101,8 @@ export class AggregateVM2<VM1 extends ComponentVMBase, VM2 extends ComponentVMBa
   }
 
   override dispose(): void {
+    // R5.7: refused inside an evaluation frame before anything changes; the base call runs untracked.
+    nativeTracking?.refuse("dispose()");
     // Depth-first dispose (LIFE-013): each component slot first, then self.
     disposeBestEffort([
       () => this._beginDisposeCascade(),

@@ -23,8 +23,13 @@ import type { IMessageHub } from "../services/messageHub.js";
 import type { IDispatcher } from "../services/dispatcher.js";
 import { MessageHub } from "../services/messageHub.js";
 import { RxDispatcher } from "../services/dispatcher.js";
+import type { IMessage } from "../messages/types.js";
 import { activateAttached } from "../reactive/activation.js";
 import { markLibraryClass } from "../reactive/library.js";
+import { nativeTracking } from "../reactive/nativeSwitch.js";
+
+const CHILDREN: readonly string[] = ["children"];
+const PARENT: readonly string[] = ["parent"];
 
 /** Options for constructing a HierarchicalVM node. */
 export interface HierarchicalVMOptions<TModel, TVM> {
@@ -221,18 +226,25 @@ export abstract class HierarchicalVM<
 
   // ── Tree identity ────────────────────────────────────────────────────────
 
+  // `parent` and `children` are the native nodes of registered reactive state (R15.1). The getters that derive from
+  // them read them (R5.3): `isRoot` its own parent, `depth` and `path` the parent chain, `isLeaf` its children, and
+  // `isFirst` and `isLast` its own parent and that parent's children.
+
   /** The parent node; null when this node is the root. */
   get parent(): TVM | null {
+    nativeTracking?.track(this, "parent");
     return this.#hierarchicalParent;
   }
 
   /** true when parent is null. */
   get isRoot(): boolean {
+    nativeTracking?.track(this, "parent");
     return this.#hierarchicalParent === null;
   }
 
   /** Distance from the root. Root is 0; child of root is 1; etc. */
   get depth(): number {
+    this.#trackParentChain();
     let depth = 0;
     let ancestor = this.#hierarchicalParent;
     while (ancestor !== null) {
@@ -252,6 +264,7 @@ export abstract class HierarchicalVM<
 
   /** true when this is the first child in its parent's children list. */
   get isFirst(): boolean {
+    nativeTracking?.track(this, "parent");
     if (this.#hierarchicalParent === null) return false;
     const sibs = this.#hierarchicalParent.children;
     return sibs.length > 0 && sibs[0] === (this.#self);
@@ -259,6 +272,7 @@ export abstract class HierarchicalVM<
 
   /** true when this is the last child in its parent's children list. */
   get isLast(): boolean {
+    nativeTracking?.track(this, "parent");
     if (this.#hierarchicalParent === null) return false;
     const sibs = this.#hierarchicalParent.children;
     return (
@@ -271,6 +285,7 @@ export abstract class HierarchicalVM<
 
   /** The ordered list of child nodes (lazily materialized by default). */
   get children(): readonly TVM[] {
+    nativeTracking?.track(this, "children");
     return this.#requireChildren();
   }
 
@@ -306,6 +321,8 @@ export abstract class HierarchicalVM<
    * Invalidated when parent changes.
    */
   get path(): readonly TVM[] {
+    // Also on a cache hit, the chain is a dependency (R5.2).
+    this.#trackParentChain();
     if (this.#pathCache === null) {
       this.#pathCache = this.#buildPath();
     }
@@ -336,6 +353,15 @@ export abstract class HierarchicalVM<
    * a TreeStructureChangedMessage(Added) on the hub.
    */
   addChild(child: TVM): void {
+    const native = nativeTracking;
+    if (native === null) this.#addChild(child);
+    // R5.7, R15.2: each structural call is one library mutation while native tracking is on.
+    else native.run("addChild()", "mutation", () => {
+      this.#addChild(child);
+    });
+  }
+
+  #addChild(child: TVM): void {
     this.#rejectStructuralReentry();
     // Runtime guard: callers may pass null/undefined from untyped contexts.
     requireChild(child);
@@ -348,6 +374,14 @@ export abstract class HierarchicalVM<
    * a TreeStructureChangedMessage(Removed) on the hub.
    */
   removeChild(child: TVM): void {
+    const native = nativeTracking;
+    if (native === null) this.#removeChild(child);
+    else native.run("removeChild()", "mutation", () => {
+      this.#removeChild(child);
+    });
+  }
+
+  #removeChild(child: TVM): void {
     this.#rejectStructuralReentry();
     // Runtime guard: callers may pass null/undefined from untyped contexts.
     requireChild(child);
@@ -357,7 +391,10 @@ export abstract class HierarchicalVM<
     if (index < 0) return; // not a child — no-op
     list.splice(index, 1);
     child.#setHierarchicalParent(null, false);
-    this._hub.send(
+    // R15.2: every changed node commits before the first send.
+    nativeTracking?.commit(this, CHILDREN);
+    nativeTracking?.commit(child, PARENT);
+    this.#send(
       new TreeStructureChangedMessage(
         this.#self,
         this._name,
@@ -376,6 +413,14 @@ export abstract class HierarchicalVM<
    * a TreeStructureChangedMessage(Reparented) on the hub.
    */
   reparentChild(child: TVM): void {
+    const native = nativeTracking;
+    if (native === null) this.#reparentChild(child);
+    else native.run("reparentChild()", "mutation", () => {
+      this.#reparentChild(child);
+    });
+  }
+
+  #reparentChild(child: TVM): void {
     this.#rejectStructuralReentry();
     // Runtime guard: callers may pass null/undefined from untyped contexts.
     requireChild(child);
@@ -424,6 +469,13 @@ export abstract class HierarchicalVM<
       throw error;
     }
 
+    // R15.2: every changed node commits before the first send.
+    const native = nativeTracking;
+    if (native !== null) {
+      native.commit(this, CHILDREN);
+      if (oldParent !== null) native.commit(oldParent, CHILDREN);
+      native.commit(child, PARENT);
+    }
     const reparented = explicitReparent || oldParent !== null;
     // HIER-047: items parked while the child was a structural root join the
     // receiver's structural root. This runs only after the link succeeded.
@@ -434,7 +486,7 @@ export abstract class HierarchicalVM<
     // Trigger (c) of registered reactive state: the linked child of an activated node is activated before the
     // structure message (R4.2).
     activateAttached(this, [child]);
-    this._hub.send(
+    this.#send(
       new TreeStructureChangedMessage(
         this.#self,
         this._name,
@@ -459,6 +511,15 @@ export abstract class HierarchicalVM<
    * replace an already-materialized node with the same key.
    */
   attachMany<TKey>(
+    items: Iterable<TVM>,
+    options: BatchAttachOptions<TVM, TKey>,
+  ): BatchAttachResult<TVM> {
+    const native = nativeTracking;
+    if (native === null) return this.#attachMany(items, options);
+    return native.run("attachMany()", "mutation", () => this.#attachMany(items, options));
+  }
+
+  #attachMany<TKey>(
     items: Iterable<TVM>,
     options: BatchAttachOptions<TVM, TKey>,
   ): BatchAttachResult<TVM> {
@@ -745,6 +806,14 @@ export abstract class HierarchicalVM<
    * no-op.
    */
   invalidateChildren(): void {
+    const native = nativeTracking;
+    if (native === null) this.#invalidateChildren();
+    else native.run("invalidateChildren()", "mutation", () => {
+      this.#invalidateChildren();
+    });
+  }
+
+  #invalidateChildren(): void {
     this.#rejectStructuralReentry();
     this.#rejectIfDisposed();
     if (this.#children === null) return;
@@ -754,9 +823,11 @@ export abstract class HierarchicalVM<
       child.#root = child;
       child.#pathCache = null;
       child.#invalidatePathCacheDescendants();
+      nativeTracking?.commit(child, PARENT);
     }
     this.#children = null;
-    this._hub.send(
+    nativeTracking?.commit(this, CHILDREN);
+    this.#send(
       PropertyChangedMessage.create(
         this.#self,
         this._name,
@@ -775,6 +846,14 @@ export abstract class HierarchicalVM<
    * still visited (spec/18 §7.1).
    */
   invalidateSubtree(): void {
+    const native = nativeTracking;
+    if (native === null) this.#invalidateSubtree();
+    else native.run("invalidateSubtree()", "mutation", () => {
+      this.#invalidateSubtree();
+    });
+  }
+
+  #invalidateSubtree(): void {
     this.#rejectStructuralReentry();
     this.#rejectIfDisposed();
     const top = this.#invalidationFrame(true);
@@ -853,6 +932,7 @@ export abstract class HierarchicalVM<
         child.#root = this.#root;
         child.#pathCache = null;
         child.#invalidatePathCacheDescendants();
+        nativeTracking?.commit(child, PARENT);
       }
       return children;
     } finally {
@@ -935,6 +1015,8 @@ export abstract class HierarchicalVM<
     child.#root = child;
     child.#pathCache = null;
     child.#invalidatePathCacheDescendants();
+    nativeTracking?.commit(parent, CHILDREN);
+    nativeTracking?.commit(child, PARENT);
   }
 
   #rejection(
@@ -948,6 +1030,16 @@ export abstract class HierarchicalVM<
 
   #ensureChildrenMaterialized(): void {
     if (this.#children !== null) return;
+    const native = nativeTracking;
+    if (native === null) this.#materialize();
+    // R5.7, R15.2: the factory runs untracked as one library mutation, also when a frame's read materializes the
+    // children, which is not refused. Inside an evaluation the commits wait until the outermost evaluation returns.
+    else native.run(null, "mutation", () => {
+      this.#materialize();
+    });
+  }
+
+  #materialize(): void {
     const children = this.#materializeChildren();
     this.#children = children;
     // Trigger (c) of registered reactive state: the children of an activated node are activated after the
@@ -989,13 +1081,35 @@ export abstract class HierarchicalVM<
 
   /** Publishes the Parent PropertyChangedMessage for this node on its hub. */
   #notifyParentChanged(): void {
-    this._hub.send(
+    this.#send(
       PropertyChangedMessage.create(
         this.#self,
         this._name,
         "parent",
       ),
     );
+  }
+
+  /**
+   * Sends `message` from this node on its hub. With native tracking on, it is a publication of this node: its queued
+   * announcements go first (R9.8). The structural call committed the changed nodes before (R15.2). The flush can
+   * dispose this node, which then sends nothing more (spec/02 invariant 3).
+   */
+  #send(message: IMessage): void {
+    const native = nativeTracking;
+    if (native === null) this._hub.send(message);
+    else native.publish(this, () => {
+      if (this.status !== ConstructionStatus.Disposed) this._hub.send(message);
+    });
+  }
+
+  /** Records a read of the `parent` node of this node and of each ancestor: the chain of `depth` and `path` (R5.3). */
+  #trackParentChain(): void {
+    const native = nativeTracking;
+    if (native === null) return;
+    for (let node: TVM | null = this.#self; node !== null; node = node.#hierarchicalParent) {
+      native.track(node, "parent");
+    }
   }
 
   /**

@@ -9,6 +9,7 @@ import { isUnset } from "../builders/required.js";
 import { NOT_SET, patchState } from "../builders/builderState.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
 import { markLibraryClass } from "../reactive/library.js";
+import { nativeTracking } from "../reactive/nativeSwitch.js";
 
 const optionHub = Symbol("optionHub");
 const optionDispatcher = Symbol("optionDispatcher");
@@ -79,6 +80,8 @@ export class ComponentVMOf<M> extends ComponentVMBase {
   }
 
   get model(): M {
+    // A native node of registered reactive state, as is modeledHint (R15.1).
+    nativeTracking?.track(this, "model");
     return this.#model;
   }
 
@@ -87,38 +90,62 @@ export class ComponentVMOf<M> extends ComponentVMBase {
   }
 
   get modeledHint(): string {
+    nativeTracking?.track(this, "modeledHint");
     return this.#modeledHint;
   }
 
   /** Republish the retained model without running assignment work. */
   republishModel(): void {
-    this._notifyPropertyChanged("model");
+    const native = nativeTracking;
+    if (native === null) {
+      this._notifyPropertyChanged("model");
+      return;
+    }
+    // R15.1, R15.2: the explicit republish is a publication point of model and modeledHint; both commit before the
+    // helper delivers.
+    native.run("republishModel()", "mutation", () => {
+      native.commitSent(this, ["model", "modeledHint"]);
+      this._notifyPropertyChanged("model");
+    });
   }
 
   protected _setModel(value: M): void {
-    if (this.status === ConstructionStatus.Disposed) return;
-    if (this.#modelEquals(this.#model, value)) return;
+    const native = nativeTracking;
+    if (native === null) ComponentVMOf.#assignModel(this, value);
+    // R5.7, R15.2: a model assignment is one library mutation.
+    else native.run("model assignment", "mutation", () => {
+      ComponentVMOf.#assignModel(this, value);
+    });
+  }
+
+  // Static, so that an instance carries no private-method brand (no new per-instance memory).
+  static #assignModel<T>(vm: ComponentVMOf<T>, value: T): void {
+    if (vm.status === ConstructionStatus.Disposed) return;
+    if (vm.#modelEquals(vm.#model, value)) return;
 
     // Prepare the hint first: a hinter failure propagates and changes nothing.
     // Then commit Model and ModeledHint together, so every observer sees a
     // consistent pair (spec/05 §3, CVM-013).
-    const newHint = this.#modeledHinter(value);
-    const generation = ++this.#modelGeneration;
-    this.#model = value;
-    this.#modeledHint = newHint;
+    const newHint = vm.#modeledHinter(value);
+    const generation = ++vm.#modelGeneration;
+    const hintChanged = newHint !== vm.#modeledHint;
+    vm.#model = value;
+    vm.#modeledHint = newHint;
+    // R15.2: their native nodes commit together, before the model send (ADR-0282).
+    nativeTracking?.commitSent(vm, hintChanged ? ["model", "modeledHint"] : ["model"]);
 
-    this._notifyPropertyChanged("model");
+    vm._notifyPropertyChanged("model");
 
     // A nested assignment from a "model" observer already published the newer
     // hint and callback, so this outer call stops here (CVM-013).
-    if (generation !== this.#modelGeneration) return;
-    if (this.#modeledHint !== this.#publishedHint) {
-      this.#publishedHint = this.#modeledHint;
-      this._notifyPropertyChanged("modeledHint");
+    if (generation !== vm.#modelGeneration) return;
+    if (vm.#modeledHint !== vm.#publishedHint) {
+      vm.#publishedHint = vm.#modeledHint;
+      vm._notifyPropertyChanged("modeledHint");
     }
 
-    if (this.#onModelChangedCb !== null) {
-      this.#onModelChangedCb(value);
+    if (vm.#onModelChangedCb !== null) {
+      vm.#onModelChangedCb(value);
     }
   }
 

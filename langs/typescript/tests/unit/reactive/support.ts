@@ -17,6 +17,7 @@ import {
   readSource,
   releaseConsumer,
   runFrame,
+  untracked,
   writeSources,
 } from "../../../src/reactive/graph.js";
 
@@ -37,7 +38,8 @@ export class TestVM extends ComponentVM {
   ) {
     super({ name, hub, dispatcher: RxDispatcher.immediate() });
     this.messageHub = hub;
-    const status = (): ConstructionStatus => this.status;
+    // Untracked: graph code reads `disposing`, and `status` is a native node while native tracking is on (R15.1).
+    const status = (): ConstructionStatus => untracked(() => this.status);
     this.owner = {
       get disposing(): boolean {
         return status() === ConstructionStatus.Disposed;

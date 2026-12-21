@@ -13,12 +13,33 @@ import { BatchUpdateHandle } from "../collections/batchUpdateHandle.js";
 import type { IBatchable } from "../collections/batchUpdateHandle.js";
 import type { CollectionChangedEvent } from "../collections/index.js";
 import type { MembershipTransaction } from "./membershipTransaction.js";
+import type { OperationKind } from "../reactive/graph.js";
+import { nativeTracking } from "../reactive/nativeSwitch.js";
+
+/** The native node of a container's membership: `count`, iteration, `at()` and `snapshot()` read it (R15.1). */
+export const MEMBERSHIP: readonly string[] = ["count"];
 
 /**
  * Local subscribers first, then one hub message sent by `container`
  * (spec ch. 01 §1.4, ADR-0142). A disposed container publishes nothing.
+ * With native tracking on, the delivery is a publication of the container:
+ * its queued announcements go first, and its membership node commits before
+ * the local emission (R9.8, R15.2).
  */
 export function deliverCollectionChanged(
+  container: ComponentVMBase,
+  subject: Subject<CollectionChangedEvent>,
+  isDisposed: () => boolean,
+  event: CollectionChangedEvent,
+): void {
+  const native = nativeTracking;
+  if (native === null) deliverCollectionChangedNow(container, subject, isDisposed, event);
+  else native.publish(container, () => {
+    deliverCollectionChangedNow(container, subject, isDisposed, event);
+  }, MEMBERSHIP);
+}
+
+function deliverCollectionChangedNow(
   container: ComponentVMBase,
   subject: Subject<CollectionChangedEvent>,
   isDisposed: () => boolean,
@@ -59,6 +80,19 @@ export class ContainerBatch {
     this.#membership = membership;
   }
 
+  /**
+   * The kind of a structural mutation now (R15.2): inside an open batch its
+   * commits settle when the batch closes, after the batch's `reset`.
+   */
+  get mutationKind(): OperationKind {
+    return this.#depth > 0 ? "batched" : "mutation";
+  }
+
+  /** The kind of a close: the outermost close settles the batch (R15.2). */
+  get exitKind(): OperationKind {
+    return this.#depth > 1 ? "batched" : "mutation";
+  }
+
   /** Opens one batch level; the handle closes it once through `owner._exitBatch()`. */
   enter(owner: IBatchable): BatchUpdateHandle {
     this.#depth++;
@@ -88,13 +122,17 @@ export class ContainerBatch {
     }
   }
 
-  /** Delivers `event` now, or marks an open batch dirty. */
-  emit(event: CollectionChangedEvent): void {
+  /**
+   * Delivers `event` now, or marks an open batch dirty. Returns true for a
+   * change that the batch holds back.
+   */
+  emit(event: CollectionChangedEvent): boolean {
     if (this.#depth > 0) {
       this.#dirty = true;
-      return;
+      return true;
     }
     this.#deliver(event);
+    return false;
   }
 }
 

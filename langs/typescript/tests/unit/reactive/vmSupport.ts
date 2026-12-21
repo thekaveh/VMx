@@ -1,8 +1,11 @@
 /**
- * Test support for registered reactive state on view-models (phase 2): services, constructor options, a source
- * view-model and a recorder of hub and VM-local property changes.
+ * Test support for registered reactive state on view-models (phases 2 and 3a): services, constructor options, a source
+ * view-model, a recorder of hub and VM-local property changes, and the native-tracking switch with a watching
+ * view-model.
  */
+import { afterEach, beforeEach } from "vitest";
 import {
+  CollectionChangedMessage,
   ComponentVM,
   type ComponentVMBase,
   ConstructionStatus,
@@ -12,8 +15,12 @@ import {
   MessageHub,
   PropertyChangedMessage,
   RxDispatcher,
+  TreeStructureChangedMessage,
 } from "../../../src/index.js";
-import { observable } from "../../../src/reactive/helpers.js";
+import { activate } from "../../../src/reactive/activation.js";
+import { setReactiveDevelopmentDiagnostics } from "../../../src/reactive/diagnostics.js";
+import { computed, observable } from "../../../src/reactive/helpers.js";
+import { setNativeTrackingForTests } from "../../../src/reactive/native.js";
 
 export interface Services {
   readonly hub: MessageHub;
@@ -85,4 +92,64 @@ export function thrownBy(fn: () => unknown): unknown {
     return error;
   }
   return undefined;
+}
+
+/**
+ * Turns native tracking on for each test of the calling file (proposal §7.1), and after each test restores the run's
+ * setting and the development-diagnostics override.
+ */
+export function useNativeTracking(): void {
+  beforeEach(() => {
+    setNativeTrackingForTests(true);
+  });
+  afterEach(() => {
+    setNativeTrackingForTests(process.env["VMX_TEST_NATIVE_TRACKING"] === "1");
+    setReactiveDevelopmentDiagnostics(null);
+  });
+}
+
+/** A view-model with one registered computed, `value`, over `fn`. It counts the evaluations of `value`. */
+export class Watch extends ComponentVM {
+  evaluations = 0;
+  readonly #fn: () => unknown;
+
+  constructor(s: Services, fn: () => unknown, name = "watch") {
+    super(base(s, name));
+    this.#fn = fn;
+    computed(this, "value");
+  }
+
+  get value(): unknown {
+    this.evaluations += 1;
+    return this.#fn();
+  }
+}
+
+/** An activated `Watch` over `fn`. `announced` receives its value at each hub announcement of `value`. */
+export function watch(s: Services, fn: () => unknown, name = "watch"): { vm: Watch; announced: unknown[] } {
+  const vm = new Watch(s, fn, name);
+  activate(vm);
+  const announced: unknown[] = [];
+  s.hub.messages.subscribe((message) => {
+    if (message instanceof PropertyChangedMessage && message.sender === vm && message.propertyName === "value") {
+      announced.push(vm.value);
+    }
+  });
+  return { vm, announced };
+}
+
+/**
+ * Every hub message in delivery order: `<sender>.<name>` for a property change, `<sender>:<status>`, and
+ * `<sender>:<action>` for a collection or tree-structure change.
+ */
+export function hubLog(hub: IMessageHub): string[] {
+  const events: string[] = [];
+  hub.messages.subscribe((message) => {
+    if (message instanceof PropertyChangedMessage) events.push(`${message.senderName}.${message.propertyName}`);
+    else if (message instanceof ConstructionStatusChangedMessage) {
+      events.push(`${message.senderName}:${ConstructionStatus[message.status]}`);
+    } else if (message instanceof CollectionChangedMessage) events.push(`${message.senderName}:${message.action}`);
+    else if (message instanceof TreeStructureChangedMessage) events.push(`${message.senderName}:${message.change}`);
+  });
+  return events;
 }

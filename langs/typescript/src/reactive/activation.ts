@@ -21,6 +21,7 @@ import type { ComponentVMBase } from "../components/componentVMBase.js";
 import type { IMessageHub } from "../services/messageHub.js";
 import { evaluationScope } from "./graph.js";
 import { containerChildren } from "./library.js";
+import { nativeTracking } from "./nativeSwitch.js";
 import type { VMState } from "./vmState.js";
 
 /** The private members of a view-model that `src/reactive/` reads and writes. `ComponentVMBase` installs it. */
@@ -80,8 +81,13 @@ export function startDisposal(vm: ComponentVMBase): void {
   seam.markDisposalStarted(vm);
 }
 
-/** Trigger (e): activates the identity of `vm`, and with it the decorators that follow it (R4.2 e, R3.8). */
+/**
+ * Trigger (e): activates the identity of `vm`, and with it the decorators that follow it (R4.2 e, R3.8). With native
+ * tracking on, it is a library operation: refused inside an evaluation frame (R5.7). An activation that a getter or
+ * another trigger causes is not refused.
+ */
 export function activate(vm: ComponentVMBase): void {
+  nativeTracking?.refuse("activate()");
   activateIdentity(identityOf(vm));
 }
 

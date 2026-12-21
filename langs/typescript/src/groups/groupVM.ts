@@ -18,6 +18,7 @@ import {
   deliverCollectionChanged,
   destructWalk,
   maybeAutoConstruct,
+  MEMBERSHIP,
   requireChildOrder,
 } from "../components/vmContainer.js";
 import { ViewModelType } from "../components/types.js";
@@ -30,6 +31,7 @@ import { isUnset } from "../builders/required.js";
 import { patchState } from "../builders/builderState.js";
 import { startDisposal } from "../reactive/activation.js";
 import { markLibraryClass } from "../reactive/library.js";
+import { nativeTracking } from "../reactive/nativeSwitch.js";
 
 const optionHub = Symbol("optionHub");
 const optionDispatcher = Symbol("optionDispatcher");
@@ -149,15 +151,19 @@ export class GroupVM<VM extends ComponentVMBase>
 
   // ── Collection API ────────────────────────────────────────────────────────
 
+  // `count`, iteration, `at()` and `snapshot()` read one native node, the membership (R15.1).
   get count(): number {
+    nativeTracking?.track(this, "count");
     return this._children.length;
   }
 
   [Symbol.iterator](): Iterator<VM> {
+    nativeTracking?.track(this, "count");
     return this._children[Symbol.iterator]();
   }
 
   snapshot(): readonly VM[] {
+    nativeTracking?.track(this, "count");
     return [...this._children];
   }
 
@@ -166,18 +172,37 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   at(index: number): VM {
+    nativeTracking?.track(this, "count");
     const item = this._children[index];
     if (item === undefined) throw indexOutOfRange(index);
     return item;
   }
 
+  // Each structural change is one library mutation (R5.7, R15.2) while native tracking is on.
+
   add(item: VM): void {
+    const native = nativeTracking;
+    if (native === null) this.#add(item);
+    else native.run("add()", this.#batch.mutationKind, () => {
+      this.#add(item);
+    });
+  }
+
+  #add(item: VM): void {
     requireChild(item);
     this.#membership.begin();
     this.#attachAt(item, this._children.length);
   }
 
   insert(index: number, item: VM): void {
+    const native = nativeTracking;
+    if (native === null) this.#insert(index, item);
+    else native.run("insert()", this.#batch.mutationKind, () => {
+      this.#insert(index, item);
+    });
+  }
+
+  #insert(index: number, item: VM): void {
     requireChild(item);
     this.#membership.begin();
     // splice would silently normalize/clamp while the emitted newIndex
@@ -190,6 +215,12 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   remove(item: VM): boolean {
+    const native = nativeTracking;
+    if (native === null) return this.#remove(item);
+    return native.run("remove()", this.#batch.mutationKind, () => this.#remove(item));
+  }
+
+  #remove(item: VM): boolean {
     this.#membership.requireAdmission();
     const idx = this._children.indexOf(item);
     if (idx < 0) return false;
@@ -198,6 +229,14 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   removeAt(index: number): void {
+    const native = nativeTracking;
+    if (native === null) this.#removeAt(index);
+    else native.run("removeAt()", this.#batch.mutationKind, () => {
+      this.#removeAt(index);
+    });
+  }
+
+  #removeAt(index: number): void {
     this.#membership.begin();
     const item = Number.isInteger(index) ? this._children[index] : undefined;
     if (item === undefined) {
@@ -217,6 +256,14 @@ export class GroupVM<VM extends ComponentVMBase>
 
   /** Replace the child at *index*. Emits a Remove followed by an Add (per spec). */
   setAt(index: number, value: VM): void {
+    const native = nativeTracking;
+    if (native === null) this.#setAt(index, value);
+    else native.run("setAt()", this.#batch.mutationKind, () => {
+      this.#setAt(index, value);
+    });
+  }
+
+  #setAt(index: number, value: VM): void {
     requireChild(value);
     this.#membership.begin();
     const old = Number.isInteger(index) ? this._children[index] : undefined;
@@ -258,6 +305,14 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   clear(): void {
+    const native = nativeTracking;
+    if (native === null) this.#clear();
+    else native.run("clear()", this.#batch.mutationKind, () => {
+      this.#clear();
+    });
+  }
+
+  #clear(): void {
     this.#membership.begin();
     const removedAny = this._children.length > 0;
     for (const child of this._children) {
@@ -273,6 +328,14 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   move(fromIndex: number, toIndex: number): void {
+    const native = nativeTracking;
+    if (native === null) this.#move(fromIndex, toIndex);
+    else native.run("move()", this.#batch.mutationKind, () => {
+      this.#move(fromIndex, toIndex);
+    });
+  }
+
+  #move(fromIndex: number, toIndex: number): void {
     this.#membership.begin();
     try {
       fromIndex = this._validateMoveIndex(fromIndex);
@@ -303,15 +366,22 @@ export class GroupVM<VM extends ComponentVMBase>
   // ── Batch updates (spec/07-group-vm.md §5) ──
 
   batchUpdate(): BatchUpdateHandle {
+    nativeTracking?.refuse("batchUpdate()");
     return this.#batch.enter(this);
   }
 
   _exitBatch(): void {
-    this.#batch.exit();
+    const native = nativeTracking;
+    if (native === null) this.#batch.exit();
+    // R15.2: the outermost close settles the batch's commits once, after its reset.
+    else native.run(null, this.#batch.exitKind, () => {
+      this.#batch.exit();
+    });
   }
 
   protected _emitCollectionChanged(event: CollectionChangedEvent): void {
-    this.#batch.emit(event);
+    // R15.2: a change that an open batch holds back commits the membership, so a read inside the batch is fresh.
+    if (this.#batch.emit(event)) nativeTracking?.commit(this, MEMBERSHIP);
   }
 
   // Local subscribers first, then one hub message (see `deliverCollectionChanged`).
@@ -431,6 +501,8 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   override dispose(): void {
+    // R5.7: refused inside an evaluation frame before anything changes; the base call runs untracked.
+    nativeTracking?.refuse("dispose()");
     if (this.#membership.disposePending) return;
     // R13.3 step 1 of registered reactive state starts at this call, also when the rest is deferred.
     startDisposal(this);
@@ -463,6 +535,15 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   private _populateChildren(): void {
+    const native = nativeTracking;
+    if (native === null) this.#populateChildren();
+    // R15.2: a population is one write.
+    else native.run(null, "mutation", () => {
+      this.#populateChildren();
+    });
+  }
+
+  #populateChildren(): void {
     if (this.#populated || this.#childrenFactory === null) return;
     const children = [...this.#childrenFactory()];
     if (new Set(children.map((child) => child._ownershipIdentity)).size !== children.length) {

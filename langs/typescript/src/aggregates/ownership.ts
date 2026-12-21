@@ -9,6 +9,7 @@ import type { ParentTransfer } from "../components/parentTransfer.js";
 import type { IMessageHub } from "../services/messageHub.js";
 import type { IDispatcher } from "../services/dispatcher.js";
 import { activateAttached } from "../reactive/activation.js";
+import { nativeTracking } from "../reactive/nativeSwitch.js";
 
 /** Constructor options that every aggregate signature shares (#1593). */
 export interface AggregateVMInit {
@@ -100,19 +101,45 @@ export function commitAggregateSlots(
   for (const child of next) child._parent = parent;
 }
 
-/** @internal Reserve replacement identities across validation, cleanup, and commit. */
+/**
+ * @internal Reserve replacement identities across validation, cleanup, and
+ * commit, then publish the slots with `notify`. A replacement that commits the
+ * slots and then fails publishes them before it throws. Returns false when the
+ * slots were not replaced.
+ */
 export function replaceAggregateSlots(
   parent: AggregateParent,
   previous: readonly (ComponentVMBase | null)[],
   next: readonly ComponentVMBase[],
   assign: () => void,
-  notifyCommittedError: () => void,
+  notify: () => void,
+): boolean {
+  const native = nativeTracking;
+  if (native === null) return replaceAndNotify(parent, previous, next, assign, notify);
+  // R15.2: one write. The slot nodes commit where the slots are stored, before the first send.
+  const names = next.map((_, index) => `component${String(index + 1)}`);
+  return native.run(null, "mutation", () =>
+    replaceAndNotify(parent, previous, next, () => {
+      assign();
+      native.commitSent(parent.owner, names);
+    }, notify),
+  );
+}
+
+function replaceAndNotify(
+  parent: AggregateParent,
+  previous: readonly (ComponentVMBase | null)[],
+  next: readonly ComponentVMBase[],
+  assign: () => void,
+  notify: () => void,
 ): boolean {
   // The slot replacement is a selection-input scope (ADR-0242): a queued Select
   // and Deselect notification runs after the replacement finishes.
-  return withSelectionScope(() =>
-    replaceAggregateSlotsInScope(parent, previous, next, assign, notifyCommittedError),
-  );
+  if (!withSelectionScope(() => replaceAggregateSlotsInScope(parent, previous, next, assign, notify))) {
+    return false;
+  }
+  notify();
+  return true;
 }
 
 function replaceAggregateSlotsInScope(

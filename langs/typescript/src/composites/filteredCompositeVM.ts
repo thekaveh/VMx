@@ -4,6 +4,7 @@ import { makeCollectionChangedEvent } from "../collections/collectionChangedEven
 import type { CollectionChangedEvent } from "../collections/collectionChangedEvent.js";
 import { ComponentVMBase } from "../components/componentVMBase.js";
 import type { CompositeVMBase } from "./compositeVMBase.js";
+import { nativeTracking } from "../reactive/nativeSwitch.js";
 
 export enum FilteredCursorPolicy {
   SnapToFirst = "snapToFirst",
@@ -102,17 +103,29 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
     return [...this.#visible][Symbol.iterator]();
   }
 
+  // Each projection or cursor change is a library operation while native tracking is on (R5.7): it runs untracked, and
+  // inside an evaluation frame it throws before it changes anything. The bodies are static, so that a view carries no
+  // private-method brand (no new per-instance memory).
+
   setPredicate(predicate: (vm: VM) => boolean): void {
+    const native = nativeTracking;
+    if (native === null) FilteredCompositeVM.#setPredicate(this, predicate);
+    else native.run("setPredicate()", "call", () => {
+      FilteredCompositeVM.#setPredicate(this, predicate);
+    });
+  }
+
+  static #setPredicate<T extends ComponentVMBase>(view: FilteredCompositeVM<T>, predicate: (vm: T) => boolean): void {
     // A disposed projection stays frozen (disposal contract, DISP-006).
-    if (this.#disposed) return;
+    if (view.#disposed) return;
     // A throwing predicate leaves the previous predicate, projection, and
     // current in place (the recompute computes before it assigns).
-    const previous = this.predicate;
-    this.predicate = predicate;
+    const previous = view.predicate;
+    view.predicate = predicate;
     try {
-      this._recompute();
+      view._recompute();
     } catch (error: unknown) {
-      this.predicate = previous;
+      view.predicate = previous;
       throw error;
     }
   }
@@ -122,16 +135,27 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
    * compare equal keep source order. A change is a projection recompute.
    */
   setComparer(comparer: ((a: VM, b: VM) => number) | null): void {
+    const native = nativeTracking;
+    if (native === null) FilteredCompositeVM.#setComparer(this, comparer);
+    else native.run("setComparer()", "call", () => {
+      FilteredCompositeVM.#setComparer(this, comparer);
+    });
+  }
+
+  static #setComparer<T extends ComponentVMBase>(
+    view: FilteredCompositeVM<T>,
+    comparer: ((a: T, b: T) => number) | null,
+  ): void {
     // A disposed projection stays frozen (disposal contract, DISP-006).
-    if (this.#disposed) return;
+    if (view.#disposed) return;
     // A throwing comparer leaves the previous comparer, projection, and
     // current in place (the recompute computes before it assigns).
-    const previous = this.comparer;
-    this.comparer = comparer;
+    const previous = view.comparer;
+    view.comparer = comparer;
     try {
-      this._recompute();
+      view._recompute();
     } catch (error: unknown) {
-      this.comparer = previous;
+      view.comparer = previous;
       throw error;
     }
   }
@@ -144,48 +168,76 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
    * `current` in place (spec 06 §9, `COMP-061`, ADR-0307).
    */
   refresh(): void {
-    this._recompute();
+    const native = nativeTracking;
+    if (native === null) this._recompute();
+    else native.run("refresh()", "call", () => {
+      this._recompute();
+    });
   }
 
   setCurrent(item: VM | null): void {
-    if (this.#disposed) return;
-    if (item !== null && !this.#visible.includes(item)) {
+    const native = nativeTracking;
+    if (native === null) FilteredCompositeVM.#setCurrent(this, item);
+    else native.run("setCurrent()", "call", () => {
+      FilteredCompositeVM.#setCurrent(this, item);
+    });
+  }
+
+  static #setCurrent<T extends ComponentVMBase>(view: FilteredCompositeVM<T>, item: T | null): void {
+    if (view.#disposed) return;
+    if (item !== null && !view.#visible.includes(item)) {
       throw new Error("current must be null or a visible item");
     }
-    if (this.#current === item) return;
-    this.#current = item;
-    this.#changed.next();
+    if (view.#current === item) return;
+    view.#current = item;
+    view.#changed.next();
   }
 
   moveToNextVisible(): void {
-    if (this.#disposed) return;
-    if (this.#visible.length === 0) {
-      this.setCurrent(null);
+    const native = nativeTracking;
+    if (native === null) FilteredCompositeVM.#moveToNextVisible(this);
+    else native.run("moveToNextVisible()", "call", () => {
+      FilteredCompositeVM.#moveToNextVisible(this);
+    });
+  }
+
+  static #moveToNextVisible<T extends ComponentVMBase>(view: FilteredCompositeVM<T>): void {
+    if (view.#disposed) return;
+    if (view.#visible.length === 0) {
+      view.setCurrent(null);
       return;
     }
-    if (this.#current === null || !this.#visible.includes(this.#current)) {
-      this.setCurrent(this.#visible[0] ?? null);
+    if (view.#current === null || !view.#visible.includes(view.#current)) {
+      view.setCurrent(view.#visible[0] ?? null);
       return;
     }
-    const index = this.#visible.indexOf(this.#current);
-    const last = this.#visible.length - 1;
-    const next = index === last ? (this.#wrap ? 0 : index) : index + 1;
-    this.setCurrent(this.#visible[next] ?? null);
+    const index = view.#visible.indexOf(view.#current);
+    const last = view.#visible.length - 1;
+    const next = index === last ? (view.#wrap ? 0 : index) : index + 1;
+    view.setCurrent(view.#visible[next] ?? null);
   }
 
   moveToPreviousVisible(): void {
-    if (this.#disposed) return;
-    if (this.#visible.length === 0) {
-      this.setCurrent(null);
+    const native = nativeTracking;
+    if (native === null) FilteredCompositeVM.#moveToPreviousVisible(this);
+    else native.run("moveToPreviousVisible()", "call", () => {
+      FilteredCompositeVM.#moveToPreviousVisible(this);
+    });
+  }
+
+  static #moveToPreviousVisible<T extends ComponentVMBase>(view: FilteredCompositeVM<T>): void {
+    if (view.#disposed) return;
+    if (view.#visible.length === 0) {
+      view.setCurrent(null);
       return;
     }
-    if (this.#current === null || !this.#visible.includes(this.#current)) {
-      this.setCurrent(this.#visible[0] ?? null);
+    if (view.#current === null || !view.#visible.includes(view.#current)) {
+      view.setCurrent(view.#visible[0] ?? null);
       return;
     }
-    const index = this.#visible.indexOf(this.#current);
-    const previous = index === 0 ? (this.#wrap ? this.#visible.length - 1 : 0) : index - 1;
-    this.setCurrent(this.#visible[previous] ?? null);
+    const index = view.#visible.indexOf(view.#current);
+    const previous = index === 0 ? (view.#wrap ? view.#visible.length - 1 : 0) : index - 1;
+    view.setCurrent(view.#visible[previous] ?? null);
   }
 
   /** Selects the first visible item, or null when the projection is empty. */
@@ -223,6 +275,8 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
   }
 
   dispose(): void {
+    // R5.7: refused inside an evaluation frame while native tracking is on.
+    nativeTracking?.refuse("dispose()");
     if (this.#disposed) return;
     this.#disposed = true;
     this.#subscription.unsubscribe();

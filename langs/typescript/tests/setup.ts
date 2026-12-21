@@ -16,6 +16,11 @@
  */
 import { config } from "rxjs";
 import { afterEach } from "vitest";
+import { setNativeTrackingForTests } from "../src/reactive/native.js";
+
+// The internal switch of registered reactive state's native tracking (proposal §7.1) is off by default; a run with
+// VMX_TEST_NATIVE_TRACKING=1 turns it on for the whole suite.
+if (process.env["VMX_TEST_NATIVE_TRACKING"] === "1") setNativeTrackingForTests(true);
 
 let _expecting = false;
 const _recorded: unknown[] = [];

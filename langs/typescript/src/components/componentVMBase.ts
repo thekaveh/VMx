@@ -15,8 +15,9 @@ import { declareCapabilities } from "../capabilities/registry.js";
 import { disposeBestEffort } from "./disposal.js";
 import { queueSelectionInputs } from "./selectionInputScope.js";
 import { setLocalChanges, setRunWhenReleased, type ParentTransfer } from "./parentTransfer.js";
-import { activate, activateIdentity, activateQuietly, setViewModelSeam } from "../reactive/activation.js";
+import { activateIdentity, activateQuietly, identityOf, setViewModelSeam } from "../reactive/activation.js";
 import { markLibraryClass } from "../reactive/library.js";
+import { nativeTracking } from "../reactive/nativeSwitch.js";
 import type { VMState } from "../reactive/vmState.js";
 import {
   countedActionsOf,
@@ -252,6 +253,8 @@ export abstract class ComponentVMBase {
   // ── Status ───────────────────────────────────────────────────────────────
 
   get status(): ConstructionStatus {
+    // A native node of registered reactive state, as are isConstructed and isCurrent (R15.1).
+    nativeTracking?.track(this, "status");
     return this.#status;
   }
 
@@ -272,12 +275,14 @@ export abstract class ComponentVMBase {
   }
 
   get isConstructed(): boolean {
+    nativeTracking?.track(this, "isConstructed");
     return this.#status === ConstructionStatus.Constructed;
   }
 
   // ── IsCurrent ────────────────────────────────────────────────────────────
 
   get isCurrent(): boolean {
+    nativeTracking?.track(this, "isCurrent");
     return this.#isCurrent;
   }
 
@@ -340,9 +345,9 @@ export abstract class ComponentVMBase {
   // ── propertyChanged observable ───────────────────────────────────────────
 
   get propertyChanged(): Observable<string> {
-    // Trigger (b) of registered reactive state: a subscription activates this VM first (R4.2).
+    // Trigger (b) of registered reactive state: a subscription activates this VM first (R4.2), also inside a frame.
     return defer(() => {
-      activate(this);
+      activateIdentity(identityOf(this));
       return this.#propertyChangedSubject;
     });
   }
@@ -358,9 +363,16 @@ export abstract class ComponentVMBase {
       owner._raisePropertyChanged(propertyName);
       return;
     }
-    if (!this.#triggersDisposed) {
+    if (this.#triggersDisposed) return;
+    const native = nativeTracking;
+    if (native === null) {
       this.#propertyChangedSubject.next(propertyName);
+      return;
     }
+    // R9.8, R15.2: a flush and a publication. The flush can dispose this VM, so the emission checks again.
+    native.notify(this, propertyName, () => {
+      if (!this.#triggersDisposed) this.#propertyChangedSubject.next(propertyName);
+    });
   }
 
   /**
@@ -374,7 +386,26 @@ export abstract class ComponentVMBase {
       owner._notifyPropertyChanged(propertyName);
       return;
     }
-    if (this.#status === ConstructionStatus.Disposed || this.#triggersDisposed) return;
+    const native = nativeTracking;
+    if (native === null) {
+      this.#notify(propertyName);
+      return;
+    }
+    if (this.#isNotificationClosed()) return;
+    // R9.8, R15.2: a flush and a publication. The flush can dispose this VM, so the pair checks again.
+    native.notify(this, propertyName, () => {
+      this.#notify(propertyName);
+    });
+  }
+
+  /** Disposed, or the triggers have completed: no helper pair is admitted. */
+  #isNotificationClosed(): boolean {
+    return this.#status === ConstructionStatus.Disposed || this.#triggersDisposed;
+  }
+
+  /** The helper pair (spec 05 §2.3): one hub message, then one VM-local notification. */
+  #notify(propertyName: string): void {
+    if (this.#isNotificationClosed()) return;
     this.#activePropertyNotifications += 1;
     try {
       try {
@@ -511,6 +542,18 @@ export abstract class ComponentVMBase {
    * until the transition settles, or until a deferred completion does.
    */
   #transition(spec: TransitionSpec): void {
+    const native = nativeTracking;
+    if (native === null) {
+      this.#runTransition(spec);
+      return;
+    }
+    // R5.7: a lifecycle call runs untracked, and is refused inside an evaluation frame.
+    native.run(`${spec.operation}()`, "call", () => {
+      this.#runTransition(spec);
+    });
+  }
+
+  #runTransition(spec: TransitionSpec): void {
     this.#refuseDuringDisposeCascade(spec.operation);
     if (this.#status === spec.settled) {
       // A construct of a Constructed VM activates the forwarding decorators that joined it since (R3.8). It stays a
@@ -605,6 +648,17 @@ export abstract class ComponentVMBase {
   }
 
   reconstruct(): void {
+    const native = nativeTracking;
+    if (native === null) {
+      this.#reconstruct();
+      return;
+    }
+    native.run("reconstruct()", "call", () => {
+      this.#reconstruct();
+    });
+  }
+
+  #reconstruct(): void {
     this.#refuseDuringDisposeCascade("reconstruct");
     requireTransition(this.#status, "reconstruct");
 
@@ -802,7 +856,11 @@ export abstract class ComponentVMBase {
       setState: (vm, state) => { vm.#reactiveState = state; },
       nameOf: (vm) => vm.#name,
       hubOf: (vm) => vm.#hub,
-      notify: (vm, name) => { vm._notifyPropertyChanged(name); },
+      notify: (vm, name) => {
+        const native = nativeTracking;
+        if (native === null) vm._notifyPropertyChanged(name);
+        else native.announce(vm, name, () => { vm._notifyPropertyChanged(name); });
+      },
     });
   }
 
@@ -1112,6 +1170,17 @@ export abstract class ComponentVMBase {
   }
 
   dispose(): void {
+    const native = nativeTracking;
+    if (native === null) {
+      this.#dispose();
+      return;
+    }
+    native.run("dispose()", "call", () => {
+      this.#dispose();
+    });
+  }
+
+  #dispose(): void {
     // A re-entrant call (for example from a member's disposal) is a no-op;
     // the outer call finishes the teardown.
     if (this.#status === ConstructionStatus.Disposed || this.#disposeStarted) return;
@@ -1218,6 +1287,17 @@ export abstract class ComponentVMBase {
   }
 
   select(): void {
+    const native = nativeTracking;
+    if (native === null) {
+      this.#select();
+      return;
+    }
+    native.run("select()", "call", () => {
+      this.#select();
+    });
+  }
+
+  #select(): void {
     // A disposed VM's selection calls are silent no-ops (spec/02 §3).
     if (this.#status === ConstructionStatus.Disposed) return;
     if (this._parent !== null) {
@@ -1234,6 +1314,17 @@ export abstract class ComponentVMBase {
   }
 
   deselect(): void {
+    const native = nativeTracking;
+    if (native === null) {
+      this.#deselect();
+      return;
+    }
+    native.run("deselect()", "call", () => {
+      this.#deselect();
+    });
+  }
+
+  #deselect(): void {
     if (this.#status === ConstructionStatus.Disposed) return;
     if (this._parent !== null) {
       this._parent.deselectChild(this);
@@ -1348,15 +1439,35 @@ export abstract class ComponentVMBase {
   // ── Internal helpers ─────────────────────────────────────────────────────
 
   protected _setStatus(newStatus: ConstructionStatus): void {
+    if (!this.#admitsStatus(newStatus)) return;
+    const native = nativeTracking;
+    if (native === null) {
+      this.#applyStatus(newStatus);
+      return;
+    }
+    // R9.5, R9.8: the queued announcements of this VM go first, also before Disposed. Their observers can dispose
+    // this VM, so the status is admitted again. R15.2: the commit comes before the assignment, with no user code in
+    // between.
+    native.flush(this);
+    if (!this.#admitsStatus(newStatus)) return;
+    const constructed = ConstructionStatus.Constructed;
+    native.status(this, (this.#status === constructed) !== (newStatus === constructed), () => {
+      this.#applyStatus(newStatus);
+    });
+  }
+
+  #admitsStatus(newStatus: ConstructionStatus): boolean {
     // Disposed is terminal (spec/02 invariant 3): a background transition
     // racing dispose() must neither resurrect the VM nor publish
     // post-dispose status messages.
-    if (this.#status === ConstructionStatus.Disposed) return;
+    if (this.#status === ConstructionStatus.Disposed) return false;
     // Once the inline dispose cascade has started, the next and last status is
     // Disposed (spec/02 §7.2, ADR-0175). A commit, rollback or restore of a
     // transition that started earlier publishes nothing.
-    if (this.#cascadeStarted && newStatus !== ConstructionStatus.Disposed) return;
+    return !this.#cascadeStarted || newStatus === ConstructionStatus.Disposed;
+  }
 
+  #applyStatus(newStatus: ConstructionStatus): void {
     this.#status = newStatus;
 
     disposeBestEffort([
