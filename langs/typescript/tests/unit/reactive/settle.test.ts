@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { PropertyChangedMessage } from "../../../src/index.js";
-import { bumpVersions, type ReactiveNode, writeSources } from "../../../src/reactive/graph.js";
+import { bumpVersions, writeSources } from "../../../src/reactive/graph.js";
 import {
   activateForTest,
   computedNode,
-  type Derived,
+  diamond,
   hubNames,
   peek,
   read,
@@ -14,25 +14,6 @@ import {
   TestVM,
   write,
 } from "./support.js";
-
-/** A → B, A → C, B + C → D. The evaluations are recorded in order. */
-function diamond(vm: TestVM, evaluations: string[]): { a: ReactiveNode; b: Derived; c: Derived; d: Derived } {
-  const a = stateNode(vm, "a", 1);
-  const b = computedNode(vm, "b", () => {
-    evaluations.push("b");
-    return (read(a) as number) + 1;
-  });
-  const c = computedNode(vm, "c", () => {
-    evaluations.push("c");
-    return (read(a) as number) * 10;
-  });
-  const d = computedNode(vm, "d", () => {
-    evaluations.push("d");
-    return `${String(read(b.node))}:${String(read(c.node))}`;
-  });
-  activateForTest(vm);
-  return { a, b, c, d };
-}
 
 describe("settle (R6, R8, R10)", () => {
   it("R6.9 diamond: one write evaluates B, C and D at most once each and announces D at most once", () => {
@@ -107,6 +88,28 @@ describe("settle (R6, R8, R10)", () => {
     bumpVersions([label.invalidation]);
     expect(names).toEqual(["invalidate.label"]);
     expect(peek(label.node)).toBe("value 2");
+  });
+
+  it("R6.4 a computed that evaluates again to an equal value is not announced, and its dependents are not evaluated", () => {
+    const vm = new TestVM("parity");
+    const n = stateNode(vm, "n", 1);
+    const odd = computedNode(vm, "odd", () => (read(n) as number) % 2 === 1);
+    let textRuns = 0;
+    computedNode(vm, "text", () => {
+      textRuns += 1;
+      return read(odd.node) === true ? "odd" : "even";
+    });
+    activateForTest(vm);
+    textRuns = 0;
+    const names = hubNames(vm);
+
+    write(n, 3);
+    expect(names.splice(0)).toEqual(["parity.n"]);
+    expect(textRuns).toBe(0);
+
+    write(n, 4);
+    expect(names.splice(0)).toEqual(["parity.n", "parity.odd", "parity.text"]);
+    expect(textRuns).toBe(1);
   });
 
   it("R10.3 after one raise a command frame has no sources until it is evaluated again", () => {

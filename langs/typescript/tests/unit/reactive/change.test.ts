@@ -4,6 +4,7 @@ import { change } from "../../../src/reactive/graph.js";
 import {
   activateForTest,
   computedNode,
+  diamond,
   hubNames,
   peek,
   read,
@@ -83,6 +84,23 @@ describe("change scopes (R7)", () => {
     expect(() => read(bad.node)).toThrow(ReactiveWriteError);
   });
 
+  it("R7.4 a change scope spans only the synchronous run: code after an await settles on its own", async () => {
+    const vm = new TestVM("async");
+    const a = stateNode(vm, "a", 1);
+    computedNode(vm, "twice", () => (read(a) as number) * 2);
+    activateForTest(vm);
+    const names = hubNames(vm);
+
+    await change(async () => {
+      write(a, 2);
+      expect(names.splice(0)).toEqual([]);
+      await Promise.resolve();
+      expect(names.splice(0)).toEqual(["async.a", "async.twice"]);
+      write(a, 3);
+      expect(names.splice(0)).toEqual(["async.a", "async.twice"]);
+    });
+  });
+
   it("R7.5 a change scope opens no hub batch: a direct send inside it is delivered at once, the writes at its exit", () => {
     const vm = new TestVM("direct");
     const a = stateNode(vm, "a", 1);
@@ -96,5 +114,18 @@ describe("change scopes (R7)", () => {
     });
 
     expect(names.splice(0)).toEqual(["direct.a"]);
+  });
+
+  it("R7.5 a hub batch opens no change scope: two writes are two settles", () => {
+    const vm = new TestVM("batch");
+    const { a } = diamond(vm, []);
+    const names = hubNames(vm);
+
+    vm.messageHub.batch(() => {
+      write(a, 2);
+      write(a, 3);
+    });
+
+    expect(names.filter((name) => name === "batch.d")).toHaveLength(2);
   });
 });
