@@ -596,6 +596,8 @@ A fixed aggregate slot refuses a view model that another view model registered w
 
 - A modeled leaf publishes `modeled_hint` once when a nested assignment keeps the committed hint. The setter compares with the last hint published, not with the outer call's committed hint (ADR-0396, #2737).
 
+- A modeled leaf's first assignment computes the hint of the replaced initial model before it installs the new model, so a hinter that panics for the initial model changes nothing. Before, the new model stayed installed with no `model` notification and no `on_model_changed` call. The last published hint is now stored only for the current model generation, so two concurrent writers can no longer leave the hint of an older model stored (`CVM-013`, ADR-0396, #2982).
+
 - A hub handler that a later handler detaches during the same message drops before the next subscriber runs, so a subscription it owns is skipped for that message, as the #766 rule requires. Before, the handler lived until the message ended, and that subscription still received it (`hub_drops_a_handler_detached_by_a_later_handler_before_the_next_subscriber_runs`, #2499, #2738).
 
 - `attach_many` rejects a resent parked item once when its key or parent-key selector fails, in the classify phase and in the index phase. Before, the parked copy and the incoming copy each got a `SelectorFailed` rejection (`HIER-029`, ADR-0281, #2739).

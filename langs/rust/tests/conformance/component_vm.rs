@@ -1117,6 +1117,26 @@ fn hinter_failure_for_the_new_model_changes_nothing() {
     assert_eq!(vm.modeled_hint(), "hint:2");
 }
 
+/// CVM-013 — A hinter failure for the replaced initial model changes nothing
+#[test]
+fn hinter_failure_for_the_initial_model_changes_nothing() {
+    let vm = ComponentVm::<i32>::builder()
+        .name("vm")
+        .model(2)
+        .model_hint(|model| {
+            assert_ne!(*model, 2, "hinter failed for model 2");
+            format!("hint:{model}")
+        })
+        .services(MessageHub::new(), NullDispatcher::new())
+        .build()
+        .unwrap();
+
+    let assign = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| vm.set_model(3)));
+
+    assert!(assign.is_err(), "the hinter failure must propagate");
+    assert_eq!(vm.model(), 2, "a failed assignment changes nothing");
+}
+
 /// CVM-013 — A nested assignment from a model observer supersedes the outer call
 #[test]
 fn nested_assignment_from_a_model_observer_supersedes_the_outer_call() {
