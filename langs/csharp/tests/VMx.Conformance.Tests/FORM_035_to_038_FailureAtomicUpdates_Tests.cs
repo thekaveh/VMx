@@ -390,6 +390,50 @@ public sealed class FORM_035_to_038_FailureAtomicUpdates_Tests
         probe.Trace.Should().Equal("errors:", "can_execute", "model");
     }
 
+    // A Reset made from a validator of another update commits at once. Its
+    // notifications join the outer update's queue, and the interrupted update
+    // commits nothing (spec/20 §5.6 rule 6).
+    [Fact]
+    public void A_Nested_Reset_From_A_Validator_Wins_Over_The_Outer_Assignment()
+    {
+        FormVM<Model>? form = null;
+        Probe<Model>? trace = null;
+        var nestedCalls = 0;
+        var validators = new Dictionary<string, Func<Model, string?>>
+        {
+            ["Value"] = model =>
+            {
+                if (model.Value == "x" && nestedCalls++ == 0)
+                {
+                    form!.Reset(new Model("y"));
+                    trace!.Trace.Add("nested returned");
+                }
+                return model.Value.Length == 0 ? "required" : null;
+            },
+        };
+        using var hub = new MessageHub();
+        form = new FormVM<Model>(
+            new Model("a"),
+            _ => Task.CompletedTask,
+            hub: hub,
+            strict: true,
+            snapshotter: model => model,
+            validators: validators);
+        using var disposeForm = form;
+        form.SetModel(new Model("dirty"));
+        using var probe = trace = new Probe<Model>(form, hub);
+
+        form.SetModel(new Model("x"));
+
+        nestedCalls.Should().Be(1);
+        var reset = new FormState<Model>(new Model("y"), new Model("y"), "", false, true, false);
+        StateOf(form).Should().Be(reset, "the nested reset is the newest committed state");
+        probe.Trace.Should().Equal(
+            ["nested returned", "can_execute", "model"],
+            "only the reset publishes, after it returns; the outer assignment adds nothing");
+        probe.Observed.Should().Equal(reset);
+    }
+
     // A deny made from a validator is also "another update committed during
     // preparation" (spec/20 §5.4): the outer SetModel is stale. An approval
     // started from a validator only admits there; its persister starts after

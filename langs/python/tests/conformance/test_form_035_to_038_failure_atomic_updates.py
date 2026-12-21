@@ -379,6 +379,36 @@ def test_form_037_nested_set_model_from_validator_wins() -> None:
     assert probe.counts() == (2, 2, 2, 0)
 
 
+def test_nested_reset_from_validator_wins_over_the_outer_assignment() -> None:
+    form: FormVM[_Model] | None = None
+    nested = False
+
+    def validate(model: _Model) -> str | None:
+        nonlocal nested
+        if model.value == "x" and not nested:
+            nested = True
+            assert form is not None
+            form.reset(_Model("y"))
+            # The nested reset returns before its notifications (spec/20 §5.6 rule 6).
+            probe.events.append("nested returned")
+        return _required(model)
+
+    hub: MessageHub[Any] = MessageHub()
+    form = _strict_form(_Model("a"), hub, validators={"value": validate})
+    form.set_model(_Model("dirty"))
+    probe = _Probe(form, hub)
+
+    form.set_model(_Model("x"))
+
+    # The reset committed y. The outer assignment of x committed nothing.
+    assert form.model == _Model("y")
+    assert form.snapshot == _Model("y")
+    assert not form.is_dirty
+    assert probe.events == ["nested returned", "can_execute", "model"]
+    assert probe.counts() == (0, 1, 1, 0)
+    assert probe.model_messages == [(_Model("y"), {}, False, True, False)]
+
+
 def test_nested_deny_from_validator_supersedes_the_outer_assignment() -> None:
     form: FormVM[_Model] | None = None
     nested = False

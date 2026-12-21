@@ -1166,6 +1166,35 @@ fn try_approve_reports_whether_this_call_committed() {
     assert!(!form.is_approving());
 }
 
+/// FORM-052 — disposal during the persister makes try_approve report false
+#[test]
+fn try_approve_reports_false_when_disposal_suppresses_the_commit() {
+    let persister = GatedPersister::default();
+    let form = persister.form(1);
+    form.set_model(2);
+    let gate = persister.arm();
+    let (done, result) = mpsc::channel();
+    thread::spawn({
+        let form = form.clone();
+        move || {
+            let _ = done.send(form.try_approve());
+        }
+    });
+    assert_eq!(gate.entered(), 2);
+
+    form.dispose();
+    gate.release(Ok(()));
+
+    let outcome = result
+        .recv_timeout(TIMEOUT)
+        .expect("the approval settled in time");
+    assert_eq!(outcome, Ok(false));
+    assert_eq!(form.snapshot(), 1, "nothing is committed");
+    // A disposed form refuses a later call, and its persister does not run again.
+    assert_eq!(form.try_approve(), Ok(false));
+    assert_eq!(persister.calls(), vec![2]);
+}
+
 /// FORM-052 — a nested try_approve is queued for the outermost update and reports false
 #[test]
 fn a_nested_try_approve_is_queued_and_reports_false() {
