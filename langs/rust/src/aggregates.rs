@@ -626,6 +626,7 @@ macro_rules! define_fixed_aggregate {
             $(
                 #[doc = concat!("Returns aggregate component ", $n, ".")]
                 pub fn $accessor(&self) -> Option<$T> {
+                    crate::reactive::track_native(&self.core, $property);
                     self.$field.value()
                 }
             )+
@@ -699,11 +700,21 @@ macro_rules! define_fixed_aggregate {
                                 crate::reactive::activate_added(&self.core, &$field);
                             }
                         )+
-                        if let Err(error) = finish_with_first_error(first_error) {
+                        // R15.2: the replaced slots commit as one write
+                        // before their first announcement. The names are
+                        // collected only with native tracking on.
+                        let replaced: Vec<&'static str> = if crate::reactive::native_tracking_enabled() {
+                            [$((self.$field.is_lazy(), $property)),+]
+                                .into_iter()
+                                .filter_map(|(lazy, name)| lazy.then_some(name))
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        crate::reactive::publication(&self.core, &replaced, || {
                             $(self.core.notify_property_changed($property);)+
-                            return Err(error);
-                        }
-                        $(self.core.notify_property_changed($property);)+
+                        });
+                        finish_with_first_error(first_error)?;
                         $(
                             self.core
                                 .transition_or_join_child(&$field, LifecycleOperation::Construct)?;
@@ -728,6 +739,10 @@ macro_rules! define_fixed_aggregate {
 
             /// Disposes every aggregate component while preserving the first failure.
             pub fn dispose(&self) -> VmxResult<()> {
+                crate::reactive::lifecycle("dispose()", || self.dispose_now())
+            }
+
+            fn dispose_now(&self) -> VmxResult<()> {
                 self.core.start_disposal();
                 let deferred = self.clone();
                 if !self.ownership.begin_dispose(move || deferred.dispose()) {
@@ -1335,7 +1350,7 @@ macro_rules! impl_fixed_aggregate_baseline {
 
             /// Reports whether the aggregate is constructed.
             pub fn is_constructed(&self) -> bool {
-                self.status() == ConstructionStatus::Constructed
+                self.core.is_constructed()
             }
 
             /// Returns the aggregate parent identity, when attached.

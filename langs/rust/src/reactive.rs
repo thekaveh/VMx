@@ -4,14 +4,18 @@
 //! writes and settles, change scopes, the drain and the producer-flush
 //! primitive. Phase 2 puts it on the view-models: `vm.reactive()` registers
 //! state, signals, computeds and memos, and activation turns the registered
-//! computeds into memoized, announced nodes.
+//! computeds into memoized, announced nodes. Phase 3a (`native`) makes the
+//! library properties of the view-model classes native nodes, orders their
+//! publications and refuses their operations inside evaluation frames, behind
+//! the internal switch `native_tracking_enabled()`.
 //!
 //! Rules of `spec/proposals/2026-11-15-registered-reactive-state.md` §3:
 //! R3 (registration), R4.1 to R4.6 except trigger R4.2 (f) (activation),
 //! R5.1 to R5.6 (tracking), R6 (writes and settles), R7 (change scopes), R8
 //! (ordering), R9 (the drain; for R9.5 and R9.8 only the producer flush), R16
 //! (errors), R18.7 (frames are per thread), R19.11 and R19.13 (the development
-//! switch and its override).
+//! switch and its override); with phase 3a also R5.7, R5.8, R9.5, R9.8, R15.1
+//! and R15.2 for the view-model classes.
 //!
 //! The graph knows no view-model type. A node's owner supplies its label, its
 //! disposal and its announcement through `NodeOwner`; a command or a reaction
@@ -49,8 +53,35 @@ use crate::{
     NullDispatcher, ReadonlyComponentVm, VmNode, VmxError, VmxResult,
 };
 
+mod native;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
+
+pub(crate) use native::{
+    commit_native, flush, has_queued_announcements, library_operation, lifecycle, list_owner,
+    mutation, mutation_or, publication, report_publication_in_frame, take_graph_emission,
+    track_native, untracked_delivery, ListOwner, OperationKind, MEMBERSHIP,
+};
+
+/// The internal switch of native tracking (proposal §7.1): on in the library
+/// unit tests and off elsewhere, so the conformance tests and the doc tests
+/// check the library with it off. #2168 turns it on everywhere. It is a
+/// constant, so with it off a getter or an operation pays nothing.
+pub(crate) fn native_tracking_enabled() -> bool {
+    cfg!(test)
+}
+
+/// Refuses library operation `operation` inside an evaluation frame, before
+/// it changes anything (R5.7, R16.7): it marks the running frame failed with
+/// the write error and returns that error. An equality records nothing to
+/// fail, so there the error is the only effect. With the switch off it
+/// refuses nothing. #2136 and #2141 reuse it.
+pub(crate) fn refuse_in_frame(operation: &str) -> Result<(), ReactiveError> {
+    if !native_tracking_enabled() {
+        return Ok(());
+    }
+    assert_writable(operation)
+}
 
 /// The value bound of every node (§4.6).
 pub(crate) trait NodeValue: Clone + PartialEq + Send + Sync + 'static {}
@@ -178,12 +209,15 @@ impl<D: Dispatcher> OwnerCore for WeakComponentCore<D> {
 
     fn is_disposed(&self) -> bool {
         self.upgrade()
-            .is_none_or(|core| core.status() == ConstructionStatus::Disposed)
+            .is_none_or(|core| core.peek_status() == ConstructionStatus::Disposed)
     }
 
     fn announce(&self, name: Cow<'static, str>) {
         if let Some(core) = self.upgrade() {
-            core.notify_property_changed(name);
+            // R9.8: the graph's own announcement is no direct send.
+            native::as_graph_emission(core.identity(), name.clone(), || {
+                core.notify_property_changed(name);
+            });
         }
     }
 }
@@ -260,6 +294,9 @@ enum NodeKind {
     Memo,
     Announcement,
     Invalidation,
+    /// A library property of a view-model (R15.1): a version counter that its
+    /// publication point bumps.
+    Native,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -573,6 +610,11 @@ impl Version {
         Self::new(NodeKind::Announcement, owner, name.into())
     }
 
+    /// The native node `name` of a view-model (R15.1).
+    fn native(owner: &Arc<NodeOwner>, name: &'static str) -> Self {
+        Self::new(NodeKind::Native, Some(owner), Cow::Borrowed(name))
+    }
+
     fn new(kind: NodeKind, owner: Option<&Arc<NodeOwner>>, name: Cow<'static, str>) -> Self {
         let value: Value = Arc::new(0_u64);
         let node = Node::new(
@@ -850,7 +892,7 @@ fn with_local<R>(f: impl FnOnce(&mut Local) -> R) -> R {
 }
 
 /// Clears the running tracker and restores it on drop, also while unwinding.
-struct Untracked(Option<Tracker>);
+pub(crate) struct Untracked(Option<Tracker>);
 
 impl Untracked {
     fn enter() -> Self {
@@ -1031,6 +1073,7 @@ impl Frame {
     /// and the caller's kind decides the result (R16.4).
     pub(crate) fn evaluate<T>(self: &Arc<Self>, f: impl FnOnce() -> T) -> Result<T, ReactiveError> {
         let run = run_frame(Consumer::Frame(Arc::clone(self)), true, f);
+        native::commit_deferred();
         match run.result {
             Ok(value) => run.failed.map_or(Ok(value), Err),
             Err(payload) => Err(failure_of(&*payload, run.raised)),
@@ -1519,6 +1562,9 @@ fn evaluate(node: &Arc<Node>, report: bool) {
             }
         }
     }
+    // R15.2: the native commits that this evaluation deferred, once the
+    // outermost evaluation returned.
+    native::commit_deferred();
 }
 
 /// Commits an evaluation that failed with `error` (R16.1 to R16.3).
@@ -1966,12 +2012,17 @@ fn deliver(entry: &Entry) {
 
 /// Runs the queue in FIFO order until it is empty (R9.2). A write made while a
 /// drain is active only appends its entries (R9.3), so delivery never
-/// recurses. Entries run untracked (R5.8); a failing entry goes to the
-/// stream-fed route and the drain continues (R16.10). The bound owner is the
-/// owner that the starting write committed (R19.11); a later write does not
-/// change it. Past the development bound the rest of the queue is abandoned
-/// and the overflow error is returned (R9.6).
+/// recurses. While a library publication of this thread delivers, the drain
+/// waits until it returns (R15.2). Entries run untracked (R5.8); a failing
+/// entry goes to the stream-fed route and the drain continues (R16.10). The
+/// bound owner is the owner that the starting write committed (R19.11); a
+/// later write does not change it. Past the development bound the rest of the
+/// queue is abandoned and the overflow error is returned (R9.6).
 pub(crate) fn drain() -> Result<(), ReactiveError> {
+    // R15.2: a library publication of this thread holds the drain.
+    if native::drain_held() {
+        return Ok(());
+    }
     let bound = {
         let mut graph = graph();
         let bound = graph.drain_owner.take();
@@ -2029,8 +2080,8 @@ pub(crate) fn drain() -> Result<(), ReactiveError> {
 /// `owner` that an observer queues during the flush is delivered too. Raises
 /// and runs keep their places. Each delivery counts toward the bound of the
 /// active drain; at the bound the entry stays queued and the drain returns
-/// the overflow error (R9.6). Flushes nest at most 32 deep. No send path
-/// calls it yet; #2131 adds the calls.
+/// the overflow error (R9.6). Flushes nest at most 32 deep. The view-model
+/// send paths call it through `native::flush` and `native::publication`.
 pub(crate) fn flush_producer(owner: &Arc<NodeOwner>) {
     let key = owner.key();
     {
@@ -2210,7 +2261,12 @@ pub(crate) fn set_cascade<D: Dispatcher>(
 
 /// Activates `vm` (R4.2 e): idempotent, and nothing once its disposal
 /// started (R4.3). A forwarding decorator activates the view-model it wraps.
+/// Inside an evaluation frame it is refused and activates nothing (R5.7,
+/// R16.7).
 pub(crate) fn activate(vm: &impl VmClass) {
+    if refuse_in_frame("activate()").is_err() {
+        return;
+    }
     if let Some(core) = vm.handle().core.upgrade() {
         activate_core(&core);
     }
@@ -2300,9 +2356,32 @@ pub(crate) fn activate_core<D: Dispatcher>(core: &ComponentCore<D>) {
             }
         }))
     });
+    native::commit_deferred();
     if let Err(payload) = activation {
         resume_unwind(payload);
     }
+}
+
+/// The registrations and the native nodes of the view-model of `core`, made
+/// at the first call; `None` once its disposal started (R3.4).
+fn vm_state<D: Dispatcher>(core: &ComponentCore<D>) -> Option<Arc<VmState>> {
+    // R19.11, the owner decision of 2026-12-13: the nodes follow the
+    // development switch of the view-model's hub.
+    let development_diagnostics = core.hub().development_diagnostics();
+    let owner_core = core.downgrade();
+    core.with_reactive(|reactive| {
+        if reactive.disposal_started {
+            return None;
+        }
+        let class = reactive.class;
+        let state = reactive.state.get_or_insert_with(|| {
+            Arc::new(VmState {
+                owner: NodeOwner::new(owner_core, class, development_diagnostics),
+                registry: Mutex::default(),
+            })
+        });
+        Some(Arc::clone(state))
+    })
 }
 
 /// The registrations of one view-model (R3).
@@ -2318,6 +2397,9 @@ struct Registry {
     names: BTreeMap<String, Option<Version>>,
     /// The registered computeds, in index order (R3.5, R4.1 step 3).
     computeds: Vec<Arc<Node>>,
+    /// The native nodes of the view-model's library properties, made at the
+    /// first read inside a frame (R15.1).
+    natives: BTreeMap<&'static str, Version>,
 }
 
 impl VmState {
@@ -2577,24 +2659,7 @@ impl<D: Dispatcher> Reactive<D> {
     /// The view-model's registrations, made at the first registration;
     /// `None` once its disposal started or it is gone (R3.4).
     fn open(&self) -> Option<Arc<VmState>> {
-        let core = self.core.upgrade()?;
-        // R19.11, the owner decision of 2026-12-13: the nodes follow the
-        // development switch of the view-model's hub.
-        let development_diagnostics = core.hub().development_diagnostics();
-        let owner_core = self.core.clone();
-        let class = self.class;
-        core.with_reactive(|reactive| {
-            if reactive.disposal_started {
-                return None;
-            }
-            let state = reactive.state.get_or_insert_with(|| {
-                Arc::new(VmState {
-                    owner: NodeOwner::new(owner_core, class, development_diagnostics),
-                    registry: Mutex::default(),
-                })
-            });
-            Some(Arc::clone(state))
-        })
+        vm_state(&self.core.upgrade()?)
     }
 
     fn is_activated(&self) -> bool {

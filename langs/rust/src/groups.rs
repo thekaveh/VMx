@@ -12,6 +12,7 @@ use super::{
 };
 use crate::collections::{into_item, MemberList};
 use crate::components::{BuilderLifecycleHook, ComponentCommands, LazyCommands};
+use crate::reactive::{mutation, mutation_or, MEMBERSHIP};
 use crate::selection_inputs::membership_section;
 use crate::MessageStream;
 use crate::{TreeNode, TreeNodeRef};
@@ -146,8 +147,10 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
         destruct_order: ChildOrder,
     ) -> Self {
         let core = ComponentCore::new("GroupVm", name, hub.clone(), dispatcher);
-        let items: MemberList<T> =
-            MemberList::new(ObservableList::with_owner_name(core.id(), core.name(), hub));
+        let items: MemberList<T> = MemberList::new(
+            ObservableList::with_owner_name(core.id(), core.name(), hub)
+                .owned_by(crate::reactive::list_owner(&core)),
+        );
         // R4.1 step 2: the activation cascade reaches the children.
         let children = items.weak_reader();
         crate::reactive::set_cascade(&core, move || {
@@ -314,21 +317,25 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
 
     /// Returns a snapshot of the current children in collection order.
     pub fn items(&self) -> Vec<T> {
+        crate::reactive::track_native(&self.core, MEMBERSHIP);
         self.items.to_vec()
     }
 
     /// Returns the child at `index`, if present.
     pub fn get(&self, index: usize) -> Option<T> {
+        crate::reactive::track_native(&self.core, MEMBERSHIP);
         self.items.get(index)
     }
 
     /// Returns the number of children.
     pub fn len(&self) -> usize {
+        crate::reactive::track_native(&self.core, MEMBERSHIP);
         self.items.len()
     }
 
     /// Reports whether the group has no children.
     pub fn is_empty(&self) -> bool {
+        crate::reactive::track_native(&self.core, MEMBERSHIP);
         self.items.is_empty()
     }
 
@@ -337,6 +344,10 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
     /// When auto-construction is active on a constructed group, construction
     /// failure rolls back both membership and the previous-parent transfer.
     pub fn add(&self, item: T) -> VmxResult<()> {
+        mutation("GroupVm::add()", || self.add_now(item))
+    }
+
+    fn add_now(&self, item: T) -> VmxResult<()> {
         let site = self.attach_site();
         attach_child(
             &site,
@@ -359,6 +370,10 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
 
     /// Inserts a child at `index` with the same ownership rules as [`add`](Self::add).
     pub fn insert(&self, index: usize, item: T) -> VmxResult<()> {
+        mutation("GroupVm::insert()", || self.insert_now(index, item))
+    }
+
+    fn insert_now(&self, index: usize, item: T) -> VmxResult<()> {
         let site = self.attach_site();
         attach_child(
             &site,
@@ -378,6 +393,10 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
     ///
     /// Removing an item that is not a member is a no-op.
     pub fn remove(&self, item: &T) -> VmxResult<()> {
+        mutation("GroupVm::remove()", || self.remove_now(item))
+    }
+
+    fn remove_now(&self, item: &T) -> VmxResult<()> {
         self.reject_if_disposed()?;
         let transaction = begin_membership_transaction(
             &self.membership_transaction_active,
@@ -411,6 +430,10 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
     /// membership gate is released, so its `Clone` runs with no gate held
     /// (#1925).
     pub fn remove_at(&self, index: usize) -> VmxResult<T> {
+        mutation("GroupVm::remove_at()", || self.remove_at_now(index))
+    }
+
+    fn remove_at_now(&self, index: usize) -> VmxResult<T> {
         self.reject_if_disposed()?;
         let transaction = begin_membership_transaction(
             &self.membership_transaction_active,
@@ -435,6 +458,10 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
 
     /// Replaces and returns the child at `index` using atomic parent transfer.
     pub fn replace(&self, index: usize, item: T) -> VmxResult<T> {
+        mutation("GroupVm::replace()", || self.replace_now(index, item))
+    }
+
+    fn replace_now(&self, index: usize, item: T) -> VmxResult<T> {
         let site = self.attach_site();
         let displaced = attach_child(
             &site,
@@ -459,6 +486,12 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
 
     /// Moves a child between collection indices without changing ownership.
     pub fn move_item(&self, from_index: usize, to_index: usize) -> VmxResult<()> {
+        mutation("GroupVm::move_item()", || {
+            self.move_item_now(from_index, to_index)
+        })
+    }
+
+    fn move_item_now(&self, from_index: usize, to_index: usize) -> VmxResult<()> {
         let transaction = begin_membership_transaction(
             &self.membership_transaction_active,
             &self.membership_transaction_control,
@@ -483,6 +516,10 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
     /// nothing, while a membership transaction of this group is open on any
     /// thread (spec/07 §1.1, ADR-0187).
     pub fn clear(&self) -> VmxResult<()> {
+        mutation("GroupVm::clear()", || self.clear_now())
+    }
+
+    fn clear_now(&self) -> VmxResult<()> {
         self.reject_if_disposed()?;
         let transaction = begin_membership_transaction(
             &self.membership_transaction_active,
@@ -544,12 +581,14 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
     where
         F: FnOnce(),
     {
-        self.items.batch_update_publishing(action, |reset| {
-            publish_in_membership_transaction(
-                &self.membership_transaction_active,
-                &self.membership_transaction_control,
-                Box::new(move || reset.publish()),
-            );
+        mutation_or("GroupVm::batch_update()", (), || {
+            self.items.batch_update_publishing(action, |reset| {
+                publish_in_membership_transaction(
+                    &self.membership_transaction_active,
+                    &self.membership_transaction_control,
+                    Box::new(move || reset.publish()),
+                );
+            });
         });
     }
 
@@ -639,6 +678,10 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
     /// first. It disposes no child until that hook returns (LIFE-015). A
     /// second `dispose()` returns `Ok(())` at once.
     pub fn dispose(&self) -> VmxResult<()> {
+        crate::reactive::lifecycle("dispose()", || self.dispose_now())
+    }
+
+    fn dispose_now(&self) -> VmxResult<()> {
         self.core.start_disposal();
         self.core.abandon_child_settle();
         let snapshot = loop {
@@ -742,7 +785,7 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
 
     /// Reports whether the group is constructed.
     pub fn is_constructed(&self) -> bool {
-        self.status() == ConstructionStatus::Constructed
+        self.core.is_constructed()
     }
 
     /// Reports whether this group can select itself through its parent.

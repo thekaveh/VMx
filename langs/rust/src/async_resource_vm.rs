@@ -488,12 +488,14 @@ where
     /// `Clone` must not call `state()` or `value()` on the same VM: the value's
     /// own lock is held during its clone (#1925).
     pub fn state(&self) -> AsyncResourceState<T> {
+        track_state(&self.inner);
         let snapshot = lock(&self.inner.machine).state.clone();
         materialize(snapshot)
     }
 
     /// Returns the current acquisition phase.
     pub fn resource_status(&self) -> AsyncResourceStatus {
+        track_state(&self.inner);
         lock(&self.inner.machine).state.status()
     }
 
@@ -504,12 +506,14 @@ where
     /// call `value()` or `state()` on the same VM: the value's own lock is held
     /// during its clone (#1925).
     pub fn value(&self) -> Option<T> {
+        track_state(&self.inner);
         let value = lock(&self.inner.machine).state.value().cloned();
         value.map(|value| lock(&value).clone())
     }
 
     /// Clones the current loader failure, when present.
     pub fn error(&self) -> Option<VmxError> {
+        track_state(&self.inner);
         lock(&self.inner.machine).state.error().cloned()
     }
 
@@ -682,14 +686,24 @@ where
 
     /// Starts a load on a dedicated thread and returns its join handle.
     pub fn load_async(&self) -> JoinHandle<VmxResult<()>> {
-        let inner = self.inner.clone();
-        spawn_worker(move || run_intent(inner, StartIntent::Load, CancellationToken::new()))
+        self.start_intent("load_async()", StartIntent::Load)
     }
 
     /// Starts a reload on a dedicated thread and returns its join handle.
     pub fn reload_async(&self) -> JoinHandle<VmxResult<()>> {
+        self.start_intent("reload_async()", StartIntent::Reload)
+    }
+
+    /// Starts `intent` on a dedicated thread. Inside an evaluation frame the
+    /// intent is refused before it starts anything: the handle returns the
+    /// write error (R5.7, R16.7).
+    fn start_intent(&self, operation: &str, intent: StartIntent) -> JoinHandle<VmxResult<()>> {
+        if let Err(error) = crate::reactive::refuse_in_frame(operation) {
+            let error = crate::reactive::vmx_error(error);
+            return spawn_worker(move || Err(error));
+        }
         let inner = self.inner.clone();
-        spawn_worker(move || run_intent(inner, StartIntent::Reload, CancellationToken::new()))
+        spawn_worker(move || run_intent(inner, intent, CancellationToken::new()))
     }
 
     /// Refreshes on a dedicated thread and returns its join handle.
@@ -699,8 +713,7 @@ where
     /// [`reload_async`](Self::reload_async) does; a reload in `Loading`
     /// supersedes the current operation. A disposed resource starts nothing.
     pub fn refresh_async(&self) -> JoinHandle<VmxResult<()>> {
-        let inner = self.inner.clone();
-        spawn_worker(move || run_intent(inner, StartIntent::Refresh, CancellationToken::new()))
+        self.start_intent("refresh_async()", StartIntent::Refresh)
     }
 
     /// Ensures a value on a dedicated thread and returns its join handle.
@@ -710,15 +723,16 @@ where
     /// starts nothing and completes at once: it does not wait for a current
     /// operation. A disposed resource starts nothing.
     pub fn ensure_loaded_async(&self) -> JoinHandle<VmxResult<()>> {
-        let inner = self.inner.clone();
-        spawn_worker(move || run_intent(inner, StartIntent::EnsureLoaded, CancellationToken::new()))
+        self.start_intent("ensure_loaded_async()", StartIntent::EnsureLoaded)
     }
 
     /// Cancels the active acquisition, if any.
     pub fn cancel(&self) {
-        cancel_current(&self.inner);
-        self.load_command.cancel();
-        self.reload_command.cancel();
+        crate::reactive::mutation_or("cancel()", (), || {
+            cancel_current(&self.inner);
+            self.load_command.cancel();
+            self.reload_command.cancel();
+        });
     }
 
     /// Returns the resource to `Idle` (ADR-0303).
@@ -729,11 +743,15 @@ where
     /// result that arrives later is stale: it is cleaned and not installed. From
     /// `Idle` and after disposal it does nothing and never calls the loader.
     pub fn reset(&self) {
-        reset_resource(&self.inner);
+        crate::reactive::mutation_or("reset()", (), || reset_resource(&self.inner));
     }
 
     /// Cancels work, cleans up the retained value, and disposes owned commands.
     pub fn dispose(&self) -> VmxResult<()> {
+        crate::reactive::lifecycle("dispose()", || self.dispose_now())
+    }
+
+    fn dispose_now(&self) -> VmxResult<()> {
         {
             let mut machine = lock(&self.inner.machine);
             if !machine.disposed {
@@ -1277,14 +1295,24 @@ fn cleanup<T, D: Dispatcher>(inner: &Inner<T, D>, value: T) {
     }
 }
 
+/// Records a read of `state`, the resource's native node, which `state`,
+/// `resource_status`, `value` and `error` read (R15.1).
+fn track_state<T, D: Dispatcher>(inner: &Inner<T, D>) {
+    crate::reactive::track_native(&inner.component.core, "state");
+}
+
+/// Publishes `state`: a library publication that commits the node first
+/// (R9.8, R15.2). An intent's thread publishes, so the change settles there.
 fn notify_state<T, D: Dispatcher>(inner: &Inner<T, D>) {
-    inner.component.notify_property_changed("state");
-    let commands = lock(&inner.commands).clone();
-    if let Some(commands) = commands {
-        commands.load.raise_can_execute_changed();
-        commands.reload.raise_can_execute_changed();
-        commands.cancel.raise_can_execute_changed();
-    }
+    crate::reactive::publication(&inner.component.core, &["state"], || {
+        inner.component.notify_property_changed("state");
+        let commands = lock(&inner.commands).clone();
+        if let Some(commands) = commands {
+            commands.load.raise_can_execute_changed();
+            commands.reload.raise_can_execute_changed();
+            commands.cancel.raise_can_execute_changed();
+        }
+    });
 }
 
 // Unit-test instrumentation only: counts the times a load's waiting thread
@@ -1459,5 +1487,193 @@ mod tests {
 
         assert_eq!((waiting_workers, loader_workers), (1, 1));
         assert_eq!(resource.value(), Some(1));
+    }
+
+    /// Native tracking of `state` (R15.1, R15.2, R9.8). Each intent runs on the
+    /// test thread through `run_intent`: the loader cancels the external token
+    /// `ext`, waits for its own token and returns `Cancelled`, so the Loading send
+    /// and the restore send of `cancel_operation` both run on the test thread.
+    /// Ready cannot be observed there: `complete_operation` runs on the loader's
+    /// worker, and the late result is stale.
+    mod reactive {
+        use super::super::{run_intent, StartIntent};
+        use crate::reactive::tests::support::{serial, Log};
+        use crate::reactive::{activate, Computed};
+        use crate::{
+            AsyncResourceVm, CancellationToken, ComponentVm, Message, MessageHub, NullDispatcher,
+            VmxError, VmxResult,
+        };
+        use std::sync::{mpsc, Arc, Mutex};
+        use std::thread;
+        use std::time::Duration;
+
+        /// Clones the named handles into a closure, as in the reactive tests.
+        macro_rules! with {
+            ($($name:ident),* => $body:expr) => {{
+                $(let $name = $name.clone();)*
+                $body
+            }};
+        }
+
+        /// A loader that cancels `ext`, then returns `Cancelled` once its own
+        /// token is cancelled.
+        fn cancelling(
+            ext: &CancellationToken,
+        ) -> impl Fn(CancellationToken) -> VmxResult<i32> + Send + Sync + 'static {
+            let ext = ext.clone();
+            move |token| {
+                let (cancelled, wait) = mpsc::channel();
+                let cancelled = Mutex::new(cancelled);
+                let _registration = token.on_cancel(Arc::new(move || {
+                    let _ = cancelled.lock().unwrap().send(());
+                }));
+                ext.cancel();
+                while !token.is_cancelled() {
+                    let _ = wait.recv_timeout(Duration::from_secs(5));
+                }
+                Err(VmxError::Cancelled)
+            }
+        }
+
+        /// A resource that W owns, and W's activated computed over its state.
+        fn owned(
+            hub: &MessageHub,
+            ext: &CancellationToken,
+        ) -> (AsyncResourceVm<i32>, ComponentVm, Computed<String>) {
+            let resource = AsyncResourceVm::with_services(
+                "resource",
+                hub.clone(),
+                NullDispatcher::new(),
+                cancelling(ext),
+            );
+            let w = ComponentVm::with_services("w", hub.clone(), NullDispatcher::new());
+            w.own_member(&resource).unwrap();
+            let status = w
+                .reactive()
+                .computed(
+                    "phase",
+                    with!(resource => move || format!("{:?}", resource.resource_status())),
+                )
+                .unwrap();
+            (resource, w, status)
+        }
+
+        fn load_on_this_thread(resource: &AsyncResourceVm<i32>, ext: &CancellationToken) {
+            run_intent(resource.inner.clone(), StartIntent::Load, ext.clone()).unwrap();
+        }
+
+        #[test]
+        fn a_state_change_re_evaluates_a_computed_over_state_on_the_intent_thread() {
+            // R15.1, R15.2: `AsyncResourceVm::state`; a hub observer of the state
+            // message reads the owner's computed fresh (prototype:
+            // attack-r2-ordering OR1, with a resource that W owns).
+            let _serial = serial();
+            let hub = MessageHub::new();
+            let ext = CancellationToken::new();
+            let (resource, w, status) = owned(&hub, &ext);
+            activate(&w);
+            assert_eq!(status.get(), "Idle");
+            let seen = Log::new();
+            let test_thread = thread::current().id();
+            let resource_id = resource.id();
+            let _observer = hub.subscribe(with!(resource, status, seen => move |message| {
+                assert_eq!(thread::current().id(), test_thread, "a delivery off the test thread");
+                if let Message::PropertyChanged(message) = message {
+                    if message.sender_id == resource_id && message.property_name == "state" {
+                        seen.push(format!(
+                            "state={:?} status={}",
+                            resource.resource_status(),
+                            status.get()
+                        ));
+                    }
+                }
+            }));
+            let recorder = hub.record(64);
+            load_on_this_thread(&resource, &ext);
+            assert_eq!(
+                seen.take(),
+                ["state=Loading status=Loading", "state=Idle status=Idle"]
+            );
+            let names: Vec<String> = recorder
+                .messages()
+                .into_iter()
+                .filter_map(|message| match message {
+                    Message::PropertyChanged(message) => {
+                        Some(format!("{}.{}", message.sender_name, message.property_name))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                names,
+                ["resource.state", "w.phase", "resource.state", "w.phase"]
+            );
+        }
+
+        #[test]
+        fn a_local_observer_subscribed_before_the_owner_activated_reads_its_computed_fresh() {
+            // R15.2 (prototype: attack-r2-ordering OR3, with a resource that W owns)
+            let _serial = serial();
+            let hub = MessageHub::new();
+            let ext = CancellationToken::new();
+            let (resource, w, status) = owned(&hub, &ext);
+            let seen = Log::new();
+            let _local = resource
+                .property_changed()
+                .subscribe(with!(resource, status, seen => move |name| {
+                    if name == "state" {
+                        seen.push(format!("state={:?} status={}", resource.resource_status(), status.get()));
+                    }
+                }));
+            activate(&w);
+            load_on_this_thread(&resource, &ext);
+            assert_eq!(
+                seen.take(),
+                ["state=Loading status=Loading", "state=Idle status=Idle"]
+            );
+        }
+
+        #[test]
+        fn a_state_send_delivers_the_queued_announcements_of_the_resource_first() {
+            // R9.8: `notify_state` is a send outside the graph.
+            let _serial = serial();
+            let hub = MessageHub::new();
+            let ext = CancellationToken::new();
+            let p = AsyncResourceVm::with_services(
+                "p",
+                hub.clone(),
+                NullDispatcher::new(),
+                cancelling(&ext),
+            );
+            let reactive = p.reactive();
+            let a = reactive.observable("a", 0).unwrap();
+            reactive
+                .computed("b", with!(a => move || a.get() + 1))
+                .unwrap();
+            activate(&p);
+            let p_id = p.id();
+            let started = std::sync::atomic::AtomicBool::new(false);
+            let _load = hub.subscribe(with!(p, ext => move |message| {
+                if let Message::PropertyChanged(message) = message {
+                    if message.sender_id == p_id
+                        && message.property_name == "a"
+                        && !started.swap(true, std::sync::atomic::Ordering::SeqCst)
+                    {
+                        load_on_this_thread(&p, &ext);
+                    }
+                }
+            }));
+            let recorder = hub.record(64);
+            a.set(1).unwrap();
+            let names: Vec<String> = recorder
+                .messages()
+                .into_iter()
+                .filter_map(|message| match message {
+                    Message::PropertyChanged(message) => Some(message.property_name.to_string()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(names, ["a", "b", "state", "state"]);
+        }
     }
 }

@@ -1140,6 +1140,9 @@ impl MessageHub {
     }
 
     fn drain(&self, current: ThreadId) {
+        // R5.8: a delivery runs untracked, so an observer never records into
+        // the frame of the code that sent.
+        let _untracked = crate::reactive::untracked_delivery();
         let bounded = self.inner.development_diagnostics;
         let mut delivered = 0usize;
         let mut message_types = HashSet::new();

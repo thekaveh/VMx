@@ -10,6 +10,7 @@ use super::{
     VmxResult, Weak, HIERARCHY_TOPOLOGY_GATE,
 };
 use crate::components::{ComponentCommands, LazyCommands};
+use crate::reactive::{library_operation, mutation, mutation_or, OperationKind};
 use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 
@@ -196,6 +197,32 @@ where
     let mut handles = lock(&inner.children).take().unwrap_or_default();
     handles.append(&mut lock(&inner.parked_attach_items));
     handles
+}
+
+/// Commits the tree's native nodes that a structural change changed, each
+/// `(node, "children")` or `(node, "parent")`, as one write (R15.1, R15.2).
+fn commit_structure<'a, M, N>(
+    changed: impl IntoIterator<Item = (&'a HierarchicalVm<M, N>, &'static str)>,
+) where
+    M: Clone + PartialEq + Send + Sync + 'static,
+    N: Send + Sync + 'static,
+{
+    for (node, name) in changed {
+        crate::reactive::commit_native(node.node_core(), &[name]);
+    }
+}
+
+/// The nodes that a change of the child list of `node` to or from `children`
+/// changes: its `children` and each child's `parent`.
+fn structure_of<'a, M, N>(
+    node: &'a HierarchicalVm<M, N>,
+    children: &'a [HierarchicalVm<M, N>],
+) -> impl Iterator<Item = (&'a HierarchicalVm<M, N>, &'static str)>
+where
+    M: Clone + PartialEq + Send + Sync + 'static,
+    N: Send + Sync + 'static,
+{
+    std::iter::once((node, "children")).chain(children.iter().map(|child| (child, "parent")))
 }
 
 impl<M: Clone + PartialEq + Send + Sync + 'static> HierarchicalVm<M> {
@@ -430,7 +457,13 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     }
 
     /// Returns this node's parent, when attached.
+    ///
+    /// `parent` and `children` are the tree's native nodes (R15.1): `is_root`,
+    /// `depth` and `path` read the parent links, and `is_leaf`, `is_first`
+    /// and `is_last` the child lists, so a computed over any of them follows
+    /// the structure.
     pub fn parent(&self) -> Option<Self> {
+        crate::reactive::track_native(self.node_core(), "parent");
         let _topology = lock(&HIERARCHY_TOPOLOGY_GATE);
         self.parent_unlocked()
     }
@@ -487,9 +520,11 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     /// Returns [`VmxError::Disposed`] when this node or the child's current
     /// parent is disposed, also when the call would do nothing (spec/18 §7.1).
     pub fn add_child(&self, child: Self) -> VmxResult<()> {
-        self.reject_structural_reentry()?;
-        self.reject_if_disposed()?;
-        self.attach_child(&child, false)
+        mutation("HierarchicalVm::add_child()", || {
+            self.reject_structural_reentry()?;
+            self.reject_if_disposed()?;
+            self.attach_child(&child, false)
+        })
     }
 
     /// Removes `child` from this node without disposing it.
@@ -499,6 +534,12 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     /// Returns [`VmxError::Disposed`] when this node is disposed, also when
     /// `child` is not a member (spec/18 §7.1).
     pub fn remove_child(&self, child: &Self) -> VmxResult<()> {
+        mutation("HierarchicalVm::remove_child()", || {
+            self.remove_child_now(child)
+        })
+    }
+
+    fn remove_child_now(&self, child: &Self) -> VmxResult<()> {
         self.reject_structural_reentry()?;
         self.reject_if_disposed()?;
         self.try_children()?;
@@ -518,15 +559,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         let Some((removed, index)) = removed else {
             return Ok(());
         };
-        self.inner
-            .hub
-            .send(Message::TreeStructureChanged(TreeStructureChangedMessage {
-                sender_id: self.id(),
-                sender_name: self.name().into(),
-                change: TreeStructureChange::Removed,
-                affected_id: removed.id(),
-                index: index as isize,
-            }));
+        // R15.2: the structure commits as one write before the first send.
+        commit_structure([(self, "children"), (&removed, "parent")]);
+        self.send_structure(TreeStructureChange::Removed, removed.id(), index as isize);
         // The structure message goes first; the child's Parent message follows,
         // so a change made by a Parent subscriber is published after it (ADR-0284).
         removed.publish_parent_changed();
@@ -540,9 +575,11 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     /// Returns [`VmxError::Disposed`] when this node or the child's current
     /// parent is disposed (spec/18 §7.1).
     pub fn reparent_child(&self, child: &Self) -> VmxResult<()> {
-        self.reject_structural_reentry()?;
-        self.reject_if_disposed()?;
-        self.attach_child(child, true)
+        mutation("HierarchicalVm::reparent_child()", || {
+            self.reject_structural_reentry()?;
+            self.reject_if_disposed()?;
+            self.attach_child(child, true)
+        })
     }
 
     fn attach_child(&self, child: &Self, explicit_reparent: bool) -> VmxResult<()> {
@@ -553,7 +590,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         }
         // Materialize the destination before detaching so a child factory
         // failure cannot orphan an attached child.
-        let (reparented, index) = loop {
+        let (reparented, index, old_parent) = loop {
             self.try_children()?;
             let attached = {
                 let _topology = lock(&HIERARCHY_TOPOLOGY_GATE);
@@ -590,26 +627,27 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                         let receiver_root = self.root_unlocked();
                         lock(&receiver_root.inner.parked_attach_items).extend(moved);
                     }
-                    Some((reparented, index))
+                    Some((reparented, index, old_parent))
                 }
             };
             if let Some(attached) = attached {
                 break attached;
             }
         };
-        self.inner
-            .hub
-            .send(Message::TreeStructureChanged(TreeStructureChangedMessage {
-                sender_id: self.id(),
-                sender_name: self.name().into(),
-                change: if reparented {
-                    TreeStructureChange::Reparented
-                } else {
-                    TreeStructureChange::Added
-                },
-                affected_id: child.id(),
-                index: if reparented { -1 } else { index as isize },
-            }));
+        // R15.2: the structure commits as one write before the first send.
+        // The old parent's children change too, though it sends nothing.
+        let old_children = old_parent.as_ref().map(|parent| (parent, "children"));
+        commit_structure(
+            [(self, "children"), (child, "parent")]
+                .into_iter()
+                .chain(old_children),
+        );
+        let (change, index) = if reparented {
+            (TreeStructureChange::Reparented, -1)
+        } else {
+            (TreeStructureChange::Added, index as isize)
+        };
+        self.send_structure(change, child.id(), index);
         // The structure message goes first; the child's Parent message follows,
         // so a change made by a Parent subscriber is published after it (ADR-0284).
         child.publish_parent_changed();
@@ -677,10 +715,15 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         FKey: Fn(&Self) -> VmxResult<K>,
         FParent: Fn(&Self) -> VmxResult<Option<K>>,
     {
-        let refused = self.reject_structural_reentry().and_then(|()| {
-            self.reject_if_disposed()?;
-            self.tree_root().reject_if_disposed()
-        });
+        // R5.7, R16.7: inside an evaluation frame the call is refused as a
+        // structural refusal is: every item is rejected and nothing changes.
+        let refused = crate::reactive::refuse_in_frame("HierarchicalVm::attach_many()")
+            .map_err(crate::reactive::vmx_error)
+            .and_then(|()| self.reject_structural_reentry())
+            .and_then(|()| {
+                self.reject_if_disposed()?;
+                self.tree_root().reject_if_disposed()
+            });
         if let Err(error) = refused {
             return BatchAttachResult {
                 added: Vec::new(),
@@ -696,13 +739,15 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                     .collect(),
             };
         }
-        let mut batch = BatchAttach::<M, N, K>::new(self.tree_root(), items, on_missing_parent);
-        if batch.index_existing(&key_of) {
-            batch.classify(&key_of, &parent_key_of);
-            batch.resolve_parents();
-            batch.classify_unresolved();
-        }
-        batch.into_result()
+        library_operation(OperationKind::Mutation, || {
+            let mut batch = BatchAttach::<M, N, K>::new(self.tree_root(), items, on_missing_parent);
+            if batch.index_existing(&key_of) {
+                batch.classify(&key_of, &parent_key_of);
+                batch.resolve_parents();
+                batch.classify_unresolved();
+            }
+            batch.into_result()
+        })
     }
 
     /// Materializes and returns this node's ordered children.
@@ -734,7 +779,11 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     /// materialization returns the structural overlap error instead of waiting
     /// (ADR-0260).
     pub fn try_children(&self) -> VmxResult<Vec<Self>> {
-        self.materialize_children()
+        // A read that materializes is a getter (R5.7): the factory's change
+        // commits as a library change, and the read records the node after it.
+        let children = self.materialize_children();
+        crate::reactive::track_native(self.node_core(), "children");
+        children
     }
 
     /// Reports whether this node holds a child cache (spec 18 §4.1).
@@ -971,6 +1020,12 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     ///
     /// A disposed node returns without a change (spec/18 §7.1).
     pub fn invalidate_children(&self) {
+        mutation_or("HierarchicalVm::invalidate_children()", (), || {
+            self.invalidate_children_now();
+        });
+    }
+
+    fn invalidate_children_now(&self) {
         if self.reject_structural_reentry().is_err() || self.reject_if_disposed().is_err() {
             return;
         }
@@ -987,17 +1042,24 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
             }
             discarded
         };
+        // R15.2: the cache and the detached children's links commit as one
+        // write before the send.
+        if let Some(children) = &discarded {
+            commit_structure(structure_of(self, children));
+        }
         // Discarded children are dropped after the topology gate is released.
         let was_materialized = discarded.is_some();
         drop(discarded);
         if was_materialized {
-            self.inner
-                .hub
-                .send(Message::PropertyChanged(PropertyChangedMessage {
-                    sender_id: self.id(),
-                    sender_name: self.name().into(),
-                    property_name: "children".into(),
-                }));
+            crate::reactive::publication(self.node_core(), &[], || {
+                self.inner
+                    .hub
+                    .send(Message::PropertyChanged(PropertyChangedMessage {
+                        sender_id: self.id(),
+                        sender_name: self.name().into(),
+                        property_name: "children".into(),
+                    }));
+            });
         }
     }
 
@@ -1007,10 +1069,12 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     /// its cache, and its materialized children are still invalidated
     /// (spec/18 §7.1).
     pub fn invalidate_subtree(&self) {
-        if self.reject_structural_reentry().is_err() || self.reject_if_disposed().is_err() {
-            return;
-        }
-        self.invalidate_subtree_from_live_ancestor();
+        mutation_or("HierarchicalVm::invalidate_subtree()", (), || {
+            if self.reject_structural_reentry().is_err() || self.reject_if_disposed().is_err() {
+                return;
+            }
+            self.invalidate_subtree_from_live_ancestor();
+        });
     }
 
     fn invalidate_subtree_from_live_ancestor(&self) {
@@ -1021,7 +1085,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         let mut stack = vec![(self.clone(), false)];
         while let Some((node, children_done)) = stack.pop() {
             if children_done {
-                node.invalidate_children();
+                node.invalidate_children_now();
                 continue;
             }
             if node.reject_structural_reentry().is_err() {
@@ -1039,6 +1103,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     /// disposed, destructed, detached, or reparented (spec/18-hierarchical-vm.md
     /// §3).
     pub fn dispose(&self) -> VmxResult<()> {
+        crate::reactive::lifecycle("dispose()", || self.dispose_now())
+    }
+
+    fn dispose_now(&self) -> VmxResult<()> {
         let result = self.inner.component.dispose();
         // Taken after the status changes, so an attach that checked it before
         // then cannot park an item that survives the dispose (spec/18 §7.1).
@@ -1206,6 +1274,12 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         // parent silently on hydration (see the C# note in HierarchicalVM); real
         // reparents/detaches still emit via publish_parent_changed elsewhere.
         if let Ok(children) = &committed {
+            // R15.2: the new cache and the children's links are one library
+            // change. Inside a frame it is marked when the outermost
+            // evaluation returns.
+            library_operation(OperationKind::Mutation, || {
+                commit_structure(structure_of(self, children));
+            });
             // R4.2 (c): children that materialize under an activated node.
             if crate::reactive::is_activated(self.node_core()) {
                 for child in children {
@@ -1281,13 +1355,31 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     }
 
     fn publish_parent_changed(&self) {
-        self.inner
-            .hub
-            .send(Message::PropertyChanged(PropertyChangedMessage {
-                sender_id: self.id(),
-                sender_name: self.name().into(),
-                property_name: "parent".into(),
-            }));
+        crate::reactive::publication(self.node_core(), &[], || {
+            self.inner
+                .hub
+                .send(Message::PropertyChanged(PropertyChangedMessage {
+                    sender_id: self.id(),
+                    sender_name: self.name().into(),
+                    property_name: "parent".into(),
+                }));
+        });
+    }
+
+    /// Sends this node's `TreeStructureChanged`, a publication of the node
+    /// (R9.8, R15.2).
+    fn send_structure(&self, change: TreeStructureChange, affected_id: usize, index: isize) {
+        crate::reactive::publication(self.node_core(), &[], || {
+            self.inner
+                .hub
+                .send(Message::TreeStructureChanged(TreeStructureChangedMessage {
+                    sender_id: self.id(),
+                    sender_name: self.name().into(),
+                    change,
+                    affected_id,
+                    index,
+                }));
+        });
     }
 
     /// Reports whether `candidate` is this node or one of its ancestors. It walks
