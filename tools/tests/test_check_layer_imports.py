@@ -470,3 +470,24 @@ def test_csharp_root_namespace_type_in_member_access_or_comment_passes(tmp_path:
         """,
     )
     assert cli.check_flavor("csharp", cfg, tmp_path) == []
+
+
+def test_csharp_viewmodel_naming_a_root_namespace_delegate_is_flagged(tmp_path: Path) -> None:
+    cfg = cli.FLAVORS["csharp"]
+    base = tmp_path / cfg["root"]
+    _write(base / "Hooks.cs", "namespace NotesShowcase;\npublic delegate void AppHook();\n")
+    _write(
+        base / "ViewModels" / "Vm.cs",
+        "namespace NotesShowcase.ViewModels;\npublic class Vm { AppHook? Hook; }\n",
+    )
+    violations = cli.check_flavor("csharp", cfg, tmp_path)
+    assert any("Vm.cs:2: forbidden import of a module outside every layer" in v for v in violations)
+
+
+def test_csharp_layer_file_may_use_its_own_type_named_like_a_root_type(tmp_path: Path) -> None:
+    cfg = cli.FLAVORS["csharp"]
+    base = tmp_path / cfg["root"]
+    _write(base / "App.axaml.cs", _CSHARP_ROOT_APP)
+    own = "namespace NotesShowcase.ViewModels;\npublic class App { }\npublic class Vm { App? A; }\n"
+    _write(base / "ViewModels" / "Vm.cs", own)
+    assert cli.check_flavor("csharp", cfg, tmp_path) == []
