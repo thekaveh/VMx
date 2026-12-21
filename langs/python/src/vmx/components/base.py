@@ -17,10 +17,10 @@ import threading
 import weakref
 from abc import ABC, abstractmethod
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import Future
-from contextlib import contextmanager
-from typing import TYPE_CHECKING, Protocol, TypeVar
+from contextlib import AbstractContextManager, contextmanager
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
 import reactivex as rx
 from reactivex.abc import SchedulerBase
@@ -28,6 +28,9 @@ from reactivex.subject import Subject
 
 from vmx._disposal_scope import _DisposalScope
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import registration as _registration
+from vmx._reactive.activation import activate_identity
+from vmx._reactive.registration import Memo, Signal, StateWriter, VMState
 from vmx._wait_for_graph import WAITS
 from vmx.commands.relay_command import RelayCommand
 
@@ -186,6 +189,9 @@ _OwnedResourceT = TypeVar("_OwnedResourceT", bound="Callable[[], None] | _Dispos
 # (spec/02 §7.1).
 _MemberT = TypeVar("_MemberT", bound="ComponentVMProto")
 
+# The value type of a registered signal or memo (proposal §4.4).
+_ValueT = TypeVar("_ValueT")
+
 
 class _LifecyclePublication:
     """One admitted status publication drained without holding lifecycle state."""
@@ -288,6 +294,18 @@ class ComponentVMBase(ABC, _DisposalScope):
     # joining (ADR-0255). Read and written under the walk-target lock in
     # vmx.components._child_walk only.
     _walk_target: _ComponentVMBase | None = None
+
+    # Registered reactive state (vmx._reactive, proposal R3 and R4). Class
+    # defaults, because a forwarding decorator skips this initializer
+    # (ADR-0221); a VM that registers nothing allocates nothing.
+    # The record of the registered names, made at the first registration.
+    _reactive_state: VMState | None = None
+    # Set once by the first activation (R4), never cleared.
+    _reactive_activated: bool = False
+    # Set once by the first dispose() call (R13.3 step 1), also when a
+    # container defers the rest: registrations are released from then on
+    # (R3.4), and activation is refused (R4.3).
+    _reactive_disposal_started: bool = False
 
     # ── Constructor ──────────────────────────────────────────────────────────
     def __init__(
@@ -514,7 +532,14 @@ class ComponentVMBase(ABC, _DisposalScope):
         ``as_observable`` so external subscribers cannot ``on_next``/``dispose``
         the internal stream and corrupt other subscribers.
         """
-        return completes_after_dispose(self._property_changed_subject)
+        surface = completes_after_dispose(self._property_changed_subject)
+
+        def subscribe(_scheduler: SchedulerBase) -> rx.Observable[str]:
+            # Trigger (b): a subscription activates this VM first (proposal R4.2).
+            activate_identity(self)
+            return surface
+
+        return rx.defer(subscribe)
 
     def _raise_property_changed(self, property_name: str) -> None:
         """Emit *property_name* only on the VM-local property_changed subject."""
@@ -558,6 +583,61 @@ class ComponentVMBase(ABC, _DisposalScope):
                             first_error = error
         if first_error is not None:
             raise first_error
+
+    # ── Registered reactive state (vmx._reactive; proposal §4.4, internal) ────
+    # Each helper raises ReactiveWriteError inside an evaluation frame before it
+    # changes anything (R16.7). After disposal started, a registration installs
+    # nothing (R3.4). A forwarding decorator registers its own names; its
+    # activation and disposal follow its identity, and its announcements go
+    # through the wrapped VM (R3.8, ADR-0221).
+
+    def _observable(
+        self, equals: Mapping[str, Callable[[Any, Any], bool]] | None = None, /, **initial: Any
+    ) -> StateWriter:
+        """Register public state, one node per keyword in keyword order (R3.1).
+
+        Each name gets a class data descriptor: reading it is a tracked read,
+        and assigning it raises ``AttributeError``. Write through the returned
+        writer: ``writer(**patch)`` is one write. Registration announces
+        nothing; on an activated VM it evaluates the registered computeds again
+        (R3.13). ``equals`` maps a name to its equality; the default is ``==``.
+        """
+        return _registration.observable(self, equals, initial)
+
+    def _signal(
+        self, initial: _ValueT, equals: Callable[[_ValueT, _ValueT], bool] | None = None
+    ) -> Signal[_ValueT]:
+        """A private signal (R3.11): ``value`` is a tracked read, an assignment one write."""
+        return _registration.signal(self, initial, equals)
+
+    def _computed(self, *names: str, **equals: Callable[[Any, Any], bool]) -> None:
+        """Register ``property`` getters as computed properties (R3.2).
+
+        The positional names, then the keyword names, which pass an equality
+        (R3.5). Before activation a read calls the getter (R3.10); after it, a
+        read is memoized and each change is announced (R3.9, R4).
+        """
+        _registration.computed(self, names, equals)
+
+    def _memo(
+        self,
+        fn: Callable[[_ValueT | None], _ValueT],
+        equals: Callable[[_ValueT, _ValueT], bool] | None = None,
+    ) -> Memo[_ValueT]:
+        """A private memo (R3.11): lazy and memoized; ``fn`` receives the previous value."""
+        return _registration.memo(self, fn, equals)
+
+    def _invalidate(self, *names: str) -> None:
+        """One write that evaluates the registered computeds *names* again (R6.1)."""
+        _registration.invalidate(self, names)
+
+    def _change(self) -> AbstractContextManager[None]:
+        """One change (R7): ``with self._change(): ...``, which must not contain ``await``."""
+        return _registration.change_scope()
+
+    def _reactive_children(self) -> Iterable[_ComponentVMBase]:
+        """The materialized container children, in container order (R4.1 step 2)."""
+        return ()
 
     # ── Built-in commands (lazily built + cached — VMX-018) ──────────────────
     def _build_command(
@@ -662,8 +742,13 @@ class ComponentVMBase(ABC, _DisposalScope):
     def _run_transition(self, transition: _Transition, hook: Callable[[], None]) -> None:
         """The one body of construct and destruct, run for one direction value."""
         with self._lifecycle_lock:
-            if not self._admit_transition_locked(transition.operation, transition.settled):
-                return
+            admitted = self._admit_transition_locked(transition.operation, transition.settled)
+        if not admitted:
+            if transition is _CONSTRUCT:
+                # A construct of a Constructed VM activates the forwarding
+                # decorators that registered on it since (R3.8, R4.3).
+                activate_identity(self)
+            return
         if not self._publish_transient(transition):
             return
         if self._background:
@@ -697,9 +782,18 @@ class ComponentVMBase(ABC, _DisposalScope):
         return True
 
     def _publish_transient(self, transition: _Transition) -> bool:
-        """Publish the transient status. Returns ``False`` when disposal won."""
+        """Publish the transient status. Returns ``False`` when disposal won.
+
+        A construct then activates this VM, after Constructing is published
+        and before ``_on_construct`` runs inline or in the background (trigger
+        (a) of registered reactive state, R4.2, R13.1). A failing baseline is
+        an error node, so only an interrupt fails it; it rolls back as a
+        failing publication does.
+        """
         try:
             admitted = self._set_status(transition.transient)
+            if admitted and transition is _CONSTRUCT:
+                activate_identity(self)
         except BaseException as error:
             self._restore_status_after_publication_failure(transition.rollback)
             self._fail_in_flight(error)
@@ -853,6 +947,8 @@ class ComponentVMBase(ABC, _DisposalScope):
         if not admitted or self._is_disposed():
             return False
         try:
+            # Trigger (a) of the construct phase (R4.2); activation is idempotent (R4.3).
+            activate_identity(self)
             if not self._invoke_lifecycle_hook(self._on_construct, ConstructionStatus.CONSTRUCTING):
                 return False
         except BaseException:
@@ -940,6 +1036,9 @@ class ComponentVMBase(ABC, _DisposalScope):
         *,
         resume: bool = False,
     ) -> None:
+        # R13.3 step 1: registrations are released and activation is refused
+        # from here (R3.4, R4.3).
+        self._reactive_disposal_started = True
         # A pending child walk is abandoned before any child is disposed, so a
         # child reaching Disposed does not roll this VM back first (#755).
         self._abandon_child_transition()
@@ -1503,21 +1602,22 @@ class ComponentVMBase(ABC, _DisposalScope):
         self._await_lifecycle_publication(publication, should_drain)
 
     def _construct_future(self) -> Future[None]:
+        completed: Future[None] = Future()
         with self._lifecycle_lock:
+            status = self._status
             # A container whose Constructed state is committed but not yet
             # published is still in flight (spec/06 §5.1).
-            committing = self._construct_publication_pending
-            # A walk skips a Disposed child (spec/02 §6, ADR-0189).
-            if (
-                self._status is ConstructionStatus.CONSTRUCTED and not committing
-            ) or self._status is ConstructionStatus.DISPOSED:
-                completed: Future[None] = Future()
-                completed.set_result(None)
+            if status is ConstructionStatus.CONSTRUCTING or self._construct_publication_pending:
+                self._lifecycle_waiters.append(completed)
                 return completed
-            if self._status is ConstructionStatus.CONSTRUCTING or committing:
-                waiter: Future[None] = Future()
-                self._lifecycle_waiters.append(waiter)
-                return waiter
+        if status is ConstructionStatus.CONSTRUCTED:
+            # As construct() of a Constructed VM: the forwarding decorators that
+            # registered since are activated (R3.8, R4.3).
+            activate_identity(self)
+        if status in (ConstructionStatus.CONSTRUCTED, ConstructionStatus.DISPOSED):
+            # A walk skips a Disposed child (spec/02 §6, ADR-0189).
+            completed.set_result(None)
+            return completed
         try:
             return self._start_lifecycle_future(self.construct)
         except StatusTransitionError:

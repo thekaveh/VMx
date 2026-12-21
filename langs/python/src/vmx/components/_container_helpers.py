@@ -16,6 +16,7 @@ from threading import Condition, Lock, get_ident
 from typing import TYPE_CHECKING, Protocol, TypeVar
 
 from vmx._first_failure import run_every_step
+from vmx._reactive.activation import activate_attached
 from vmx._refusals import container_disposing, transaction_in_progress
 from vmx._subscriber_failures import log_stream_fed_failure
 from vmx._wait_for_graph import WAITS
@@ -75,6 +76,8 @@ class ChildContainer(Protocol[VM]):
     _late_starts: _LateChildStarts
     # The stable ``vmx_channel`` of a deferred Reset failure on a failure path (ADR-0408).
     _collection_changed_channel: str
+    _reactive_activated: bool
+    _reactive_disposal_started: bool
 
     @property
     def name(self) -> str: ...
@@ -504,6 +507,10 @@ def attach_members(
     ``undo_locked`` or by removing it, and compensated (ADR-0218). Then the
     staged transfers roll back. The publication steps run after the commit,
     and every one runs even when an earlier one raises (#727).
+
+    Once the attach committed, an activated container activates the children
+    after its transaction ended, also when a publication step raised
+    (registered reactive state, R4.2 c).
     """
     begin_membership_transaction(container)
     # Set once this attempt placed the children. A refused attach can leave a
@@ -512,6 +519,7 @@ def attach_members(
     statuses: list[ConstructionStatus] = []
     transfers: list[_ParentTransfer] = []
     records: list[_StartRecord | None] = [None] * len(children)
+    committed = False
     succeeded = False
     try:
         with _ownership_reservation_batch(children):
@@ -558,6 +566,7 @@ def attach_members(
             raise compensation_error from original_error
         raise
     else:
+        committed = True
         commit_error: BaseException | None = None
         for transfer in transfers:
             commit_failure = _commit_parent_transfer(transfer)
@@ -578,9 +587,13 @@ def attach_members(
         try:
             end_membership_transaction(container, propagate_dispose_failure=succeeded)
         finally:
-            # After the transaction ends (ADR-0218).
-            for record in records:
-                finish_add_start(record)
+            try:
+                if committed:
+                    activate_attached(container, children)
+            finally:
+                # After the transaction ends (ADR-0218).
+                for record in records:
+                    finish_add_start(record)
 
 
 def publish_population_add(container: ChildContainer[VM], child: VM) -> None:

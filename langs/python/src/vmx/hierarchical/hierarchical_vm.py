@@ -11,6 +11,8 @@ from enum import Enum
 from itertools import islice
 from typing import Any, Generic, TypeVar, overload
 
+from vmx._reactive.activation import activate_attached
+from vmx._reactive.graph import untracked
 from vmx._refusals import child_is_none
 from vmx.components.base import _ComponentVMBase
 from vmx.components.protocols import ViewModelType
@@ -284,10 +286,11 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         The view reads through to the live list and is identity-stable
         across accesses.
         """
-        if self._children_list is None:
-            self._children_list = self._materialize_children()
+        children = self._children_list
+        if children is None:
+            children = self._materialize_and_activate()
         if self._children_view is None:
-            self._children_view = _ReadOnlyList(self._children_list)
+            self._children_view = _ReadOnlyList(children)
         return self._children_view
 
     @property
@@ -458,20 +461,26 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
             child._parked_attach_items.clear()
 
         reparented = explicit_reparent or old_parent is not None
-        # The structure message goes first; the child's Parent message follows, so a
-        # change made by a Parent subscriber is published after it (ADR-0284).
-        self._hub.send(
-            TreeStructureChangedMessage(
-                sender=self,
-                sender_name=self._name,
-                change=(
-                    TreeStructureChange.REPARENTED if reparented else TreeStructureChange.ADDED
-                ),
-                affected=child,
-                index=-1 if reparented else new_index,
+        try:
+            # The structure message goes first; the child's Parent message follows, so a
+            # change made by a Parent subscriber is published after it (ADR-0284).
+            self._hub.send(
+                TreeStructureChangedMessage(
+                    sender=self,
+                    sender_name=self._name,
+                    change=(
+                        TreeStructureChange.REPARENTED if reparented else TreeStructureChange.ADDED
+                    ),
+                    affected=child,
+                    index=-1 if reparented else new_index,
+                )
             )
-        )
-        child._notify_parent_changed()
+            child._notify_parent_changed()
+        finally:
+            # R4.2 c: a child added or moved under an activated node is activated, also
+            # when a publication raised. Activation is never undone, so a batch attach
+            # that rolls the child back leaves it activated, which is harmless.
+            activate_attached(self, (child,))
 
     def _reject_reparent_cycle(self, child: TVM) -> None:
         """Refuse a move that would make *child* this node or its ancestor (HIER-018).
@@ -913,7 +922,27 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
 
     def _ensure_children_materialized(self) -> None:
         if self._children_list is None:
-            self._children_list = self._materialize_children()
+            self._materialize_and_activate()
+
+    def _materialize_and_activate(self) -> list[TVM]:
+        """Materialize the children, then activate them under an activated node (R4.2 c).
+
+        The factory runs untracked: its reads are no dependency of a frame
+        that reads :attr:`children` (R5.7). The cache is set first, so a
+        baseline that reads :attr:`children` does not call the factory again.
+        Activation runs untracked and never raises for a failing baseline, so
+        a computed's getter may read :attr:`children`. Inside such a getter
+        the factory still runs in an evaluation frame, where a registration
+        raises ``ReactiveWriteError`` (R16.7).
+        """
+        children = untracked(self._materialize_children)
+        self._children_list = children
+        activate_attached(self, tuple(children))
+        return children
+
+    def _reactive_children(self) -> tuple[TVM, ...]:
+        """The materialized children; the activation cascade materializes nothing (R4.1)."""
+        return () if self._children_list is None else tuple(self._children_list)
 
     def _build_path(self) -> list[TVM]:
         chain: list[Any] = []
