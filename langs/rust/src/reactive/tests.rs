@@ -8,8 +8,10 @@
 //! test the native nodes, producer order and library operations of the
 //! view-model classes, with native tracking on. The phase-3b files
 //! (`library`, `notifications`, `refusals`, `interop`) test them for the
-//! other library classes, and `read()` with its announcement nodes. Each test
-//! names the rules it checks.
+//! other library classes, and `read()` with its announcement nodes. The
+//! phase-5 files (`members`, `member_walks`) port `members` and test the
+//! members of an owner: their registration, lifecycle, activation and walks.
+//! Each test names the rules it checks.
 
 /// Clones the named handles into a closure: `with!(a, b => move || ...)`.
 macro_rules! with {
@@ -27,6 +29,8 @@ mod drain;
 mod errors;
 mod interop;
 mod library;
+mod member_walks;
+mod members;
 mod memo;
 mod native;
 #[cfg(feature = "notifications")]

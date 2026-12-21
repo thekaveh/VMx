@@ -98,8 +98,8 @@ macro_rules! impl_component_family {
             /// # Errors
             ///
             /// [`crate::VmxError::OwnershipCycle`] when `member` is this view model (the same
-            /// identity) or an owner above it, reached through container parents and
-            /// member owners; [`crate::VmxError::InconsistentParent`] when `member` has a
+            /// identity) or an owner above it, reached through container parents,
+            /// hierarchy parents and member owners; [`crate::VmxError::InconsistentParent`] when `member` has a
             /// container parent or another view model registered it (ADR-0403); the
             /// error of disposing a late member.
             pub fn own_member<Member: VmNode>(&self, member: &Member) -> crate::VmxResult<()> {
@@ -185,6 +185,12 @@ macro_rules! impl_component_family {
         }
         fn is_current(&self) -> bool {
             self.node_core().is_selected()
+        }
+        fn disposal_started(&self) -> bool {
+            self.node_core().disposal_started()
+        }
+        fn activate_registered_state(&self) {
+            crate::reactive::activate_core(self.node_core());
         }
     };
     (@pending publication) => {

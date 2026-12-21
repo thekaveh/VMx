@@ -613,7 +613,7 @@ macro_rules! define_fixed_aggregate {
             /// activation cascade (R4.1 step 2).
             fn set_cascade(&self) {
                 $(let $field = Arc::downgrade(&self.$field.value);)+
-                crate::reactive::set_cascade(&self.core, move || {
+                crate::reactive::set_container_part(&self.core, move || {
                     $(
                         let child = $field.upgrade().and_then(|slot| lock(&slot).clone());
                         if let Some(child) = child {
@@ -1020,6 +1020,12 @@ macro_rules! impl_fixed_aggregate_vm_node {
             }
 
             fn is_current(&self) -> bool { self.core.is_selected() }
+
+            fn disposal_started(&self) -> bool { self.core.disposal_started() }
+
+            fn activate_registered_state(&self) {
+                crate::reactive::activate_core(&self.core);
+            }
         }
 
         impl<$($component: VmNode,)+ D: Dispatcher> PartialEq
@@ -1276,8 +1282,8 @@ macro_rules! impl_fixed_aggregate_baseline {
             /// # Errors
             ///
             /// [`VmxError::OwnershipCycle`] when `member` is this aggregate (the same
-            /// identity) or an owner above it, reached through container parents and
-            /// member owners; [`VmxError::InconsistentParent`] when `member` has a
+            /// identity) or an owner above it, reached through container parents,
+            /// hierarchy parents and member owners; [`VmxError::InconsistentParent`] when `member` has a
             /// container parent or another view model registered it (ADR-0403); the
             /// error of disposing a late member.
             pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {

@@ -730,7 +730,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         );
         // R4.1 step 2: the activation cascade reaches the children.
         let children = items.weak_reader();
-        crate::reactive::set_cascade(&core, move || {
+        crate::reactive::set_container_part(&core, move || {
             children().iter().for_each(crate::reactive::activate_child);
         });
         let current = Arc::new(Mutex::new(None));
@@ -1814,8 +1814,8 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// # Errors
     ///
     /// [`VmxError::OwnershipCycle`] when `member` is this composite (the same
-    /// identity) or an owner above it, reached through container parents and
-    /// member owners; [`VmxError::InconsistentParent`] when `member` has a
+    /// identity) or an owner above it, reached through container parents,
+    /// hierarchy parents and member owners; [`VmxError::InconsistentParent`] when `member` has a
     /// container parent or another view model registered it (ADR-0403); the
     /// error of disposing a late member.
     pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
@@ -3253,8 +3253,8 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
     /// # Errors
     ///
     /// [`VmxError::OwnershipCycle`] when `member` is this composite (the same
-    /// identity) or an owner above it, reached through container parents and
-    /// member owners; [`VmxError::InconsistentParent`] when `member` has a
+    /// identity) or an owner above it, reached through container parents,
+    /// hierarchy parents and member owners; [`VmxError::InconsistentParent`] when `member` has a
     /// container parent or another view model registered it (ADR-0403); the
     /// error of disposing a late member.
     pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {

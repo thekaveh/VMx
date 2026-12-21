@@ -187,6 +187,38 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Dro
     }
 }
 
+/// The container part of a hierarchical node's core, holding the node and
+/// its children weakly: the activation cascade reaches the materialized
+/// subtree (R4.1 step 2), and the owner chain steps to the node's parent
+/// (R11.3).
+struct HierarchyPart<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> {
+    children: Weak<Mutex<Option<HierChildren<M, N>>>>,
+    node: Weak<HierarchicalVmInner<M, N>>,
+}
+
+impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static>
+    crate::reactive::ContainerPart for HierarchyPart<M, N>
+{
+    fn cascade(&self) {
+        let children = self
+            .children
+            .upgrade()
+            .and_then(|children| lock(&children).clone())
+            .unwrap_or_default();
+        crate::reactive::activate_subtree(
+            children,
+            |node: &HierarchicalVm<M, N>| node.node_core().clone(),
+            |node: &HierarchicalVm<M, N>| lock(&node.inner.children).clone().unwrap_or_default(),
+        );
+    }
+
+    fn hierarchy_parent(&self) -> Option<crate::component_core::ComponentCore> {
+        let node = self.node.upgrade()?;
+        let parent = lock(&node.parent).as_ref().and_then(Weak::upgrade)?;
+        Some(parent.component.node_core().clone())
+    }
+}
+
 /// Moves a node's child and parked-item handles out of it, so that the caller
 /// can drop them one at a time.
 fn take_child_handles<M, N>(inner: &HierarchicalVmInner<M, N>) -> Vec<HierarchicalVm<M, N>>
@@ -311,20 +343,13 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                 );
                 crate::reactive::set_class(component.node_core(), "HierarchicalVm");
                 let children: Arc<Mutex<Option<HierChildren<M, N>>>> = Arc::new(Mutex::new(None));
-                // R4.1 step 2: the activation cascade reaches the materialized
-                // subtree, held weakly.
-                let materialized = Arc::downgrade(&children);
-                crate::reactive::set_cascade(component.node_core(), move || {
-                    let children = materialized
-                        .upgrade()
-                        .and_then(|children| lock(&children).clone())
-                        .unwrap_or_default();
-                    crate::reactive::activate_subtree(
-                        children,
-                        |node: &Self| node.node_core().clone(),
-                        |node: &Self| lock(&node.inner.children).clone().unwrap_or_default(),
-                    );
-                });
+                crate::reactive::set_container_part(
+                    component.node_core(),
+                    HierarchyPart {
+                        children: Arc::downgrade(&children),
+                        node: this.clone(),
+                    },
+                );
                 HierarchicalVmInner {
                     component,
                     commands: LazyCommands::default(),
@@ -603,6 +628,11 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                         parent.reject_if_disposed()?;
                     }
                     self.ensure_not_reparenting_cycle_unlocked(child)?;
+                    // R11.3: a hierarchy refuses a view-model that has an
+                    // owner, before it changes anything.
+                    if crate::tree::has_member_owner(child.id()) {
+                        return Err(crate::tree::owned_child_refusal(child.id()));
+                    }
                     if old_parent.as_ref() == Some(self) {
                         return Ok(());
                     }
@@ -1237,6 +1267,11 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                     return Err(VmxError::InvalidArgument(
                         "children factory returned an already-parented child".to_string(),
                     ));
+                }
+                // R11.3: a hierarchy adopts no view-model that has an owner.
+                let child_id = child.id();
+                if crate::tree::has_member_owner(child_id) {
+                    return Err(crate::tree::owned_child_refusal(child_id));
                 }
             }
             let (materialization_state, ready) = &*self.inner.materializing_children;
@@ -2089,12 +2124,22 @@ where
         if predicate(&node) {
             return Ok(Some(node));
         }
-        let children = node.try_children_nodes()?;
+        let children = children_then_members(&node)?;
         if !children.is_empty() {
             frames.push((children, 0));
         }
     }
     Ok(None)
+}
+
+/// The nodes a walk visits below `node`: its [`TreeNode::try_children_nodes`]
+/// and then its registered members, in registration order, each once
+/// (registered reactive state R11.6). The members join the children's frame,
+/// so they stay depth-first on the explicit stack.
+fn children_then_members(node: &TreeNodeRef) -> VmxResult<Vec<TreeNodeRef>> {
+    let mut children = node.try_children_nodes()?;
+    crate::reactive::append_members(node.id(), &mut children);
+    Ok(children)
 }
 
 /// Returns a depth-first snapshot while skipping collapsed descendants.
@@ -2130,7 +2175,7 @@ fn walk_into(
         top.1 += 1;
         let descend = !expanded_only || node.expandable().is_none_or(Expandable::is_expanded);
         if descend {
-            let children = node.try_children_nodes()?;
+            let children = children_then_members(&node)?;
             if !children.is_empty() {
                 frames.push((children, 0));
             }

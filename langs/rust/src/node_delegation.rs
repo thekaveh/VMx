@@ -33,6 +33,8 @@ macro_rules! delegate_vm_node {
             fn when_lifecycle_settled(&self, callback: $crate::LifecycleSettleCallback) -> bool { $crate::VmNode::when_lifecycle_settled(&self.$field, callback) }
             fn lifecycle_publication_pending(&self) -> bool { $crate::VmNode::lifecycle_publication_pending(&self.$field) }
             fn background_failure_stream(&self) -> ::core::option::Option<$crate::LifecycleErrorStream> { $crate::VmNode::background_failure_stream(&self.$field) }
+            fn disposal_started(&self) -> bool { $crate::VmNode::disposal_started(&self.$field) }
+            fn activate_registered_state(&self) { $crate::VmNode::activate_registered_state(&self.$field) }
         }
     };
 }

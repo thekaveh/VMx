@@ -45,16 +45,19 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::marker::PhantomData;
 use std::panic::{catch_unwind, panic_any, resume_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread::{self, ThreadId};
 
-use crate::component_core::{ComponentCore, WeakComponentCore};
+use crate::child_walk::construct_started;
+use crate::component_core::{ComponentCore, MemberAdmission, WeakComponentCore};
+use crate::tree::{begin_ownership_claim, member_owners, MemberNode};
 use crate::{
     lock, AggregateVm1, AggregateVm2, AggregateVm3, AggregateVm4, AggregateVm5, AggregateVm6,
     AsyncResourceVm, ComponentVm, CompositeVm, ConstructionStatus, Dispatcher,
-    ForwardingComponentVm, ForwardingCompositeVm, GroupVm, HierarchicalVm, ModeledCompositeVm,
-    NullDispatcher, ReadonlyComponentVm, VmNode, VmxError, VmxResult,
+    ForwardingComponentVm, ForwardingCompositeVm, GroupVm, HierarchicalVm, MessageHub,
+    ModeledCompositeVm, NullDispatcher, ReadonlyComponentVm, TreeNode, TreeNodeRef, VmNode,
+    VmxError, VmxResult,
 };
 
 mod native;
@@ -2193,9 +2196,27 @@ impl OwnerCore for Released {
     fn announce(&self, _name: Cow<'static, str>) {}
 }
 
-/// A container's part of the activation cascade: it activates the
-/// container's current children, in container order (R4.1 step 2).
-type Cascade = Arc<dyn Fn() + Send + Sync>;
+/// What a container or a hierarchical node adds to the reactive part of its
+/// core.
+pub(crate) trait ContainerPart: Send + Sync {
+    /// The container's part of the activation cascade: it activates the
+    /// container's current children, in container order (R4.1 step 2).
+    fn cascade(&self);
+
+    /// The core of a hierarchical node's parent: a step of the owner chain
+    /// (R11.3). A container has none.
+    fn hierarchy_parent(&self) -> Option<ComponentCore> {
+        None
+    }
+}
+
+impl<F: Fn() + Send + Sync> ContainerPart for F {
+    fn cascade(&self) {
+        self();
+    }
+}
+
+type Part = Arc<dyn ContainerPart>;
 
 /// The reactive part of a component core. The core owns it, so it lives
 /// exactly as long as the view-model (R3, R4, R13.3 step 1).
@@ -2210,10 +2231,15 @@ pub(crate) struct CoreReactive {
     activated: bool,
     /// Set when `dispose()` starts, before anything is disposed (R13.3 step 1).
     disposal_started: bool,
+    /// Set when the member walk of the construct in flight is over, and
+    /// cleared when a transition starts: a member registered from then on is
+    /// constructed at once (R11.4, R13.1 step 4).
+    member_walk_over: bool,
     /// The registrations, from the first one on.
     state: Option<Arc<VmState>>,
-    /// A container's part of the cascade, set by the container.
-    cascade: Option<Cascade>,
+    /// A container's part: its part of the cascade, and a hierarchical
+    /// node's parent. Set by the container.
+    part: Option<Part>,
 }
 
 impl CoreReactive {
@@ -2223,9 +2249,20 @@ impl CoreReactive {
             child_id: None,
             activated: false,
             disposal_started: false,
+            member_walk_over: false,
             state: None,
-            cascade: None,
+            part: None,
         }
+    }
+
+    /// A transition starts: its construct member walk, if any, has not run.
+    pub(crate) fn start_transition(&mut self) {
+        self.member_walk_over = false;
+    }
+
+    /// The construct in flight walks no member, or its member walk is over.
+    pub(crate) fn end_member_walk(&mut self) {
+        self.member_walk_over = true;
     }
 
     /// From here nothing is registered or activated (R3.4, R4.3).
@@ -2233,21 +2270,112 @@ impl CoreReactive {
         self.disposal_started = true;
     }
 
-    /// Marks the view-model activated and returns its cascade and its
-    /// computeds; `None` when it is activated already or its disposal
-    /// started (R4.3).
-    fn begin_activation(&mut self) -> Option<(Option<Cascade>, Vec<Arc<Node>>)> {
+    /// Whether `dispose()` started (R13.3 step 1).
+    pub(crate) fn disposal_started(&self) -> bool {
+        self.disposal_started
+    }
+
+    /// Marks the view-model activated and returns its activation; `None`
+    /// when it is activated already or its disposal started (R4.3).
+    fn begin_activation(&mut self) -> Option<Activation> {
         if self.activated || self.disposal_started {
             return None;
         }
         self.activated = true;
-        let computeds = self
-            .state
-            .as_ref()
-            .map(|state| lock(&state.registry).computeds.clone())
-            .unwrap_or_default();
-        Some((self.cascade.clone(), computeds))
+        let (computeds, members) = self.state.as_ref().map_or_else(Default::default, |state| {
+            let registry = lock(&state.registry);
+            (registry.computeds.clone(), registry.members.clone())
+        });
+        Some(Activation {
+            cascade: self.part.clone(),
+            computeds,
+            members,
+        })
     }
+
+    /// The container part of a hierarchical node, for its parent (R11.3).
+    pub(crate) fn container_part(&self) -> Option<Part> {
+        self.part.clone()
+    }
+
+    /// The members registered with `member()`, in registration order
+    /// (R11.1).
+    pub(crate) fn members(&self) -> Vec<MemberNode> {
+        self.state
+            .as_ref()
+            .map(|state| lock(&state.registry).members.clone())
+            .unwrap_or_default()
+    }
+
+    /// Whether the view-model has a member registered with `member()`.
+    pub(crate) fn has_members(&self) -> bool {
+        self.state
+            .as_ref()
+            .is_some_and(|state| !lock(&state.registry).members.is_empty())
+    }
+
+    /// Appends `member` to the member list of the registrations made already
+    /// (R11.1). Returns whether the member walk of the construct in flight is
+    /// over (R11.4), and the registrations when the walks must list them now
+    /// (R11.6).
+    pub(crate) fn list_member(&mut self, member: MemberNode) -> (bool, Option<Arc<VmState>>) {
+        let Some(state) = &self.state else {
+            return (self.member_walk_over, None);
+        };
+        let mut registry = lock(&state.registry);
+        registry.members.push(member);
+        let first = !std::mem::replace(&mut registry.listed, true);
+        (self.member_walk_over, first.then(|| Arc::clone(state)))
+    }
+
+    /// Removes the member `member_id` (R11.5), and returns it.
+    pub(crate) fn forget_member(&mut self, member_id: usize) -> Option<MemberNode> {
+        let state = self.state.as_ref()?;
+        let mut registry = lock(&state.registry);
+        let index = registry
+            .members
+            .iter()
+            .position(|member| member.id() == member_id)?;
+        Some(registry.members.remove(index))
+    }
+
+    /// Takes every member: the owner's disposal takes them (spec/02 §7.1).
+    pub(crate) fn take_members(&mut self) -> Vec<MemberNode> {
+        self.state
+            .as_ref()
+            .map(|state| std::mem::take(&mut lock(&state.registry).members))
+            .unwrap_or_default()
+    }
+
+    /// One pass of the construct member walk (R13.1 step 4, R11.4): the
+    /// members not in `visited`, which it adds to `visited`. When none is left,
+    /// the walk is over, if `current` says that its construct is still in
+    /// flight: a member registered from here is constructed at once.
+    pub(crate) fn unvisited_members(
+        &mut self,
+        visited: &mut HashSet<usize>,
+        current: bool,
+    ) -> Vec<MemberNode> {
+        let pending: Vec<MemberNode> = self.state.as_ref().map_or_else(Vec::new, |state| {
+            lock(&state.registry)
+                .members
+                .iter()
+                .filter(|member| visited.insert(member.id()))
+                .cloned()
+                .collect()
+        });
+        if pending.is_empty() && current {
+            self.end_member_walk();
+        }
+        pending
+    }
+}
+
+/// What an activation runs (R4.1 steps 2 and 3).
+struct Activation {
+    cascade: Option<Part>,
+    computeds: Vec<Arc<Node>>,
+    members: Vec<MemberNode>,
 }
 
 impl Drop for CoreReactive {
@@ -2294,14 +2422,72 @@ pub(crate) fn set_class<D: Dispatcher>(core: &ComponentCore<D>, class: &'static 
     core.with_reactive(|reactive| reactive.class = class);
 }
 
-/// Makes `cascade` the container part of the activation cascade of `core`.
-/// It must hold the container's children weakly.
-pub(crate) fn set_cascade<D: Dispatcher>(
+/// Makes `part` the container part of `core`: its part of the activation
+/// cascade, and for a hierarchical node its parent. It must hold the
+/// container's children, and the node, weakly.
+pub(crate) fn set_container_part<D: Dispatcher>(
     core: &ComponentCore<D>,
-    cascade: impl Fn() + Send + Sync + 'static,
+    part: impl ContainerPart + 'static,
 ) {
-    let cascade: Cascade = Arc::new(cascade);
-    core.with_reactive(|reactive| reactive.cascade = Some(cascade));
+    let part: Part = Arc::new(part);
+    core.with_reactive(|reactive| reactive.part = Some(part));
+}
+
+/// Set at the first `member()` registration of the process. Until then a
+/// view-model has no member, so the walks, the disposals and the lifecycle
+/// transitions do not look for one.
+static MEMBERS_REGISTERED: AtomicBool = AtomicBool::new(false);
+
+/// The registrations of the view-models that have a member registered with
+/// `member()`, by id, held weakly: the walks find a node's members through
+/// it (R11.6). A view-model enters at its first member and leaves when its
+/// registrations are dropped.
+static MEMBER_LISTS: Mutex<BTreeMap<usize, Weak<VmState>>> = Mutex::new(BTreeMap::new());
+
+/// Whether a `member()` registration happened in this process.
+pub(crate) fn members_registered() -> bool {
+    MEMBERS_REGISTERED.load(Ordering::Acquire)
+}
+
+/// Runs `f` as in a process where no `member()` registration happened yet,
+/// unless `f` registers one. A test calls it under its serial guard.
+#[cfg(test)]
+pub(crate) fn as_before_any_member<R>(f: impl FnOnce() -> R) -> R {
+    let registered = MEMBERS_REGISTERED.swap(false, Ordering::AcqRel);
+    let result = f();
+    MEMBERS_REGISTERED.fetch_or(registered, Ordering::AcqRel);
+    result
+}
+
+/// Lists the registrations `state` of the view-model `id`, at its first
+/// member.
+pub(crate) fn list_members(id: usize, state: &Arc<VmState>) {
+    lock(&MEMBER_LISTS).insert(id, Arc::downgrade(state));
+}
+
+fn unlist_members(id: usize) {
+    lock(&MEMBER_LISTS).remove(&id);
+}
+
+/// Appends to `children`, the children of the node `id`, the node's members
+/// in registration order, except those that `children` holds already
+/// (R11.6). A walk visits them after the children, depth-first.
+pub(crate) fn append_members(id: usize, children: &mut Vec<TreeNodeRef>) {
+    if !members_registered() {
+        return;
+    }
+    let state = lock(&MEMBER_LISTS).get(&id).and_then(Weak::upgrade);
+    let Some(state) = state else {
+        return;
+    };
+    let members = lock(&state.registry).members.clone();
+    // The registrations can be the last ones; they drop with no lock held.
+    drop(state);
+    for MemberNode(member) in members {
+        if !children.iter().any(|child| child.id() == member.id()) {
+            children.push(member);
+        }
+    }
 }
 
 /// Activates `vm` (R4.2 e): idempotent, and nothing once its disposal
@@ -2340,10 +2526,11 @@ pub(crate) fn activate_added<D: Dispatcher>(container: &ComponentCore<D>, child:
 }
 
 /// The cascade of a hierarchical node: activates `children` and their
-/// materialized subtrees, depth-first, each node after its children, with an
-/// explicit stack (ADR-0247 D3). A node's own cascade is this walk, so it is
-/// not called again. A node that is activated already, or whose disposal
-/// started, is skipped with its subtree, as `activate_core` skips it.
+/// materialized subtrees, depth-first, each node's members and then its
+/// children before its own baselines, with an explicit stack (ADR-0247 D3,
+/// R4.1 step 2). A node's own cascade is this walk, so it is not called
+/// again. A node that is activated already, or whose disposal started, is
+/// skipped with its subtree, as `activate_core` skips it.
 pub(crate) fn activate_subtree<N, D: Dispatcher>(
     children: Vec<N>,
     core: impl Fn(&N) -> ComponentCore<D>,
@@ -2356,10 +2543,14 @@ pub(crate) fn activate_subtree<N, D: Dispatcher>(
     loop {
         if let Some(child) = pending.next() {
             let begun = core(&child).with_reactive(CoreReactive::begin_activation);
-            if let Some((_, computeds)) = begun {
+            if let Some(Activation {
+                computeds, members, ..
+            }) = begun
+            {
                 for node in &computeds {
                     lock(&node.data).activated = true;
                 }
+                members.iter().for_each(VmNode::activate_registered_state);
                 let rest = std::mem::replace(&mut pending, materialized(&child).into_iter());
                 stack.push((computeds, rest));
             }
@@ -2376,13 +2567,19 @@ pub(crate) fn activate_subtree<N, D: Dispatcher>(
 }
 
 /// Activates the view-model of `core` (R4.1), untracked and as one
-/// evaluation frame: first the cascade over the container's children,
-/// depth-first, then the baseline of each registered computed in index
-/// order. A baseline is silent and unreported (R16.3), and a computed that an
-/// earlier baseline brought up to date is not evaluated again. Idempotent;
-/// nothing once the disposal started (R4.3).
+/// evaluation frame: first the cascade over its registered members in
+/// registration order and then the container's children, depth-first, then
+/// the baseline of each registered computed in index order. A baseline is
+/// silent and unreported (R16.3), and a computed that an earlier baseline
+/// brought up to date is not evaluated again. Idempotent; nothing once the
+/// disposal started (R4.3).
 pub(crate) fn activate_core<D: Dispatcher>(core: &ComponentCore<D>) {
-    let Some((cascade, computeds)) = core.with_reactive(CoreReactive::begin_activation) else {
+    let Some(Activation {
+        cascade,
+        computeds,
+        members,
+    }) = core.with_reactive(CoreReactive::begin_activation)
+    else {
         return;
     };
     // From here a read of these computeds is memoized, also from the cascade
@@ -2393,8 +2590,9 @@ pub(crate) fn activate_core<D: Dispatcher>(core: &ComponentCore<D>) {
     let _untracked = Untracked::enter();
     let (activation, _) = with_record(RecordKind::Evaluation, || {
         catch_unwind(AssertUnwindSafe(|| {
+            members.iter().for_each(VmNode::activate_registered_state);
             if let Some(cascade) = cascade {
-                cascade();
+                cascade.cascade();
             }
             for node in &computeds {
                 baseline(node);
@@ -2449,11 +2647,35 @@ pub(crate) struct VmState {
 impl Drop for VmState {
     fn drop(&mut self) {
         native::unregister_owner(self.id, &self.owner);
+        let registry = self
+            .registry
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if registry.listed {
+            unlist_members(self.id);
+            // The members of a dropped owner have no owner any more.
+            let members: Vec<usize> = registry.members.iter().map(VmNode::id).collect();
+            let mut owners = lock(member_owners());
+            for member in members {
+                if owners
+                    .get(&member)
+                    .is_some_and(|owner| owner.lifecycle && owner.owner_id == self.id)
+                {
+                    owners.remove(&member);
+                }
+            }
+        }
     }
 }
 
 #[derive(Default)]
 struct Registry {
+    /// The members registered with `member()`, in registration order: the
+    /// owner holds them strongly, and they hold the owner weakly (R11.1,
+    /// #750).
+    members: Vec<MemberNode>,
+    /// Whether `MEMBER_LISTS` lists this view-model (R11.6).
+    listed: bool,
     /// Each registered name; a computed's holds its invalidation node (R3.3,
     /// R6.1).
     names: BTreeMap<String, Option<Version>>,
@@ -2667,6 +2889,139 @@ impl<D: Dispatcher> Reactive<D> {
     /// error (R16.7); the overflow error of the drain (R9.6).
     pub(crate) fn change<R>(&self, body: impl FnOnce() -> R) -> VmxResult<R> {
         change(body).map_err(vmx_error)
+    }
+
+    /// Registers `vm` as a member of this view-model, its owner (R11.1). The
+    /// member follows the owner's construct, destruct and dispose (R13), joins
+    /// its activation (R4.1, R4.2 c, d), and the walks visit it (R11.6). It
+    /// gets no parent link. The call runs untracked. A late registration
+    /// follows the owner's status (R11.4): a Constructed owner, or a
+    /// Constructing one whose member walk is over, constructs the member at
+    /// once and returns that construct's error, and the member stays
+    /// registered; an owner whose disposal started disposes it at once. A
+    /// view-model whose disposal started registers nothing, and a repeat
+    /// changes nothing. A handle whose view-model is gone registers nothing.
+    ///
+    /// `vm` must be a [`TreeNode`], so that the walks can yield it: a
+    /// container whose child type is not one cannot be a member.
+    ///
+    /// Errors: inside an evaluation frame, which it marks failed, the write
+    /// error (R5.7, R16.7); `OwnershipTransactionInProgress` while a
+    /// container transaction holds `vm`; `OwnershipCycle` for the owner
+    /// itself and for an owner of the owner at any depth (R11.3);
+    /// `InvalidArgument` for a view-model that has another owner or a
+    /// container or hierarchy parent.
+    pub(crate) fn member<N: TreeNode>(&self, vm: &N) -> VmxResult<()> {
+        assert_writable("member()").map_err(vmx_error)?;
+        untracked(|| self.register_member(vm))
+    }
+
+    /// Builds a member with `create`, which receives this view-model's hub
+    /// and dispatcher, and registers it as [`Self::member`] does (R11.2).
+    ///
+    /// Errors: inside an evaluation frame, which it marks failed, the write
+    /// error, and `create` is not called (R5.7); a usage error when this
+    /// view-model is gone; the errors of [`Self::member`].
+    pub(crate) fn member_with<N: TreeNode>(
+        &self,
+        create: impl FnOnce(MessageHub, D) -> N,
+    ) -> VmxResult<N> {
+        assert_writable("member_with()").map_err(vmx_error)?;
+        let core = self.core.upgrade().ok_or_else(|| {
+            VmxError::InvalidArgument(format!("{}: the owner view model is gone", self.class))
+        })?;
+        let vm = untracked(|| create(core.hub(), core.dispatcher()));
+        drop(core);
+        self.member(&vm)?;
+        Ok(vm)
+    }
+
+    /// The checks and the registration of [`Self::member`], in the order of
+    /// the prototype's `registerMember`.
+    fn register_member<N: TreeNode>(&self, vm: &N) -> VmxResult<()> {
+        let Some(core) = self.core.upgrade() else {
+            return Ok(());
+        };
+        let member_id = vm.id();
+        let owner_id = core.id();
+        // A container transaction that holds `vm` refuses the registration,
+        // and the registration excludes one until it is recorded.
+        let claim = begin_ownership_claim(member_id)?;
+        if member_id == owner_id {
+            return Err(VmxError::OwnershipCycle);
+        }
+        let registered = lock(member_owners())
+            .get(&member_id)
+            .map(|owner| (owner.owner_id, owner.lifecycle));
+        if registered == Some((owner_id, true)) {
+            return Ok(());
+        }
+        // R11.4: an owner whose disposal started disposes the member.
+        if core.disposal_started() {
+            drop(claim);
+            return vm.dispose();
+        }
+        // R11.4, R11.5: a view-model whose disposal started registers nothing.
+        if vm.disposal_started() {
+            return Ok(());
+        }
+        if registered.is_some_and(|(id, _)| id != owner_id) {
+            return Err(self.member_refusal(member_id, "it already has an owner"));
+        }
+        if vm.parent_handle().is_some() || vm.parent_id().is_some() {
+            return Err(self.member_refusal(member_id, "it has a container or hierarchy parent"));
+        }
+        if core.closes_owner_cycle(member_id) {
+            return Err(VmxError::OwnershipCycle);
+        }
+        // The member list is part of the registrations (R3.4).
+        if self.open().is_none() {
+            drop(claim);
+            return vm.dispose();
+        }
+        let disposal = {
+            let vm = vm.clone();
+            Box::new(move || vm.dispose())
+        };
+        // From the first registration on, the walks and the disposals look
+        // for members (R11.5, R11.6).
+        MEMBERS_REGISTERED.store(true, Ordering::Release);
+        let admission = core.admit_member(MemberNode(TreeNodeRef::new(vm.clone())), disposal);
+        drop(claim);
+        match admission {
+            MemberAdmission::DisposeNow => vm.dispose(),
+            MemberAdmission::Owned => {
+                Err(self.member_refusal(member_id, "it already has an owner"))
+            }
+            MemberAdmission::Repeated => Ok(()),
+            MemberAdmission::Registered { construct_now } => {
+                // R4.2 (c): a member of an activated owner activates.
+                if is_activated(&core) {
+                    vm.activate_registered_state();
+                }
+                drop(core);
+                // R11.4: a member already constructing or constructed is not
+                // started again.
+                if construct_now && !construct_started(vm) {
+                    vm.construct()
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    }
+
+    /// The usage error of a refused member registration (R11.3).
+    fn member_refusal(&self, member_id: usize, reason: &str) -> VmxError {
+        let owner = self
+            .core
+            .upgrade()
+            .map(|core| core.name())
+            .unwrap_or_default();
+        VmxError::InvalidArgument(format!(
+            "{}({owner}): cannot register view model {member_id} as a member: {reason}",
+            self.class
+        ))
     }
 
     fn state<T: NodeValue>(
