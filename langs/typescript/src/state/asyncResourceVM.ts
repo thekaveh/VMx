@@ -6,6 +6,7 @@ import { ComponentVMBase } from "../components/componentVMBase.js";
 import { disposeBestEffort } from "../components/disposal.js";
 import { ViewModelType } from "../components/types.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
+import { markLibraryClass } from "../reactive/library.js";
 
 export enum AsyncResourceStatus {
   Idle = "Idle",
@@ -93,6 +94,9 @@ function valueOf<T>(state: StableAsyncResourceState<T>): OptionalValue<T> {
   return ABSENT_VALUE;
 }
 
+/** Set once the first instance has marked this library class for registered reactive state (R3.3). */
+let libraryClassMarked = false;
+
 /**
  * AsyncResourceVM — one cancellable asynchronously acquired presentation value.
  *
@@ -120,6 +124,7 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
       hub: options.hub,
       dispatcher: options.dispatcher,
     });
+    libraryClassMarked ||= markLibraryClass(AsyncResourceVM.prototype);
     this.#loader = options.loader;
     this.#retention = options.retention ?? AsyncResourceRetention.DiscardPrevious;
     this.#cleanupValue = options.cleanupValue ?? null;

@@ -295,6 +295,22 @@ export function untracked<T>(fn: () => T): T {
   }
 }
 
+/**
+ * Runs `fn` untracked and as an evaluation frame that records nothing (an activation, R4.1): its reads are no
+ * dependency of the running frame, and a write inside it throws `ReactiveWriteError`.
+ */
+export function evaluationScope<T>(fn: () => T): T {
+  const previous = tracker;
+  tracker = null;
+  evaluationDepth += 1;
+  try {
+    return fn();
+  } finally {
+    evaluationDepth -= 1;
+    tracker = previous;
+  }
+}
+
 /** Throws `ReactiveWriteError` inside an evaluation frame, before anything changes (R6.2, R16.7). */
 export function assertWritable(what: string): void {
   if (evaluationDepth > 0) {

@@ -67,12 +67,19 @@ export class ContainerRollbackError extends Error {
 
 /** Set by the `ComponentVMBase` static block: runs `continuation` once `vm` is released. */
 let runWhenReleased: (vm: ComponentVMBase, continuation: () => void) => void;
+/** Set by the `ComponentVMBase` static block: the local surface of `vm`, read without activating it (R4.2 b). */
+let localChanges: (vm: ComponentVMBase) => ComponentVMBase["propertyChanged"];
 
 /** @internal Install the seam that `compensateAutoConstruct` calls. */
 export function setRunWhenReleased(
   run: (vm: ComponentVMBase, continuation: () => void) => void,
 ): void {
   runWhenReleased = run;
+}
+
+/** @internal Install the seam that reads a local surface as a library wait does, activating nothing. */
+export function setLocalChanges(read: (vm: ComponentVMBase) => ComponentVMBase["propertyChanged"]): void {
+  localChanges = read;
 }
 
 /**
@@ -109,7 +116,7 @@ export function compensateAutoConstruct(
     subscription?.unsubscribe();
     return true;
   };
-  subscription = child.propertyChanged.subscribe({
+  subscription = localChanges(child).subscribe({
     next: (name) => {
       // "isConstructed" is the last per-status notification _setStatus raises.
       if (name !== "isConstructed" || child.status === ConstructionStatus.Constructing) return;

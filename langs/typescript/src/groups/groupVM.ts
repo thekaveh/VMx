@@ -28,6 +28,8 @@ import type { IDispatcher } from "../services/dispatcher.js";
 import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
 import { patchState } from "../builders/builderState.js";
+import { startDisposal } from "../reactive/activation.js";
+import { markLibraryClass } from "../reactive/library.js";
 
 const optionHub = Symbol("optionHub");
 const optionDispatcher = Symbol("optionDispatcher");
@@ -74,6 +76,9 @@ export interface GroupVMInit {
   onConstruct?: (() => void) | null;
   onDestruct?: (() => void) | null;
 }
+
+/** Set once the first instance has marked this library class for registered reactive state (R3.3). */
+let libraryClassMarked = false;
 
 /**
  * GroupVM<VM> — ordered peer-child container viewmodel (no selection slot).
@@ -125,6 +130,7 @@ export class GroupVM<VM extends ComponentVMBase>
     childrenFactory?: (() => Iterable<VM>) | null;
   }) {
     super(opts);
+    libraryClassMarked ||= markLibraryClass(GroupVM.prototype, (vm: GroupVM<ComponentVMBase>) => vm._children);
     this.#groupParent = new GroupParent(this);
     this.#autoConstructOnAdd = opts.autoConstructOnAdd ?? false;
     this.#destructOrder = requireChildOrder(opts.destructOrder ?? "insertion");
@@ -426,6 +432,8 @@ export class GroupVM<VM extends ComponentVMBase>
 
   override dispose(): void {
     if (this.#membership.disposePending) return;
+    // R13.3 step 1 of registered reactive state starts at this call, also when the rest is deferred.
+    startDisposal(this);
     if (this.#membership.active) {
       this.#membership.deferDispose();
       return;

@@ -8,6 +8,7 @@ import type { IOwningParentVM } from "../components/componentVMBase.js";
 import type { ParentTransfer } from "../components/parentTransfer.js";
 import type { IMessageHub } from "../services/messageHub.js";
 import type { IDispatcher } from "../services/dispatcher.js";
+import { activateAttached } from "../reactive/activation.js";
 
 /** Constructor options that every aggregate signature shares (#1593). */
 export interface AggregateVMInit {
@@ -159,6 +160,9 @@ function replaceAggregateSlotsInScope(
     }
     assign();
     commitAggregateSlots(parent, previous, next);
+    // Trigger (c) of registered reactive state: the committed slots of an activated aggregate are activated before
+    // its change sends, also when a previous slot failed to dispose (R4.2).
+    activateAttached(parent.owner, next);
     if (failed) {
       notifyCommittedError();
       throw firstError;

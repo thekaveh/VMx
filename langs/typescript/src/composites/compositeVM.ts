@@ -7,6 +7,7 @@ import { isUnset } from "../builders/required.js";
 import { patchState } from "../builders/builderState.js";
 import type { ChildOrder } from "../components/types.js";
 import { requireChildOrder } from "../components/vmContainer.js";
+import { markLibraryClass } from "../reactive/library.js";
 
 const optionHub = Symbol("optionHub");
 const optionDispatcher = Symbol("optionDispatcher");
@@ -25,6 +26,9 @@ export interface CompositeVMInit<VM extends ComponentVMBase> {
   onDestruct?: (() => void) | null;
   onCurrentChanged?: ((vm: VM | null) => void) | null;
 }
+
+/** Set once the first instance has marked this library class for registered reactive state (R3.3). */
+let libraryClassMarked = false;
 
 /**
  * CompositeVM<VM> — non-modeled composite viewmodel.
@@ -64,6 +68,7 @@ export class CompositeVM<VM extends ComponentVMBase> extends CompositeVMBase<VM>
     currentSelector?: ((xs: Iterable<VM>) => VM | null) | null;
   }) {
     super({ ...opts, currentSelector: opts.current ?? opts.currentSelector ?? null });
+    libraryClassMarked ||= markLibraryClass(CompositeVM.prototype);
     this.#childrenFactory = opts.children ?? opts.childrenFactory ?? null;
   }
 

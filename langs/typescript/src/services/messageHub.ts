@@ -1,6 +1,7 @@
 import { Subject, Observable } from "rxjs";
 import { canonicalSender } from "../messages/canonicalSender.js";
 import type { IMessage } from "../messages/types.js";
+import { setHubDevelopmentDiagnostics } from "../reactive/diagnostics.js";
 
 export interface IMessageHub {
   readonly messages: Observable<IMessage>;
@@ -47,6 +48,8 @@ let readRouteForTesting: ((hub: MessageHub) => ReadonlyMap<unknown, unknown>) | 
 export class MessageHub implements ITransactionalMessageHub {
   static {
     readRouteForTesting = (hub) => hub.#route;
+    // Registered reactive state: a view-model's development switch follows its hub's (R19.11).
+    setHubDevelopmentDiagnostics((hub) => (#developmentDiagnostics in hub ? hub.#developmentDiagnostics : null));
   }
 
   readonly #subject = new Subject<IMessage>();

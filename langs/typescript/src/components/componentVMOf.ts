@@ -8,6 +8,7 @@ import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
 import { NOT_SET, patchState } from "../builders/builderState.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
+import { markLibraryClass } from "../reactive/library.js";
 
 const optionHub = Symbol("optionHub");
 const optionDispatcher = Symbol("optionDispatcher");
@@ -32,6 +33,9 @@ export interface ComponentVMOfInit<M> {
   background?: boolean;
   vmType?: ViewModelType;
 }
+
+/** Set once the first instance has marked this library class for registered reactive state (R3.3). */
+let libraryClassMarked = false;
 
 /**
  * ComponentVMOf<M> — modeled leaf viewmodel with settable model.
@@ -59,6 +63,7 @@ export class ComponentVMOf<M> extends ComponentVMBase {
   constructor(opts: ComponentVMOfInit<M> & { model: M });
   constructor(opts: ComponentVMOfInit<M> & ({ model: M } | { initialModel: M })) {
     super(opts);
+    libraryClassMarked ||= markLibraryClass(ComponentVMOf.prototype);
     const model = "model" in opts ? opts.model : opts.initialModel;
     this.#model = model;
     this.#modeledHinter = opts.modeledHinter ?? (() => "");
