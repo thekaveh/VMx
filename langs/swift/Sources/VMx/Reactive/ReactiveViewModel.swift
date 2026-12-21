@@ -3,8 +3,9 @@
 // internal): the per-view-model flags and state, the binding of the
 // `Observed` and `Computed` wrappers, the owner protocol of
 // `ComponentVMBase`, the start of the disposal, the forwarding decorators
-// that follow an identity, and the helpers `signal`, `memo`, `invalidate` and
-// `change`.
+// that follow an identity, and the helpers `signal`, `memo`, `invalidate`,
+// `change` and `member` (phase 5: R11; the member lifecycle is in
+// ComponentVMBase.swift).
 //
 // Rules of spec/proposals/2026-11-15-registered-reactive-state.md §3: R3.1 to
 // R3.11 (registration), R4.3 (no activation once the disposal started), R5.6,
@@ -293,6 +294,57 @@ extension ComponentVMBase {
     func change<T>(_ body: () throws -> T) throws -> T {
         _bindReactiveWrappers()
         return try Reactive.change(body)
+    }
+
+    // ── Members and injection (R11, §4.5) ───────────────────────────────
+
+    /// Registers `vm` as a member of this view-model, its owner, and returns
+    /// it (R11.1). A member follows its owner's construct (after
+    /// `_onConstruct`, in registration order), destruct (before
+    /// `_onDestruct`, in reverse order), dispose and activation, and the tree
+    /// walks visit it (R11.6, R13). It gets no parent link and no selection.
+    /// A forwarding decorator registers on the view-model it wraps (R3.8).
+    /// Registering it again returns it unchanged, and a view-model that
+    /// `ownMember` registered keeps its place in the member list.
+    ///
+    /// What the call does with `vm` follows the owner's status (R11.4): a
+    /// Constructed owner constructs it at once, and that error propagates
+    /// with `vm` still registered; a Constructing owner constructs it in its
+    /// member walk, or at once when the walk is over; a Destructing or
+    /// Destructed owner constructs it at its next construct; an owner whose
+    /// disposal started disposes it at once. A `vm` whose own disposal started
+    /// registers nothing (R11.5). An activated owner activates it (R4.2 c).
+    /// Create members after `super.init`, or in a `lazy var` first read in
+    /// `init`.
+    ///
+    /// Throws `ReactiveError.write` inside an evaluation frame (R5.7), and
+    /// `ReactiveError.usage`, registering nothing, for the owner itself,
+    /// a view-model that has another owner or a container or hierarchical
+    /// parent, and an owner of the owner at any depth (R11.3). The call runs
+    /// untracked.
+    @discardableResult
+    func member<VM: ComponentVMBase>(_ vm: VM) throws -> VM {
+        try ReactiveTracking.assertWritable("member()")
+        try ReactiveTracking.untracked { try _ownershipIdentity._registerMember(vm) }
+        return vm
+    }
+
+    /// Creates a member with this view-model's own hub and dispatcher, then
+    /// registers it as `member(_:)` does (R11.2, ADR-0236 §2.3): explicit
+    /// constructor injection by the owner. A forwarding decorator passes the
+    /// services of the view-model it wraps. A refused view-model is not
+    /// disposed.
+    @discardableResult
+    func member<VM: ComponentVMBase>(
+        _ create: (_ hub: MessageHubProtocol, _ dispatcher: Dispatcher) -> VM
+    ) throws -> VM {
+        try ReactiveTracking.assertWritable("member()")
+        let owner = _ownershipIdentity
+        return try ReactiveTracking.untracked {
+            let vm = create(owner.hub, owner.dispatcher)
+            try owner._registerMember(vm)
+            return vm
+        }
     }
 
     /// The owner of a signal or a memo created now: this view-model, or a

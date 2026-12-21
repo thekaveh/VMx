@@ -10,36 +10,46 @@ import Foundation
 /// the settling thread, which is the walking VM's foreground. A callback
 /// registered after the settle runs through `resume`, on that same
 /// foreground, and never on the registering caller (ADR-0218 rule 3).
+///
+/// A failed settle can carry the error of a hook that ran after the wait: a
+/// destruct's `_onDestruct()` that runs once its member walk settled
+/// (R13.2). `onOutcome(_:)` receives it.
 final class LifecycleDeferral {
     private let lock = NSLock()
-    private var result: Bool?
-    private var callback: ((Bool) -> Void)?
+    private var result: (succeeded: Bool, failure: Error?)?
+    private var callback: ((Bool, Error?) -> Void)?
     private let resume: (@escaping () -> Void) -> Void
 
     init(resume: @escaping (@escaping () -> Void) -> Void) {
         self.resume = resume
     }
 
-    func settle(_ succeeded: Bool) {
+    func settle(_ succeeded: Bool, failure: Error? = nil) {
         lock.lock()
         guard result == nil else {
             lock.unlock()
             return
         }
-        result = succeeded
+        result = (succeeded, failure)
         let callback = self.callback
         self.callback = nil
         lock.unlock()
-        callback?(succeeded)
+        callback?(succeeded, failure)
     }
 
     func onSettle(_ callback: @escaping (Bool) -> Void) {
+        onOutcome { succeeded, _ in callback(succeeded) }
+    }
+
+    /// `onSettle(_:)` that also receives the error that failed the deferral,
+    /// when the settle carried one.
+    func onOutcome(_ callback: @escaping (_ succeeded: Bool, _ failure: Error?) -> Void) {
         lock.lock()
         if let result {
             lock.unlock()
             // The resumed walk already ended on the foreground: the commit
             // step runs there too (#1557).
-            resume { callback(result) }
+            resume { callback(result.succeeded, result.failure) }
             return
         }
         self.callback = callback

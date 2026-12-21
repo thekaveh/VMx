@@ -77,8 +77,9 @@ open class ComponentVMBase {
     private weak var parentStorage: ParentVM?
     private weak var ownershipParentStorage: OwnershipParentVM?
     private weak var forwardingOwnerStorage: ComponentVMBase?
-    /// The view-model that registered this one with `ownMember(_:)`, until
-    /// that view-model takes its members for disposal (spec/02 §7.1).
+    /// The view-model that registered this one with `ownMember(_:)` or
+    /// `member(_:)`, until that view-model takes its members for disposal,
+    /// or this one reaches Disposed (spec/02 §7.1, R11.5).
     private weak var memberOwnerStorage: ComponentVMBase?
     /// The identities of the two links above. A check compares these, so it
     /// loads, and later releases, no strong reference under the lock.
@@ -192,8 +193,17 @@ open class ComponentVMBase {
     private var activePropertyNotifications = 0
     private var propertyNotificationTeardownPending = false
     private var ownedCleanups: [() throws -> Void] = []
-    /// Member VMs registered through `ownMember`, in registration order.
+    /// Member VMs registered through `ownMember` or `member`, in registration
+    /// order: the one member list (R11.1).
     private var ownedMembers: [ComponentVMBase] = []
+    /// The ownership identities of the entries of `ownedMembers` that
+    /// `member(_:)` registered: the members that follow this view-model's
+    /// construct, destruct and activation and that the walks visit (R11.1).
+    private var lifecycleMemberIDs = Set<ObjectIdentifier>()
+    /// The generation of the construct whose member walk is over (R11.4,
+    /// R13.1 step 4). A member registered while that construct is still
+    /// Constructing is constructed at once.
+    private var memberWalkGeneration: UInt64 = 0
     /// Set under `lifecycleLock` when the base disposal starts, at the entry of
     /// `_disposeAtHookBoundary(children:)`, before the cascade over children and
     /// members. Every `dispose()` path reaches it. From then on a re-entrant or
@@ -511,6 +521,10 @@ open class ComponentVMBase {
     /// child's error; subscribe to the child. The publisher finishes when
     /// the VM is disposed, so a failure whose rollback runs after `dispose()`
     /// is not sent.
+    ///
+    /// The same holds for an `_onDestruct()` that runs only once view-models
+    /// it waits on settled in the background: `destruct()` does not throw its
+    /// error, which is sent here after the rollback.
     public var backgroundErrors: AnyPublisher<Error, Never> {
         backgroundErrorsSubject.eraseToAnyPublisher()
     }
@@ -735,8 +749,9 @@ open class ComponentVMBase {
                     status: transition.transient
                 )
             else { return }
+            let members: LifecycleDeferral?
             do {
-                try hook(self)
+                members = try _runHook(transition.settled, hook)
             } catch {
                 _abandonChildTransition()
                 _finishHook(lease)
@@ -747,11 +762,30 @@ open class ComponentVMBase {
             #if DEBUG
                 _runAfterHookReleaseForTesting()
             #endif
-            _completeTransitionAfterChildren(
-                success: transition.settled,
-                rollback: current,
-                generation: generation
-            )
+            if transition.settled == .constructed {
+                try _constructMembersAfterHook(generation: generation) {
+                    [weak self] succeeded, _ in
+                    self?._completeTransition(
+                        succeeded ? .constructed : current, generation: generation)
+                }
+            } else if let members {
+                let deferral = _destructHookAfterMembers(
+                    members, generation: generation, background: false)
+                deferral.onOutcome { [weak self] succeeded, failure in
+                    self?._completeTransition(
+                        succeeded ? .destructed : current, generation: generation)
+                    // `destruct()` does not throw the error of this
+                    // `_onDestruct()`, so it has no caller (ADR-0200 §2.1,
+                    // ADR-0409).
+                    if let failure { self?.backgroundErrorsSubject.send(failure) }
+                }
+            } else {
+                _completeTransitionAfterChildren(
+                    success: transition.settled,
+                    rollback: current,
+                    generation: generation
+                )
+            }
         }
     }
 
@@ -778,8 +812,9 @@ open class ComponentVMBase {
                 status: .destructing
             )
         else { return }
+        let members: LifecycleDeferral?
         do {
-            try _onDestruct()
+            members = try _runHook(.destructed) { try $0._onDestruct() }
         } catch {
             _abandonChildTransition()
             _finishHook(destructLease)
@@ -787,13 +822,18 @@ open class ComponentVMBase {
             throw error
         }
         _finishHook(destructLease)
-        if let deferral = _takeLifecycleDeferral() {
-            // A background child is still destructing: run the construct
-            // phase only once every child has reached Destructed (spec/02 §6).
-            deferral.onSettle { [weak self] succeeded in
+        if let deferral = _hookDeferral(members: members, generation: generation, background: false)
+        {
+            // A background child or member is still destructing: run the
+            // construct phase only once every one has reached Destructed
+            // (spec/02 §6, R13.2 step 4).
+            deferral.onOutcome { [weak self] succeeded, failure in
                 guard let self else { return }
                 guard succeeded else {
                     self._completeTransition(.constructed, generation: generation)
+                    // An `_onDestruct()` that ran after the member walk has
+                    // no caller either (ADR-0263 §2.2).
+                    if let failure { self._reportReconstructFailure(failure) }
                     return
                 }
                 // The construct phase rolls back before it throws. No caller is
@@ -830,16 +870,17 @@ open class ComponentVMBase {
             throw error
         }
         _finishHook(constructLease)
-        _completeTransitionAfterChildren(
-            success: .constructed,
-            rollback: .destructed,
-            generation: generation
-        )
+        try _constructMembersAfterHook(generation: generation) { [weak self] succeeded, _ in
+            self?._completeTransition(
+                succeeded ? .constructed : .destructed, generation: generation)
+        }
     }
 
     /// Runs a background lifecycle hook and marshals its terminal status
-    /// (deferred until pending children settle) back to the foreground. A
-    /// hook error goes to `backgroundErrors` after the rollback (ADR-0409).
+    /// (deferred until pending children and members settle) back to the
+    /// foreground. A hook error, or a member's synchronous construct or
+    /// destruct error, goes to `backgroundErrors` after the rollback
+    /// (ADR-0409).
     private func _runBackgroundHook(
         generation: UInt64,
         status: ConstructionStatus,
@@ -849,14 +890,15 @@ open class ComponentVMBase {
     ) {
         guard let lease = _claimHook(generation, status: status) else { return }
         var failure: Error?
+        var members: LifecycleDeferral?
         do {
-            try hook(self)
+            members = try _runHook(success, hook)
         } catch {
             _abandonChildTransition()
             failure = error
         }
         _finishHook(lease)
-        let finish: (ConstructionStatus) -> Void = { [weak self, failure] terminal in
+        let finish: (ConstructionStatus, Error?) -> Void = { [weak self] terminal, failure in
             self?.dispatcher.scheduleForeground { [weak self] in
                 self?._completeTransition(terminal, generation: generation)
                 if let failure = failure {
@@ -864,10 +906,22 @@ open class ComponentVMBase {
                 }
             }
         }
-        if failure == nil, let deferral = _takeLifecycleDeferral() {
-            deferral.onSettle { succeeded in finish(succeeded ? success : rollback) }
+        if let failure {
+            finish(rollback, failure)
+        } else if success == .constructed {
+            // A member's synchronous failure reaches `finish` through the
+            // completion; its rethrow has no caller here.
+            try? _constructMembersAfterHook(generation: generation) { succeeded, failure in
+                finish(succeeded ? success : rollback, failure)
+            }
+        } else if let deferral = _hookDeferral(
+            members: members, generation: generation, background: true)
+        {
+            deferral.onOutcome { succeeded, failure in
+                finish(succeeded ? success : rollback, failure)
+            }
         } else {
-            finish(failure != nil ? rollback : success)
+            finish(success, nil)
         }
     }
 
@@ -888,6 +942,184 @@ open class ComponentVMBase {
                 succeeded ? success : rollback,
                 generation: generation
             )
+        }
+    }
+
+    // ── Member walks (R13.1 step 4, R13.2 step 4) ───────────────────────
+
+    /// The hook region of a transition, run under its lease. A destruct
+    /// first destructs the lifecycle members in reverse registration order
+    /// with the rules of the child-transition helper (R13.2 step 4, spec/02
+    /// §6.1); then `hook` runs. When that walk waits on a background member,
+    /// `hook` has not run, and the walk's deferral is returned; once the
+    /// lease is released, `_destructHookAfterMembers` runs the rest after it
+    /// settles. A walk that a disposal
+    /// stopped runs no hook after it (LIFE-015). A construct runs `hook`
+    /// only; its member walk follows the lease (`_constructMembersAfterHook`).
+    private func _runHook(
+        _ settled: ConstructionStatus,
+        _ hook: (ComponentVMBase) throws -> Void
+    ) throws -> LifecycleDeferral? {
+        if settled == .destructed {
+            let members = _lifecycleMembers()
+            if !members.isEmpty {
+                try _transitionContainerChildren(members.reversed(), construct: false)
+                if let deferral = _takeLifecycleDeferral() { return deferral }
+                if _isDisposalRequested() { return nil }
+            }
+        }
+        try hook(self)
+        return nil
+    }
+
+    /// The deferral of a hook region that `_runHook` ran, read after its
+    /// lease is released: the deferral of the children that the hook waits
+    /// on, or, when the member walk waits, the rest of the destruct after it
+    /// (`_destructHookAfterMembers`).
+    private func _hookDeferral(
+        members: LifecycleDeferral?,
+        generation: UInt64,
+        background: Bool
+    ) -> LifecycleDeferral? {
+        guard let members else { return _takeLifecycleDeferral() }
+        return _destructHookAfterMembers(members, generation: generation, background: background)
+    }
+
+    /// The rest of a destruct whose member walk waits on a background member
+    /// (R13.2 steps 4 and 5). Once the walk settles, `_onDestruct()` runs
+    /// under a new lease, so `_transitionChildren` works there: through
+    /// `dispatcher.scheduleBackground` for a `background` hook, else on the
+    /// foreground thread that resumed the walk. Call it after the first lease
+    /// is released. The returned deferral settles once `_onDestruct()` and the
+    /// children it waits on settled. A member that did not reach Destructed
+    /// fails it, and so does a throwing `_onDestruct()`, whose error it
+    /// carries. A disposal leaves it unsettled, as it leaves a cancelled walk.
+    private func _destructHookAfterMembers(
+        _ members: LifecycleDeferral,
+        generation: UInt64,
+        background: Bool
+    ) -> LifecycleDeferral {
+        let done = LifecycleDeferral(resume: { [weak self] work in
+            self?.dispatcher.scheduleForeground(work)
+        })
+        members.onSettle { [weak self] succeeded in
+            guard succeeded else { return done.settle(false) }
+            guard let self else { return }
+            if background {
+                self.dispatcher.scheduleBackground { [weak self] in
+                    self?._runDeferredDestructHook(generation: generation, settling: done)
+                }
+            } else {
+                self._runDeferredDestructHook(generation: generation, settling: done)
+            }
+        }
+        return done
+    }
+
+    /// `_onDestruct()` under a new lease, after the member walk settled
+    /// (`_destructHookAfterMembers`).
+    private func _runDeferredDestructHook(generation: UInt64, settling done: LifecycleDeferral) {
+        // A disposal admits no further hook: `done` stays unsettled.
+        guard let lease = _claimHook(generation, status: .destructing) else { return }
+        do {
+            try _onDestruct()
+        } catch {
+            _abandonChildTransition()
+            _finishHook(lease)
+            done.settle(false, failure: error)
+            return
+        }
+        _finishHook(lease)
+        guard let children = _takeLifecycleDeferral() else { return done.settle(true) }
+        children.onSettle { done.settle($0) }
+    }
+
+    /// R13.1 step 4 after the construct hook's lease is released: once the
+    /// children that `_onConstruct()` waits on settled, the member walk runs
+    /// (`_constructMembers`), then `complete` commits. `complete` receives
+    /// `false` when a child or a member did not reach Constructed. The error
+    /// of a member whose construct throws before any wait goes to `complete`
+    /// too, and is then thrown here, after `complete` rolled back (spec/02
+    /// §2.5). After a wait, a failing member rolls the owner back with no
+    /// error, as a failing child does: the walk reports none.
+    private func _constructMembersAfterHook(
+        generation: UInt64,
+        complete: @escaping (_ succeeded: Bool, _ failure: Error?) -> Void
+    ) throws {
+        let settled: (Bool) -> Void = { complete($0, nil) }
+        guard let children = _takeLifecycleDeferral() else {
+            do {
+                try _constructMembers(generation: generation, settled: settled)
+            } catch {
+                complete(false, error)
+                throw error
+            }
+            return
+        }
+        children.onSettle { [weak self] succeeded in
+            guard let self else { return }
+            guard succeeded else { return settled(false) }
+            do {
+                try self._constructMembers(generation: generation, settled: settled)
+            } catch {
+                settled(false)
+            }
+        }
+    }
+
+    /// The construct member walk (R13.1 step 4): constructs the lifecycle
+    /// members in registration order with the rules of the child-transition
+    /// helper (spec/02 §6.1): it skips a Constructed or Disposed member, joins
+    /// one in transition, and waits on a background member. Each pass walks
+    /// the members not visited yet, so a member registered during the walk is
+    /// visited, and a member disposed meanwhile has left the list (R11.4,
+    /// R11.5). `visited` keeps each visited member alive until the walk ends,
+    /// so a new member cannot reuse its identifier. In the lock section that
+    /// finds none left, the walk is marked over for `generation`, and
+    /// `settled(true)` follows. A pass that waits continues on the foreground
+    /// once the member settles; a member that fails after that calls
+    /// `settled(false)`, and one that fails before any wait throws. A failure
+    /// abandons the transition's walks first. Members that reached
+    /// Constructed stay Constructed.
+    private func _constructMembers(
+        generation: UInt64,
+        visited: [ObjectIdentifier: ComponentVMBase] = [:],
+        settled: @escaping (Bool) -> Void
+    ) throws {
+        var visited = visited
+        while true {
+            let pending = lifecycleLock.withLock { () -> [ComponentVMBase] in
+                let pending = _lifecycleMembersLocked().filter {
+                    visited[ObjectIdentifier($0)] == nil
+                }
+                if pending.isEmpty, transitionGeneration == generation {
+                    memberWalkGeneration = generation
+                }
+                return pending
+            }
+            if pending.isEmpty { return settled(true) }
+            for member in pending { visited[ObjectIdentifier(member)] = member }
+            do {
+                try _transitionContainerChildren(pending, construct: true)
+            } catch {
+                _abandonChildTransition()
+                throw error
+            }
+            guard let deferral = _takeLifecycleDeferral() else { continue }
+            deferral.onSettle { [weak self, visited] succeeded in
+                guard let self else { return }
+                guard succeeded else {
+                    self._abandonChildTransition()
+                    return settled(false)
+                }
+                do {
+                    try self._constructMembers(
+                        generation: generation, visited: visited, settled: settled)
+                } catch {
+                    settled(false)
+                }
+            }
+            return
         }
     }
 
@@ -1268,7 +1500,7 @@ open class ComponentVMBase {
     }
 
     /// The cascade is `children`, then the members registered with
-    /// `ownMember`. With no hook admitted, or one admitted on this thread,
+    /// `ownMember` or `member`. With no hook admitted, or one admitted on this thread,
     /// hook admission closes and the cascade runs before this VM publishes
     /// Disposed. With a hook admitted on another thread, this VM publishes
     /// Disposed now. The cascade then runs in `_finishDisposalNow` when that
@@ -1290,6 +1522,7 @@ open class ComponentVMBase {
         // A container's children first, then the members (spec/02 §7.1).
         let members = ownedMembers
         ownedMembers.removeAll()
+        lifecycleMemberIDs.removeAll()
         for member in members where member._ownershipIdentity._memberOwner === self {
             member._ownershipIdentity._setMemberOwner(nil)
         }
@@ -1365,6 +1598,9 @@ open class ComponentVMBase {
         // The dispose clear runs after Disposed, in both disposal orders, and
         // before `dispose()` returns (spec/06 §4.3 rule 9, ADR-0189).
         (holder as? ChildDisposalObserver)?.childDisposed(self)
+        // R11.5: a member that reaches Disposed leaves its owner's list,
+        // whoever disposed it.
+        _memberOwner?._memberDidDispose(self)
     }
 
     /// The producer flush of this view-model (R9.8): its queued
@@ -1488,15 +1724,8 @@ open class ComponentVMBase {
         if identity === owner {
             return "ownMember: a view-model cannot register itself as its own member"
         }
-        var visited = Set<ObjectIdentifier>()
-        var cursor: ComponentVMBase? = owner
-        while let current = cursor, visited.insert(ObjectIdentifier(current)).inserted {
-            cursor =
-                current._transferOwnershipParent?.ownershipOwner._ownershipIdentity
-                ?? current._memberOwner
-            if cursor === identity {
-                return "ownMember: member registration would create an ownership cycle"
-            }
+        if _wouldCloseOwnerCycle(identity) {
+            return "ownMember: member registration would create an ownership cycle"
         }
         let registeredBy = identity._memberOwner
         if registeredBy === owner { return nil }
@@ -1532,8 +1761,9 @@ open class ComponentVMBase {
     /// ``_transitionChildren(_:construct:after:)`` in the lifecycle hooks to
     /// construct and destruct it. A member registered after this VM's
     /// `dispose()` started is disposed at once. The member records this VM
-    /// as its owner until this VM takes its members for disposal, and
-    /// registering it again from this VM keeps one registration. A
+    /// as its owner until this VM takes its members for disposal, or the
+    /// member reaches `.disposed` and leaves the list, and registering it
+    /// again from this VM keeps one registration. A
     /// forwarding decorator registers the member on the component it wraps,
     /// as `own` does (ADR-0151).
     ///
@@ -1561,6 +1791,176 @@ open class ComponentVMBase {
             member.dispose()
         }
         return member
+    }
+
+    // ── Members registered with an owner (R11) ──────────────────────────
+
+    /// Whether registering `identity` as a member of this view-model would
+    /// close an owner cycle (R11.3, spec/02 §7.1): `identity` is this
+    /// view-model's ownership identity, or an owner above it. The walk steps
+    /// from each view-model to the owner of its container, else to its
+    /// hierarchical parent, else to its member owner, by ownership identity,
+    /// and it stops at a view-model it visited. So a view-model that holds
+    /// this one at any depth closes a cycle (#669's reading of R11.3).
+    final func _wouldCloseOwnerCycle(_ identity: ComponentVMBase) -> Bool {
+        var visited = Set<ObjectIdentifier>()
+        var cursor: ComponentVMBase? = _ownershipIdentity
+        while let current = cursor, visited.insert(ObjectIdentifier(current)).inserted {
+            if current === identity { return true }
+            cursor =
+                current._transferOwnershipParent?.ownershipOwner._ownershipIdentity
+                ?? (current as? _HierarchicalNode)?._hierarchicalParentNode?._ownershipIdentity
+                ?? current._memberOwner?._ownershipIdentity
+        }
+        return false
+    }
+
+    /// The members that `member(_:)` registered, in registration order
+    /// (R11.1): a snapshot for the member walks, the activation cascade and
+    /// the tree walks. A forwarding decorator answers with the members of the
+    /// view-model it wraps (R3.8). A view-model registered only with
+    /// `ownMember` is not among them.
+    final func _lifecycleMembers() -> [ComponentVMBase] {
+        let identity = _ownershipIdentity
+        return identity.lifecycleLock.withLock { identity._lifecycleMembersLocked() }
+    }
+
+    /// `_lifecycleMembers()`; call under `lifecycleLock`.
+    private func _lifecycleMembersLocked() -> [ComponentVMBase] {
+        guard !lifecycleMemberIDs.isEmpty else { return [] }
+        return ownedMembers.filter {
+            lifecycleMemberIDs.contains(ObjectIdentifier($0._ownershipIdentity))
+        }
+    }
+
+    /// The outcome of a registration's locked section.
+    private enum _MemberAdmission {
+        case registered(constructNow: Bool)
+        case repeated
+        case ownedElsewhere
+        case disposeNow
+    }
+
+    /// Registers `member` as a member of this view-model (R11.1), which is an
+    /// ownership identity. `member(_:)` calls it untracked, outside every
+    /// evaluation frame. The checks run in the prototype's order
+    /// (`registerMember`): the owner itself is refused (R11.3); a repeat
+    /// returns (R11.1); an owner whose disposal started disposes the member
+    /// at once (R11.4); a member whose disposal started registers nothing
+    /// (R11.5). Then, holding the member's ownership gate, which a
+    /// container's add holds too, another owner, a container or hierarchical
+    /// parent and an owner cycle are refused (R11.3), and the member is
+    /// linked and listed. A view-model that `ownMember` registered keeps its
+    /// position. After every lock is released, an activated owner activates
+    /// the member (R4.2 c), and a Constructed owner, or a Constructing one
+    /// whose member walk is over, constructs it (R11.4). That construct's
+    /// error propagates, and the member stays registered.
+    final func _registerMember(_ member: ComponentVMBase) throws {
+        let identity = member._ownershipIdentity
+        let key = ObjectIdentifier(identity)
+        guard identity !== self else {
+            throw ReactiveError.usage("\(reactiveLabel): a view-model cannot be its own member")
+        }
+        let (repeated, ownerDisposing) = lifecycleLock.withLock {
+            (
+                lifecycleMemberIDs.contains(key),
+                baseDisposeStarted || disposalRequested || _status == .disposed
+            )
+        }
+        if repeated { return }
+        if ownerDisposing || _reactiveDisposalStarted {
+            member.dispose()
+            return
+        }
+        if member._reactiveDisposalStarted || identity._isDisposalRequested() { return }
+        let admission: _MemberAdmission
+        do {
+            admission = try withOwnershipReservationBatch([identity]) {
+                try _admitMember(member, identity: identity)
+            }
+        } catch let error as ReactiveError {
+            throw error
+        } catch {
+            // The gate's holder waits on this thread (spec/03 §4.1).
+            throw _memberRefusal(member, "an ownership operation that waits on this thread has it")
+        }
+        switch admission {
+        case .disposeNow:
+            member.dispose()
+        case .repeated:
+            break
+        case .ownedElsewhere:
+            throw _memberRefusal(member, "it already has an owner")
+        case .registered(let constructNow):
+            _activateAttached([member])
+            guard constructNow else { return }
+            do {
+                try member.construct()
+            } catch let error as StatusTransitionError {
+                // A member already constructing is joined, not started again
+                // (spec/02 §6.1, ADR-0218 rule 6).
+                guard member._isInTransition(.constructing) || member.status == .constructed else {
+                    throw error
+                }
+            }
+        }
+    }
+
+    /// The refusals and the locked section of `_registerMember`. Call it
+    /// holding `identity`'s ownership gate.
+    private func _admitMember(
+        _ member: ComponentVMBase,
+        identity: ComponentVMBase
+    ) throws -> _MemberAdmission {
+        if let registeredBy = identity._memberOwner, registeredBy !== self {
+            throw _memberRefusal(member, "it already has an owner")
+        }
+        if member._transferOwnershipParent != nil
+            || (identity as? _HierarchicalNode)?._hierarchicalParentNode != nil
+        {
+            throw _memberRefusal(member, "it has a container parent")
+        }
+        if _wouldCloseOwnerCycle(identity) {
+            throw _memberRefusal(member, "it would close an owner cycle")
+        }
+        return lifecycleLock.withLock { () -> _MemberAdmission in
+            if baseDisposeStarted || disposalRequested || _status == .disposed {
+                return .disposeNow
+            }
+            let registeredBy = identity._memberOwner
+            if registeredBy != nil, registeredBy !== self { return .ownedElsewhere }
+            guard lifecycleMemberIDs.insert(ObjectIdentifier(identity)).inserted else {
+                return .repeated
+            }
+            if registeredBy == nil {
+                ownedMembers.append(member)
+                identity._setMemberOwner(self)
+            }
+            let walkOver = _status == .constructing && memberWalkGeneration == transitionGeneration
+            return .registered(constructNow: _status == .constructed || walkOver)
+        }
+    }
+
+    /// The usage error of a refused registration (R11.3, §4.7).
+    private func _memberRefusal(_ member: ComponentVMBase, _ reason: String) -> ReactiveError {
+        .usage("Cannot register '\(member.name)' as a member of \(reactiveLabel): \(reason)")
+    }
+
+    /// R11.5: `member`, an ownership identity whose member owner is this
+    /// view-model, reached Disposed. It leaves `ownedMembers` and the
+    /// lifecycle members, and its owner link is cleared, under
+    /// `lifecycleLock` (R18.9). The removed entry, which may be a forwarding
+    /// decorator of `member`, is released after the lock.
+    final func _memberDidDispose(_ member: ComponentVMBase) {
+        let removed = lifecycleLock.withLock { () -> ComponentVMBase? in
+            guard member._memberOwner === self else { return nil }
+            member._setMemberOwner(nil)
+            lifecycleMemberIDs.remove(ObjectIdentifier(member))
+            return ownedMembers.firstIndex { $0._ownershipIdentity === member }
+                .map { ownedMembers.remove(at: $0) }
+        }
+        // The removed entry is released here, after the lock.
+        withExtendedLifetime(removed) {}
     }
 
     private func disposeOwnedResources() {
