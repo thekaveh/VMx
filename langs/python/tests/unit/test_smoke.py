@@ -14,8 +14,16 @@ def test_vmx_has_min_spec_version() -> None:
 
 
 def test_package_root_does_not_expose_the_private_component_base() -> None:
-    """The lifecycle registration's private base import does not stay on ``vmx``."""
+    """The package root exports ComponentVMBase and does not bind the private alias."""
     assert not hasattr(vmx, "_ComponentVMBase")
+
+
+def test_component_base_is_exported_under_one_identity() -> None:
+    from vmx.components import ComponentVMBase
+    from vmx.components.base import _ComponentVMBase
+
+    assert vmx.ComponentVMBase is ComponentVMBase is _ComponentVMBase
+    assert ComponentVMBase in vmx.ComponentVM.__mro__
 
 
 def test_message_protocol_importable_via_subpackage() -> None:

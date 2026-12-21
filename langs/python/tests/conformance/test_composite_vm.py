@@ -22,7 +22,7 @@ import pytest
 
 from tests.liveness import HANG_GUARD, join_thread, wait_event
 from vmx.collections import CollectionChangedEvent
-from vmx.components.base import _OWNERSHIP_TRANSACTION_GATE
+from vmx.components._ownership import _OWNERSHIP_TRANSACTION_GATE
 from vmx.components.builders import ComponentVMBuilder, ComponentVMOfBuilder
 from vmx.components.component_vm import ComponentVM, ComponentVMOf
 from vmx.composites.builders import CompositeVMBuilder, CompositeVMOfBuilder

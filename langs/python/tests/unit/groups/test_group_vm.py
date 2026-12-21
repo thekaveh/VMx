@@ -22,7 +22,7 @@ from tests.liveness import join_thread, wait_event
 from vmx.builders.exceptions import BuilderValidationError
 from vmx.collections import CollectionChangedEvent
 from vmx.components import _container_helpers
-from vmx.components.base import _ParentCompositeVM, _ParentTransfer
+from vmx.components._ownership import _ParentCompositeVM, _ParentTransfer
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
 from vmx.components.protocols import ViewModelType

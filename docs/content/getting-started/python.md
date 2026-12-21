@@ -400,8 +400,7 @@ import reactivex.operators as ops
 # Stub for your UI code: replace it with the label update.
 def update_label(msg: PropertyChangedMessage[object]) -> None: ...
 
-hub.messages.pipe(
-    ops.filter(lambda msg: isinstance(msg, PropertyChangedMessage)),
+messages_of(hub, PropertyChangedMessage).pipe(
     ops.observe_on(dispatcher.foreground),   # marshal to UI scheduler
 ).subscribe(lambda msg: update_label(msg))   # safe to touch UI here
 ```

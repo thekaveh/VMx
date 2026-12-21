@@ -32,12 +32,19 @@ def messages_of(hub: MessageHubProto[Any], message_type: type[TMsg]) -> Observab
     instances of subclasses of *message_type*. It is hot, as ``hub.messages``
     is: a subscriber sees only messages sent after it subscribes. Dispose the
     subscription to stop receiving; a view-model can pass it to ``self._own``.
+    A non-class argument, such as a subscripted generic, raises ``TypeError`` at the call.
 
     Example::
 
         # on_navigate(request: NavigateRequest) is type-checked without a cast.
         messages_of(hub, NavigateRequest).subscribe(on_navigate)
     """
+    try:
+        isinstance(None, message_type)
+    except TypeError as error:
+        raise TypeError(
+            f"messages_of needs a class to test with isinstance, got {message_type!r}"
+        ) from error
     # ops.filter keeps the source element type, so the cast is required.
     return cast(
         "Observable[TMsg]",
