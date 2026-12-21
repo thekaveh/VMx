@@ -709,13 +709,14 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
 
     /// Replaces the model and publishes effective model and modeled-hint changes.
     ///
-    /// The hint of the new model is computed before anything is committed, so a
-    /// hinter that panics changes nothing. After the `model` notification, a
-    /// `modeled_hint` notification (when the hint changed) and the builder's
-    /// `on_model_changed` callback receive the new model. A nested assignment
-    /// from a `model` observer already did both for a newer model, so this call
-    /// stops there (CVM-013). Equal assignments and assignments after disposal
-    /// are inert.
+    /// The hint of the new model, and on the first assignment the hint of the
+    /// replaced model, are computed before anything is committed, so a hinter that
+    /// panics changes nothing. After the `model` notification, a `modeled_hint`
+    /// notification (sent when the hint differs from the last published hint,
+    /// ADR-0396) and the builder's `on_model_changed` callback receive the new
+    /// model. A nested assignment from a `model` observer already did both for a
+    /// newer model, so this call stops there (CVM-013). Equal assignments and
+    /// assignments after disposal are inert.
     pub fn set_model(&self, model: M) {
         let _previous = self.replace_model(model);
     }
@@ -741,11 +742,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
             previous,
             copy,
         } = install;
-        self.record_initial_hint(&previous);
         self.core.notify_property_changed("model");
         if self.model_generation() == generation {
             if let Some(new_hint) = hint {
-                if self.publish_hint_if_changed(new_hint) {
+                if self.publish_hint_if_changed(new_hint, generation) {
                     self.core.notify_property_changed("modeled_hint");
                 }
             }
@@ -756,27 +756,15 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
         Some(previous)
     }
 
-    /// Records the hint of the model that the first assignment replaced, as the last
-    /// published hint (ADR-0396). The first assignment runs before any notification, so
-    /// that model is still the initial one. A nested assignment then compares against
-    /// this hint, not against the outer call's committed hint. The hinter runs with no
-    /// lock held, so a hinter that reads the component cannot deadlock.
-    fn record_initial_hint(&self, initial: &M) {
-        if lock(&self.published_hint).is_some() {
-            return;
-        }
-        if let Some(hint) = self.model_hint.as_ref().map(|hint| hint(initial)) {
-            let mut published = lock(&self.published_hint);
-            if published.is_none() {
-                *published = Some(hint);
-            }
-        }
-    }
-
     /// Stores `new_hint` as the last published hint, and reports whether `modeled_hint`
     /// must be published: it must when the hint differs from the last one published.
-    fn publish_hint_if_changed(&self, new_hint: String) -> bool {
+    /// Nothing is stored when `generation` is no longer the current model generation,
+    /// so a writer whose model another writer replaced cannot store a stale hint.
+    fn publish_hint_if_changed(&self, new_hint: String, generation: u64) -> bool {
         let mut published = lock(&self.published_hint);
+        if self.model_generation() != generation {
+            return false;
+        }
         if published.as_deref() == Some(new_hint.as_str()) {
             return false;
         }
@@ -785,13 +773,18 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     }
 
     /// Installs `model` unless it equals the live model, and describes the install.
-    /// The new and previous hints are computed before the install, with no lock
-    /// held, so a failing hinter leaves the model unchanged (CVM-013). `PartialEq`
-    /// runs on a copy with no lock held, so an `eq` may read this component; the
-    /// install re-checks the model generation under the lock and starts again
-    /// when another writer got there first. A hinter runs only for a changed
-    /// model. `keep_copy` asks for a copy of the installed model, made after the
-    /// compare, so an equal assignment clones once.
+    /// The hint of the new model is computed before the install, with no lock held.
+    /// On the first assignment, the hint of the replaced model is also computed
+    /// before the install, with no lock held. So a failing hinter leaves the model
+    /// unchanged (CVM-013), and a hinter that reads this component cannot deadlock.
+    /// Only the install that wins the generation check stores that first hint as
+    /// the last published hint (ADR-0396), so a nested assignment compares against
+    /// the initial hint. `PartialEq` runs on a copy with no lock held, so an `eq`
+    /// may read this component; the install re-checks the model generation under
+    /// the lock and starts again when another writer got there first. A hinter
+    /// runs only for a changed model. `keep_copy` asks for a copy of the installed
+    /// model, made after the compare, so an equal assignment clones once. The
+    /// install takes the `model` lock, then the `published_hint` lock.
     pub(crate) fn install_model(&self, model: M, keep_copy: bool) -> Option<ModelInstall<M>> {
         loop {
             let (generation, live) = {
@@ -804,11 +797,23 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
             if live == model {
                 return None;
             }
+            let unseeded = lock(&self.published_hint).is_none();
+            let seed = if unseeded {
+                self.model_hint.as_ref().map(|hint| hint(&live))
+            } else {
+                None
+            };
             let new_hint = self.model_hint.as_ref().map(|hint| hint(&model));
             let copy = keep_copy.then(|| model.clone());
             let mut current = lock(&self.model);
             if self.model_generation.load(Ordering::SeqCst) != generation {
                 continue;
+            }
+            if let Some(seed) = seed {
+                let mut published = lock(&self.published_hint);
+                if published.is_none() {
+                    *published = Some(seed);
+                }
             }
             let installed = self.model_generation.fetch_add(1, Ordering::SeqCst) + 1;
             let previous = std::mem::replace(&mut *current, model);
