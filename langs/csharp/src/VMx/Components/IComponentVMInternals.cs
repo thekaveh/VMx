@@ -1,3 +1,5 @@
+using VMx.Reactive;
+
 namespace VMx.Components;
 
 /// <summary>
@@ -28,4 +30,11 @@ internal interface IComponentVMInternals
     /// (ADR-0218 rule 6).
     /// </summary>
     bool ConstructInFlightOrConstructed();
+
+    /// <summary>
+    /// The reactive host of a forwarding decorator once it registered (R3.8);
+    /// null for a decorator that registered nothing and for a view-model,
+    /// which is the host of its own registrations.
+    /// </summary>
+    IReactiveHost? DecoratorHost { get; }
 }

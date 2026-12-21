@@ -17,10 +17,10 @@ public sealed class ReactiveChangeScopeTests
     {
         var vm = new ReactiveTestVM(name);
         var a = vm.State("a", 1);
-        var b = vm.Computed("b", () => a.Read() + 1);
-        var c = vm.Computed("c", () => a.Read() * 10);
+        var b = vm.ComputedNode("b", () => a.Read() + 1);
+        var c = vm.ComputedNode("c", () => a.Read() * 10);
         var calls = 0;
-        var d = vm.Computed("d", () =>
+        var d = vm.ComputedNode("d", () =>
         {
             calls++;
             return $"{b.Read()}:{c.Read()}";
@@ -147,7 +147,7 @@ public sealed class ReactiveChangeScopeTests
         // R7.4, R16.7 (prototype: settle)
         var vm = new ReactiveTestVM("frame");
         var ran = false;
-        var bad = vm.Computed("bad", () => ReactiveGraph.Change(() =>
+        var bad = vm.ComputedNode("bad", () => ReactiveGraph.Change(() =>
         {
             ran = true;
             return 1;
@@ -208,7 +208,7 @@ public sealed class ReactiveChangeScopeTests
         // R8.3, R9.7, R7.5 (prototype: settle)
         var vm = new ReactiveTestVM("batch");
         var a = vm.State("a", 1);
-        vm.Computed("b", () => a.Read() + 1);
+        vm.ComputedNode("b", () => a.Read() + 1);
         vm.Activate();
         var events = vm.Deliveries();
 
@@ -256,7 +256,7 @@ public sealed class ReactiveChangeScopeTests
         using var reports = new StreamFedReports();
         var vm = new ReactiveTestVM("source");
         var level = vm.State("level", 1);
-        var reading = vm.Computed("reading", () => level.Read() < 0
+        var reading = vm.ComputedNode("reading", () => level.Read() < 0
             ? throw new InvalidOperationException($"bad level {level.Read()}")
             : level.Read());
         vm.Activate();

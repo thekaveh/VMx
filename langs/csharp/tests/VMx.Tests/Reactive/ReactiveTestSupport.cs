@@ -20,8 +20,8 @@ public sealed class ReactiveTestGroup
 /// <summary>
 /// A view-model that owns graph nodes. It is disposing once it has published
 /// Disposed, and <see cref="DevelopmentDiagnostics"/> is its switch (R19.11).
-/// It creates nodes directly, announces through the helper and marks its
-/// computeds eager itself (activation is phase 2).
+/// It creates nodes directly, without the registration helpers of the base,
+/// announces through the helper and marks its computeds eager itself.
 /// </summary>
 internal sealed class ReactiveTestVM : ComponentVMBase, INodeOwner
 {
@@ -63,7 +63,7 @@ internal sealed class ReactiveTestVM : ComponentVMBase, INodeOwner
     /// A registered computed (R3.2): it reads its invalidation node first.
     /// Activation makes it an eager, announced node.
     /// </summary>
-    internal DerivedNode<T> Computed<T>(string name, Func<T> evaluate, IEqualityComparer<T>? comparer = null)
+    internal DerivedNode<T> ComputedNode<T>(string name, Func<T> evaluate, IEqualityComparer<T>? comparer = null)
     {
         var invalidation = new VersionNode(ReactiveNodeKind.Invalidation, this, $"{name}:invalidate");
         var node = new DerivedNode<T>(
@@ -82,7 +82,7 @@ internal sealed class ReactiveTestVM : ComponentVMBase, INodeOwner
     }
 
     /// <summary>A private memo (R3.11): an invalidation node and a lazy derived node that is never announced.</summary>
-    internal DerivedNode<T> Memo<T>(Func<T?, T> evaluate, IEqualityComparer<T>? comparer = null)
+    internal DerivedNode<T> MemoNode<T>(Func<T?, T> evaluate, IEqualityComparer<T>? comparer = null)
     {
         var invalidation = new VersionNode(ReactiveNodeKind.Invalidation, this, "memo:invalidate");
         var node = new DerivedNode<T>(

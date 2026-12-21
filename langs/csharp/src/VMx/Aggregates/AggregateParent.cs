@@ -13,6 +13,9 @@ internal sealed class AggregateParent(ComponentVMBase owner, IAggregateSlots slo
     /// </summary>
     internal bool CommitUnlessDisposing(Action assign) => owner.CommitUnlessDisposing(assign);
 
+    /// <summary>Activates the populated slots when the aggregate is activated (R4.2 c).</summary>
+    internal void ActivateAttached(IComponentVM[] slots) => owner.ActivateAttached(slots);
+
     public IParentCompositeVM? OwnerParent => owner.GetParent();
     public bool SupportsChildSelection => false;
     public IComponentVM? CurrentChild => null;

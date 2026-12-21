@@ -65,6 +65,9 @@ internal static class AggregateOwnership
             return false;
         }
         Commit(parent, previous, next);
+        // R4.2 (c): the populated slots of an activated aggregate are
+        // activated, before their own construct.
+        parent.ActivateAttached(next);
         if (firstError is not null)
         {
             notifyCommittedError();

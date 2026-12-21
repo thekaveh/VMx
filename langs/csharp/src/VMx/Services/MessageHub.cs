@@ -71,6 +71,12 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable, ISenderR
     /// </remarks>
     public MessageHub(bool developmentDiagnostics) => _developmentDiagnostics = developmentDiagnostics;
 
+    /// <summary>
+    /// The development switch of this hub (ADR-0317). A view-model on this hub
+    /// reports it as the switch of its reactive state (R19.11).
+    /// </summary>
+    internal bool DevelopmentDiagnostics => _developmentDiagnostics;
+
     /// <inheritdoc/>
     /// <remarks>
     /// Subscribing attaches the caller's observer directly to the hub subject

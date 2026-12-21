@@ -158,7 +158,7 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
     /// The ordered list of child nodes. Lazily materialized on first access
     /// unless <c>eagerChildren</c> was set at construction time.
     /// </summary>
-    public IReadOnlyList<TVM> Children => _children ??= MaterializeChildren();
+    public IReadOnlyList<TVM> Children => _children ?? MaterializeAndActivate();
 
     /// <summary>
     /// <see langword="true"/> when this node holds a child cache, which a first
@@ -355,6 +355,9 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
             Affected: child,
             Index: reparented ? -1 : newIndex));
         child.NotifyHierarchicalParentChanged();
+        // R4.2 (c): a child added, reparented or attached by a batch under an
+        // activated node is activated.
+        ActivateAttachedChild(child);
     }
 
     /// <summary>Number of missing-parent items retained on the structural root.</summary>
@@ -888,9 +891,27 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
 
     private void EnsureChildrenMaterialized()
     {
-        if (_children is null)
-            _children = MaterializeChildren();
+        if (_children is null) MaterializeAndActivate();
     }
+
+    private List<TVM> MaterializeAndActivate()
+    {
+        var children = MaterializeChildren();
+        _children = children;
+        // R4.2 (c): children that materialize under an activated node are
+        // activated at once, after the cache is set, so a baseline that reads
+        // Children does not materialize again. The baselines run user code, so
+        // they walk a copy.
+        if (IsReactiveActivated) ActivateAttached(children.ToArray());
+        return children;
+    }
+
+    /// <summary>
+    /// The materialized children that the activation of this node cascades
+    /// to (R4.1 step 2). An unmaterialized node does not materialize.
+    /// </summary>
+    private protected override IEnumerable<IComponentVM> ReactiveChildren()
+        => _children?.ToArray() ?? [];
 
     private ReadOnlyCollection<TVM> BuildPath()
     {

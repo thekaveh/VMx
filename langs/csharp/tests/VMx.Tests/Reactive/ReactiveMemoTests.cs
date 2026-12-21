@@ -19,12 +19,12 @@ public sealed class ReactiveMemoTests
         var vm = new ReactiveTestVM("lists");
         var n = vm.State("n", 1);
         var noise = vm.State("noise", 0);
-        var fresh = vm.Computed<IReadOnlyList<int>>("fresh", () =>
+        var fresh = vm.ComputedNode<IReadOnlyList<int>>("fresh", () =>
         {
             noise.Read();
             return new[] { n.Read() };
         });
-        var stable = vm.Computed<IReadOnlyList<int>>("stable", () =>
+        var stable = vm.ComputedNode<IReadOnlyList<int>>("stable", () =>
         {
             noise.Read();
             return new[] { n.Read() };
@@ -53,7 +53,7 @@ public sealed class ReactiveMemoTests
             var vm = new ReactiveTestVM("counted");
             var n = vm.State("n", 1);
             var calls = 0;
-            var twice = vm.Computed("twice", () =>
+            var twice = vm.ComputedNode("twice", () =>
             {
                 calls++;
                 return n.Read() * 2;
@@ -77,9 +77,9 @@ public sealed class ReactiveMemoTests
         // are not announced; a fresh object with reference equality is.
         var vm = new ReactiveTestVM("box");
         var x = vm.State("x", 0);
-        vm.Computed("point", () => new Point(x.Read()));
-        vm.Computed("label", () => $"x={x.Read()}");
-        vm.Computed("record", () => new PointRecord(x.Read()));
+        vm.ComputedNode("point", () => new Point(x.Read()));
+        vm.ComputedNode("label", () => $"x={x.Read()}");
+        vm.ComputedNode("record", () => new PointRecord(x.Read()));
         vm.Activate();
         var names = vm.MessageHub.HubNames();
 
@@ -98,13 +98,13 @@ public sealed class ReactiveMemoTests
         // R6.4, R6.9 (prototype: attack-r2-memo MM3)
         var vm = new ReactiveTestVM("diamond");
         var n = vm.State("n", 1);
-        var parity = vm.Computed<IReadOnlyList<string>>(
+        var parity = vm.ComputedNode<IReadOnlyList<string>>(
             "parity",
             () => new[] { n.Read() % 2 == 0 ? "even" : "odd" },
             SequenceEqualityComparer<string>.Instance);
-        var size = vm.Computed("size", () => n.Read());
+        var size = vm.ComputedNode("size", () => n.Read());
         var evaluations = 0;
-        var joined = vm.Computed("joined", () =>
+        var joined = vm.ComputedNode("joined", () =>
         {
             evaluations++;
             return $"{string.Concat(parity.Read())}:{size.Read()}";

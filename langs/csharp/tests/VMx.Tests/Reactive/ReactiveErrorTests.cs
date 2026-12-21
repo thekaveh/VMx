@@ -95,7 +95,7 @@ public sealed class ReactiveErrorTests
             return a == b;
         }));
         inner.Peek().Should().Be(1);
-        var outer = vm.Computed("outer", () => s.Read() + inner.Read());
+        var outer = vm.ComputedNode("outer", () => s.Read() + inner.Read());
         vm.Activate();
         var names = vm.MessageHub.HubNames();
 
@@ -119,7 +119,7 @@ public sealed class ReactiveErrorTests
         var s = vm.State("s", 1);
         DerivedNode<int>? n = null;
         var seen = new List<int>();
-        n = vm.Computed("n", () => s.Read(), new DelegateComparer<int>((a, b) =>
+        n = vm.ComputedNode("n", () => s.Read(), new DelegateComparer<int>((a, b) =>
         {
             seen.Add(n!.Peek());
             return a == b;
@@ -142,12 +142,12 @@ public sealed class ReactiveErrorTests
         var a = vm.State("a", 1);
         DerivedNode<int>? after = null;
         var seen = new List<int>();
-        var n = vm.Computed("n", () => a.Read(), new DelegateComparer<int>((x, y) =>
+        var n = vm.ComputedNode("n", () => a.Read(), new DelegateComparer<int>((x, y) =>
         {
             seen.Add(after!.Peek());
             return x == y;
         }));
-        after = vm.Computed("after", () => n.Read() + 1);
+        after = vm.ComputedNode("after", () => n.Read() + 1);
         vm.Activate();
         var names = vm.MessageHub.HubNames();
 
@@ -191,7 +191,7 @@ public sealed class ReactiveErrorTests
         var vm = new ReactiveTestVM("errors");
         var level = vm.State("level", 1);
         var calls = 0;
-        var reading = vm.Computed("reading", () =>
+        var reading = vm.ComputedNode("reading", () =>
         {
             calls++;
             var value = level.Read();
@@ -220,7 +220,7 @@ public sealed class ReactiveErrorTests
         using var reports = new StreamFedReports();
         var vm = new ReactiveTestVM("reports");
         var level = vm.State("level", 1);
-        var reading = vm.Computed("reading", () =>
+        var reading = vm.ComputedNode("reading", () =>
         {
             var value = level.Read();
             return value < 0 ? throw new InvalidOperationException($"bad level {value}") : value;
@@ -243,14 +243,14 @@ public sealed class ReactiveErrorTests
         var vm = new ReactiveTestVM("once");
         var level = vm.State("level", 1);
         var calls = 0;
-        var failing = vm.Computed("failing", () =>
+        var failing = vm.ComputedNode("failing", () =>
         {
             calls++;
             var value = level.Read();
             return value < 0 ? throw new InvalidOperationException("negative") : value;
         });
-        vm.Computed("first", () => TryRead(failing));
-        vm.Computed("second", () => TryRead(failing));
+        vm.ComputedNode("first", () => TryRead(failing));
+        vm.ComputedNode("second", () => TryRead(failing));
         vm.Activate();
         calls = 0;
 
@@ -266,7 +266,7 @@ public sealed class ReactiveErrorTests
         using var reports = new StreamFedReports();
         var vm = new ReactiveTestVM("same");
         var other = vm.State("other", 1);
-        var failing = vm.Computed<int>("failing", () =>
+        var failing = vm.ComputedNode<int>("failing", () =>
         {
             other.Read();
             throw new InvalidOperationException("fixed");
@@ -303,13 +303,13 @@ public sealed class ReactiveErrorTests
         var vm = new ReactiveTestVM("source");
         var level = vm.State("level", 1);
         var calls = 0;
-        var reading = vm.Computed("reading", () =>
+        var reading = vm.ComputedNode("reading", () =>
         {
             calls++;
             var value = level.Read();
             return value < 0 ? throw new InvalidOperationException($"bad level {value}") : value;
         });
-        vm.Computed("label", () =>
+        vm.ComputedNode("label", () =>
         {
             try
             {
@@ -320,7 +320,7 @@ public sealed class ReactiveErrorTests
                 return "fault";
             }
         });
-        var typed = vm.Computed("typed", () => level.Read() switch
+        var typed = vm.ComputedNode("typed", () => level.Read() switch
         {
             -1 => throw new InvalidOperationException("bad"),
             -2 => throw new ArgumentException("bad"),
@@ -363,19 +363,19 @@ public sealed class ReactiveErrorTests
             var armed = vm.State("armed", false);
             var external = new VersionNode(ReactiveNodeKind.Announcement, vm, "external");
             var caught = new List<Exception>();
-            var writes = vm.Computed("writes", () =>
+            var writes = vm.ComputedNode("writes", () =>
             {
                 if (!armed.Read()) return 0;
                 caught.Add(Record.Exception(() => n.Write(5))!);
                 return 0;
             });
-            var bumps = vm.Computed("bumps", () =>
+            var bumps = vm.ComputedNode("bumps", () =>
             {
                 ReactiveGraph.Bump(external);
                 return 0;
             });
-            var reader = vm.Computed("reader", () => writes.Read() + 1);
-            var throwing = vm.Computed("throwing", () => n.Write(5) ? 1 : 0);
+            var reader = vm.ComputedNode("reader", () => writes.Read() + 1);
+            var throwing = vm.ComputedNode("throwing", () => n.Write(5) ? 1 : 0);
             vm.Activate();
             var names = vm.MessageHub.HubNames();
 
@@ -416,7 +416,7 @@ public sealed class ReactiveErrorTests
         var vm = new ReactiveTestVM("baseline");
         var level = vm.State("level", -1);
         var names = vm.MessageHub.HubNames();
-        var failing = vm.Computed("failing", () =>
+        var failing = vm.ComputedNode("failing", () =>
             level.Read() < 0 ? throw new InvalidOperationException("negative") : level.Read());
 
         var activate = () => vm.Activate();
@@ -439,10 +439,10 @@ public sealed class ReactiveErrorTests
         var vm = new ReactiveTestVM("bomb");
         var armed = new StrongBox<bool>(false);
         var s = vm.State("s", 1);
-        var low = vm.Computed("low", () => s.Read() + 1);
-        var exploding = vm.Computed("exploding", () => new Bomb(s.Read(), armed));
-        var tens = vm.Computed("tens", () => s.Read() * 10);
-        var high = vm.Computed("high", () => low.Read() + 1);
+        var low = vm.ComputedNode("low", () => s.Read() + 1);
+        var exploding = vm.ComputedNode("exploding", () => new Bomb(s.Read(), armed));
+        var tens = vm.ComputedNode("tens", () => s.Read() * 10);
+        var high = vm.ComputedNode("high", () => low.Read() + 1);
         vm.Activate();
         var names = vm.MessageHub.HubNames();
 
@@ -477,7 +477,7 @@ public sealed class ReactiveErrorTests
         var armed = new StrongBox<bool>(false);
         var a = vm.State("a", 1);
         var b = vm.State("b", new Bomb(1, armed));
-        var doubled = vm.Computed("doubled", () => a.Read() * 2);
+        var doubled = vm.ComputedNode("doubled", () => a.Read() * 2);
         vm.Activate();
         var names = vm.MessageHub.HubNames();
 
@@ -531,12 +531,12 @@ public sealed class ReactiveErrorTests
         // throw the node's stored error again without evaluating it.
         var vm = new ReactiveTestVM("trace");
         var level = vm.State("level", 1);
-        var failing = vm.Computed("failing", () =>
+        var failing = vm.ComputedNode("failing", () =>
             level.Read() < 0 ? throw new InvalidOperationException("negative") : level.Read());
         var settleLengths = new List<int>();
         for (var i = 0; i < 5; i++)
         {
-            vm.Computed($"reader{i}", () =>
+            vm.ComputedNode($"reader{i}", () =>
             {
                 try
                 {
@@ -577,8 +577,8 @@ public sealed class ReactiveErrorTests
         {
             if (armed.Value) refused.Add(Record.Exception(() => side.Write(side.Peek() + 1))!);
         }
-        vm.Computed("wrapped", () => new Writer(s.Read() / 10, OnEquals));
-        var other = vm.Computed("other", () => s.Read() * 2);
+        vm.ComputedNode("wrapped", () => new Writer(s.Read() / 10, OnEquals));
+        var other = vm.ComputedNode("other", () => s.Read() * 2);
         vm.Activate();
         var names = vm.MessageHub.HubNames();
 
@@ -611,9 +611,9 @@ public sealed class ReactiveErrorTests
         // R16.3: the route discards, also when its test observer throws.
         var vm = new ReactiveTestVM("seam");
         var s = vm.State("s", 1);
-        var failing = vm.Computed("failing", () =>
+        var failing = vm.ComputedNode("failing", () =>
             s.Read() < 0 ? throw new InvalidOperationException("negative") : s.Read());
-        var label = vm.Computed("label", () => TryRead(failing) == 0 ? "fault" : "ok");
+        var label = vm.ComputedNode("label", () => TryRead(failing) == 0 ? "fault" : "ok");
         vm.Activate();
         var names = vm.MessageHub.HubNames();
         ReactiveGraph.StreamFedObserver = _ => throw new InvalidOperationException("observer failed");

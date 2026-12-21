@@ -68,9 +68,9 @@ public sealed class ReactiveTrackingTests
         var mode = owner.State("mode", "light");
         var page = owner.Signal("page", "home");
         Func<string> pageOption = () => page.Read();
-        var label = child.Computed("label", () => pageOption().ToUpperInvariant());
-        var summary = owner.Computed("summary", () => $"{label.Read()}/{mode.Read()}");
-        sibling.Computed("echo", () => mode.Read().ToUpperInvariant());
+        var label = child.ComputedNode("label", () => pageOption().ToUpperInvariant());
+        var summary = owner.ComputedNode("summary", () => $"{label.Read()}/{mode.Read()}");
+        sibling.ComputedNode("echo", () => mode.Read().ToUpperInvariant());
         child.Activate();
         owner.Activate();
         sibling.Activate();
@@ -93,7 +93,7 @@ public sealed class ReactiveTrackingTests
         // R5.4, R9.2
         var vm = new ReactiveTestVM("computed");
         var x = vm.State("x", 1);
-        var doubled = vm.Memo<int>(_ => x.Read() * 2);
+        var doubled = vm.MemoNode<int>(_ => x.Read() * 2);
         doubled.Peek().Should().Be(2);
         x.Write(2);
         doubled.Color.Should().Be(ReactiveColor.Dirty, "no eager node reads the memo");
@@ -152,8 +152,8 @@ public sealed class ReactiveTrackingTests
         var vm = new ReactiveTestVM("owner");
         var mode = vm.State("mode", "light");
         var page = vm.Signal("page", "home");
-        var peeked = vm.Computed("peeked", () => page.Peek());
-        var hidden = vm.Computed("hidden", () => ReactiveGraph.Untracked(() => mode.Read()));
+        var peeked = vm.ComputedNode("peeked", () => page.Peek());
+        var hidden = vm.ComputedNode("hidden", () => ReactiveGraph.Untracked(() => mode.Read()));
         vm.Activate();
         var names = vm.MessageHub.HubNames();
 
@@ -175,13 +175,13 @@ public sealed class ReactiveTrackingTests
         var x = vm.State("x", 1);
         var outside = 0;
         var doubledCalls = 0;
-        var doubled = vm.Computed("doubled", () =>
+        var doubled = vm.ComputedNode("doubled", () =>
         {
             doubledCalls++;
             return (x.Read() * 2) + outside;
         });
         var calls = 0;
-        var lazy = vm.Memo<int>(_ =>
+        var lazy = vm.MemoNode<int>(_ =>
         {
             calls++;
             return x.Read() + 10;
@@ -244,7 +244,7 @@ public sealed class ReactiveTrackingTests
         // R3.10, R6.1 (prototype: tracking)
         var vm = new ReactiveTestVM("bookmark");
         var marked = new HashSet<string>();
-        var isMarked = vm.Computed("marked", () => marked.Contains("a"));
+        var isMarked = vm.ComputedNode("marked", () => marked.Contains("a"));
         vm.Activate();
         var names = vm.MessageHub.HubNames();
 
@@ -263,8 +263,8 @@ public sealed class ReactiveTrackingTests
         // R3.10, R3.11, R6.1 (prototype: tracking)
         var vm = new ReactiveTestVM("bookmark");
         var marked = new List<string>();
-        var upper = vm.Memo<string>(_ => string.Join(",", marked).ToUpperInvariant());
-        var memoText = vm.Computed("memoText", () => upper.Read());
+        var upper = vm.MemoNode<string>(_ => string.Join(",", marked).ToUpperInvariant());
+        var memoText = vm.ComputedNode("memoText", () => upper.Read());
         vm.Activate();
         var names = vm.MessageHub.HubNames();
 
@@ -281,9 +281,9 @@ public sealed class ReactiveTrackingTests
         var hub = new MessageHub();
         var bookmark = new ReactiveTestVM("bookmark", hub);
         var marked = new HashSet<string>();
-        var isMarked = bookmark.Computed("marked", () => marked.Contains("a"));
+        var isMarked = bookmark.ComputedNode("marked", () => marked.Contains("a"));
         var reader = new ReactiveTestVM("reader", hub);
-        reader.Computed("text", () => isMarked.Read() ? "marked" : "free");
+        reader.ComputedNode("text", () => isMarked.Read() ? "marked" : "free");
         reader.Activate();
         var names = hub.HubNames();
 

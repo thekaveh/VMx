@@ -20,17 +20,17 @@ public sealed class ReactiveSettleTests
         {
             Vm = new ReactiveTestVM(name);
             A = Vm.State("a", 1);
-            B = Vm.Computed("b", () =>
+            B = Vm.ComputedNode("b", () =>
             {
                 Evaluations.Add("b");
                 return A.Read() + 1;
             });
-            C = Vm.Computed("c", () =>
+            C = Vm.ComputedNode("c", () =>
             {
                 Evaluations.Add("c");
                 return A.Read() * 10;
             });
-            D = Vm.Computed("d", () =>
+            D = Vm.ComputedNode("d", () =>
             {
                 Evaluations.Add("d");
                 var pair = $"{B.Read()}:{C.Read()}";
@@ -70,9 +70,9 @@ public sealed class ReactiveSettleTests
         // R6.4, R6.5 (prototype: settle)
         var vm = new ReactiveTestVM("parity");
         var n = vm.State("n", 1);
-        var odd = vm.Computed("odd", () => n.Read() % 2 == 1);
+        var odd = vm.ComputedNode("odd", () => n.Read() % 2 == 1);
         var textEvaluations = 0;
-        var text = vm.Computed("text", () =>
+        var text = vm.ComputedNode("text", () =>
         {
             textEvaluations++;
             return odd.Read() ? "odd" : "even";
@@ -102,8 +102,8 @@ public sealed class ReactiveSettleTests
         var stateCalls = new CountingComparer<int>();
         var computedCalls = new CountingComparer<int>();
         var s = vm.State("s", 1, stateCalls);
-        vm.Computed("doubled", () => s.Read() * 2, computedCalls);
-        vm.Computed("parity", () => s.Read() % 2, computedCalls);
+        vm.ComputedNode("doubled", () => s.Read() * 2, computedCalls);
+        vm.ComputedNode("parity", () => s.Read() % 2, computedCalls);
         vm.Activate();
         var names = vm.MessageHub.HubNames();
         computedCalls.Pairs.Clear();
@@ -179,8 +179,8 @@ public sealed class ReactiveSettleTests
         var x = vm.State("x", 1);
         var y = vm.State("y", 1);
         DerivedNode<int>? low = null;
-        var top = vm.Computed("top", () => low!.Read() + 1);
-        low = vm.Computed("low", () => x.Read() + y.Read());
+        var top = vm.ComputedNode("top", () => low!.Read() + 1);
+        low = vm.ComputedNode("low", () => x.Read() + y.Read());
         vm.Activate();
         var events = new List<string>();
         vm.MessageHub.Messages.Subscribe(message =>
@@ -213,7 +213,7 @@ public sealed class ReactiveSettleTests
         var vm = new ReactiveTestVM("fifo");
         var a = vm.State("a", 0);
         var b = vm.State("b", 0);
-        vm.Computed("c", () => a.Read() + 1);
+        vm.ComputedNode("c", () => a.Read() + 1);
         vm.Activate();
         var names = vm.LocalNames();
         vm.OnLocal(name =>
@@ -232,10 +232,10 @@ public sealed class ReactiveSettleTests
         // R6.1
         var vm = new ReactiveTestVM("bumps");
         var outside = 1;
-        var first = vm.Computed("first", () => outside);
-        var second = vm.Computed("second", () => outside * 10);
+        var first = vm.ComputedNode("first", () => outside);
+        var second = vm.ComputedNode("second", () => outside * 10);
         var joins = 0;
-        vm.Computed("join", () =>
+        vm.ComputedNode("join", () =>
         {
             joins++;
             return first.Read() + second.Read();
@@ -339,8 +339,8 @@ public sealed class ReactiveSettleTests
         // R6.3, R6.7
         var vm = new ReactiveTestVM("commit");
         var s = vm.State("s", 1);
-        var a = vm.Computed("a", () => s.Read());
-        var b = vm.Computed("b", () => a.Read());
+        var a = vm.ComputedNode("a", () => s.Read());
+        var b = vm.ComputedNode("b", () => a.Read());
         vm.Activate();
         var names = vm.MessageHub.HubNames();
         var sBefore = s.Version;
@@ -364,12 +364,12 @@ public sealed class ReactiveSettleTests
         var s = vm.State("s", 1);
         var publishedRuns = 0;
         var memoRuns = 0;
-        vm.Computed("published", () =>
+        vm.ComputedNode("published", () =>
         {
             publishedRuns++;
             return s.Read();
         });
-        var memo = vm.Memo<int>(_ =>
+        var memo = vm.MemoNode<int>(_ =>
         {
             memoRuns++;
             return s.Read();
@@ -393,7 +393,7 @@ public sealed class ReactiveSettleTests
         // R6.4 iii: a memo in the dependency set of a reaction is eager.
         var vm = new ReactiveTestVM("reaction");
         var x = vm.State("x", 1);
-        var doubled = vm.Memo<int>(_ => x.Read() * 2);
+        var doubled = vm.MemoNode<int>(_ => x.Read() * 2);
         var seen = new List<int>();
         var effect = new StubEffect(vm, () => seen.Add(doubled.Read()));
         effect.Start();
@@ -408,7 +408,7 @@ public sealed class ReactiveSettleTests
         // R6.4 ii: a memo in the dependency set of a command is eager.
         var vm = new ReactiveTestVM("command");
         var x = vm.State("x", 1);
-        var doubled = vm.Memo<int>(_ => x.Read() * 2);
+        var doubled = vm.MemoNode<int>(_ => x.Read() * 2);
         var raises = 0;
         var command = new StubCommand(vm, () => doubled.Read() > 0, () => raises++);
         command.CanExecute().Should().BeTrue();
@@ -426,9 +426,9 @@ public sealed class ReactiveSettleTests
         var vm = new ReactiveTestVM("height");
         var flag = vm.State("flag", true);
         var s = vm.State("s", 1);
-        var a = vm.Computed("a", () => s.Read());
-        var b = vm.Computed("b", () => a.Read());
-        var branch = vm.Computed("branch", () => flag.Read() ? b.Read() : s.Read());
+        var a = vm.ComputedNode("a", () => s.Read());
+        var b = vm.ComputedNode("b", () => a.Read());
+        var branch = vm.ComputedNode("branch", () => flag.Read() ? b.Read() : s.Read());
         var none = new DerivedNode<int>(ReactiveNodeKind.Memo, vm, "none", _ => 0);
         vm.Activate();
         none.Peek().Should().Be(0);
@@ -467,7 +467,7 @@ public sealed class ReactiveSettleTests
     private static (SourceNode<Payload> S, DerivedNode<Payload> Mirror, WeakReference First) Retained(ReactiveTestVM vm)
     {
         var s = vm.State("s", new Payload(1));
-        var mirror = vm.Computed("mirror", () => s.Read());
+        var mirror = vm.ComputedNode("mirror", () => s.Read());
         vm.Activate();
         return (s, mirror, new WeakReference(s.Peek()));
     }
@@ -478,7 +478,7 @@ public sealed class ReactiveSettleTests
         // R4.1 step 3 at graph level: a baseline is the settled value, so only the write is announced.
         var vm = new ReactiveTestVM("baseline");
         var s = vm.State("s", 1);
-        var doubled = vm.Computed("doubled", () => s.Read() * 2);
+        var doubled = vm.ComputedNode("doubled", () => s.Read() * 2);
         var names = vm.MessageHub.HubNames();
 
         ReactiveGraph.Change(() =>
