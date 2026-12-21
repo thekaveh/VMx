@@ -12,7 +12,8 @@ namespace VMx.Tests.Forms;
 /// as a new call. A call in its own pre-publication window does not wait for
 /// another thread's scope (§5.5, #1426). Another thread's edit during the
 /// post-persist commit commits at once, and the reset overwrites it (§5.3,
-/// #1452).
+/// #1452). Another thread's <c>Reset</c> there supersedes the commit (§5.6,
+/// #617).
 /// </summary>
 public class FormCrossThreadPreparationTests
 {
@@ -195,6 +196,67 @@ public class FormCrossThreadPreparationTests
 
         committed.Should().Be(deny ? new Model("initial") : new Model("other"), "the edit committed at once");
         form.Model.Should().Be(new Model("reset"), "the reset overwrites the edit");
+        form.IsDirty.Should().BeFalse();
+        form.Dispose();
+    }
+
+    // #617: another thread's Reset while the post-persist commit runs its
+    // callbacks commits at once. The reset commits after the first supersede
+    // check, so only the second one, at settlement step 1, sees it (spec/20
+    // §5.6 rule 7). With a configured reset the commit blocks in
+    // ResetOnApproved; without one it blocks in the snapshot advance.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Another_Threads_Reset_During_The_Post_Persist_Commit_Supersedes_It(bool withResetOnApproved)
+    {
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var armed = 0;
+        void Block()
+        {
+            entered.Set();
+            release.Wait(); // The test always sets it in a finally block.
+        }
+
+        var builder = FormVM<Model>.Builder()
+            .Initial(new Model("initial"))
+            .Persister(_ => Task.CompletedTask);
+        builder = withResetOnApproved
+            ? builder
+                .Snapshotter(model => model)
+                .ResetOnApproved(_ =>
+                {
+                    Block();
+                    return new Model("derived");
+                })
+            : builder.Snapshotter(model =>
+            {
+                if (Interlocked.Exchange(ref armed, 0) == 1) Block();
+                return model with { };
+            });
+        var form = builder.Build();
+        var approved = new List<Model>();
+        using var approvals = form.OnApproved.Subscribe(approved.Add);
+        form.SetModel(new Model("a"));
+        Volatile.Write(ref armed, 1);
+        var approval = Task.Run(form.TryApproveAsync);
+        try
+        {
+            entered.Wait(HangGuard).Should().BeTrue("the post-persist callback runs");
+            var other = Start(() => form.Reset(new Model("b")));
+            other.Join(HangGuard).Should().BeTrue("the reset does not wait for the post-persist callback");
+        }
+        finally
+        {
+            release.Set();
+        }
+        var applied = await approval.WaitAsync(HangGuard);
+
+        applied.Should().BeFalse("a superseded approval reports false");
+        approved.Should().Equal([new Model("a")], "the approval still reports the model it saved");
+        form.Model.Should().Be(new Model("b"));
+        form.Snapshot.Should().Be(new Model("b"));
         form.IsDirty.Should().BeFalse();
         form.Dispose();
     }

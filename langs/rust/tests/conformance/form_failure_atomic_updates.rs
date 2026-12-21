@@ -578,6 +578,55 @@ fn a_nested_assignment_from_a_validator_wins() {
     assert!(form.is_valid());
 }
 
+// spec/20 §5.6 rule 6: a reset called from a validator of another update
+// commits at once. Its notifications join the outer update's queue, and the
+// interrupted assignment commits nothing.
+#[test]
+fn a_nested_reset_from_a_validator_wins_over_the_outer_assignment() {
+    let slot = Slot::new();
+    let armed = Arc::new(AtomicBool::new(true));
+    let returned: Arc<OnceLock<Box<dyn Fn() + Send + Sync>>> = Arc::new(OnceLock::new());
+    let form = builder(1)
+        .strict(true)
+        .validator("value", {
+            let slot = slot.clone();
+            let armed = Arc::clone(&armed);
+            let returned = Arc::clone(&returned);
+            move |model: &i32| {
+                if *model == 10 && armed.swap(false, Ordering::SeqCst) {
+                    slot.form().reset(20);
+                    (returned.get().expect("the trace is attached"))();
+                }
+                negative(model)
+            }
+        })
+        .build()
+        .unwrap();
+    slot.fill(&form);
+    form.set_model(2);
+    let trace = Trace::observe(&form);
+    assert!(returned
+        .set(Box::new(trace.marker("nested returned")))
+        .is_ok());
+
+    form.set_model(10);
+
+    // The reset committed 20 and returned before its notifications, which
+    // the outer update sends. The outer assignment of 10 committed nothing.
+    assert_eq!(trace.take(), ["nested returned", "can_execute", "model 20"]);
+    assert_eq!(
+        state(&form),
+        FormState {
+            model: 20,
+            snapshot: 20,
+            errors: BTreeMap::new(),
+            dirty: false,
+            valid: true,
+            can_approve: false,
+        }
+    );
+}
+
 /// FORM-037 — a deny from a validator wins over the interrupted assignment, and a nested approval races it
 #[test]
 fn a_nested_deny_wins_and_a_nested_approval_races_the_assignment() {

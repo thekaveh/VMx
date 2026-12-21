@@ -7,6 +7,8 @@
   teardown runs when the preparing call returns.
 - #1452: another thread's ``set_model`` or deny while the post-persist commit
   runs its callbacks commits at once. A configured reset then overwrites it.
+- #617: another thread's ``reset()`` while the post-persist commit runs its
+  callbacks commits at once and supersedes the commit (spec/20 §5.6 rule 7).
 - #1426: a call in its own pre-publication window does not wait for another
   thread's scope, and a refused ``dispose()`` wakes the scope waiters at once.
 """
@@ -18,6 +20,8 @@ import dataclasses
 from collections.abc import Callable
 from threading import Event, Thread
 from typing import Any
+
+import pytest
 
 from tests.liveness import HANG_GUARD, join_thread, wait_event
 from tests.unit.forms.test_form_vm_publication_wait_graph import Model as WaitModel
@@ -283,6 +287,77 @@ def test_another_threads_set_model_during_the_snapshot_advance_stands() -> None:
     assert failures == []
     assert form.model == Model("other")
     assert form.snapshot == Model("edited")
+
+
+# ── #617: another thread's reset during the post-persist commit ─────────────
+
+
+def _try_approve_on_thread(
+    form: FormVM[Model],
+) -> tuple[Thread, list[bool], list[BaseException]]:
+    results: list[bool] = []
+    failures: list[BaseException] = []
+
+    def body() -> None:
+        try:
+            results.append(asyncio.run(form.try_approve_async()))
+        except BaseException as error:
+            failures.append(error)
+
+    thread = Thread(target=body, daemon=True)
+    thread.start()
+    return thread, results, failures
+
+
+@pytest.mark.parametrize("with_reset_on_approved", [True, False])
+def test_another_threads_reset_during_the_post_persist_commit_supersedes_it(
+    with_reset_on_approved: bool,
+) -> None:
+    # The reset commits after the first supersede check, so only the second
+    # check, at settlement step 1, sees it (spec/20 §5.6 rule 7).
+    in_callback = Event()
+    release = Event()
+    armed = [False]
+    approved: list[Model] = []
+
+    def block() -> None:
+        in_callback.set()
+        assert wait_event(release, HANG_GUARD)
+
+    def reset_on_approved(_: Model) -> Model:
+        block()
+        return Model("derived")
+
+    def snapshotter(model: Model) -> Model:
+        if armed[0]:
+            armed[0] = False
+            block()
+        return dataclasses.replace(model)
+
+    if with_reset_on_approved:
+        form = FormVM(Model("initial"), _noop, reset_on_approved=reset_on_approved)
+    else:
+        form = FormVM(Model("initial"), _noop, snapshotter=snapshotter)
+    form.on_approved.subscribe(approved.append)
+    form.set_model(Model("a"))
+    armed[0] = True
+    approver, results, failures = _try_approve_on_thread(form)
+    try:
+        assert wait_event(in_callback, HANG_GUARD)
+        finished, reset_failures = _run_in_thread(lambda: form.reset(Model("b")))
+        assert finished, "the reset does not wait for the post-persist callback"
+        assert reset_failures == []
+    finally:
+        release.set()
+    join_thread(approver, HANG_GUARD * 2)
+
+    assert not approver.is_alive()
+    assert failures == []
+    assert results == [False], "a superseded approval reports false"
+    assert approved == [Model("a")], "the approval still reports the model it saved"
+    assert form.model == Model("b")
+    assert form.snapshot == Model("b")
+    assert not form.is_dirty
 
 
 # ── #1426 case 1: a call in its own pre-publication window does not wait ────
