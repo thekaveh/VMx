@@ -1,0 +1,164 @@
+//
+// ReactiveActivation — activation of a view-model (R4): the steps of R4.1,
+// the triggers of R4.2 (a) to (e), idempotence and the disposal window
+// (R4.3), and the cascade over members, materialized container children and
+// forwarding decorators (R3.8, R4.1 step 2).
+//
+// The cascade uses an explicit stack, so neither the depth of a composite
+// nesting nor of a hierarchical subtree is bounded by the call stack
+// (ADR-0247 D3). Trigger (f), the hub helpers, is #2135's.
+//
+import Foundation
+
+/// A container whose cascade reads a list other than its tree-walk children:
+/// a hierarchical node lists only its materialized children, because its
+/// tree-walk children materialize them (R4.1 step 2, R4.2 d).
+protocol ReactiveMaterializedChildren {
+    var reactiveMaterializedChildren: [ComponentVMBase] { get }
+}
+
+extension Reactive {
+    /// Activates `vm` (R4.2 e). Activation is idempotent and refused once the
+    /// disposal started (R4.3). A forwarding decorator activates its ownership
+    /// identity first, then itself (R3.8).
+    static func activate(_ vm: ComponentVMBase) {
+        ReactiveActivation.activate(vm)
+    }
+}
+
+extension ComponentVMBase {
+    /// Trigger (c): activates `children`, which this container attached, when
+    /// this container is activated (R4.2 c). The container calls it after the
+    /// operation ended its membership transaction, and only when the
+    /// operation succeeded, so a rolled-back operation activates nothing.
+    func _activateAttached(_ children: [ComponentVMBase]) {
+        guard !children.isEmpty, _reactiveActivated else { return }
+        for child in children { Reactive.activate(child) }
+    }
+
+    /// `_activateAttached(_:)` after `result`, which it returns.
+    func _activateAttached<Failure: Error>(
+        _ children: [ComponentVMBase], after result: Result<Void, Failure>
+    ) -> Result<Void, Failure> {
+        if case .success = result { _activateAttached(children) }
+        return result
+    }
+}
+
+enum ReactiveActivation {
+    /// Activates `vm`, and first its ownership identity when it is a
+    /// forwarding decorator (R3.8, R4.1). On an identity that is activated
+    /// already, it activates the decorators that joined it since, so every
+    /// trigger of a decorator, which reaches its identity, activates it.
+    static func activate(_ vm: ComponentVMBase) {
+        let identity = vm._ownershipIdentity
+        let roots = identity === vm ? [vm] : [identity, vm]
+        guard roots.contains(where: needsActivation) else { return }
+        for root in roots { activateTree(root) }
+    }
+
+    /// One view-model being activated: its computeds, which take their
+    /// baselines after its cascade, and the rest of that cascade.
+    private struct Level {
+        let computeds: [ReactiveDerivedNode]
+        let cascade: [ComponentVMBase]
+        var next = 0
+    }
+
+    /// Activates `root` and its cascade depth-first, each view-model after
+    /// the view-models of its cascade (R4.1 step 2). A view-model that is
+    /// activated already, or whose disposal started, is skipped with its
+    /// cascade.
+    private static func activateTree(_ root: ComponentVMBase) {
+        guard let computeds = begin(root) else {
+            // R3.8: the decorators that joined the activated identity since.
+            for decorator in root._reactiveDecorators(pendingOnly: true) {
+                activateTree(decorator)
+            }
+            return
+        }
+        var stack = [Level(computeds: computeds, cascade: cascade(of: root))]
+        while let top = stack.indices.last {
+            if stack[top].next < stack[top].cascade.count {
+                let target = stack[top].cascade[stack[top].next]
+                stack[top].next += 1
+                if let nested = begin(target) {
+                    stack.append(Level(computeds: nested, cascade: cascade(of: target)))
+                }
+                continue
+            }
+            // Step 3: the baselines in index order, each in its own evaluation
+            // frame. A computed that an earlier baseline brought up to date is
+            // not evaluated again; a failing baseline leaves an error node with
+            // no report and no announcement (R16.3).
+            let computeds = stack.removeLast().computeds
+            // R4.1: activation runs untracked and as one evaluation frame, and
+            // announces nothing, raises no command and calls no handler. The
+            // other steps read no node and run no user code, so only the
+            // baselines enter the frame; steps 4 and 5 will join them.
+            if !computeds.isEmpty {
+                ReactiveTracking.asActivation { for node in computeds { node.baseline() } }
+            }
+            // Step 4 (#2150): the start of the alive reactions that have not
+            // started (R12.5) belongs here.
+            // Step 5 (#2160): the development probe of the unpublished
+            // getters is scheduled here (R19.2).
+        }
+    }
+
+    /// Marks `vm` activated and returns its computeds, or `nil` when it is
+    /// activated already or its disposal started (R4.3). Step 1, the
+    /// shadowing check, has no Swift case: the wrappers are bound first.
+    private static func begin(_ vm: ComponentVMBase) -> [ReactiveDerivedNode]? {
+        vm._bindReactiveWrappers()
+        // A forwarding decorator follows the disposal of its identity (R3.8).
+        let identity = vm._ownershipIdentity
+        if identity !== vm && identity._reactiveDisposalStarted { return nil }
+        let computeds = vm._reactiveLock.withLock { () -> [ReactiveDerivedNode]? in
+            guard !vm._reactiveFlags.isActivated, !vm._reactiveFlags.disposalStarted
+            else { return nil }
+            vm._reactiveFlags.isActivated = true
+            // The cascade reaches every decorator that follows `vm` now.
+            vm._reactiveStorage?.hasUnactivatedDecorators = false
+            return vm._reactiveStorage?.computeds.map(\.node) ?? []
+        }
+        // From here a read of these computeds is memoized, also from the
+        // cascade or from an earlier baseline (R3.9).
+        for node in computeds ?? [] { node.isActivated = true }
+        return computeds
+    }
+
+    /// True when `vm` is not activated, or a decorator joined it since its
+    /// activation (R3.8, R4.3).
+    private static func needsActivation(_ vm: ComponentVMBase) -> Bool {
+        vm._reactiveLock.withLock {
+            !vm._reactiveFlags.isActivated || vm._reactiveStorage?.hasUnactivatedDecorators == true
+        }
+    }
+
+    /// Step 2, the cascade of `vm`, in order (R4.1): its registered members,
+    /// its materialized container children in container order, then the
+    /// forwarding decorators that follow it. A child that is a forwarding
+    /// decorator comes after its ownership identity (R3.8).
+    private static func cascade(of vm: ComponentVMBase) -> [ComponentVMBase] {
+        var cascade: [ComponentVMBase] = []
+        // The registered members, in registration order, belong here (#2145).
+        for child in materializedChildren(of: vm) {
+            let identity = child._ownershipIdentity
+            if identity !== child { cascade.append(identity) }
+            cascade.append(child)
+        }
+        cascade += vm._reactiveDecorators()
+        return cascade
+    }
+
+    /// The container children of `vm` that exist now; a lazy hierarchical
+    /// node does not materialize (R4.2 d).
+    private static func materializedChildren(of vm: ComponentVMBase) -> [ComponentVMBase] {
+        if let node = vm as? ReactiveMaterializedChildren {
+            return node.reactiveMaterializedChildren
+        }
+        if let container = vm as? _TreeContainer { return (try? container.childComponents) ?? [] }
+        return []
+    }
+}

@@ -38,6 +38,9 @@ open class AggregateVM1<C1: ComponentVMBase>: ComponentVMBase {
                         component1 = c1
                     })
             else { return }
+            // R4.2 c: the populated slots of an activated aggregate are
+            // activated, before their own construct.
+            _activateAttached([c1])
             _notifyPropertyChanged("component1")
             // Background components defer Constructed until each is (spec/02 §6).
             try _transitionContainerChildren([c1] as [ComponentVMBase], construct: true)

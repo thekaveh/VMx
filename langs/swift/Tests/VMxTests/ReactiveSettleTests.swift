@@ -298,7 +298,7 @@ final class ReactiveSettleTests: ReactiveTestCase {
             publishedRuns += 1
             return s.read()
         }
-        let memo = vm.memo { (_: Int?) -> Int in
+        let memo = vm.memoNode { (_: Int?) -> Int in
             memoRuns += 1
             return s.read()
         }
@@ -318,7 +318,7 @@ final class ReactiveSettleTests: ReactiveTestCase {
         // R6.4 (iii): a memo in the dependency set of a reaction is eager.
         let vm = ReactiveTestVM("reaction")
         let x = vm.state("x", 1)
-        let doubled = vm.memo { (_: Int?) in x.read() * 2 }
+        let doubled = vm.memoNode { (_: Int?) in x.read() * 2 }
         var seen: [Int] = []
         let effect = vm.effect { seen.append(doubled.read()) }
         effect.start()
@@ -331,7 +331,7 @@ final class ReactiveSettleTests: ReactiveTestCase {
         // R6.4 (ii): a memo in the dependency set of a command is eager.
         let vm = ReactiveTestVM("command")
         let x = vm.state("x", 1)
-        let doubled = vm.memo { (_: Int?) in x.read() * 2 }
+        let doubled = vm.memoNode { (_: Int?) in x.read() * 2 }
         var raises = 0
         let command = vm.command { raises += 1 }
         XCTAssertEqual(try command.evaluate { doubled.read() > 0 }.get(), true)

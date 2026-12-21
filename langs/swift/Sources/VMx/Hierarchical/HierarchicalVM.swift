@@ -268,6 +268,17 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     /// snapshot. Invalid output leaves the hierarchy unchanged and can be retried.
     public func tryChildren() -> Result<[TVM], HierarchyError> {
         if let cached = _children { return .success(cached) }
+        let result = materializeChildren()
+        // R4.2 c: children that materialize under an activated node are
+        // activated at once.
+        if case .success(let materialized) = result {
+            _activateAttached(materialized.map { node($0) })
+        }
+        return result
+    }
+
+    /// Runs the children factory and stores its output once it is valid.
+    private func materializeChildren() -> Result<[TVM], HierarchyError> {
         if materializingChildren {
             materializationReentered = true
             return .failure(.invalidFactoryOutput)
@@ -500,6 +511,9 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         // The structure message goes first; the child's Parent message follows,
         // so a change made by a Parent subscriber is published after it (ADR-0284).
         notifyParentChanged(of: child)  // → PropertyChangedMessage
+        // R4.2 c: a child added, reparented or attached by a batch under an
+        // activated node is activated.
+        _activateAttached([node(child)])
         return .success(())
     }
 
@@ -1023,6 +1037,16 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
             currentNode._pathCache = nil
             if let kids = currentNode._children { pending.append(contentsOf: kids) }
         }
+    }
+}
+
+// MARK: - Activation cascade (R4.1 step 2, R4.2 d)
+
+extension HierarchicalVM: ReactiveMaterializedChildren {
+    /// The materialized children; a lazy node lists none, so the activation
+    /// cascade materializes nothing.
+    var reactiveMaterializedChildren: [ComponentVMBase] {
+        _children?.map { node($0) } ?? []
     }
 }
 

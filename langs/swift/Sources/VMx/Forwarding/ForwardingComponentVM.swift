@@ -38,6 +38,8 @@ open class ForwardingComponentVM<Model>: ComponentVMOf<Model> {
             hub: wrapped.hub,
             dispatcher: wrapped.dispatcher
         )
+        // R3.8: the identity's activation cascade reaches this decorator.
+        _followReactiveIdentity()
     }
 
     override var _ownershipIdentity: ComponentVMBase { _wrapped._ownershipIdentity }

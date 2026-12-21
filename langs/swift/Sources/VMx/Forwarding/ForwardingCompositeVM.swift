@@ -35,6 +35,8 @@ open class ForwardingCompositeVM<Child: ComponentVMBase>: CompositeVM<Child> {
             hub: wrapped.hub,
             dispatcher: wrapped.dispatcher
         )
+        // R3.8: the identity's activation cascade reaches this decorator.
+        _followReactiveIdentity()
     }
 
     // spec/09 §1-2 (FWD-002/FWD-004): the decorator and the wrapped composite

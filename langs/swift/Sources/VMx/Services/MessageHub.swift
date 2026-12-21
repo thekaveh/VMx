@@ -161,7 +161,9 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
     private let gate = NSCondition()
     private let diagnosticHandler: ((MessageHubOverflowError) -> Void)?
     /// Whether a drain applies the development drain bound (spec/03 §3.3).
-    private let developmentDiagnostics: Bool
+    /// The reactive layer reads it as the switch of a view-model on this hub
+    /// (R19.11, `ComponentVMBase.developmentDiagnostics`).
+    let developmentDiagnostics: Bool
     private var pending: [any Message] = []
     private var pendingHead = 0
     private var disposed = false

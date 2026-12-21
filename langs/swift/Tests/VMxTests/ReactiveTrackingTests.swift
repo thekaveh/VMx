@@ -92,7 +92,7 @@ final class ReactiveTrackingTests: ReactiveTestCase {
         // R5.5, R16.8: a memo that reads itself records no edge to itself.
         let vm = ReactiveTestVM("self")
         var own: ReactiveDerived<Int>!
-        own = vm.memo { (_: Int?) in ((try? own.readThrowing()) ?? 0) + 1 }
+        own = vm.memoNode { (_: Int?) in ((try? own.readThrowing()) ?? 0) + 1 }
 
         XCTAssertThrowsError(try own.readThrowing())
         XCTAssertEqual(own.sources.map(\.name), ["memo:invalidate"])
@@ -164,7 +164,7 @@ final class ReactiveTrackingTests: ReactiveTestCase {
         let vm = ReactiveTestVM("bookmark", hub: hub)
         let store = ReactiveLog<String>()
         let marked = vm.computed("marked") { store.items.contains("a") }
-        let upper = vm.memo { (_: String?) in store.items.joined(separator: ",").uppercased() }
+        let upper = vm.memoNode { (_: String?) in store.items.joined(separator: ",").uppercased() }
         _ = vm.computed("memoText") { upper.read() }
         return (vm, store, marked, upper)
     }
@@ -202,7 +202,7 @@ final class ReactiveTrackingTests: ReactiveTestCase {
         let x = vm.state("x", 1)
         let doubled = vm.computed("doubled") { x.read() * 2 }
         var calls = 0
-        let never = vm.memo { (_: Int?) -> Int in
+        let never = vm.memoNode { (_: Int?) -> Int in
             calls += 1
             return x.read() + 1
         }
@@ -233,7 +233,7 @@ final class ReactiveTrackingTests: ReactiveTestCase {
         // R5.6, R16.8: also when the function catches the error.
         let vm = ReactiveTestVM("gone")
         var own: ReactiveDerived<Int>!
-        own = vm.memo { (_: Int?) in ((try? own.readThrowing()) ?? -1) + 1 }
+        own = vm.memoNode { (_: Int?) in ((try? own.readThrowing()) ?? -1) + 1 }
         vm.dispose()
 
         XCTAssertThrowsError(try own.readThrowing()) { error in
