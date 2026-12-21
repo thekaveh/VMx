@@ -329,6 +329,10 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         """Subscribe to payload-free structural child-membership pulses."""
         return self.on_collection_changed.subscribe(lambda _event: callback())
 
+    def _reactive_children(self) -> tuple[VM, ...]:
+        """The activation cascade visits the children in order (R4.1 step 2)."""
+        return self.snapshot()
+
     # ── current property ─────────────────────────────────────────────────────
 
     @property
@@ -874,6 +878,8 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     def dispose(self) -> None:
         """Dispose cascade (LIFE-013): depth-first dispose each child, then self."""
+        # Disposal starts here, also when a transaction defers the rest (R3.4, R13.3 step 1).
+        self._reactive_disposal_started = True
         with self._membership_condition:
             if self._dispose_requested:
                 return

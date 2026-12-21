@@ -22,6 +22,11 @@ _MACHINERY = (
     "lifecycle machinery that base methods call on self; "
     "the decorators override or forward those methods"
 )
+_REACTIVE = (
+    "registered reactive state: a decorator registers its own names; its activation and "
+    "disposal follow _ownership_identity, and its announcements go through "
+    "_notify_property_changed, which forwards (R3.8, ADR-0221)"
+)
 
 # Base members that a decorator does not override, each with the reason it is safe.
 ALLOWLIST: dict[str, str] = {
@@ -79,6 +84,19 @@ ALLOWLIST: dict[str, str] = {
     "_run_transition": _MACHINERY,
     "_run_transition_inline": _MACHINERY,
     "_schedule_background_transition": _MACHINERY,
+    # Registered reactive state (#2124). The three fields are class defaults
+    # that the decorator's own record and flag replace on first use.
+    "_reactive_state": _REACTIVE,
+    "_reactive_activated": _REACTIVE,
+    "_reactive_disposal_started": _REACTIVE,
+    "_observable": _REACTIVE,
+    "_signal": _REACTIVE,
+    "_computed": _REACTIVE,
+    "_memo": _REACTIVE,
+    "_invalidate": _REACTIVE,
+    "_change": _REACTIVE,
+    # The cascade reaches the identity's children, not the decorator's (R4.1 step 2).
+    "_reactive_children": _REACTIVE,
 }
 
 DECORATORS = [ForwardingComponentVM, ForwardingCompositeVM]

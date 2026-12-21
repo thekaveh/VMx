@@ -14,6 +14,7 @@ from typing import Generic, TypeVar, overload
 
 from typing_extensions import deprecated
 
+from vmx._reactive.activation import activate_attached
 from vmx._renamed_keywords import UNSET, _Unset, resolve_required
 from vmx.components._ownership import (
     _exclusive_ownership_reservation_batch,
@@ -102,6 +103,10 @@ class _AggregateVMBase(_ComponentVMBase):
     def components(self) -> list[ComponentVMProto]:
         raise NotImplementedError
 
+    def _reactive_children(self) -> list[_ComponentVMBase]:
+        """The activation cascade visits the slots in order (R4.1 step 2)."""
+        return [child for child in self.components() if isinstance(child, _ComponentVMBase)]
+
     def _build_candidate(self, built: list[ComponentVMProto], factory: Callable[[], C]) -> C:
         """Run one slot factory.
 
@@ -158,9 +163,25 @@ class _AggregateVMBase(_ComponentVMBase):
         slot_names: tuple[str, ...],
         new_slots: tuple[ComponentVMProto, ...],
     ) -> bool:
-        """Replace the slots. The slot lock is released before the scope closes (ADR-0242)."""
-        with _selection_input_scope():
-            return self._replace_slots_under_scope(slot_names, new_slots)
+        """Replace the slots. The slot lock is released before the scope closes (ADR-0242).
+
+        The slots of an activated aggregate are activated once committed, before
+        their construct and also when disposing an old slot raised (R4.2 c). The
+        caller's slot lock stays held: it already wraps the slot factories and
+        constructs.
+        """
+        try:
+            with _selection_input_scope():
+                return self._replace_slots_under_scope(slot_names, new_slots)
+        finally:
+            activate_attached(
+                self,
+                [
+                    child
+                    for name, child in zip(slot_names, new_slots, strict=True)
+                    if isinstance(child, _ComponentVMBase) and getattr(self, name) is child
+                ],
+            )
 
     def _replace_slots_under_scope(
         self,
