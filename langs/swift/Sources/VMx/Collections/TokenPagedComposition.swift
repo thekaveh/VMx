@@ -26,6 +26,10 @@ public final class TokenPagedComposition<TVM, TToken> {
     private let collectionChangedSubject = PassthroughSubject<CollectionChangedEvent, Never>()
     private let propertyChangedSubject = PassthroughSubject<String, Never>()
     private let commandChangedSubject = PassthroughSubject<Void, Never>()
+    /// The native nodes `items`, `currentToken` and `hasMore` (R15.1,
+    /// ReactiveObjectNodes.swift). A load commits them after its
+    /// `stateQueue` commit and before its notifications (R15.2).
+    var _reactiveNatives = ReactiveObjectNatives()
 
     public private(set) var loadMoreCommand: AsyncRelayCommand
     public private(set) var refreshCommand: AsyncRelayCommand
@@ -81,12 +85,17 @@ public final class TokenPagedComposition<TVM, TToken> {
         )
     }
 
-    public var items: [TVM] { stateQueue.sync { _items } }
+    /// A native node: a read inside a frame is tracked (R15.1).
+    public var items: [TVM] { _tracked("items", stateQueue.sync { _items }) }
 
-    public var currentToken: TToken? { stateQueue.sync { _currentToken } }
+    /// A native node: a read inside a frame is tracked (R15.1).
+    public var currentToken: TToken? {
+        _tracked("currentToken", stateQueue.sync { _currentToken })
+    }
 
+    /// A native node: a read inside a frame is tracked (R15.1).
     public var hasMore: Bool {
-        stateQueue.sync { !loadedOnce || _currentToken != nil }
+        _tracked("hasMore", stateQueue.sync { !loadedOnce || _currentToken != nil })
     }
 
     private var isDisposed: Bool { stateQueue.sync { disposed } }
@@ -146,11 +155,7 @@ public final class TokenPagedComposition<TVM, TToken> {
         }
         // An empty page does not mutate the accumulator: no collection event,
         // only the property notifications (spec 21 §6.2, ADR-0287).
-        if page.0.isEmpty {
-            notifyPropertiesIfLive()
-        } else {
-            notifyResetIfLive()
-        }
+        publishLoad(reset: !page.0.isEmpty)
     }
 
     private func refresh() async throws {
@@ -209,13 +214,26 @@ public final class TokenPagedComposition<TVM, TToken> {
         if retain {
             // The fetched page is not committed: its items are released after the
             // notification steps (ADR-0301).
-            notifyPropertiesIfLive()
-            releaseItems(page.0)
+            publishLoad(reset: false, releasing: page.0)
         } else {
             // The displaced items are released after the notification steps, so the
             // collection no longer exposes them when the callback runs (ADR-0301).
-            notifyResetIfLive()
-            releaseItems(commit.items)
+            publishLoad(reset: true, releasing: commit.items)
+        }
+    }
+
+    /// The publication of a committed load, one library mutation (R15.2): the
+    /// native nodes commit before the notifications, and `released` is
+    /// released after them.
+    private func publishLoad(reset: Bool, releasing released: [TVM] = []) {
+        ReactiveLibrary.run(.publication) {
+            _commitNative(["items", "currentToken", "hasMore"])
+            if reset {
+                notifyResetIfLive()
+            } else {
+                notifyPropertiesIfLive()
+            }
+            releaseItems(released)
         }
     }
 
@@ -281,20 +299,29 @@ public final class TokenPagedComposition<TVM, TToken> {
         commandChangedSubject.send(())
     }
 
+    /// Inside an evaluation frame it traps (R5.7); the native nodes are
+    /// dropped (R15.1).
     public func dispose() {
-        let disposal = stateQueue.sync { () -> (shouldDispose: Bool, held: [TVM]) in
-            guard !disposed else { return (false, []) }
-            disposed = true
-            return (true, _items)
+        ReactiveLibrary.trapping("dispose()", .call) {
+            let disposal = stateQueue.sync { () -> (shouldDispose: Bool, held: [TVM]) in
+                guard !disposed else { return (false, []) }
+                disposed = true
+                return (true, _items)
+            }
+            guard disposal.shouldDispose else { return }
+            loadMoreCommand.dispose()
+            refreshCommand.dispose()
+            collectionChangedSubject.send(completion: .finished)
+            propertyChangedSubject.send(completion: .finished)
+            commandChangedSubject.send(completion: .finished)
+            // The items the composition holds are released after the dispose steps, once
+            // (ADR-0301).
+            releaseItems(disposal.held)
+            _releaseNativeNodes()
         }
-        guard disposal.shouldDispose else { return }
-        loadMoreCommand.dispose()
-        refreshCommand.dispose()
-        collectionChangedSubject.send(completion: .finished)
-        propertyChangedSubject.send(completion: .finished)
-        commandChangedSubject.send(completion: .finished)
-        // The items the composition holds are released after the dispose steps, once
-        // (ADR-0301).
-        releaseItems(disposal.held)
     }
+}
+
+extension TokenPagedComposition: ReactiveNamedNatives {
+    static var _reactiveNativeNames: [String: String] { ReactiveNatives.tokenPaged }
 }

@@ -6,8 +6,10 @@
 //
 // The cascade uses an explicit stack, so neither the depth of a composite
 // nesting nor of a hierarchical subtree is bounded by the call stack
-// (ADR-0247 D3). Trigger (f), the hub helpers, is #2135's.
+// (ADR-0247 D3). Trigger (f), the hub helpers, is behind the internal switch
+// of native tracking (phase 3b).
 //
+import Combine
 import Foundation
 
 /// A container whose cascade reads a list other than its tree-walk children:
@@ -49,6 +51,27 @@ extension ComponentVMBase {
 }
 
 enum ReactiveActivation {
+    /// Trigger (f) (R4.2 f, R4.5): `messages`, the sender route of a hub
+    /// helper, activating the view-model that `sender` names at each
+    /// subscription. A forwarding decorator names its innermost wrapped
+    /// view-model, the canonical identity that the helper matches (ADR-0233);
+    /// the cascade of R4.1 then activates the decorators that follow it. A
+    /// sender that is not a view-model activates nothing. With the switch off
+    /// `messages` is returned unchanged.
+    static func activatingSender(
+        _ messages: AnyPublisher<any Message, Never>, _ sender: AnyObject
+    ) -> AnyPublisher<any Message, Never> {
+        guard Reactive.nativeTracking,
+            let identity = canonicalSenderIdentity(sender) as? ComponentVMBase
+        else { return messages }
+        return
+            messages
+            .handleEvents(receiveSubscription: { [weak identity] _ in
+                if let identity { activate(identity) }
+            })
+            .eraseToAnyPublisher()
+    }
+
     /// Activates `vm`, and first its ownership identity when it is a
     /// forwarding decorator (R3.8, R4.1). On an identity that is activated
     /// already, it activates the decorators that joined it since, so every

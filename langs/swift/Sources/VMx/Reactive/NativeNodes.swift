@@ -44,6 +44,21 @@ struct ReactiveNativeTable {
         defer { nodes = [:] }
         return Array(nodes.values)
     }
+
+    /// The node `name` of a table, made now when the table has none (R15.1,
+    /// R15.3). `access` runs its body on the table under the table's lock,
+    /// or returns `nil` when the table takes no node (a released table). The
+    /// node is made outside the lock, because a node takes its index from
+    /// the graph; when another thread stored one first, this one is dropped.
+    static func node(
+        _ name: String, kind: ReactiveNode.Kind, owner: (any ReactiveOwner)?,
+        access: ((inout ReactiveNativeTable) -> ReactiveVersion?) -> ReactiveVersion??
+    ) -> ReactiveVersion? {
+        guard let found = access({ $0.node(name) }) else { return nil }
+        if let found { return found }
+        let created = ReactiveVersion(kind, owner: owner, name: name)
+        return access({ $0.insert(created, for: name) }) ?? nil
+    }
 }
 
 extension ComponentVMBase {
@@ -54,7 +69,8 @@ extension ComponentVMBase {
     /// (R5.6), nothing is recorded. The node is made at the first recorded
     /// read.
     ///
-    /// It is inlined, so a getter with the switch off pays one atomic load.
+    /// It is inlined, so a getter with the switch off pays one read of the
+    /// switch: an uncontended `OSAllocatedUnfairLock` (ReactiveLibrary.swift).
     @inline(__always)
     func _tracked<Value>(_ name: String, _ value: Value) -> Value {
         _trackNative(name)
@@ -71,18 +87,15 @@ extension ComponentVMBase {
     /// The tracked read of `_trackNative(_:)` with the switch on.
     private func _recordNativeRead(_ name: String) {
         guard ReactiveTracking.isTracking, !hasPublishedDisposed else { return }
-        let node: ReactiveVersion
-        if let existing = _reactiveLock.withLock({ _reactiveStorage?.native.node(name) }) {
-            node = existing
-        } else {
-            // Made outside the lock: a node takes its index from the graph.
-            // When another thread stored one first, this one is dropped.
-            let created = ReactiveVersion(.native, owner: self, name: name)
-            node = _reactiveLock.withLock {
-                _reactiveStateLocked().native.insert(created, for: name)
-            }
+        _nativeNode(name)?.read()
+    }
+
+    /// The native node `name` of this view-model, made now when its table
+    /// has none (R15.1).
+    func _nativeNode(_ name: String) -> ReactiveVersion? {
+        ReactiveNativeTable.node(name, kind: .native, owner: self) { body in
+            _reactiveLock.withLock { body(&_reactiveStateLocked().native) }
         }
-        node.read()
     }
 
     /// Commits the native nodes `names` of this view-model at their
@@ -102,12 +115,7 @@ extension ComponentVMBase {
             guard let table = _reactiveStorage?.native, !table.isEmpty else { return [] }
             return names.compactMap { table.node($0) }
         }
-        guard !nodes.isEmpty else { return }
-        guard ReactiveTracking.isEvaluating else {
-            ReactiveSettle.markNative(nodes)
-            return
-        }
-        if !publication { ReactiveThread.current.deferredNative += nodes }
+        ReactiveLibrary.commitNative(nodes, publication: publication)
     }
 
     /// Empties this view-model's native-node table (R15.1, R17.1). A later
@@ -122,14 +130,20 @@ extension ComponentVMBase {
     /// outside the graph (R9.8). The producer flush comes first, unless
     /// `flushing` is false: the queued announcements up to and including this
     /// view-model's last one are delivered in queue order. The publication
-    /// holds the drain and its deliveries run untracked (R15.2, R5.8). With
-    /// the switch off it runs `deliver` directly.
+    /// holds the drain and its deliveries run untracked (R15.2, R5.8). A
+    /// publication that emits `announcing` on the VM-local surface first
+    /// bumps that name's announcement node, when one exists (R15.3). With the
+    /// switch off it runs `deliver` directly.
     func _libraryPublication<T>(
-        flushing: @autoclosure () -> Bool = true, _ deliver: () throws -> T
+        flushing: @autoclosure () -> Bool = true, announcing name: String? = nil,
+        _ deliver: () throws -> T
     ) rethrows -> T {
         guard Reactive.nativeTracking else { return try deliver() }
         if flushing() { ReactiveDrain.flushProducer(self) }
-        return try ReactiveLibrary.run(.publication, deliver)
+        return try ReactiveLibrary.run(.publication) {
+            if let name { _commitAnnouncement(name) }
+            return try deliver()
+        }
     }
 
     /// True when the graph is delivering its announcement of `name` of this

@@ -80,8 +80,9 @@ enum ReactiveDrain {
     /// queued, and the drain reports the overflow. Flushes nest at most 32
     /// deep. The library publications of the view-model classes call it
     /// (`ComponentVMBase._libraryPublication`), and so does a disposal before
-    /// Disposed (R9.5).
-    static func flushProducer(_ owner: any ReactiveOwner) {
+    /// Disposed (R9.5). The other library classes call it with the sender of
+    /// their messages (`ReactiveLibrary.flushSender`).
+    static func flushProducer(_ owner: AnyObject) {
         let key = ObjectIdentifier(owner)
         guard ReactiveGraph.shared.withLock({ $0.beginFlush(of: key) }) else { return }
         var position = 0

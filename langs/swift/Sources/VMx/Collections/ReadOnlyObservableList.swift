@@ -60,3 +60,11 @@ public final class ReadOnlyObservableList<T> {
     /// Returns a copy of the items.
     public func toArray() -> [T] { source.toArray() }
 }
+
+/// The view's reads are the backing list's: they track its native node
+/// `count` (R15.1), and `Reactive.read` resolves a name on it (R15.3).
+extension ReadOnlyObservableList: ReactiveReadSource {
+    func _readDependency(_ name: String, recording: Bool) -> ReactiveReadDependency? {
+        source._readDependency(name, recording: recording)
+    }
+}
