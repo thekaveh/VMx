@@ -1569,10 +1569,9 @@ impl<
                 Ok(key) => key,
                 Err(error) => {
                     let parked = std::mem::take(&mut self.parked);
-                    // A resent parked instance is in both lists; it is rejected
-                    // once, as parked (HIER-029).
-                    let parked_ids: HashSet<usize> =
-                        parked.iter().map(HierarchicalVm::id).collect();
+                    // A parked instance and a repeated incoming instance are
+                    // each rejected once (HIER-029, ADR-0281 rule 2).
+                    let mut seen: HashSet<usize> = parked.iter().map(HierarchicalVm::id).collect();
                     for item in parked {
                         self.rejections.push(HierarchicalVm::selector_rejection(
                             &self.root,
@@ -1585,7 +1584,7 @@ impl<
                     self.rejections.extend(
                         items
                             .into_iter()
-                            .filter(|item| !parked_ids.contains(&item.id()))
+                            .filter(|item| seen.insert(item.id()))
                             .map(|item| BatchAttachRejection {
                                 item,
                                 reason: BatchAttachRejectionReason::SelectorFailed,

@@ -1177,6 +1177,8 @@ A fixed aggregate slot refuses a view-model that another view-model registered w
 
 - A `CompositeVM` or `GroupVM` batch `Reset` that waited for a membership transaction, and failed after the operation that ended the transaction failed, is now logged at level `ERROR` on the `CompositeVM.collection_changed` or `GroupVM.collection_changed` channel. The operation's own error is still the one raised. Before, the `Reset` failure was dropped (spec 06 §4.1, spec 07 §5, ADR-0408, `COMP-066`, `GRP-019`, #2592).
 
+- `attach_many` rejects a repeated incoming instance once when a key selector fails while the existing tree is indexed. Before, each copy of the instance got a `SELECTOR_FAILED` rejection; the classify phase already rejected it once (`HIER-029`, ADR-0281 rule 2, #2983).
+
 ## [3.29.0] — unreleased source version
 
 ### Added

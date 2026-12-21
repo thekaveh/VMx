@@ -498,10 +498,16 @@ export abstract class HierarchicalVM<
       }
     } catch (error) {
       root.#parkedAttachItems.push(...parked);
-      // A resent parked instance is in both lists; it is rejected once, as
-      // parked (HIER-029).
-      const parkedItems = new Set<TVM>(parked);
-      for (const item of [...parked, ...incoming.filter((item) => !parkedItems.has(item))]) {
+      // A parked instance and a repeated incoming instance are each rejected
+      // once (HIER-029, ADR-0281 rule 2).
+      const seen = new Set<TVM>(parked);
+      const fresh: TVM[] = [];
+      for (const item of incoming) {
+        if (seen.has(item)) continue;
+        seen.add(item);
+        fresh.push(item);
+      }
+      for (const item of [...parked, ...fresh]) {
         rejections.push(this.#rejection(
           item,
           BatchAttachRejectionReason.SelectorFailed,

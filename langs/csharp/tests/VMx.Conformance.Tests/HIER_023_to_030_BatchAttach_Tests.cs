@@ -255,6 +255,45 @@ public class HIER_023_to_030_BatchAttachTests
     }
 
     [Fact]
+    [Trait("Conformance", "HIER-029")]
+    public void HIER_029_An_Index_Failure_Rejects_A_Repeated_Incoming_Instance_Once()
+    {
+        var root = new Node("root");
+        var item = new Node("X");
+
+        var result = root.AttachMany(
+            [item, item],
+            node => ReferenceEquals(node, root) ? throw new InvalidOperationException("bad key") : node.Model.Key,
+            node => node.Model.ParentKey is null
+                ? BatchParentKey<string>.Root
+                : BatchParentKey<string>.For(node.Model.ParentKey),
+            MissingParentPolicy.Park);
+
+        result.Rejections.Select(r => r.Item).Should().Equal(item);
+        result.Rejections[0].Reason.Should().Be(BatchAttachRejectionReason.SelectorFailed);
+        root.ParkedAttachCount.Should().Be(0);
+    }
+
+    [Fact]
+    [Trait("Conformance", "HIER-029")]
+    public void HIER_029_A_Repeated_Incoming_Instance_Whose_Selector_Fails_Is_Rejected_Once()
+    {
+        var root = new Node("root");
+        var item = new Node("X");
+
+        var result = root.AttachMany(
+            [item, item],
+            node => ReferenceEquals(node, item) ? throw new InvalidOperationException("bad key") : node.Model.Key,
+            node => node.Model.ParentKey is null
+                ? BatchParentKey<string>.Root
+                : BatchParentKey<string>.For(node.Model.ParentKey),
+            MissingParentPolicy.Park);
+
+        result.Rejections.Select(r => r.Item).Should().Equal(item);
+        result.Rejections[0].Reason.Should().Be(BatchAttachRejectionReason.SelectorFailed);
+    }
+
+    [Fact]
     [Trait("Conformance", "HIER-030")]
     public void HIER_030_Dispose_Clears_Root_Owned_Parked_Items()
     {
