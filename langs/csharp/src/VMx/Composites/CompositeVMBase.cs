@@ -123,30 +123,18 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     public VM this[int index]
     {
         get { lock (_membershipGate) return _children[index]; }
-        set
-        {
-            // The start record ends after the transaction (ADR-0218 rule 4).
-            LateChildStarts.Record? record = null;
-            try { Replace(index, value, ref record); }
-            finally { LateChildStarts.Finish(record); }
-        }
+        set => Replace(index, value);
     }
 
-    private void Replace(int index, VM value, ref LateChildStarts.Record? record)
+    // The attach body is shared with Add, Insert and GroupVM (MembershipTransaction).
+    private void Replace(int index, VM value)
     {
         ThrowHelper.ThrowIfNull(value, nameof(value));
-        BeginMembershipTransaction();
-        ParentTransferToken? transfer = null;
         VM? old = null;
-        var admissionComplete = false;
-        var propagateDisposeFailure = true;
-        var originalStatus = value.Status;
-        try
-        {
-            transfer = ComponentOwnership.BeginTransfer(value, this);
-            lock (_membershipGate)
+        _membership.Attach(
+            value,
+            placeLocked: () =>
             {
-                _membership.EnsureTransactionCanContinueLocked();
                 // old keeps this composite as its parent until the commit,
                 // which frees it and clears Current in one locked section.
                 // No other container can adopt it while it is still
@@ -157,31 +145,13 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                 _membership.IndexRemove(old);
                 _children[index] = value;
                 value.SetParent(this);
-                StageAdmissionLocked(value);
-                record = _membership.AttachLateStartLocked(value);
-            }
-            _membership.AutoConstructAttached(value, record);
-            lock (_membershipGate) _membership.EnsureTransactionCanContinueLocked();
-            admissionComplete = true;
-            ComponentOwnership.CommitThenPublish(transfer, () =>
-            {
-                // Admitted after the old parent's detach commit (COMP-006).
-                AdmitAfterTransferCommit();
-                PublishEvery(
-                    // Frees old, and clears Current only while it is still
-                    // the replaced child, in one locked section.
-                    () => DetachClearingCurrent(old),
-                    () => RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
-                        NotifyCollectionChangedAction.Remove, old, index)),
-                    () => RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
-                        NotifyCollectionChangedAction.Add, value, index)));
-            });
-        }
-        catch (Exception originalError) when (!admissionComplete)
-        {
-            propagateDisposeFailure = false;
-            var rollbackFailures = new List<Exception>();
-            lock (_membershipGate)
+                return index;
+            },
+            stageLocked: StageAdmissionLocked,
+            unstageLocked: () => _pendingAdmission = null,
+            admitAfterCommit: AdmitAfterTransferCommit,
+            failureMessage: "Container replacement failed and rollback could not restore lifecycle state.",
+            undoLocked: _ =>
             {
                 if (old is not null && _membership.IsIndexedMemberLocked(value))
                 {
@@ -192,24 +162,15 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                     _children[actualIndex] = old;
                     value.SetParent(null);
                 }
-                _pendingAdmission = null;
-                _lateStarts.Remove(value, record);
-            }
-            _membership.CompensateAttempt(value, originalStatus, rollbackFailures);
-            try { transfer?.Rollback(); }
-            catch (Exception error) { rollbackFailures.Add(error); }
-            if (rollbackFailures.Count > 0)
-                throw new AggregateException(
-                    "Container replacement failed and rollback could not restore lifecycle state.",
-                    new[] { originalError }.Concat(rollbackFailures));
-            throw;
-        }
-        catch
-        {
-            propagateDisposeFailure = false;
-            throw;
-        }
-        finally { EndMembershipTransaction(propagateDisposeFailure); }
+            },
+            publish: _ => PublishEvery(
+                // Frees old, and clears Current only while it is still
+                // the replaced child, in one locked section.
+                () => DetachClearingCurrent(old!),
+                () => RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
+                    NotifyCollectionChangedAction.Remove, old, index)),
+                () => RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
+                    NotifyCollectionChangedAction.Add, value, index))));
     }
 
     // ── Constructor ───────────────────────────────────────────────────────────
@@ -832,44 +793,16 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                         "Factory population contains a duplicate child identity " +
                         "(duplicate canonical child identity).");
             }
-            BeginMembershipTransaction();
         }
         catch
         {
             if (disposeRefused) UnownedCandidates.Dispose(this, candidates);
             throw;
         }
-        var transfers = new List<ParentTransferToken?>();
-        var originalStatuses = new List<ConstructionStatus>();
-        var hooksStarted = false;
-        try
-        {
-            using (ComponentOwnership.BeginReservationBatch(candidates))
-            {
-                foreach (var child in candidates)
-                {
-                    var transfer = ComponentOwnership.BeginTransfer(child, this);
-                    transfers.Add(transfer);
-                    originalStatuses.Add(child.Status);
-                }
-            }
-            lock (_membershipGate)
-            {
-                _membership.EnsureTransactionCanContinueLocked();
-                foreach (var child in candidates)
-                {
-                    _membership.IndexAdd(child);
-                    _children.Add(child);
-                    child.SetParent(this);
-                }
-                _stagedPopulation = candidates;
-                _transactionStaged = true;
-            }
-
-            // Populate the complete snapshot before invoking hooks, but never
-            // execute user lifecycle code while holding the membership gate.
-            hooksStarted = true;
-            foreach (var child in candidates)
+        // The population body is shared with GroupVM (MembershipTransaction).
+        _membership.AttachPopulation(
+            candidates,
+            constructChild: child =>
             {
                 if (Status == ConstructionStatus.Constructing)
                 {
@@ -881,68 +814,22 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                 }
                 else
                     _membership.MaybeAutoConstruct(child);
-            }
-            lock (_membershipGate) _membership.EnsureTransactionCanContinueLocked();
-        }
-        catch (Exception originalError)
-        {
-            var rollbackFailures = new List<Exception>();
-            for (var candidateIndex = candidates.Length - 1; candidateIndex >= 0; candidateIndex--)
+            },
+            stageLocked: () =>
             {
-                if (candidateIndex >= originalStatuses.Count) continue;
-                var child = candidates[candidateIndex];
-                lock (_membershipGate)
-                {
-                    var attached = _children.FindIndex(item => ReferenceEquals(item, child));
-                    if (attached >= 0)
-                    {
-                        _children.RemoveAt(attached);
-                        _membership.IndexRemove(child);
-                    }
-                }
-                var originalStatus = originalStatuses[candidateIndex];
-                _membership.CompensateAttempt(child, originalStatus, rollbackFailures, detachFromOwner: true);
-            }
+                _stagedPopulation = candidates;
+                _transactionStaged = true;
+            },
             // Every candidate is detached: none is left to select (spec/06 §4.3 rule 2).
-            lock (_membershipGate) _stagedPopulation = null;
-            try
+            unstageLocked: () => _stagedPopulation = null,
+            admitAfterCommit: AdmitAfterTransferCommit,
+            onCommitted: onCommitted,
+            indexOf: IndexOfIdentity,
+            afterFailure: hooksStarted =>
             {
-                for (var index = transfers.Count - 1; index >= 0; index--)
-                {
-                    try { transfers[index]?.Rollback(); }
-                    catch (Exception error) { rollbackFailures.Add(error); }
-                }
-            }
-            finally { EndMembershipTransaction(propagateDisposeFailure: false); }
-            if (disposeRefused && !hooksStarted) UnownedCandidates.Dispose(this, candidates);
-            if (rollbackFailures.Count > 0)
-                throw new AggregateException(
-                    "Container population failed and rollback could not restore lifecycle state.",
-                    new[] { originalError }.Concat(rollbackFailures));
-            throw;
-        }
-        try
-        {
-            ComponentOwnership.CommitThenPublish(transfers, () =>
-            {
-                // Admitted after the old parents' detach commits (COMP-006).
-                AdmitAfterTransferCommit();
-                onCommitted?.Invoke();
-                foreach (var child in candidates)
-                {
-                    var index = IndexOfIdentity(child);
-                    if (index >= 0)
-                        RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
-                            NotifyCollectionChangedAction.Add, child, index));
-                }
-            });
-        }
-        catch
-        {
-            EndMembershipTransaction(propagateDisposeFailure: false);
-            throw;
-        }
-        EndMembershipTransaction();
+                if (disposeRefused && !hooksStarted) UnownedCandidates.Dispose(this, candidates);
+            },
+            failureMessage: "Container population failed and rollback could not restore lifecycle state.");
     }
 
     /// <summary>

@@ -221,45 +221,31 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     public VM this[int index]
     {
         get { lock (_membershipGate) return _children[index]; }
-        set
-        {
-            // The start record ends after the transaction (ADR-0218 rule 4).
-            LateChildStarts.Record? record = null;
-            try { Replace(index, value, ref record); }
-            finally { LateChildStarts.Finish(record); }
-        }
+        set => Replace(index, value);
     }
 
-    private void Replace(int index, VM value, ref LateChildStarts.Record? record)
+    // The attach body is shared with Add, Insert and CompositeVM (MembershipTransaction).
+    private void Replace(int index, VM value)
     {
         ThrowHelper.ThrowIfNull(value, nameof(value));
-        BeginMembershipTransaction();
-        ParentTransferToken? transfer = null;
         VM? old = null;
-        var propagateDisposeFailure = true;
-        var originalStatus = value.Status;
-        try
-        {
-            transfer = ComponentOwnership.BeginTransfer(value, this);
-            lock (_membershipGate)
+        _membership.Attach(
+            value,
+            placeLocked: () =>
             {
-                _membership.EnsureTransactionCanContinueLocked();
                 old = _children[index];
                 _membership.IndexAdd(value);
                 _membership.IndexRemove(old);
                 _children[index] = value;
                 old.SetParent(null);
                 value.SetParent(this);
-                record = _membership.AttachLateStartLocked(value);
-            }
-            _membership.AutoConstructAttached(value, record);
-            lock (_membershipGate) _membership.EnsureTransactionCanContinueLocked();
-        }
-        catch (Exception originalError)
-        {
-            propagateDisposeFailure = false;
-            var rollbackFailures = new List<Exception>();
-            lock (_membershipGate)
+                return index;
+            },
+            stageLocked: null,
+            unstageLocked: null,
+            admitAfterCommit: null,
+            failureMessage: "Group replacement failed and rollback could not restore lifecycle state.",
+            undoLocked: _ =>
             {
                 if (old is not null && _membership.IsIndexedMemberLocked(value))
                 {
@@ -271,36 +257,14 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
                     old.SetParent(this);
                     value.SetParent(null);
                 }
-                _lateStarts.Remove(value, record);
-            }
-            _membership.CompensateAttempt(value, originalStatus, rollbackFailures);
-            try { transfer?.Rollback(); }
-            catch (Exception error) { rollbackFailures.Add(error); }
-            // A failed or refused replacement must end its transaction, or
-            // later changes fail and a disposal waits forever (#718).
-            EndMembershipTransaction(propagateDisposeFailure: false);
-            if (rollbackFailures.Count > 0)
-                throw new AggregateException(
-                    "Group replacement failed and rollback could not restore lifecycle state.",
-                    new[] { originalError }.Concat(rollbackFailures));
-            throw;
-        }
-        try
-        {
-            ComponentOwnership.CommitThenPublish(transfer, () =>
+            },
+            publish: _ =>
             {
                 RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
                     NotifyCollectionChangedAction.Remove, old, index));
                 RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
                     NotifyCollectionChangedAction.Add, value, index));
             });
-        }
-        catch
-        {
-            propagateDisposeFailure = false;
-            throw;
-        }
-        finally { EndMembershipTransaction(propagateDisposeFailure); }
     }
 
     // ── IList<VM>: mutation ───────────────────────────────────────────────────
@@ -584,33 +548,10 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
                     "Factory population contains a duplicate child identity " +
                     "(duplicate canonical child identity).");
         }
-        BeginMembershipTransaction();
-        var transfers = new List<ParentTransferToken?>();
-        var originalStatuses = new List<ConstructionStatus>();
-        try
-        {
-            using (ComponentOwnership.BeginReservationBatch(candidates))
-            {
-                foreach (var child in candidates)
-                {
-                    var transfer = ComponentOwnership.BeginTransfer(child, this);
-                    transfers.Add(transfer);
-                    originalStatuses.Add(child.Status);
-                }
-            }
-            lock (_membershipGate)
-            {
-                _membership.EnsureTransactionCanContinueLocked();
-                foreach (var child in candidates)
-                {
-                    _membership.IndexAdd(child);
-                    _children.Add(child);
-                    child.SetParent(this);
-                }
-
-            }
-
-            foreach (var child in candidates)
+        // The population body is shared with CompositeVM (MembershipTransaction).
+        _membership.AttachPopulation(
+            candidates,
+            constructChild: child =>
             {
                 if (Status == ConstructionStatus.Constructing)
                 {
@@ -622,63 +563,14 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
                 }
                 else
                     _membership.MaybeAutoConstruct(child);
-            }
-            lock (_membershipGate) _membership.EnsureTransactionCanContinueLocked();
-        }
-        catch (Exception originalError)
-        {
-            var rollbackFailures = new List<Exception>();
-            for (var candidateIndex = candidates.Length - 1; candidateIndex >= 0; candidateIndex--)
-            {
-                if (candidateIndex >= originalStatuses.Count) continue;
-                var child = candidates[candidateIndex];
-                lock (_membershipGate)
-                {
-                    var attached = _children.FindIndex(item => ReferenceEquals(item, child));
-                    if (attached >= 0)
-                    {
-                        _children.RemoveAt(attached);
-                        _membership.IndexRemove(child);
-                    }
-                }
-                var originalStatus = originalStatuses[candidateIndex];
-                _membership.CompensateAttempt(child, originalStatus, rollbackFailures, detachFromOwner: true);
-            }
-            try
-            {
-                for (var index = transfers.Count - 1; index >= 0; index--)
-                {
-                    try { transfers[index]?.Rollback(); }
-                    catch (Exception error) { rollbackFailures.Add(error); }
-                }
-            }
-            finally { EndMembershipTransaction(propagateDisposeFailure: false); }
-            if (rollbackFailures.Count > 0)
-                throw new AggregateException(
-                    "Group population failed and rollback could not restore lifecycle state.",
-                    new[] { originalError }.Concat(rollbackFailures));
-            throw;
-        }
-        try
-        {
-            ComponentOwnership.CommitThenPublish(transfers, () =>
-            {
-                onCommitted?.Invoke();
-                foreach (var child in candidates)
-                {
-                    var index = IndexOfIdentity(child);
-                    if (index >= 0)
-                        RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
-                            NotifyCollectionChangedAction.Add, child, index));
-                }
-            });
-        }
-        catch
-        {
-            EndMembershipTransaction(propagateDisposeFailure: false);
-            throw;
-        }
-        EndMembershipTransaction();
+            },
+            stageLocked: null,
+            unstageLocked: null,
+            admitAfterCommit: null,
+            onCommitted: onCommitted,
+            indexOf: IndexOfIdentity,
+            afterFailure: null,
+            failureMessage: "Group population failed and rollback could not restore lifecycle state.");
     }
 
     /// <summary>
