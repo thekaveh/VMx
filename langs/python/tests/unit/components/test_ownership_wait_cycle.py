@@ -16,7 +16,7 @@ import pytest
 from tests.liveness import HANG_GUARD, join_thread, wait_event
 from tests.wait_graph_seams import wait_until_waiting
 from vmx._wait_for_graph import WAITS
-from vmx.components.base import _hold_ownership_identity, _release_ownership_identity
+from vmx.components._ownership import _hold_ownership_identity, _release_ownership_identity
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
 from vmx.composites.builders import CompositeVMBuilder

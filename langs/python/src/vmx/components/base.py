@@ -33,15 +33,7 @@ from vmx._reactive.activation import activate_identity
 from vmx._reactive.registration import Memo, Signal, StateWriter, VMState
 from vmx._wait_for_graph import WAITS
 from vmx.commands.relay_command import RelayCommand
-
-# Four of these names exist here only as re-exports for the tests that import them.
-from vmx.components._ownership import (
-    _OWNERSHIP_TRANSACTION_GATE,  # noqa: F401
-    _hold_ownership_identity,  # noqa: F401
-    _ParentCompositeVM,
-    _ParentTransfer,  # noqa: F401
-    _release_ownership_identity,  # noqa: F401
-)
+from vmx.components._ownership import _ParentCompositeVM
 from vmx.lifecycle.exceptions import StatusTransitionError
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.lifecycle.transition_validator import require

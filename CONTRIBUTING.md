@@ -313,7 +313,12 @@ baseline (#1365). The C#, Python and TypeScript checks fail on any
 difference from a tracked API listing, an added member included. The
 TypeScript listing leaves out comments, so a doc-comment edit alone does not
 change it; it keeps the `private constructor()` and `#private` markers. The
-Rust and Swift checks build a recorded baseline revision and fail on a break.
+Python listing leaves out underscore members, except protocol dunders and the
+supported subclass members that `_SUBCLASS_MEMBERS` in
+`tools/check-python-api.py` names for each class; those render with a
+`protected` prefix. A pull request that adds a supported subclass hook adds
+its name to that map. The Rust and Swift checks build a recorded baseline
+revision and fail on a break.
 
 | Flavor | Baseline | CI check | Intended change |
 |---|---|---|---|
