@@ -1336,3 +1336,5 @@ v3.30.0 also records that VMx adds no `CompositeVM` leave guard or asynchronous 
 v3.30.0 also states in chapter 00 §2 what "persistence" covers: storage, wire formats and a general capture and restore contract on view-models (ADR-0426, #1649). No conformance ID is added.
 
 v3.30.0 also states that a `CompositeCommand` does not wait for an asynchronous child, and records that ordered async steps use one async command that awaits each step (ADR-0427, #363). No conformance ID is added.
+
+v3.30.0 also records the adoption of the optional `@thekaveh/vmx-vue` adapter package, versioned independently (ADR-0428, #394). No conformance ID is added.
