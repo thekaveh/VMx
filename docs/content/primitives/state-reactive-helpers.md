@@ -1195,7 +1195,7 @@ class ReducerVM<S, A, E> extends ComponentVMOf<S> {
   }
 
   dispatch(action: A): void {
-    if (this.status === ConstructionStatus.Disposed) return; // late results end here
+    if (this.#disposed()) return; // late results end here
     this.#queue.push(action);
     if (this.#draining) return; // a dispatch from a subscriber waits its turn
     this.#draining = true;
@@ -1204,7 +1204,12 @@ class ReducerVM<S, A, E> extends ComponentVMOf<S> {
         // A throwing reducer leaves the state as it was and drops the queue.
         const [state, effects] = this.#reduce(this.model, next);
         this.model = state; // ComponentVMOf publishes only when state !== model
-        for (const effect of effects) this.#run(effect, (result) => this.dispatch(result));
+        for (const effect of effects) {
+          if (this.#disposed()) break;
+          this.#run(effect, (result) => this.dispatch(result));
+        }
+        // A subscriber or an effect disposed the view-model: end the drain.
+        if (this.#disposed()) this.#queue.length = 0;
       }
     } catch (error) {
       this.#queue.length = 0;
@@ -1212,6 +1217,11 @@ class ReducerVM<S, A, E> extends ComponentVMOf<S> {
     } finally {
       this.#draining = false;
     }
+  }
+
+  /** A method call, so TypeScript does not narrow `status` inside the drain. */
+  #disposed(): boolean {
+    return this.status === ConstructionStatus.Disposed;
   }
 }
 ```
@@ -1237,7 +1247,9 @@ const note = new ReducerVM({
 - **One publication per change.** A reducer that returns the same state object
   publishes nothing; `model` publishes only when the reference changes.
 - **Stale and late results.** Each effect carries a request id, and a result
-  for another id changes nothing. A result after disposal is dropped.
+  for another id changes nothing. A result after disposal is dropped. A
+  disposal during a drain ends it: no queued action applies and no effect
+  starts.
 - **No implicit history.** VMx records nothing and offers no undo. Keep
   history as explicit actions in the application.
 
@@ -1247,7 +1259,7 @@ This recipe runs as `langs/typescript/tests/unit/reducerRecipe.test.ts`.
 
 VMx ships no replay facility, and the DevTools bridge ignores incoming
 messages (ADR-0392). State that changes only through a pure reducer
-(§6.5.5.4) replays without help. Record the actions the reducer accepts,
+(§6.5.5.5) replays without help. Record the actions the reducer accepts,
 effect results included:
 
 <!-- checked-snippet: langs/typescript/tests/unit/reducerRecipe.test.ts#replay-record -->
