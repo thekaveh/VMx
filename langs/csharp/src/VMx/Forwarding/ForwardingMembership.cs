@@ -1,5 +1,6 @@
 using VMx.Components;
 using VMx.Lifecycle;
+using VMx.Reactive;
 
 namespace VMx.Forwarding;
 
@@ -83,6 +84,7 @@ internal sealed class ForwardingMembership(IComponentVM wrapper, IComponentVM wr
 
     private readonly IComponentVM _wrapper = wrapper;
     private readonly IComponentVM _wrapped = wrapped;
+    private DecoratorReactiveHost? _reactiveHost;
 
     private void ClearDirectParent() => _parent = null;
 
@@ -115,6 +117,28 @@ internal sealed class ForwardingMembership(IComponentVM wrapper, IComponentVM wr
     internal void RaisePropertyChanged(string propertyName)
         => OwnerBase("report a property change").RaisePropertyChangedForAlias(propertyName);
 
+    /// <summary>The decorator's reactive host, or null before its first registration (R3.8).</summary>
+    internal IReactiveHost? ReactiveHost => Volatile.Read(ref _reactiveHost);
+
+    /// <summary>
+    /// The decorator's reactive host, made at its first registration. It
+    /// joins the weak list of the canonical ownership identity, whose
+    /// activation reaches it (R3.8).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The wrapped VM is not a VMx <c>ComponentVMBase</c>.</exception>
+    internal IReactiveHost Reactive
+    {
+        get
+        {
+            if (Volatile.Read(ref _reactiveHost) is { } existing) return existing;
+            var identity = OwnerBase("register reactive state");
+            var created = new DecoratorReactiveHost(_wrapper, identity);
+            if (Interlocked.CompareExchange(ref _reactiveHost, created, null) is { } raced) return raced;
+            identity.FollowReactive(created);
+            return created;
+        }
+    }
+
     private ComponentVMBase OwnerBase(string action)
         => OwnershipIdentity as ComponentVMBase
             ?? throw new InvalidOperationException(
@@ -142,4 +166,48 @@ internal sealed class ForwardingMembership(IComponentVM wrapper, IComponentVM wr
     internal bool ConstructInFlightOrConstructed()
         => (_wrapped as IComponentVMInternals)?.ConstructInFlightOrConstructed()
             ?? _wrapped.Status == ConstructionStatus.Constructed;
+}
+
+/// <summary>
+/// The reactive host of a forwarding decorator (R3.8): the decorator's own
+/// registrations, labels and activation. Its disposal, its Disposed state
+/// and its development switch follow the canonical ownership identity, and
+/// its announcements go through that identity's helper, which names the
+/// wrapped VM as the sender (ADR-0221).
+/// </summary>
+internal sealed class DecoratorReactiveHost(IComponentVM decorator, ComponentVMBase identity) : IReactiveHost
+{
+    private ReactiveRegistry? _registry;
+    private int _activated;
+
+    private IReactiveHost Identity => identity;
+
+    public bool Disposing => Identity.Disposing;
+
+    public string Label => ReactiveRegistration.LabelOf(decorator, decorator.Name);
+
+    public bool DevelopmentDiagnostics => Identity.DevelopmentDiagnostics;
+
+    public object Target => decorator;
+
+    public ReactiveRegistry? Registry => Volatile.Read(ref _registry);
+
+    public bool IsActivated => Volatile.Read(ref _activated) != 0;
+
+    public bool DisposalStarted => Identity.DisposalStarted;
+
+    public ReactiveRegistry EnsureRegistry()
+        => Volatile.Read(ref _registry)
+            ?? Interlocked.CompareExchange(ref _registry, new ReactiveRegistry(), null)
+            ?? _registry!;
+
+    public bool TryMarkActivated()
+        => !DisposalStarted && Interlocked.CompareExchange(ref _activated, 1, 0) == 0;
+
+    public void Announce(string name) => identity.NotifyPropertyChangedForAlias(name);
+
+    // A decorator's container children are its identity's.
+    public void AddCascade(List<IReactiveHost> cascade)
+    {
+    }
 }

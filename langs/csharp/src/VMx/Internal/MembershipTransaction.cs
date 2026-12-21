@@ -412,23 +412,29 @@ internal sealed class MembershipTransaction<TOwner, VM>
             }
             try
             {
-                ComponentOwnership.CommitThenPublish(transfer, () =>
+                try
                 {
-                    // Admitted after the old parent's detach commit (COMP-006).
-                    admitAfterCommit?.Invoke();
-                    if (publish is not null)
-                        publish(index);
-                    else
-                        _raise(new NotifyCollectionChangedEventArgs(
-                            NotifyCollectionChangedAction.Add, item, index));
-                });
+                    ComponentOwnership.CommitThenPublish(transfer, () =>
+                    {
+                        // Admitted after the old parent's detach commit (COMP-006).
+                        admitAfterCommit?.Invoke();
+                        if (publish is not null)
+                            publish(index);
+                        else
+                            _raise(new NotifyCollectionChangedEventArgs(
+                                NotifyCollectionChangedAction.Add, item, index));
+                    });
+                }
+                catch
+                {
+                    EndMembershipTransaction(propagateDisposeFailure: false);
+                    throw;
+                }
+                EndMembershipTransaction();
             }
-            catch
-            {
-                EndMembershipTransaction(propagateDisposeFailure: false);
-                throw;
-            }
-            EndMembershipTransaction();
+            // R4.2 (c): the committed child of an activated owner is activated
+            // once the transaction ended, with no lock held.
+            finally { _owner.ActivateAttachedChild(item); }
         }
         // The start record ends after the transaction, on success or failure (ADR-0218 rule 4).
         finally { LateChildStarts.Finish(record); }
@@ -535,25 +541,31 @@ internal sealed class MembershipTransaction<TOwner, VM>
         }
         try
         {
-            ComponentOwnership.CommitThenPublish(transfers, () =>
+            try
             {
-                // Admitted after the old parents' detach commits (COMP-006).
-                admitAfterCommit?.Invoke();
-                onCommitted?.Invoke();
-                foreach (var child in candidates)
+                ComponentOwnership.CommitThenPublish(transfers, () =>
                 {
-                    var index = indexOf(child);
-                    if (index >= 0)
-                        _raise(new NotifyCollectionChangedEventArgs(
-                            NotifyCollectionChangedAction.Add, child, index));
-                }
-            });
+                    // Admitted after the old parents' detach commits (COMP-006).
+                    admitAfterCommit?.Invoke();
+                    onCommitted?.Invoke();
+                    foreach (var child in candidates)
+                    {
+                        var index = indexOf(child);
+                        if (index >= 0)
+                            _raise(new NotifyCollectionChangedEventArgs(
+                                NotifyCollectionChangedAction.Add, child, index));
+                    }
+                });
+            }
+            catch
+            {
+                EndMembershipTransaction(propagateDisposeFailure: false);
+                throw;
+            }
+            EndMembershipTransaction();
         }
-        catch
-        {
-            EndMembershipTransaction(propagateDisposeFailure: false);
-            throw;
-        }
-        EndMembershipTransaction();
+        // R4.2 (c): the committed population of an activated owner is
+        // activated once the transaction ended, with no lock held.
+        finally { _owner.ActivateAttached(candidates); }
     }
 }

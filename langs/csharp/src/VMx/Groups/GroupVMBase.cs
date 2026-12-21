@@ -592,6 +592,9 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     public override void Dispose()
 #pragma warning restore CA2215
     {
+        // The disposal starts here, also when a membership transaction
+        // defers the rest of it (R3.4, R4.3, R13.3 step 1).
+        StartReactiveDisposal();
         VM[] snapshot;
         lock (_membershipGate)
         {
@@ -621,6 +624,9 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     public override ViewModelType Type => ViewModelType.Group;
 
     private void BeginMembershipTransaction() => _membership.BeginMembershipTransaction();
+
+    /// <summary>The children that the activation of this container cascades to, in container order (R4.1 step 2).</summary>
+    private protected override IEnumerable<IComponentVM> ReactiveChildren() => Snapshot();
 
     private void EndMembershipTransaction(bool propagateDisposeFailure = true) =>
         _membership.EndMembershipTransaction(propagateDisposeFailure);

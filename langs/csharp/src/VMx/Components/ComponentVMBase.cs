@@ -20,7 +20,7 @@ namespace VMx.Components;
 ///
 /// See spec/05-component-vm.md and spec/02-lifecycle.md.
 /// </summary>
-public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
+public abstract partial class ComponentVMBase : IComponentVM, IComponentVMInternals
 {
     private readonly IMessageHub _hub;
     private readonly List<IDisposable> _ownedResources = [];
@@ -822,8 +822,37 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
         _reconstructCommand ??= BuildCommand(CanReconstruct, Reconstruct);
 
     // ── INotifyPropertyChanged ──────────────────────────────────────────────
+    private PropertyChangedEventHandler? _propertyChanged;
+
+    // The accessors combine and remove handlers as a field-like event does.
+    // The first handler activates this view-model (R4.2 b).
     /// <inheritdoc/>
-    public event PropertyChangedEventHandler? PropertyChanged;
+    public event PropertyChangedEventHandler? PropertyChanged
+    {
+        add
+        {
+            var current = _propertyChanged;
+            while (true)
+            {
+                var combined = (PropertyChangedEventHandler?)Delegate.Combine(current, value);
+                var seen = Interlocked.CompareExchange(ref _propertyChanged, combined, current);
+                if (ReferenceEquals(seen, current)) break;
+                current = seen;
+            }
+            if (value is not null) ActivateReactive();
+        }
+        remove
+        {
+            var current = _propertyChanged;
+            while (true)
+            {
+                var remaining = (PropertyChangedEventHandler?)Delegate.Remove(current, value);
+                var seen = Interlocked.CompareExchange(ref _propertyChanged, remaining, current);
+                if (ReferenceEquals(seen, current)) break;
+                current = seen;
+            }
+        }
+    }
 
     // ── Constructor ─────────────────────────────────────────────────────────
     /// <summary>
@@ -942,10 +971,20 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
         {
             admission = AdmitTransitionLocked(transition.Operation, transition.Transient, transition.Settled);
         }
+        var construct = transition.Settled == ConstructionStatus.Constructed;
         if (admission is not { } admitted)
+        {
+            // A construct of a constructed VM still reaches activation, which
+            // activates a forwarding decorator made since (R3.8, R4.3).
+            if (construct) ActivateReactive();
             return;
+        }
 
         PublishTransient(admitted, transition.Rollback);
+        // R4.2 (a): a construct activates this VM after Constructing is
+        // published and before OnConstruct, inline and in the background.
+        // Activation is idempotent.
+        if (construct) ActivateReactive();
         if (_background)
             ScheduleBackgroundTransition(transition, hook);
         else
@@ -1120,13 +1159,19 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
     /// <inheritdoc/>
     public Task ConstructAsync()
     {
+        bool constructed;
         lock (_gate)
         {
             ThrowIfInlineDisposeCascadeLocked("construct");
 
             // Idempotent like Construct(): already Constructed emits no message.
-            if (_status == ConstructionStatus.Constructed && !_constructPublicationPending)
-                return Task.CompletedTask;
+            constructed = _status == ConstructionStatus.Constructed && !_constructPublicationPending;
+        }
+        if (constructed)
+        {
+            // As in Construct(): activates a forwarding decorator made since (R3.8, R4.3).
+            ActivateReactive();
+            return Task.CompletedTask;
         }
 
         return RunLifecycleAsync(Construct);
@@ -1169,15 +1214,21 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
 
     private Task ConstructOrJoinAsync()
     {
+        bool constructed;
         lock (_gate)
         {
             // Fails during the inline dispose cascade, as ConstructAsync does
             // (spec/02 §7.2).
             ThrowIfInlineDisposeCascadeLocked("construct");
-            if (_status == ConstructionStatus.Constructed && !_constructPublicationPending)
-                return Task.CompletedTask;
-            if ((_status == ConstructionStatus.Constructing && _inFlight) || _constructPublicationPending)
+            constructed = _status == ConstructionStatus.Constructed && !_constructPublicationPending;
+            if (!constructed && ((_status == ConstructionStatus.Constructing && _inFlight) || _constructPublicationPending))
                 return RegisterLifecycleWaiter().Task;
+        }
+        if (constructed)
+        {
+            // As in Construct(): activates a forwarding decorator made since (R3.8, R4.3).
+            ActivateReactive();
+            return Task.CompletedTask;
         }
 
         _lifecycleProbes?.ConstructOrJoin?.Invoke();
@@ -1437,6 +1488,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
     /// </param>
     private void DisposeAtHookBoundary(Func<ExceptionDispatchInfo?>? cascade, bool resumed)
     {
+        StartReactiveDisposal();
         ExceptionDispatchInfo? firstError = null;
         bool shouldDrain;
         LifecycleDelivery? delivery;
@@ -2244,7 +2296,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
     /// still reach local observers.
     /// </summary>
     private void RaiseLocalPropertyChanged(string propertyName)
-        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        => _propertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
 
     /// <summary>Registers a disposable for terminal VM cleanup and returns it.</summary>
     protected T Own<T>(T resource) where T : IDisposable

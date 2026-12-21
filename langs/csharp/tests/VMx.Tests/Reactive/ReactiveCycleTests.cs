@@ -25,8 +25,8 @@ public sealed class ReactiveCycleTests
         var bx = a.State("bx", 0);
         var fallback = a.State("fallback", 0);
         DerivedNode<int>? d = null;
-        var c = a.Computed("c", () => flag.Read() ? d!.Read() : fallback.Read());
-        d = b.Computed("d", () => bx.Read() + c.Read() + 1);
+        var c = a.ComputedNode("c", () => flag.Read() ? d!.Read() : fallback.Read());
+        d = b.ComputedNode("d", () => bx.Read() + c.Read() + 1);
         a.Activate();
         b.Activate();
         var names = hub.HubNames();
@@ -59,8 +59,8 @@ public sealed class ReactiveCycleTests
         var closed = vm.State("closed", false);
         var n = vm.State("n", 1);
         DerivedNode<int>? pong = null;
-        var ping = vm.Computed("ping", () => closed.Read() ? pong!.Read() + 1 : n.Read());
-        pong = vm.Computed("pong", () => ping.Read() + 1);
+        var ping = vm.ComputedNode("ping", () => closed.Read() ? pong!.Read() + 1 : n.Read());
+        pong = vm.ComputedNode("pong", () => ping.Read() + 1);
         vm.Activate();
         pong.Peek().Should().Be(2);
 
@@ -89,8 +89,8 @@ public sealed class ReactiveCycleTests
         // R16.8 (prototype: errors; attack-r2-cycles CC1)
         var vm = new ReactiveTestVM("loop");
         DerivedNode<int>? pong = null;
-        var ping = vm.Computed("ping", () => pong!.Read() + 1);
-        pong = vm.Computed("pong", () => ping.Read() + 1);
+        var ping = vm.ComputedNode("ping", () => pong!.Read() + 1);
+        pong = vm.ComputedNode("pong", () => ping.Read() + 1);
 
         var readPing = () => ping.Read();
         var readPong = () => pong.Read();
@@ -107,7 +107,7 @@ public sealed class ReactiveCycleTests
         // R16.8 (prototype: errors)
         var vm = new ReactiveTestVM("self");
         DerivedNode<int>? self = null;
-        self = vm.Memo<int>(_ => self!.Read() + 1);
+        self = vm.MemoNode<int>(_ => self!.Read() + 1);
 
         var read = () => self.Read();
         read.Should().Throw<ReactiveCycleException>();
@@ -120,7 +120,7 @@ public sealed class ReactiveCycleTests
         var vm = new ReactiveTestVM("hidden");
         var closed = vm.State("closed", false);
         DerivedNode<int>? n = null;
-        n = vm.Computed("n", () =>
+        n = vm.ComputedNode("n", () =>
         {
             if (!closed.Read()) return 5;
             try
@@ -155,8 +155,8 @@ public sealed class ReactiveCycleTests
         var linked = left.State("linked", false);
         var baseValue = left.State("base", 1);
         DerivedNode<int>? total = null;
-        var mirror = left.Memo<int>(_ => linked.Read() ? total!.Read() : baseValue.Read());
-        total = right.Computed("total", () => mirror.Read() + 10);
+        var mirror = left.MemoNode<int>(_ => linked.Read() ? total!.Read() : baseValue.Read());
+        total = right.ComputedNode("total", () => mirror.Read() + 10);
         right.Activate();
         total.Peek().Should().Be(11);
 
@@ -179,7 +179,7 @@ public sealed class ReactiveCycleTests
         // R16.8 (prototype: attack-r2-cycles CC4)
         var vm = new ReactiveTestVM("self");
         DerivedNode<int>? self = null;
-        self = vm.Computed("value", () => ReactiveGraph.Untracked(() => self!.Read()) + 1);
+        self = vm.ComputedNode("value", () => ReactiveGraph.Untracked(() => self!.Read()) + 1);
         vm.Activate();
 
         var read = () => self.Read();
@@ -192,7 +192,7 @@ public sealed class ReactiveCycleTests
         // R5.6, R16.8: the direct call is a plain getter, and a plain getter's cycle throws too.
         var vm = new ReactiveTestVM("gone");
         DerivedNode<int>? self = null;
-        self = vm.Memo<int>(_ => self!.Read() + 1);
+        self = vm.MemoNode<int>(_ => self!.Read() + 1);
         vm.Dispose();
 
         var read = () => self.Read();

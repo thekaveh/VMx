@@ -302,12 +302,13 @@ internal sealed class DerivedNode<T> : DerivedNode
     }
 
     /// <summary>
-    /// R5.6: a node of a disposed owner that was never evaluated has no last
-    /// value, so a read calls its function directly, without memoizing. The
-    /// call is no frame of its own, but a read of the node during it closes a
-    /// cycle (R16.8).
+    /// Calls the function directly, without memoizing: the read of a
+    /// registered computed before its owner is activated (R3.10), and R5.6: a
+    /// node of a disposed owner that was never evaluated has no last value.
+    /// The call is no frame of its own, so a tracked call's reads belong to
+    /// the caller's frame; a read of the node during it closes a cycle (R16.8).
     /// </summary>
-    private T CallDirectly(bool track)
+    internal T CallDirectly(bool track)
     {
         if (Evaluating) throw ReactiveGraph.CycleError(this);
         Cycle = null;

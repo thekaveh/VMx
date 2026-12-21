@@ -68,7 +68,7 @@ public sealed class ReactiveDrainTests : IDisposable
         // R9.3, R8.2, R9.4 (prototype: settle): the outermost write returns with an empty queue.
         var vm = new ReactiveTestVM("chain");
         var n = vm.State("n", 0);
-        var next = vm.Computed("next", () => n.Read() + 1);
+        var next = vm.ComputedNode("next", () => n.Read() + 1);
         vm.Activate();
         var order = new List<string>();
         var depth = 0;
@@ -428,7 +428,7 @@ public sealed class ReactiveDrainTests : IDisposable
         var p3 = p.State("p3", 0);
         var s1 = s.State("s1", 0);
         var s2 = s.State("s2", 0);
-        p.Computed("p2", () => p1.Read() + 1);
+        p.ComputedNode("p2", () => p1.Read() + 1);
         p.Activate();
         var command = new StubCommand(q, () => q1.Read() > 0, () => events.Add("raise"));
         command.CanExecute();
@@ -685,7 +685,7 @@ public sealed class ReactiveDrainTests : IDisposable
         var vm = new ReactiveTestVM("failing");
         var a = vm.State("a", 0);
         var b = vm.State("b", 0);
-        var c = vm.Computed("c", () => a.Read() + b.Read());
+        var c = vm.ComputedNode("c", () => a.Read() + b.Read());
         vm.Activate();
         var hubNames = vm.MessageHub.HubNames();
         var local = vm.LocalNames();

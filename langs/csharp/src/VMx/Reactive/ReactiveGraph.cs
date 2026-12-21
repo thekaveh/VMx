@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Runtime.ExceptionServices;
+using VMx.Components;
+using VMx.Internal;
 
 namespace VMx.Reactive;
 
@@ -37,10 +39,11 @@ namespace VMx.Reactive;
 /// </remarks>
 internal static class ReactiveGraph
 {
+    /// <summary>The development switch of the <c>DEBUG</c> build, for an owner whose hub has none (R19.11).</summary>
 #if DEBUG
-    private const bool DebugDefault = true;
+    internal const bool DebugDefault = true;
 #else
-    private const bool DebugDefault = false;
+    internal const bool DebugDefault = false;
 #endif
 
     /// <summary>The development bound: one entry processed this often in one drain (R9.6).</summary>
@@ -541,6 +544,42 @@ internal static class ReactiveGraph
             if (track) Track(node);
         }
         return true;
+    }
+
+    /// <summary>
+    /// Activates <paramref name="vm"/> (R4.2 e): a forwarding decorator
+    /// activates its ownership identity first, then itself (R3.8). Activation
+    /// is idempotent, and refused once the disposal started (R4.3). As a
+    /// library operation it throws <see cref="ReactiveWriteException"/>
+    /// inside an evaluation frame (R5.7, R16.7); the activation that another
+    /// trigger causes there is not refused.
+    /// </summary>
+    internal static void Activate(IComponentVM vm)
+    {
+        ThrowHelper.ThrowIfNull(vm, nameof(vm));
+        AssertWritable("ReactiveGraph.Activate()");
+        ReactiveActivation.Activate(vm);
+    }
+
+    /// <summary>
+    /// Runs an activation (R4.1): untracked (R5.7) and as one evaluation
+    /// frame, so a write or a registration inside it throws
+    /// <see cref="ReactiveWriteException"/> (R4.4).
+    /// </summary>
+    internal static void RunActivation<TState>(TState state, Action<TState> body)
+    {
+        var previous = t_tracker;
+        t_tracker = null;
+        t_evaluationDepth++;
+        try
+        {
+            body(state);
+        }
+        finally
+        {
+            t_evaluationDepth--;
+            t_tracker = previous;
+        }
     }
 
     /// <summary>Evaluates the baseline of an activated computed: no change, no announcement and no report (R4.1 step 3, R16.3).</summary>
