@@ -45,6 +45,8 @@ final class ReactiveVMState {
     /// The owner of the wrappers bound after the disposal started (R3.4).
     /// Nodes hold their owner weakly, so the state keeps it.
     var releasedOwner: ReactiveReleasedOwner?
+    /// The native nodes of this view-model (R15.1, NativeNodes.swift).
+    var native = ReactiveNativeTable()
 }
 
 /// A bound computed: its name, its node and its invalidation node (R3.2,
@@ -91,8 +93,17 @@ extension ComponentVMBase: ReactiveOwner {
 
     /// One announcement through the helper: one hub message, then one
     /// VM-local name (R8.3). A forwarding decorator's helper reports through
-    /// the wrapped view-model (ADR-0221).
+    /// the wrapped view-model (ADR-0221). The helper makes no producer flush
+    /// for it (R9.8): it is the graph's own announcement.
     func announce(_ name: String) {
+        guard Reactive.nativeTracking else {
+            _notifyPropertyChanged(name)
+            return
+        }
+        let thread = ReactiveThread.current
+        let saved = thread.graphEmission
+        thread.graphEmission = (ObjectIdentifier(_ownershipIdentity), name)
+        defer { thread.graphEmission = saved }
         _notifyPropertyChanged(name)
     }
 }
@@ -116,13 +127,15 @@ extension ComponentVMBase {
     /// activated, and a signal, memo or wrapper first created or bound is
     /// released (R3.4, R4.3). Each `dispose()` of the library calls it before
     /// it disposes anything, also when a membership transaction defers the
-    /// rest of a container's disposal.
+    /// rest of a container's disposal. Inside an evaluation frame it traps
+    /// first, so `dispose()` changes nothing there (R5.7, R16.7).
     func _startReactiveDisposal() {
+        ReactiveLibrary.trap("dispose()")
         _reactiveLock.withLock { _reactiveFlags.disposalStarted = true }
     }
 
     /// The state, created now when there is none. Call under `_reactiveLock`.
-    private func _reactiveStateLocked() -> ReactiveVMState {
+    func _reactiveStateLocked() -> ReactiveVMState {
         if let state = _reactiveStorage { return state }
         let state = ReactiveVMState()
         _reactiveStorage = state

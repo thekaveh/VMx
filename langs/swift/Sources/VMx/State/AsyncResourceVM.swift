@@ -187,12 +187,16 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
 
     public override var type: ViewModelType { .component }
 
+    /// A native node: a read inside a frame is tracked (R15.1). Each
+    /// assignment of the state commits it under `resourceLock`, and
+    /// `notifyStateChanged` publishes it.
     public var state: AsyncResourceState<Value> {
-        return resourceLock.withLock {
-            return currentState
-        }
+        _tracked("state", resourceLock.withLock { currentState })
     }
 
+    /// Each intent is one library mutation (R5.7, R15.2). Inside an
+    /// evaluation frame `load`, `reload`, `refresh`, `ensureLoaded`, `cancel`
+    /// and `reset` trap (R16.7).
     public func load() async {
         guard let admitted = admit(.load) else { return }
         await waitForOperation(admitted)
@@ -218,14 +222,17 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     }
 
     public func cancel() {
-        resourceLock.lock()
-        let current = operation
-        resourceLock.unlock()
-        guard let current else { return }
+        ReactiveLibrary.trap("cancel()")
+        ReactiveLibrary.run(.mutation) {
+            resourceLock.lock()
+            let current = operation
+            resourceLock.unlock()
+            guard let current else { return }
 
-        loadCommand.cancel()
-        reloadCommand.cancel()
-        cancelOperation(current.id)
+            loadCommand.cancel()
+            reloadCommand.cancel()
+            cancelOperation(current.id)
+        }
     }
 
     /// Returns a loaded, failed or loading resource to `Idle` and releases its
@@ -234,6 +241,11 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     /// starts an operation or disposes the resource, the reset publishes nothing
     /// further (ADR-0410, ARES-021).
     public func reset() {
+        ReactiveLibrary.trap("reset()")
+        ReactiveLibrary.run(.mutation) { resetNow() }
+    }
+
+    private func resetNow() {
         resourceLock.lock()
         guard !resourceDisposed,
             status != .disposed,
@@ -248,7 +260,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         operation = nil
         let accepted = stableState.value
         stableState = .idle
-        currentState = .idle
+        setStateLocked(.idle)
         resourceLock.unlock()
 
         active?.cancel()
@@ -332,6 +344,23 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     }
 
     private func admit(_ intent: StartIntent) -> AsyncResourceOperation? {
+        ReactiveLibrary.trap("an AsyncResourceVM intent")
+        // R15.2: the intent is one write, settled before its loader starts,
+        // so a loader that completes on another thread starts a write of its
+        // own.
+        guard let admission = ReactiveLibrary.run(.mutation, { admitNow(intent) }) else {
+            return nil
+        }
+        if admission.published { startLoader(admission.operation) }
+        return admission.operation
+    }
+
+    /// Admits `intent` and publishes the Loading state. Returns the
+    /// operation, and whether it was published; an operation that was not is
+    /// finished.
+    private func admitNow(
+        _ intent: StartIntent
+    ) -> (operation: AsyncResourceOperation, published: Bool)? {
         resourceLock.lock()
         // `status` turns Disposed before observers of that publication run,
         // while `_onDispose` sets `resourceDisposed` only afterwards. Checking
@@ -359,7 +388,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
             }
         }
         let previous = retention == .retainPrevious ? stableState.value : nil
-        currentState = .loading(previous: previous)
+        setStateLocked(.loading(previous: previous))
         resourceLock.unlock()
 
         superseded?.cancel()
@@ -370,16 +399,21 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         resourceLock.unlock()
         guard shouldNotify else {
             admitted.finish()
-            return admitted
+            return (admitted, false)
         }
         notifyStateChanged()
+        return (admitted, true)
+    }
 
+    /// Starts the loader of `admitted`, unless the operation is no longer
+    /// current.
+    private func startLoader(_ admitted: AsyncResourceOperation) {
         resourceLock.lock()
         let shouldStart = isCurrentLocked(admitted)
         resourceLock.unlock()
         guard shouldStart else {
             admitted.finish()
-            return admitted
+            return
         }
 
         let loader = self.loader
@@ -403,7 +437,6 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
             admitted.finish()
         }
         admitted.install(task)
-        return admitted
     }
 
     private func waitForOperation(_ admitted: AsyncResourceOperation) async {
@@ -417,18 +450,20 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     }
 
     private func cancelOperation(_ id: UInt64) {
-        resourceLock.lock()
-        guard let active = operation, active.id == id else {
+        ReactiveLibrary.run(.mutation) {
+            resourceLock.lock()
+            guard let active = operation, active.id == id else {
+                resourceLock.unlock()
+                return
+            }
+            operationID &+= 1
+            operation = nil
+            setStateLocked(stableState.publicState)
             resourceLock.unlock()
-            return
-        }
-        operationID &+= 1
-        operation = nil
-        currentState = stableState.publicState
-        resourceLock.unlock()
 
-        active.cancel()
-        notifyStateChanged()
+            active.cancel()
+            notifyStateChanged()
+        }
     }
 
     private func completeCancellation(operation admitted: AsyncResourceOperation) {
@@ -436,6 +471,10 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     }
 
     private func completeSuccess(_ value: Value, operation admitted: AsyncResourceOperation) {
+        ReactiveLibrary.run(.mutation) { commitSuccess(value, operation: admitted) }
+    }
+
+    private func commitSuccess(_ value: Value, operation admitted: AsyncResourceOperation) {
         resourceLock.lock()
         guard isCurrentLocked(admitted) else {
             resourceLock.unlock()
@@ -445,7 +484,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         let replaced = stableState.value
         operation = nil
         stableState = .ready(value)
-        currentState = .ready(value)
+        setStateLocked(.ready(value))
         let committedID = operationID
         resourceLock.unlock()
 
@@ -460,27 +499,40 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     }
 
     private func completeFailure(_ error: any Error, operation admitted: AsyncResourceOperation) {
-        resourceLock.lock()
-        guard isCurrentLocked(admitted) else {
+        ReactiveLibrary.run(.mutation) {
+            resourceLock.lock()
+            guard isCurrentLocked(admitted) else {
+                resourceLock.unlock()
+                return
+            }
+            let previous = stableState.value
+            operation = nil
+            stableState = .error(previous: previous, cause: error)
+            setStateLocked(.error(previous: previous, cause: error))
             resourceLock.unlock()
-            return
+            notifyStateChanged()
         }
-        let previous = stableState.value
-        operation = nil
-        stableState = .error(previous: previous, cause: error)
-        currentState = .error(previous: previous, cause: error)
-        resourceLock.unlock()
-        notifyStateChanged()
     }
 
     private func cleanup(_ value: Value) {
         cleanupValue?(value)
     }
 
+    /// Assigns the state and commits the native `state` node, as part of the
+    /// intent's one write (R15.2). Call under `resourceLock`.
+    private func setStateLocked(_ state: AsyncResourceState<Value>) {
+        currentState = state
+        _commitNative(["state"])
+    }
+
+    /// The state publication, whose three command raises are part of it
+    /// (R15.2). Its helper call makes the producer flush (R9.8).
     private func notifyStateChanged() {
-        _notifyPropertyChanged("state")
-        loadCommand.raiseCanExecuteChanged()
-        reloadCommand.raiseCanExecuteChanged()
-        cancelCommand.raiseCanExecuteChanged()
+        _libraryPublication(flushing: false) {
+            _notifyPropertyChanged("state")
+            loadCommand.raiseCanExecuteChanged()
+            reloadCommand.raiseCanExecuteChanged()
+            cancelCommand.raiseCanExecuteChanged()
+        }
     }
 }

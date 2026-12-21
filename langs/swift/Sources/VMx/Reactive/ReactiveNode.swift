@@ -27,6 +27,8 @@ class ReactiveNode: ReactiveEntrySource {
         case memo
         case announcement
         case invalidation
+        /// A VMx library property that announces its changes (R15.1).
+        case native
     }
 
     let kind: Kind
@@ -273,8 +275,8 @@ final class ReactiveSource<Value>: ReactiveNode {
 }
 
 /// A node whose value is its version: the invalidation node of a computed or
-/// a memo (R3.10, R6.1), or an announcement node (R15.3). A bump is always a
-/// change.
+/// a memo (R3.10, R6.1), an announcement node (R15.3), or a native node
+/// (R15.1). A bump is always a change.
 final class ReactiveVersion: ReactiveNode {
     override init(_ kind: Kind = .invalidation, owner: (any ReactiveOwner)?, name: String) {
         super.init(kind, owner: owner, name: name)

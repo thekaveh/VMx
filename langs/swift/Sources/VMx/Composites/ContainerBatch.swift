@@ -18,6 +18,11 @@ final class ContainerBatch {
     private var level = 0
     private var dirty = false
 
+    /// True while a batch is open. A membership mutation then commits its
+    /// native nodes without a settle of its own, and the outermost close
+    /// settles them once, after its `.reset` (R15.2).
+    var isOpen: Bool { lock.withLock { level > 0 } }
+
     /// Opens one batch level.
     func enter() {
         lock.withLock { level += 1 }

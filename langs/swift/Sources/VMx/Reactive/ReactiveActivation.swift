@@ -20,8 +20,11 @@ protocol ReactiveMaterializedChildren {
 extension Reactive {
     /// Activates `vm` (R4.2 e). Activation is idempotent and refused once the
     /// disposal started (R4.3). A forwarding decorator activates its ownership
-    /// identity first, then itself (R3.8).
+    /// identity first, then itself (R3.8). Inside an evaluation frame the call
+    /// traps (R5.7, R16.7); the activation that a getter or another trigger
+    /// causes is not refused.
     static func activate(_ vm: ComponentVMBase) {
+        ReactiveLibrary.trap("Reactive.activate(_:)")
         ReactiveActivation.activate(vm)
     }
 }
@@ -33,7 +36,7 @@ extension ComponentVMBase {
     /// operation succeeded, so a rolled-back operation activates nothing.
     func _activateAttached(_ children: [ComponentVMBase]) {
         guard !children.isEmpty, _reactiveActivated else { return }
-        for child in children { Reactive.activate(child) }
+        for child in children { ReactiveActivation.activate(child) }
     }
 
     /// `_activateAttached(_:)` after `result`, which it returns.
@@ -50,11 +53,15 @@ enum ReactiveActivation {
     /// forwarding decorator (R3.8, R4.1). On an identity that is activated
     /// already, it activates the decorators that joined it since, so every
     /// trigger of a decorator, which reaches its identity, activates it.
+    /// Activation is a library operation: its reads of container children
+    /// are no dependency of a running frame (R5.7).
     static func activate(_ vm: ComponentVMBase) {
         let identity = vm._ownershipIdentity
         let roots = identity === vm ? [vm] : [identity, vm]
         guard roots.contains(where: needsActivation) else { return }
-        for root in roots { activateTree(root) }
+        ReactiveTracking.untracked {
+            for root in roots { activateTree(root) }
+        }
     }
 
     /// One view-model being activated: its computeds, which take their

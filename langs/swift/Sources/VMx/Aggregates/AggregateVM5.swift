@@ -18,11 +18,17 @@ open class AggregateVM5<
     private let factory3: () -> C3
     private let factory4: () -> C4
     private let factory5: () -> C5
-    public private(set) var component1: C1?
-    public private(set) var component2: C2?
-    public private(set) var component3: C3?
-    public private(set) var component4: C4?
-    public private(set) var component5: C5?
+    /// Native nodes: a read of a slot inside a frame is tracked (R15.1).
+    public var component1: C1? { _tracked("component1", slot1) }
+    public var component2: C2? { _tracked("component2", slot2) }
+    public var component3: C3? { _tracked("component3", slot3) }
+    public var component4: C4? { _tracked("component4", slot4) }
+    public var component5: C5? { _tracked("component5", slot5) }
+    private var slot1: C1?
+    private var slot2: C2?
+    private var slot3: C3?
+    private var slot4: C4?
+    private var slot5: C5?
 
     public init(
         name: String, hint: String = "",
@@ -55,27 +61,19 @@ open class AggregateVM5<
             let c4 = factory4()
             let c5 = factory5()
             let previous: [ComponentVMBase?] = [
-                component1, component2, component3, component4, component5,
+                slot1, slot2, slot3, slot4, slot5,
             ]
             guard
-                try replaceAggregateSlots(
+                try installAggregateSlots(
                     parent: aggregateParent, previous: previous, next: [c1, c2, c3, c4, c5],
                     assign: {
-                        component1 = c1
-                        component2 = c2
-                        component3 = c3
-                        component4 = c4
-                        component5 = c5
+                        slot1 = c1
+                        slot2 = c2
+                        slot3 = c3
+                        slot4 = c4
+                        slot5 = c5
                     })
             else { return }
-            // R4.2 c: the populated slots of an activated aggregate are
-            // activated, before their own construct.
-            _activateAttached([c1, c2, c3, c4, c5])
-            _notifyPropertyChanged("component1")
-            _notifyPropertyChanged("component2")
-            _notifyPropertyChanged("component3")
-            _notifyPropertyChanged("component4")
-            _notifyPropertyChanged("component5")
             // Background components defer Constructed until each is (spec/02 §6).
             try _transitionContainerChildren(
                 [c1, c2, c3, c4, c5] as [ComponentVMBase], construct: true)

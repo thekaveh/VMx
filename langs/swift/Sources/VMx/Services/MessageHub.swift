@@ -356,7 +356,13 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
         }
     }
 
+    /// Delivers the queued messages. A delivery runs untracked: an observer
+    /// never records a read into the frame of the code that sent (R5.8).
     private func drain() {
+        ReactiveLibrary.run(.call) { deliverQueued() }
+    }
+
+    private func deliverQueued() {
         var delivered = 0
         var messageTypes = Set<String>()
 
