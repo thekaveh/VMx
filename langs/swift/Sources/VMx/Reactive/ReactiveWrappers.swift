@@ -25,6 +25,8 @@ struct ReactiveWrapperBinding {
     /// Stores the nodes in the wrapper. It runs under the view-model's
     /// `_reactiveLock`.
     let install: () -> Void
+    /// The published node: the state node, or the computed node.
+    let node: ReactiveNode
     /// The entry of a computed wrapper.
     let computed: ReactiveComputedEntry?
 }
@@ -184,7 +186,7 @@ final class Observed<Value>: ReactiveWrapper {
         -> ReactiveWrapperBinding
     {
         let node = ReactiveSource(owner: owner, name: name, initial: initial, equality: equality)
-        return ReactiveWrapperBinding(install: { self.node = node }, computed: nil)
+        return ReactiveWrapperBinding(install: { self.node = node }, node: node, computed: nil)
     }
 }
 
@@ -275,7 +277,7 @@ final class Computed<Value>: ReactiveWrapper {
             return evaluate(vm)
         }
         return ReactiveWrapperBinding(
-            install: { self.node = node },
+            install: { self.node = node }, node: node,
             computed: ReactiveComputedEntry(name: name, node: node, invalidation: invalidation))
     }
 

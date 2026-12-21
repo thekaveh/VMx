@@ -47,6 +47,15 @@ final class ReactiveVMState {
     var releasedOwner: ReactiveReleasedOwner?
     /// The native nodes of this view-model (R15.1, NativeNodes.swift).
     var native = ReactiveNativeTable()
+    /// The node of each bound `Observed` and `Computed` wrapper, by name, for
+    /// `Reactive.read(_:_:get:)` (R15.3).
+    var registered: [String: ReactiveNode] = [:]
+    /// The announcement nodes of this view-model, by name (R15.3,
+    /// ReactiveRead.swift).
+    var announcements = ReactiveNativeTable()
+    /// Set when the VM-local surface completed: the announcement nodes are
+    /// released, and no new one is made (R15.3, R17.1).
+    var announcementsReleased = false
 }
 
 /// A bound computed: its name, its node and its invalidation node (R3.2,
@@ -158,7 +167,7 @@ extension ComponentVMBase {
         // The nodes are made outside the lock. When another thread binds
         // first, these are dropped after the lock.
         let bindings = ReactiveWrappers.declared(by: self).map {
-            $0.wrapper.binding(on: self, owner: owner, name: $0.name)
+            (name: $0.name, binding: $0.wrapper.binding(on: self, owner: owner, name: $0.name))
         }
         _reactiveLock.withLock {
             guard !_reactiveFlags.isBound else { return }
@@ -166,8 +175,9 @@ extension ComponentVMBase {
             guard !bindings.isEmpty else { return }
             let state = _reactiveStateLocked()
             state.releasedOwner = released
-            for binding in bindings {
+            for (name, binding) in bindings {
                 binding.install()
+                state.registered[name] = binding.node
                 if let computed = binding.computed { state.computeds.append(computed) }
             }
         }

@@ -6,6 +6,16 @@
 //
 // See spec/20-form-vm.md and ADR-0048 (injectable deep-equal + deep snapshot).
 //
+// Registered reactive state (phase 3b, behind the internal switch): `model`,
+// `snapshot`, `isDirty`, `errors` (with `fieldError(_:)`), `isValid` and
+// `isApproving` are native nodes (R15.1). Each commit of form state commits
+// the nodes it changes after `stateGate` is released and before the form
+// delivers anything (R15.2); `model` and `isDirty` commit at every model or
+// snapshot commit, because comparing them runs the consumer's `equals`. An
+// update, a reset, a deny, an approval admission and a disposal are library
+// mutations that trap inside an evaluation frame (R5.7), and each hub send
+// comes after the sender's producer flush (R9.8).
+//
 import Combine
 import Foundation
 
@@ -124,6 +134,8 @@ public final class FormVM<Model> {
     private let modelValidator: ((Model) -> [String: String?])?
     private let resetOnApproved: ((Model) throws -> Model)?
     private var _errors: [String: String]
+    /// The native nodes (R15.1, ReactiveObjectNodes.swift).
+    var _reactiveNatives = ReactiveObjectNatives()
 
     // ── Reactive channels (sealed) ────────────────────────────────────────────
     //
@@ -211,28 +223,29 @@ public final class FormVM<Model> {
 
     // ── Properties ────────────────────────────────────────────────────────────
 
-    /// The live, editable domain model.
-    public var model: Model { withStateGate { _model } }
+    /// The live, editable domain model. A native node, as are the other
+    /// properties below: a read inside a frame is tracked (R15.1).
+    public var model: Model { _tracked("model", withStateGate { _model }) }
 
     /// Read-only snapshot captured at construction (until the next successful
     /// approve).
-    public var snapshot: Model { withStateGate { _snapshot } }
+    public var snapshot: Model { _tracked("snapshot", withStateGate { _snapshot }) }
 
     /// `true` when `model` is not equal to `snapshot` under the `equals`
     /// predicate.
     public var isDirty: Bool {
         let state = withStateGate { (_model, _snapshot) }
-        return !equals(state.0, state.1)
+        return _tracked("isDirty", !equals(state.0, state.1))
     }
 
     /// Current validation errors keyed by field/property name.
     public var errors: [String: String] {
-        withStateGate { _errors }
+        _tracked("errors", withStateGate { _errors })
     }
 
     /// `true` when the current model has no validation errors.
     public var isValid: Bool {
-        withStateGate { _errors.isEmpty }
+        _tracked("isValid", withStateGate { _errors.isEmpty })
     }
 
     /// `true` from an approval's admission until its settlement, and `false`
@@ -241,7 +254,7 @@ public final class FormVM<Model> {
     /// `canExecuteChanged` at admission and at settlement, and a binding
     /// re-reads it there (spec/20-form-vm.md §5.3).
     public var isApproving: Bool {
-        withStateGate { !_disposed && approvalInFlight }
+        _tracked("isApproving", withStateGate { !_disposed && approvalInFlight })
     }
 
     /// Emits the persisted model value after each successful ``approveAsync()``
@@ -264,7 +277,7 @@ public final class FormVM<Model> {
 
     /// Returns the current validation error for a field, if any.
     public func fieldError(_ field: String) -> String? {
-        withStateGate { _errors[field] }
+        _tracked("errors", withStateGate { _errors[field] })
     }
 
     // ── Mutation ──────────────────────────────────────────────────────────────
@@ -299,7 +312,9 @@ public final class FormVM<Model> {
     /// wait-for cycle, the call prepares, joins that publisher's queue, and
     /// returns before it takes effect (§5.5, ADR-0176).
     public func setModel(_ newModel: Model) {
-        while runUpdate(.setModel(newModel)) {}
+        ReactiveLibrary.trapping("setModel(_:)", .mutation) {
+            while runUpdate(.setModel(newModel)) {}
+        }
     }
 
     /// Replaces the model and the snapshot with `initial` in one step, without
@@ -316,7 +331,9 @@ public final class FormVM<Model> {
     /// ``onApproved``, and the state stays as the reset left it. Nesting,
     /// queueing and disposal follow the rules of ``setModel(_:)``.
     public func reset(_ initial: Model) {
-        while runUpdate(.reset(initial)) {}
+        ReactiveLibrary.trapping("reset(_:)", .mutation) {
+            while runUpdate(.reset(initial)) {}
+        }
     }
 
     // ── Async core ────────────────────────────────────────────────────────────
@@ -367,25 +384,34 @@ public final class FormVM<Model> {
     /// admission's `canExecuteChanged`, or an `approveErrors` send. The call
     /// then marks the form disposed and returns, and the delivering thread
     /// completes the channels when that delivery returns (§5.5).
+    ///
+    /// Inside an evaluation frame the call traps (R5.7). A disposal ends an
+    /// approval in flight, so it commits `isApproving`; the native nodes are
+    /// then dropped (R15.1).
     public func dispose() {
-        stateGate.lock()
-        let refused = awaitForeignScopesLocked() != nil
-        guard !_disposed else {
+        ReactiveLibrary.trapping("dispose()", .mutation) {
+            stateGate.lock()
+            let refused = awaitForeignScopesLocked() != nil
+            guard !_disposed else {
+                stateGate.unlock()
+                return
+            }
+            let wasApproving = approvalInFlight
+            _disposed = true
+            teardownPending = true
+            teardownAfterScopes = refused
+            if refused {
+                // The waiters find the form disposed (§5.5, ADR-0215). The edges
+                // go before the wake-up, as when a scope closes.
+                ThreadWaitGraph.shared.release(resource: scopeResource)
+            }
+            let shouldTearDown = takeTeardownLocked()
             stateGate.unlock()
-            return
+            if wasApproving { _commitNative(["isApproving"]) }
+            _releaseNativeNodes()
+            if refused { wakeScopeWaiters() }
+            if shouldTearDown { tearDown() }
         }
-        _disposed = true
-        teardownPending = true
-        teardownAfterScopes = refused
-        if refused {
-            // The waiters find the form disposed (§5.5, ADR-0215). The edges
-            // go before the wake-up, as when a scope closes.
-            ThreadWaitGraph.shared.release(resource: scopeResource)
-        }
-        let shouldTearDown = takeTeardownLocked()
-        stateGate.unlock()
-        if refused { wakeScopeWaiters() }
-        if shouldTearDown { tearDown() }
     }
 
     // ── Wire commands post-init ───────────────────────────────────────────────
@@ -416,7 +442,9 @@ public final class FormVM<Model> {
     // ── Internal ──────────────────────────────────────────────────────────────
 
     private func performDeny() {
-        while runUpdate(.deny) {}
+        ReactiveLibrary.trapping("deny", .mutation) {
+            while runUpdate(.deny) {}
+        }
     }
 
     // ── Updates (§5.2, §5.4) ──────────────────────────────────────────────────
@@ -481,10 +509,12 @@ public final class FormVM<Model> {
 
         stateGate.lock()
         var notices = Notices()
+        var committed = CommittedNatives()
         var runAgain = false
         if let prepared {
             runAgain = placeLocked(
-                update, prepared, against: base, queueOwner: queueOwner, notices: &notices
+                update, prepared, against: base, queueOwner: queueOwner, notices: &notices,
+                committed: &committed
             )
         }
         // Observers are notified after the gate is released (ADR-0143,
@@ -492,7 +522,11 @@ public final class FormVM<Model> {
         updateFrameLocked(caller) { $0.depth -= 1 }
         let delivery = takeNoticesLocked(notices)
         stateGate.unlock()
-        deliver(delivery)
+        // R15.2: the native nodes of the commit commit before any delivery.
+        ReactiveLibrary.run(.publication) {
+            _commitNative(committed.names)
+            deliver(delivery)
+        }
         endMutation()
         return runAgain
     }
@@ -551,14 +585,16 @@ public final class FormVM<Model> {
     /// order of §5.4: a disposed form commits nothing; a commit or enqueue by
     /// a callback on this thread makes the result stale; and a commit by
     /// another thread makes the update run again, which this returns as
-    /// `true`. A queued call ignores the third check (ADR-0215). The caller
-    /// holds `stateGate`.
+    /// `true`. A queued call ignores the third check (ADR-0215). A commit
+    /// records the native nodes it changes in `committed`. The caller holds
+    /// `stateGate`.
     private func placeLocked(
         _ update: DeferredUpdate,
         _ prepared: PreparedUpdate,
         against base: UpdateBase,
         queueOwner: UInt64?,
-        notices: inout Notices
+        notices: inout Notices,
+        committed: inout CommittedNatives
     ) -> Bool {
         let caller = ThreadWaitGraph.currentThread
         guard !_disposed,
@@ -587,6 +623,9 @@ public final class FormVM<Model> {
             resetCommits &+= 1
         }
         let errorsChanged = prepared.errors != _errors
+        committed = CommittedNatives(
+            model: true, snapshot: prepared.snapshot != nil, errors: errorsChanged,
+            validity: prepared.errors.isEmpty != _errors.isEmpty)
         _errors = prepared.errors
         // Only an error-map change opens an update scope (§5.5, ADR-0215).
         if errorsChanged {
@@ -737,6 +776,8 @@ public final class FormVM<Model> {
             case .canExecuteChanged:
                 _approveCanExecSubject.send(())
             case .message(let message):
+                // R9.8: the sender's queued announcements come first.
+                ReactiveLibrary.flushSender(message.senderObject)
                 hub.send(message)
             case .startApproval(let admission):
                 starts.append(admission)
@@ -840,6 +881,7 @@ public final class FormVM<Model> {
     /// scope. It counts in `activeMutations`, so a disposal meanwhile defers
     /// its teardown until the notification returns (#1228).
     private func admitApproval(startingCommandTask: Bool = false) -> ApprovalAdmission? {
+        ReactiveLibrary.trap("approval admission")
         stateGate.lock()
         _ = awaitForeignScopesLocked()
         guard !_disposed, _errors.isEmpty, !approvalInFlight else {
@@ -856,7 +898,11 @@ public final class FormVM<Model> {
         }
         let delivery = takeNoticesLocked(notices)
         stateGate.unlock()
-        deliver(delivery)
+        // R15.2: `isApproving` commits before the admission's notification.
+        ReactiveLibrary.run(.publication) {
+            _commitNative(["isApproving"])
+            deliver(delivery)
+        }
         endMutation()
         return admission
     }
@@ -912,12 +958,16 @@ public final class FormVM<Model> {
         // work to another thread that reads this form (#533).
         switch commitApproval(admission) {
         case .published(let publication):
-            publishApproval(publication)
+            // R15.2: the settlement's native nodes commit before it delivers.
+            ReactiveLibrary.run(.publication) {
+                _commitNative(publication.natives.names)
+                publishApproval(publication)
+            }
             return publication.committed
         case .suppressed:
             return false
         case .failed(let error, let scopeOpened):
-            if scopeOpened { finishFailedSettlement() }
+            if scopeOpened { publishFailedSettlement() }
             throw error
         }
     }
@@ -929,7 +979,17 @@ public final class FormVM<Model> {
             _ = awaitForeignScopesLocked()
             return beginFailedSettlementLocked()
         }
-        if scopeOpened { finishFailedSettlement() }
+        if scopeOpened { publishFailedSettlement() }
+    }
+
+    /// The publication of a failed settlement whose scope opened: the end of
+    /// the approval commits `isApproving` before its `canExecuteChanged`
+    /// (R15.2).
+    private func publishFailedSettlement() {
+        ReactiveLibrary.run(.publication) {
+            _commitNative(["isApproving"])
+            finishFailedSettlement()
+        }
     }
 
     /// Settlement step 1 of a failed approval: clears the in-flight mark and,
@@ -965,6 +1025,8 @@ public final class FormVM<Model> {
         /// `false` when a reset superseded the commit: the approval still
         /// publishes, but its commit was not applied.
         let committed: Bool
+        /// The native nodes that the settlement changed (R15.2).
+        let natives: CommittedNatives
     }
 
     /// The result of a post-persist commit.
@@ -1029,10 +1091,15 @@ public final class FormVM<Model> {
                 approvalInFlight = false
                 enterPublicationLocked()
                 return .published(
-                    ApprovalPublication(approved: captured, errors: nil, committed: false))
+                    ApprovalPublication(
+                        approved: captured, errors: nil, committed: false,
+                        natives: CommittedNatives(approving: true)))
             }
             let committedErrors = prepared.errors ?? _errors
             let errorsChanged = committedErrors != _errors
+            let natives = CommittedNatives(
+                model: prepared.model != nil, snapshot: true, errors: errorsChanged,
+                validity: committedErrors.isEmpty != _errors.isEmpty, approving: true)
             // Like every commit, the approval advances the generation (§5.4) and
             // counts as a commit by this thread; it remains authoritative over
             // earlier edits (§5.1, §5.3).
@@ -1049,8 +1116,32 @@ public final class FormVM<Model> {
                 ApprovalPublication(
                     approved: captured,
                     errors: errorsChanged ? committedErrors : nil,
-                    committed: true
+                    committed: true,
+                    natives: natives
                 ))
+        }
+    }
+
+    /// The native nodes that a commit of form state changes (R15.1, R15.2).
+    /// A value, so a commit allocates nothing for it with the switch off.
+    private struct CommittedNatives {
+        var model = false
+        var snapshot = false
+        var errors = false
+        var validity = false
+        var approving = false
+
+        /// The names: `isDirty` with the model or the snapshot, because
+        /// comparing them runs the consumer's `equals`.
+        var names: [String] {
+            var names: [String] = []
+            if model { names.append("model") }
+            if snapshot { names.append("snapshot") }
+            if model || snapshot { names.append("isDirty") }
+            if errors { names.append("errors") }
+            if validity { names.append("isValid") }
+            if approving { names.append("isApproving") }
+            return names
         }
     }
 
@@ -1290,6 +1381,12 @@ public final class FormVM<Model> {
         _approveErrors.send(error)
         endMutation()
     }
+}
+
+// ─── Registered reactive state (R15.1) ──────────────────────────────────────
+
+extension FormVM: ReactiveNamedNatives {
+    static var _reactiveNativeNames: [String: String] { ReactiveNatives.form }
 }
 
 // ─── Builder entry point ─────────────────────────────────────────────────────

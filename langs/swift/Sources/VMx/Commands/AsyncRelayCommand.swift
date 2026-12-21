@@ -26,6 +26,10 @@ import Combine
 // - A reason function (builder `blockedReason(_:)`, spec/04 §5.1) makes `canExecute()` and the
 //   admission of an execution refuse while it returns text; `blockedReason()` reports that text
 //   while the command is idle, and reports nil while it is disposed or in flight.
+// - Registered reactive state (phase 3b, behind the internal switch): `isExecuting` is a native
+//   node (R10.5, R15.1). The admission and the completion commit it after `stateQueue` returns and
+//   before they raise `canExecuteChanged` (R15.2); `dispose()` drops it, after the completion's
+//   commit when an execution is in flight.
 //
 import Foundation
 
@@ -75,6 +79,9 @@ public final class AsyncRelayCommand: AsyncCommand, ReasonedCommand {
 
     private var disposed: Bool = false
 
+    /// The native node `isExecuting` (R15.1, ReactiveObjectNodes.swift).
+    var _reactiveNatives = ReactiveObjectNatives()
+
     // MARK: Initialiser
 
     public init(
@@ -120,9 +127,14 @@ public final class AsyncRelayCommand: AsyncCommand, ReasonedCommand {
     /// True while an execution is in flight.
     private var isAdmitting: Bool = false
     private var _isExecuting: Bool = false
+    /// With native tracking on, set from the completion's change of
+    /// `_isExecuting` until its commit of the native node: a disposal then
+    /// leaves the node to that commit (R15.1, R15.2).
+    private var completing = false
 
+    /// A native node: a read inside a frame is tracked (R10.5, R15.1).
     public var isExecuting: Bool {
-        stateQueue.sync { _isExecuting }
+        _tracked("isExecuting", stateQueue.sync { _isExecuting })
     }
 
     /// Awaitable entry-point.
@@ -158,8 +170,28 @@ public final class AsyncRelayCommand: AsyncCommand, ReasonedCommand {
         guard began else {
             return false
         }
-        raiseCanExecuteChanged()
+        publishExecuting(raising: true)
         return true
+    }
+
+    /// Ends a completion with native tracking on: a disposal during the
+    /// execution left the native node to the completion's commit, which has
+    /// run now, so the node is dropped here (R15.1).
+    private func endCompletion() {
+        let disposedMeanwhile = stateQueue.sync { () -> Bool in
+            completing = false
+            return disposed
+        }
+        if disposedMeanwhile { _releaseNativeNodes() }
+    }
+
+    /// One change of `isExecuting`, a library publication (R15.2): the native
+    /// node commits before the raise, when there is one.
+    private func publishExecuting(raising: Bool) {
+        ReactiveLibrary.run(.publication) {
+            _commitNative(["isExecuting"])
+            if raising { raiseCanExecuteChanged() }
+        }
     }
 
     /// Runs the body of an execution that `admit()` accepted.
@@ -179,14 +211,15 @@ public final class AsyncRelayCommand: AsyncCommand, ReasonedCommand {
         }
 
         defer {
+            let tracking = Reactive.nativeTracking
             let shouldNotify = stateQueue.sync { () -> Bool in
                 cancelHandle = nil
                 _isExecuting = false
+                completing = tracking
                 return !disposed
             }
-            if shouldNotify {
-                raiseCanExecuteChanged()
-            }
+            publishExecuting(raising: shouldNotify)
+            if tracking { endCompletion() }
         }
 
         let command = UncheckedSendableBox(self)
@@ -302,25 +335,27 @@ public final class AsyncRelayCommand: AsyncCommand, ReasonedCommand {
     // MARK: - Lifecycle
 
     /// Idempotent. Cancels any in-flight task, sends one final `canExecuteChanged` once the
-    /// command is inert, and completes Combine subjects.
+    /// command is inert, and completes Combine subjects. The native node `isExecuting` is
+    /// dropped here, or, during an execution, after the completion commits it (R15.1).
     public func dispose() {
-        let result = stateQueue.sync { () -> (Bool, (() -> Void)?) in
-            guard !disposed else { return (false, nil) }
+        let result = stateQueue.sync { () -> (disposes: Bool, cancel: (() -> Void)?, idle: Bool) in
+            guard !disposed else { return (false, nil, false) }
             disposed = true
             if _isExecuting && cancellationOrigin == nil {
                 cancellationOrigin = .command
             }
             let handle = cancelHandle
             cancelHandle = nil
-            return (true, handle)
+            return (true, handle, !_isExecuting && !completing)
         }
-        guard result.0 else { return }
-        result.1?()
+        guard result.disposes else { return }
+        result.cancel?()
         triggerCancellables.removeAll()
         // One final notification once the command is inert (spec/04 §10.2, CMD-025).
         canExecuteChangedSubject.send(())
         canExecuteChangedSubject.send(completion: .finished)
         errorsSubject.send(completion: .finished)
+        if result.idle { _releaseNativeNodes() }
     }
 
     // MARK: - Builder
@@ -328,4 +363,8 @@ public final class AsyncRelayCommand: AsyncCommand, ReasonedCommand {
     public static func builder() -> AsyncRelayCommandBuilder {
         AsyncRelayCommandBuilder()
     }
+}
+
+extension AsyncRelayCommand: ReactiveNamedNatives {
+    static var _reactiveNativeNames: [String: String] { ReactiveNatives.command }
 }

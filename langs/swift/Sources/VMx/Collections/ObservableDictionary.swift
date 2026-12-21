@@ -34,6 +34,14 @@ import Combine
 // system; no runtime nil-check is added here (it would be dead code). This is a
 // catalogued cross-flavor divergence per ADR-0009 / ADR-0037.
 //
+// Registered reactive state (phase 3b, behind the internal switch): `size`,
+// `get`, `has`, `entries()` and iteration read one native node, `size`, and
+// `keys1` and `keys2` read the native nodes of their key lists (R15.1). Each
+// mutation is one library mutation that commits `size` where the entries
+// change, before any delivery, and each hub send comes after the sender's
+// producer flush (R15.2, R9.8). Inside an evaluation frame `add` throws
+// `ReactiveError.write` and the other mutations trap (R5.7).
+//
 import Foundation
 
 // MARK: — Event payload shapes
@@ -146,6 +154,8 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
     /// still list a key that no entry uses, so an add checks keys1 first
     /// (#1075).
     private var removalsNotifyingKeys2 = 0
+    /// The native node `size` (R15.1, ReactiveObjectNodes.swift).
+    var _reactiveNatives = ReactiveObjectNatives()
 
     // MARK: - Private subjects
 
@@ -206,18 +216,18 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
     // MARK: - Size
 
     /// Total number of entries.
-    public var size: Int { data.count }
+    public var size: Int { _tracked("size", data.count) }
 
     // MARK: - Reads
 
     /// Get the value for `(key1, key2)`, or `nil` if absent.
     public func get(_ key1: TKey1, _ key2: TKey2) -> TValue? {
-        data[CompositeKey(k1: key1, k2: key2)]
+        _tracked("size", data[CompositeKey(k1: key1, k2: key2)])
     }
 
     /// Returns `true` if an entry exists for `(key1, key2)`.
     public func has(_ key1: TKey1, _ key2: TKey2) -> Bool {
-        data[CompositeKey(k1: key1, k2: key2)] != nil
+        _tracked("size", data[CompositeKey(k1: key1, k2: key2)] != nil)
     }
 
     // MARK: - Mutations
@@ -228,11 +238,16 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
     /// fires (NOT add/remove — COL-012). Otherwise the pair is added and
     /// `itemAdded` fires.
     public func set(_ key1: TKey1, _ key2: TKey2, _ value: TValue) {
-        let key = CompositeKey(k1: key1, k2: key2)
-        if let oldValue = data[key] {
+        ReactiveLibrary.trapping("set(_:_:_:)", .publication) {
+            let key = CompositeKey(k1: key1, k2: key2)
+            guard let oldValue = data[key] else {
+                internalAdd(key, key1: key1, key2: key2, value: value)
+                return
+            }
             // Existing pair → replace in place. Keys are unchanged, so the
             // key-axis views and order list are untouched.
             data[key] = value
+            _commitNative(["size"])
             // 1. Local granular event first (COL-022 ordering).
             itemReplacedSubject.send(
                 DictionaryItemReplacedEvent(
@@ -241,14 +256,13 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
             // 2. Hub publication (no-op when hub is nil). The position is read
             //    now, as for an Add: a local subscriber may have moved or
             //    removed the entry (COL-068, ADR-0193).
-            hub?.send(
+            sendToHub {
                 CollectionChangedMessage.forReplace(
                     sender: self, senderName: typeName,
                     newItem: DictionaryEntry(key1: key1, key2: key2, value: value),
                     oldItem: DictionaryEntry(key1: key1, key2: key2, value: oldValue),
-                    index: keyOrder.firstIndex(of: key) ?? -1))
-        } else {
-            internalAdd(key, key1: key1, key2: key2, value: value)
+                    index: keyOrder.firstIndex(of: key) ?? -1)
+            }
         }
     }
 
@@ -259,11 +273,13 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
     /// `Add(key1, key2, value)` (spec/21 §4.1), which throws on a duplicate in the
     /// other flavors.
     public func add(_ key1: TKey1, _ key2: TKey2, _ value: TValue) throws {
-        let key = CompositeKey(k1: key1, k2: key2)
-        guard data[key] == nil else {
-            throw ObservableDictionaryError.duplicateKey(key1: "\(key1)", key2: "\(key2)")
+        try ReactiveLibrary.refusing("add(_:_:_:)", .publication) {
+            let key = CompositeKey(k1: key1, k2: key2)
+            guard data[key] == nil else {
+                throw ObservableDictionaryError.duplicateKey(key1: "\(key1)", key2: "\(key2)")
+            }
+            internalAdd(key, key1: key1, key2: key2, value: value)
         }
-        internalAdd(key, key1: key1, key2: key2, value: value)
     }
 
     /// Remove the entry for `(key1, key2)`.
@@ -271,10 +287,16 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
     /// - Returns: `true` if found and removed, `false` if absent.
     @discardableResult
     public func delete(_ key1: TKey1, _ key2: TKey2) -> Bool {
+        ReactiveLibrary.trapping("delete(_:_:)", .publication) { removeEntry(key1, key2) }
+    }
+
+    /// The removal of `delete(_:_:)`, inside its library mutation.
+    private func removeEntry(_ key1: TKey1, _ key2: TKey2) -> Bool {
         let key = CompositeKey(k1: key1, k2: key2)
         guard let value = data[key] else { return false }
 
         data[key] = nil
+        _commitNative(["size"])
         // The position before the removal, captured at commit (COL-068).
         let index = keyOrder.firstIndex(of: key) ?? -1
         if index >= 0 {
@@ -296,11 +318,12 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
         itemRemovedSubject.send(
             DictionaryItemRemovedEvent(key1: key1, key2: key2, value: value))
         // 2. Hub publication (no-op when hub is nil).
-        hub?.send(
+        sendToHub {
             CollectionChangedMessage.forRemove(
                 sender: self, senderName: typeName,
                 item: DictionaryEntry(key1: key1, key2: key2, value: value),
-                index: index))
+                index: index)
+        }
         return true
     }
 
@@ -309,9 +332,15 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
     /// Does NOT fire per-entry `itemRemoved` events (COL-015); the clear is a
     /// single coarse-grained reset. An empty clear emits nothing.
     public func clear() {
+        ReactiveLibrary.trapping("clear()", .publication) { clearEntries() }
+    }
+
+    /// The clear of `clear()`, inside its library mutation.
+    private func clearEntries() {
         guard !data.isEmpty else { return }
         keyOrder.removeAll()
         data.removeAll()
+        _commitNative(["size"])
         version &+= 1
         key1Counts.removeAll()
         key2Counts.removeAll()
@@ -322,9 +351,10 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
         // 1. Local event first (COL-022 ordering).
         resetSubject.send(())
         // 2. Hub publication (no-op when hub is nil).
-        hub?.send(
+        sendToHub {
             CollectionChangedMessage<DictionaryEntry<TKey1, TKey2, TValue>>.forReset(
-                sender: self, senderName: typeName))
+                sender: self, senderName: typeName)
+        }
     }
 
     // MARK: - Enumeration
@@ -332,6 +362,7 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
     /// Entries in insertion order (COL-014). Each element is a labelled tuple
     /// `(key1, key2, value)`.
     public func entries() -> [(key1: TKey1, key2: TKey2, value: TValue)] {
+        _trackNative("size")
         var result: [(key1: TKey1, key2: TKey2, value: TValue)] = []
         result.reserveCapacity(keyOrder.count)
         for key in keyOrder {
@@ -348,6 +379,7 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
         // Capture the position now: a key-view or local subscriber may add another entry.
         let index = keyOrder.count - 1
         data[key] = value
+        _commitNative(["size"])
         version &+= 1
         let addVersion = version
 
@@ -367,11 +399,21 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
             DictionaryItemAddedEvent(key1: key1, key2: key2, value: value))
         // 2. Hub publication (no-op when hub is nil). Index is the insertion
         //    position in the order list.
-        hub?.send(
+        sendToHub {
             CollectionChangedMessage.forAdd(
                 sender: self, senderName: typeName,
                 item: DictionaryEntry(key1: key1, key2: key2, value: value),
-                index: currentIndex(of: key, capturedAt: index)))
+                index: currentIndex(of: key, capturedAt: index))
+        }
+    }
+
+    /// Sends `message()` to the hub, when there is one, after the sender's
+    /// producer flush (R9.8). The message is made after the flush, so it
+    /// reads the entries as they are then.
+    private func sendToHub(_ message: () -> any Message) {
+        guard let hub else { return }
+        ReactiveLibrary.flushSender(self)
+        hub.send(message())
     }
 
     /// The key pair's position now: a subscriber may have removed an entry or
@@ -469,5 +511,18 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
 extension ObservableDictionary: Sequence {
     public func makeIterator() -> IndexingIterator<[(key1: TKey1, key2: TKey2, value: TValue)]> {
         entries().makeIterator()
+    }
+}
+
+extension ObservableDictionary: ReactiveNativeObject {
+    /// `size` reads the dictionary's node; `keys1` and `keys2` read the
+    /// native node of their key list (R15.1, R15.3).
+    func _readDependency(_ name: String, recording: Bool) -> ReactiveReadDependency? {
+        switch name {
+        case "keys1": return keys1View._readDependency("count", recording: recording)
+        case "keys2": return keys2View._readDependency("count", recording: recording)
+        case "size": return _nativeDependency("size", recording: recording)
+        default: return nil
+        }
     }
 }

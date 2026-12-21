@@ -524,7 +524,8 @@ open class ComponentVMBase {
         guard _beginPropertyPublication() else { return }
         defer { _endPropertyPublication() }
         // R9.8: a send outside the graph comes after the queued announcements.
-        _libraryPublication { propertyChangedSubject.send(propertyName) }
+        // R15.3: the name's announcement node commits before the emission.
+        _libraryPublication(announcing: propertyName) { propertyChangedSubject.send(propertyName) }
     }
 
     /// Publishes one hub message followed by one VM-local property change for
@@ -545,13 +546,17 @@ open class ComponentVMBase {
     }
 
     /// The helper's publication, and `isCurrent`'s. When the graph did not
-    /// make the call, the queued announcements come first (R9.8).
+    /// make the call, the queued announcements come first (R9.8). The name's
+    /// announcement node commits before anything is delivered, also for the
+    /// graph's own announcement (R15.3, §6 question 1).
     private func _publishAdmittedPropertyChanged(_ propertyName: String) {
         defer {
             _endPropertyPublication()
         }
 
-        _libraryPublication(flushing: !_takeGraphEmission(propertyName)) {
+        _libraryPublication(
+            flushing: !_takeGraphEmission(propertyName), announcing: propertyName
+        ) {
             hub.send(
                 PropertyChangedMessage(
                     sender: self, senderName: name, propertyName: propertyName
@@ -581,6 +586,7 @@ open class ComponentVMBase {
         lifecycleLock.unlock()
         if shouldComplete {
             propertyChangedSubject.send(completion: .finished)
+            _releaseAnnouncementNodes()
         }
     }
 
@@ -2029,6 +2035,7 @@ open class ComponentVMBase {
             selectionTriggerSubject.send(completion: .finished)
             if shouldCompleteProperties {
                 propertyChangedSubject.send(completion: .finished)
+                _releaseAnnouncementNodes()
             }
         }
 

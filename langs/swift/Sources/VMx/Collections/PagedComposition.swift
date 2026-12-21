@@ -22,6 +22,12 @@
 // `FilteredCompositeVM` is an observed source through `init(sourceFiltered:pageSize:)`
 // (COL-085, ADR-0305).
 //
+// Registered reactive state (phase 3b, behind the internal switch): every
+// getter of the page state is a native node (R15.1). Each mutation is one
+// library mutation that commits the nodes it announces, and `count` with
+// `items`, before its first `propertyChanged` send (R15.2); inside an
+// evaluation frame it traps (R5.7). The page commands are #2140's.
+//
 
 import Combine
 
@@ -45,6 +51,8 @@ public final class PagedComposition<TVM>: Pageable {
     private var builtMoveToPreviousPageCommand: RelayCommand?
     private var builtMoveToNextPageCommand: RelayCommand?
     private var builtMoveToLastPageCommand: RelayCommand?
+    /// The native nodes (R15.1, ReactiveObjectNodes.swift).
+    var _reactiveNatives = ReactiveObjectNatives()
 
     // MARK: - Init
 
@@ -63,39 +71,46 @@ public final class PagedComposition<TVM>: Pageable {
     /// Items per page. Setting to `0` disables paging. Negative assignments
     /// clamp to `0`. Re-clamps `currentPageIndex` when the page count changes.
     public var pageSize: Int {
-        get { _pageSize }
+        get { _tracked("pageSize", _pageSize) }
         set {
-            // After dispose(), paging calls change no state and emit nothing (ADR-0214).
-            guard !_disposed else { return }
-            let clamped = max(0, newValue)
-            guard _pageSize != clamped else { return }
-            _pageSize = clamped
-            _currentPageIndex = clampIndex(_currentPageIndex)
-            _propertyChangedSubject.send("pageSize")
-            _propertyChangedSubject.send("isPagingEnabled")
-            _propertyChangedSubject.send("pageCount")
-            _propertyChangedSubject.send("currentPageIndex")
-            _propertyChangedSubject.send("items")
+            ReactiveLibrary.trapping("pageSize assignment", .publication) {
+                // After dispose(), paging calls change no state and emit nothing (ADR-0214).
+                guard !_disposed else { return }
+                let clamped = max(0, newValue)
+                guard _pageSize != clamped else { return }
+                _pageSize = clamped
+                _currentPageIndex = clampIndex(_currentPageIndex)
+                _commitNative([
+                    "pageSize", "isPagingEnabled", "pageCount", "currentPageIndex", "items",
+                    "count",
+                ])
+                _propertyChangedSubject.send("pageSize")
+                _propertyChangedSubject.send("isPagingEnabled")
+                _propertyChangedSubject.send("pageCount")
+                _propertyChangedSubject.send("currentPageIndex")
+                _propertyChangedSubject.send("items")
+            }
         }
     }
 
     /// Zero-based index of the currently visible page. Assignments outside
     /// `[0, pageCount - 1]` are clamped to the nearest bound.
     public var currentPageIndex: Int {
-        get { _currentPageIndex }
+        get { _tracked("currentPageIndex", _currentPageIndex) }
         set {
-            guard !_disposed else { return }
-            let clamped = clampIndex(newValue)
-            guard _currentPageIndex != clamped else { return }
-            _currentPageIndex = clamped
-            _propertyChangedSubject.send("currentPageIndex")
-            _propertyChangedSubject.send("items")
+            ReactiveLibrary.trapping("currentPageIndex assignment", .publication) {
+                guard !_disposed else { return }
+                movePage(to: clampIndex(newValue))
+            }
         }
     }
 
     /// `ceil(sourceCount / pageSize)` when paging is enabled (0 when source
     /// is empty); `1` when paging is disabled (`pageSize == 0`).
-    public var pageCount: Int {
+    public var pageCount: Int { _tracked("pageCount", _pageCount) }
+
+    /// `pageCount`, untracked.
+    private var _pageCount: Int {
         if _pageSize == 0 { return 1 }
         let n = _source.count
         if n == 0 { return 0 }
@@ -105,46 +120,44 @@ public final class PagedComposition<TVM>: Pageable {
     }
 
     /// `true` when `pageSize > 0`.
-    public var isPagingEnabled: Bool { _pageSize > 0 }
+    public var isPagingEnabled: Bool { _tracked("isPagingEnabled", _pageSize > 0) }
 
     /// Sets `currentPageIndex` to `0`. No-op when already at the first page.
     public func moveToFirstPage() {
-        guard !_disposed else { return }
-        guard _currentPageIndex != 0 else { return }
-        _currentPageIndex = 0
-        _propertyChangedSubject.send("currentPageIndex")
-        _propertyChangedSubject.send("items")
+        ReactiveLibrary.trapping("moveToFirstPage()", .publication) {
+            guard !_disposed else { return }
+            movePage(to: 0)
+        }
     }
 
     /// Decrements `currentPageIndex`. No-op when already at `0`.
     public func moveToPreviousPage() {
-        guard !_disposed else { return }
-        guard _currentPageIndex > 0 else { return }
-        _currentPageIndex -= 1
-        _propertyChangedSubject.send("currentPageIndex")
-        _propertyChangedSubject.send("items")
+        ReactiveLibrary.trapping("moveToPreviousPage()", .publication) {
+            guard !_disposed else { return }
+            guard _currentPageIndex > 0 else { return }
+            movePage(to: _currentPageIndex - 1)
+        }
     }
 
     /// Increments `currentPageIndex`. No-op when already at `pageCount - 1`
     /// or when `pageCount == 0` (empty source).
     public func moveToNextPage() {
-        guard !_disposed else { return }
-        let last = pageCount - 1
-        guard _currentPageIndex < last else { return }
-        _currentPageIndex += 1
-        _propertyChangedSubject.send("currentPageIndex")
-        _propertyChangedSubject.send("items")
+        ReactiveLibrary.trapping("moveToNextPage()", .publication) {
+            guard !_disposed else { return }
+            guard _currentPageIndex < _pageCount - 1 else { return }
+            movePage(to: _currentPageIndex + 1)
+        }
     }
 
     /// Sets `currentPageIndex` to `pageCount - 1`. No-op when already last
     /// or when `pageCount == 0` (empty source).
     public func moveToLastPage() {
-        guard !_disposed else { return }
-        let last = pageCount - 1
-        guard _currentPageIndex < last else { return }
-        _currentPageIndex = last
-        _propertyChangedSubject.send("currentPageIndex")
-        _propertyChangedSubject.send("items")
+        ReactiveLibrary.trapping("moveToLastPage()", .publication) {
+            guard !_disposed else { return }
+            let last = _pageCount - 1
+            guard _currentPageIndex < last else { return }
+            movePage(to: last)
+        }
     }
 
     // MARK: - Page commands (COL-086)
@@ -207,7 +220,10 @@ public final class PagedComposition<TVM>: Pageable {
     ///
     /// Returns all source items when paging is disabled (`pageSize == 0`).
     /// Returns an empty array when the source is empty.
-    public var items: [TVM] {
+    public var items: [TVM] { _tracked("items", pageItems) }
+
+    /// `items`, untracked.
+    private var pageItems: [TVM] {
         if _pageSize == 0 { return _source }
         if _source.isEmpty { return [] }
         // currentPageIndex is clamped to [0, pageCount - 1], so start <= count - 1
@@ -219,7 +235,7 @@ public final class PagedComposition<TVM>: Pageable {
     }
 
     /// Number of items on the current page (not the total source count).
-    public var count: Int { items.count }
+    public var count: Int { _tracked("count", pageItems.count) }
 
     /// Publisher that emits a property name whenever that property changes.
     public var propertyChanged: AnyPublisher<String, Never> {
@@ -233,32 +249,53 @@ public final class PagedComposition<TVM>: Pageable {
     /// compose filter-then-page semantics (COL-021). After `dispose()` the
     /// call changes nothing (ADR-0214).
     public func setSource(_ newSource: [TVM]) {
-        guard !_disposed else { return }
-        _source = newSource
-        let clamped = clampIndex(_currentPageIndex)
-        let indexChanged = clamped != _currentPageIndex
-        if indexChanged { _currentPageIndex = clamped }
-        _propertyChangedSubject.send("pageCount")
-        if indexChanged { _propertyChangedSubject.send("currentPageIndex") }
-        _propertyChangedSubject.send("items")
+        ReactiveLibrary.trapping("setSource(_:)", .publication) {
+            guard !_disposed else { return }
+            _source = newSource
+            let clamped = clampIndex(_currentPageIndex)
+            let indexChanged = clamped != _currentPageIndex
+            if indexChanged { _currentPageIndex = clamped }
+            _commitNative(
+                indexChanged
+                    ? ["pageCount", "currentPageIndex", "items", "count"]
+                    : ["pageCount", "items", "count"])
+            _propertyChangedSubject.send("pageCount")
+            if indexChanged { _propertyChangedSubject.send("currentPageIndex") }
+            _propertyChangedSubject.send("items")
+        }
     }
 
     /// Detaches source observation, disposes the page commands that were read,
     /// and completes `propertyChanged`. Idempotent. After disposal, `pageSize`
     /// and `currentPageIndex` writes, the four move calls and `setSource(_:)`
     /// change no state and emit nothing. Reads keep the last page (ADR-0214).
+    /// Inside an evaluation frame it traps (R5.7); the native nodes are
+    /// dropped (R15.1).
     public func dispose() {
-        guard !_disposed else { return }
-        _disposed = true
-        _sourceCancellables.removeAll()
-        builtMoveToFirstPageCommand?.dispose()
-        builtMoveToPreviousPageCommand?.dispose()
-        builtMoveToNextPageCommand?.dispose()
-        builtMoveToLastPageCommand?.dispose()
-        _propertyChangedSubject.send(completion: .finished)
+        ReactiveLibrary.trapping("dispose()", .call) {
+            guard !_disposed else { return }
+            _disposed = true
+            _sourceCancellables.removeAll()
+            builtMoveToFirstPageCommand?.dispose()
+            builtMoveToPreviousPageCommand?.dispose()
+            builtMoveToNextPageCommand?.dispose()
+            builtMoveToLastPageCommand?.dispose()
+            _propertyChangedSubject.send(completion: .finished)
+            _releaseNativeNodes()
+        }
     }
 
     // MARK: - Private helpers
+
+    /// Moves to the clamped page `index`, unless it is current. The native
+    /// nodes commit before the first send (R15.2).
+    private func movePage(to index: Int) {
+        guard _currentPageIndex != index else { return }
+        _currentPageIndex = index
+        _commitNative(["currentPageIndex", "items", "count"])
+        _propertyChangedSubject.send("currentPageIndex")
+        _propertyChangedSubject.send("items")
+    }
 
     /// Re-evaluates the page commands when the page index or the page count
     /// changes. Other notifications, such as `items` alone, do not raise.
@@ -287,11 +324,15 @@ public final class PagedComposition<TVM>: Pageable {
     /// Clamps `index` to `[0, max(0, pageCount - 1)]`.
     /// When `pageCount == 0` (empty source + paging enabled), index stays at 0.
     private func clampIndex(_ index: Int) -> Int {
-        let maxIndex = max(0, pageCount - 1)
+        let maxIndex = max(0, _pageCount - 1)
         if index < 0 { return 0 }
         if index > maxIndex { return maxIndex }
         return index
     }
+}
+
+extension PagedComposition: ReactiveNamedNatives {
+    static var _reactiveNativeNames: [String: String] { ReactiveNatives.paged }
 }
 
 extension PagedComposition where TVM: ComponentVMBase {

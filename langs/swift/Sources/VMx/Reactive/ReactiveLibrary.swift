@@ -8,8 +8,9 @@
 // (library operations run untracked and are refused inside evaluation
 // frames), R5.8 (deliveries run untracked), R15.2 (one write per library
 // mutation; a publication holds the drain), R16.7 and R17.4. The view-model
-// classes open these scopes at their operations and send paths; the native
-// nodes are in NativeNodes.swift.
+// classes (phase 3a) and the other library classes (phase 3b) open these
+// scopes at their operations and send paths; the native nodes are in
+// NativeNodes.swift and ReactiveObjectNodes.swift.
 //
 // The switch (proposal §7.1) is off by default. Then every scope runs its
 // body directly, no getter records a read and no operation is refused, so the
@@ -98,13 +99,39 @@ enum ReactiveLibrary {
     /// Runs `body` in a scope of `kind`. Call it holding no library lock:
     /// the scope may settle and drain when it closes.
     static func run<T>(_ kind: Kind, _ body: () throws -> T) rethrows -> T {
-        let scope = begin(kind)
+        let scope = begin(kind, tracking: Reactive.nativeTracking)
         defer { end(scope) }
         return try body()
     }
 
-    private static func begin(_ kind: Kind) -> Scope {
-        guard Reactive.nativeTracking else { return Scope(thread: nil, kind: kind, tracker: nil) }
+    /// A library operation that cannot throw, `operation`: inside an
+    /// evaluation frame it traps before it runs (R5.7, R16.7, §4.5);
+    /// otherwise `body` runs in a scope of `kind`. It reads the switch once.
+    static func trapping<T>(
+        _ operation: String, _ kind: Kind, _ body: () throws -> T
+    ) rethrows -> T {
+        guard Reactive.nativeTracking else { return try body() }
+        if let refusal = Reactive.writeRefusal(operation) {
+            preconditionFailure(refusal.description)
+        }
+        let scope = begin(kind, tracking: true)
+        defer { end(scope) }
+        return try body()
+    }
+
+    /// A library operation that can throw, `operation`: inside an evaluation
+    /// frame it throws the refusal before it runs (R5.7, R16.7); otherwise
+    /// `body` runs in a scope of `kind`. It reads the switch once.
+    static func refusing<T>(_ operation: String, _ kind: Kind, _ body: () throws -> T) throws -> T {
+        guard Reactive.nativeTracking else { return try body() }
+        if let refusal = Reactive.writeRefusal(operation) { throw refusal }
+        let scope = begin(kind, tracking: true)
+        defer { end(scope) }
+        return try body()
+    }
+
+    private static func begin(_ kind: Kind, tracking: Bool) -> Scope {
+        guard tracking else { return Scope(thread: nil, kind: kind, tracker: nil) }
         let thread = ReactiveThread.current
         let scope = Scope(thread: thread, kind: kind, tracker: thread.tracker)
         thread.tracker = nil
@@ -130,6 +157,35 @@ enum ReactiveLibrary {
         }
         if settle { ReactiveSettle.settle() }
         if drain { ReactiveDrain.drain() }
+    }
+
+    /// Commits `nodes`, native or announcement nodes, at their publication
+    /// point, before anything is delivered (R15.2). It only marks the
+    /// dependents; the library operation around it settles them, so call it
+    /// inside one. It takes only the graph lock.
+    ///
+    /// Inside an evaluation frame a `publication` (an explicit republish or a
+    /// helper call) commits nothing (R16.7; Swift has no stream-fed route to
+    /// report on, §4.7). Any other library change that runs there, such as a
+    /// lazy children factory, is marked when the outermost evaluation
+    /// returns.
+    static func commitNative(_ nodes: [ReactiveVersion], publication: Bool = false) {
+        guard !nodes.isEmpty else { return }
+        guard ReactiveTracking.isEvaluating else {
+            ReactiveSettle.markNative(nodes)
+            return
+        }
+        if !publication { ReactiveThread.current.deferredNative += nodes }
+    }
+
+    /// Producer order (R9.8) at a send of a library object that is not a
+    /// view-model (`FormVM`, the serviced collections, `ObservableDictionary`):
+    /// the queued announcements of the message's sender are delivered first.
+    /// Such a sender queues none, so the flush costs one lookup; R9.8 names
+    /// these send paths, so they call it.
+    static func flushSender(_ sender: AnyObject) {
+        guard Reactive.nativeTracking else { return }
+        ReactiveDrain.flushProducer(sender)
     }
 
     /// Marks the native nodes that library changes committed inside the

@@ -11,6 +11,12 @@ import Combine
 // after the lock is released, so a subscriber may call `take()` or a mark
 // without deadlocking.
 //
+// Registered reactive state (phase 3b, behind the internal switch): `count`
+// and `isEmpty` read one native node, `count` (R15.1). A mark or a take that
+// changes the number of pending keys is one library mutation that commits it
+// after the lock is released and before `pending` delivers (R15.2); inside an
+// evaluation frame each one traps (R5.7).
+//
 import Foundation
 
 /// The changes taken from a `ChangeSet`, each list in the set's order.
@@ -52,21 +58,19 @@ public final class ChangeSet<Key: Hashable>: @unchecked Sendable {
     private var entries: [Key: Entry] = [:]
     private var lastSequence: UInt64 = 0
     private var disposed = false
+    /// The native node `count` (R15.1, ReactiveObjectNodes.swift).
+    var _reactiveNatives = ReactiveObjectNatives()
 
     public init() {}
 
     /// Number of keys with a pending change.
     public var count: Int {
-        return lock.withLock {
-            return entries.count
-        }
+        _tracked("count", lock.withLock { entries.count })
     }
 
     /// `true` when no key has a pending change.
     public var isEmpty: Bool {
-        return lock.withLock {
-            return entries.isEmpty
-        }
+        _tracked("count", lock.withLock { entries.isEmpty })
     }
 
     /// Emits once each time a mark makes an empty set non-empty. Hot, without
@@ -77,26 +81,30 @@ public final class ChangeSet<Key: Hashable>: @unchecked Sendable {
 
     /// Marks `key` as added since the last take.
     public func markAdded(_ key: Key) {
-        mark(key, .added)
+        ReactiveLibrary.trapping("markAdded(_:)", .publication) { mark(key, .added) }
     }
 
     /// Marks `key` as changed since the last take.
     public func markChanged(_ key: Key) {
-        mark(key, .changed)
+        ReactiveLibrary.trapping("markChanged(_:)", .publication) { mark(key, .changed) }
     }
 
     /// Marks `key` as removed since the last take.
     public func markRemoved(_ key: Key) {
-        mark(key, .removed)
+        ReactiveLibrary.trapping("markRemoved(_:)", .publication) { mark(key, .removed) }
     }
 
     /// Returns the pending changes and empties the set. Later marks belong
     /// to the next take.
     public func take() -> ChangeSetDiff<Key> {
-        lock.lock()
-        let taken = entries
-        entries.removeAll()
-        lock.unlock()
+        let taken = ReactiveLibrary.trapping("take()", .mutation) { () -> [Key: Entry] in
+            lock.lock()
+            let taken = entries
+            entries.removeAll()
+            lock.unlock()
+            if !taken.isEmpty { _commitNative(["count"]) }
+            return taken
+        }
 
         var added: [Key] = []
         var changed: [Key] = []
@@ -114,17 +122,25 @@ public final class ChangeSet<Key: Hashable>: @unchecked Sendable {
     /// Clears the pending changes and completes `pending`. A second call has
     /// no effect.
     public func dispose() {
-        lock.lock()
-        if disposed {
+        ReactiveLibrary.trapping("dispose()", .mutation) {
+            lock.lock()
+            if disposed {
+                lock.unlock()
+                return
+            }
+            disposed = true
+            let hadEntries = !entries.isEmpty
+            entries.removeAll()
             lock.unlock()
-            return
+            if hadEntries { _commitNative(["count"]) }
+            pendingSubject.send(completion: .finished)
+            _releaseNativeNodes()
         }
-        disposed = true
-        entries.removeAll()
-        lock.unlock()
-        pendingSubject.send(completion: .finished)
     }
 
+    /// One mark, inside its library mutation: the native node `count`
+    /// commits when the number of pending keys changes, after the lock is
+    /// released and before `pending` delivers (R15.2).
     private func mark(_ key: Key, _ mark: Kind) {
         lock.lock()
         if disposed {
@@ -136,6 +152,7 @@ public final class ChangeSet<Key: Hashable>: @unchecked Sendable {
             guard let next = Self.coalesce(existing.kind, mark) else {
                 entries[key] = nil
                 lock.unlock()
+                _commitNative(["count"])
                 return
             }
             if next != existing.kind {
@@ -148,6 +165,7 @@ public final class ChangeSet<Key: Hashable>: @unchecked Sendable {
         lastSequence &+= 1
         entries[key] = Entry(kind: mark, sequence: lastSequence)
         lock.unlock()
+        _commitNative(["count"])
         if wasEmpty {
             pendingSubject.send()
         }
@@ -171,4 +189,8 @@ public final class ChangeSet<Key: Hashable>: @unchecked Sendable {
             return .removed
         }
     }
+}
+
+extension ChangeSet: ReactiveNamedNatives {
+    static var _reactiveNativeNames: [String: String] { ReactiveNatives.changes }
 }
