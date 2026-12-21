@@ -7,9 +7,9 @@ namespace VMx.Internal;
 
 /// <summary>
 /// The membership-transaction state, the deferred batch <c>Reset</c>, the
-/// member index and the single-child attach body that a composite and a group
-/// share (spec/06 §4.1 to §4.3, spec/07 §1.1 and §5, ADR-0122, ADR-0187,
-/// ADR-0218, ADR-0266). Every field is guarded by the owner's
+/// member index and the child and population attach bodies that a composite
+/// and a group share (spec/06 §4.1 to §4.3, spec/07 §1.1 and §5, ADR-0122,
+/// ADR-0187, ADR-0218, ADR-0266). Every field is guarded by the owner's
 /// <c>_membershipGate</c>, which the unit uses and never replaces; the unit
 /// takes no lock of its own. Only composites pass the optional hooks: the
 /// staged-flag reset (<c>onRelease</c>) and the <c>Current</c> publication
@@ -331,14 +331,19 @@ internal sealed class MembershipTransaction<TOwner, VM>
     }
 
     /// <summary>
-    /// The one attach body of an add and an insert (spec/06 §4.2, §4.3; ADR-0218).
-    /// <paramref name="placeLocked"/> runs under the gate: it places the child in
-    /// the list and returns the index it now sits at. A composite passes its
-    /// admission steps as callbacks: <paramref name="stageLocked"/> marks the
-    /// attached child uncommitted, <paramref name="unstageLocked"/> clears that
-    /// mark on rollback, and <paramref name="admitAfterCommit"/> admits the child
-    /// once the old parent's detach commits. A group passes none of them.
+    /// The one attach body of an add, an insert and a replacement (spec/06
+    /// §4.2, §4.3; ADR-0218). <paramref name="placeLocked"/> runs under the
+    /// gate: it places the child in the list and returns the index it now sits
+    /// at. A composite passes its admission steps as callbacks:
+    /// <paramref name="stageLocked"/> marks the attached child uncommitted,
+    /// <paramref name="unstageLocked"/> clears that mark on rollback, and
+    /// <paramref name="admitAfterCommit"/> admits the child once the old
+    /// parent's detach commits. A group passes none of them.
     /// <paramref name="failureMessage"/> is the owner's rollback failure text.
+    /// A replacement also passes <paramref name="undoLocked"/>, which the
+    /// rollback runs under the gate in place of removing the attached child,
+    /// and <paramref name="publish"/>, which runs with the index in place of
+    /// the single <c>Add</c> raise.
     /// </summary>
     internal void Attach(
         VM item,
@@ -346,7 +351,9 @@ internal sealed class MembershipTransaction<TOwner, VM>
         Action<VM>? stageLocked,
         Action? unstageLocked,
         Action? admitAfterCommit,
-        string failureMessage)
+        string failureMessage,
+        Action<VM>? undoLocked = null,
+        Action<int>? publish = null)
     {
         ThrowHelper.ThrowIfNull(item, nameof(item));
         LateChildStarts.Record? record = null;
@@ -376,14 +383,19 @@ internal sealed class MembershipTransaction<TOwner, VM>
                 var rollbackFailures = new List<Exception>();
                 lock (_gate)
                 {
-                    var attachedIndex = attached
-                        ? _children.FindIndex(child => ReferenceEquals(child, item))
-                        : -1;
-                    if (attachedIndex >= 0)
+                    if (undoLocked is not null)
+                        undoLocked(item);
+                    else
                     {
-                        _children.RemoveAt(attachedIndex);
-                        IndexRemove(item);
-                        item.SetParent(null);
+                        var attachedIndex = attached
+                            ? _children.FindIndex(child => ReferenceEquals(child, item))
+                            : -1;
+                        if (attachedIndex >= 0)
+                        {
+                            _children.RemoveAt(attachedIndex);
+                            IndexRemove(item);
+                            item.SetParent(null);
+                        }
                     }
                     unstageLocked?.Invoke();
                     _lateStarts.Remove(item, record);
@@ -404,8 +416,11 @@ internal sealed class MembershipTransaction<TOwner, VM>
                 {
                     // Admitted after the old parent's detach commit (COMP-006).
                     admitAfterCommit?.Invoke();
-                    _raise(new NotifyCollectionChangedEventArgs(
-                        NotifyCollectionChangedAction.Add, item, index));
+                    if (publish is not null)
+                        publish(index);
+                    else
+                        _raise(new NotifyCollectionChangedEventArgs(
+                            NotifyCollectionChangedAction.Add, item, index));
                 });
             }
             catch
@@ -417,5 +432,128 @@ internal sealed class MembershipTransaction<TOwner, VM>
         }
         // The start record ends after the transaction, on success or failure (ADR-0218 rule 4).
         finally { LateChildStarts.Finish(record); }
+    }
+
+    /// <summary>
+    /// The one factory-population body (spec/06 §4.2, §6; ADR-0218): one
+    /// transaction, one parent transfer per candidate, one locked section that
+    /// places them all, their constructions through
+    /// <paramref name="constructChild"/>, and one compensation pass when a step
+    /// fails. A composite passes its staging as callbacks:
+    /// <paramref name="stageLocked"/> marks the population uncommitted,
+    /// <paramref name="unstageLocked"/> clears that mark on rollback, and
+    /// <paramref name="admitAfterCommit"/> admits it once the old parents'
+    /// detaches commit. <paramref name="afterFailure"/> runs last on a failure,
+    /// after the rollback or when the transaction cannot begin, with whether a
+    /// child hook started. A group passes none of them.
+    /// </summary>
+    internal void AttachPopulation(
+        VM[] candidates,
+        Action<VM> constructChild,
+        Action? stageLocked,
+        Action? unstageLocked,
+        Action? admitAfterCommit,
+        Action? onCommitted,
+        Func<VM, int> indexOf,
+        Action<bool>? afterFailure,
+        string failureMessage)
+    {
+        try { BeginMembershipTransaction(); }
+        catch
+        {
+            afterFailure?.Invoke(false);
+            throw;
+        }
+        var transfers = new List<ParentTransferToken?>();
+        var originalStatuses = new List<ConstructionStatus>();
+        var hooksStarted = false;
+        try
+        {
+            using (ComponentOwnership.BeginReservationBatch(candidates))
+            {
+                foreach (var child in candidates)
+                {
+                    var transfer = ComponentOwnership.BeginTransfer(child, _owner);
+                    transfers.Add(transfer);
+                    originalStatuses.Add(child.Status);
+                }
+            }
+            lock (_gate)
+            {
+                EnsureTransactionCanContinueLocked();
+                foreach (var child in candidates)
+                {
+                    IndexAdd(child);
+                    _children.Add(child);
+                    child.SetParent(_owner);
+                }
+                stageLocked?.Invoke();
+            }
+
+            // Populate the complete snapshot before invoking hooks, but never
+            // execute user lifecycle code while holding the membership gate.
+            hooksStarted = true;
+            foreach (var child in candidates) constructChild(child);
+            lock (_gate) EnsureTransactionCanContinueLocked();
+        }
+        catch (Exception originalError)
+        {
+            var rollbackFailures = new List<Exception>();
+            for (var candidateIndex = candidates.Length - 1; candidateIndex >= 0; candidateIndex--)
+            {
+                if (candidateIndex >= originalStatuses.Count) continue;
+                var child = candidates[candidateIndex];
+                lock (_gate)
+                {
+                    var attached = _children.FindIndex(item => ReferenceEquals(item, child));
+                    if (attached >= 0)
+                    {
+                        _children.RemoveAt(attached);
+                        IndexRemove(child);
+                    }
+                }
+                var originalStatus = originalStatuses[candidateIndex];
+                CompensateAttempt(child, originalStatus, rollbackFailures, detachFromOwner: true);
+            }
+            if (unstageLocked is not null)
+                lock (_gate) unstageLocked();
+            try
+            {
+                for (var index = transfers.Count - 1; index >= 0; index--)
+                {
+                    try { transfers[index]?.Rollback(); }
+                    catch (Exception error) { rollbackFailures.Add(error); }
+                }
+            }
+            finally { EndMembershipTransaction(propagateDisposeFailure: false); }
+            afterFailure?.Invoke(hooksStarted);
+            if (rollbackFailures.Count > 0)
+                throw new AggregateException(
+                    failureMessage,
+                    new[] { originalError }.Concat(rollbackFailures));
+            throw;
+        }
+        try
+        {
+            ComponentOwnership.CommitThenPublish(transfers, () =>
+            {
+                // Admitted after the old parents' detach commits (COMP-006).
+                admitAfterCommit?.Invoke();
+                onCommitted?.Invoke();
+                foreach (var child in candidates)
+                {
+                    var index = indexOf(child);
+                    if (index >= 0)
+                        _raise(new NotifyCollectionChangedEventArgs(
+                            NotifyCollectionChangedAction.Add, child, index));
+                }
+            });
+        }
+        catch
+        {
+            EndMembershipTransaction(propagateDisposeFailure: false);
+            throw;
+        }
+        EndMembershipTransaction();
     }
 }
