@@ -7,6 +7,10 @@ import { isUnset } from "../builders/required.js";
 import { NOT_SET, patchState } from "../builders/builderState.js";
 import { AggregateParent, replaceAggregateSlots, type AggregateVMInit } from "./ownership.js";
 import { disposeBestEffort } from "../components/disposal.js";
+import { markLibraryClass } from "../reactive/library.js";
+
+/** Set once the first instance has marked this library class for registered reactive state (R3.3). */
+let libraryClassMarked = false;
 
 /**
  * AggregateVM1<VM1> — arity-1 aggregate viewmodel.
@@ -27,6 +31,10 @@ export class AggregateVM1<VM1 extends ComponentVMBase> extends ComponentVMBase {
   constructor(opts: AggregateVMInit & { component1: () => VM1 });
   constructor(opts: AggregateVMInit & ({ factory1: () => VM1 } | { component1: () => VM1 })) {
     super(opts);
+    libraryClassMarked ||= markLibraryClass(
+      AggregateVM1.prototype,
+      (vm: AggregateVM1<ComponentVMBase>) => vm.components(),
+    );
     this.#aggregateParent = new AggregateParent(this, () => this.components());
     if ("component1" in opts) {
       this.#factory1 = opts.component1;

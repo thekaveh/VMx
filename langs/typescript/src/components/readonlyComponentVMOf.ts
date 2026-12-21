@@ -7,6 +7,10 @@ import { NullDispatcher } from "../services/nullDispatcher.js";
 import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
 import { NOT_SET, patchState } from "../builders/builderState.js";
+import { markLibraryClass } from "../reactive/library.js";
+
+/** Set once the first instance has marked this library class for registered reactive state (R3.3). */
+let libraryClassMarked = false;
 
 /**
  * ReadonlyComponentVMOf<M> — readonly modeled leaf viewmodel.
@@ -32,6 +36,7 @@ export class ReadonlyComponentVMOf<M> extends ComponentVMBase {
     background?: boolean;
   }) {
     super(opts);
+    libraryClassMarked ||= markLibraryClass(ReadonlyComponentVMOf.prototype);
     this.#model = opts.model;
     this.#modeledHint = (opts.modeledHinter ?? (() => ""))(opts.model);
   }

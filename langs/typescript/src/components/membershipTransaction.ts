@@ -17,6 +17,7 @@ import {
 import { enterSelectionScope, leaveSelectionScope } from "./selectionInputScope.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
 import { reportUnhandled } from "../services/reportUnhandled.js";
+import { activateAttached } from "../reactive/activation.js";
 
 /** The error of a structural change inside an open membership transaction (spec/06 §4.3 rule 4). */
 export function transactionInProgress(): Error {
@@ -249,7 +250,9 @@ export interface PopulationSteps<VM extends ComponentVMBase> extends AttachSteps
  * fails. Otherwise it commits the transfer and admits the staged child.
  *
  * The caller has begun the transaction and publishes the change. Returns the
- * failure of the transfer commit, or `undefined`.
+ * failure of the transfer commit, or `undefined`. The committed child of an
+ * activated container is activated before that change send, also when the
+ * transfer commit failed (trigger (c) of registered reactive state, R4.2).
  */
 export function attachChild<VM extends ComponentVMBase>(
   tx: MembershipTransaction,
@@ -285,6 +288,7 @@ export function attachChild<VM extends ComponentVMBase>(
   const commitError = captureParentTransferCommit(transfer);
   // Admitted after the old parent's detach commit (COMP-006, spec/06 §4.3 rule 2).
   steps.admit?.();
+  activateAttached(steps.owner, [child]);
   return commitError;
 }
 
@@ -296,7 +300,9 @@ export function attachChild<VM extends ComponentVMBase>(
  * first compensation failure; the transfers are then rolled back, last first.
  *
  * The caller has begun the transaction and publishes the change. Returns the
- * first failure of the transfer commits, or `undefined`.
+ * first failure of the transfer commits, or `undefined`. The committed children
+ * of an activated container are activated before that change send (trigger (c)
+ * of registered reactive state, R4.2).
  */
 export function attachPopulation<VM extends ComponentVMBase>(
   tx: MembershipTransaction,
@@ -358,5 +364,6 @@ export function attachPopulation<VM extends ComponentVMBase>(
   }
   // Admitted after the old parents' detach commits (COMP-006, spec/06 §4.3 rule 2).
   steps.admit?.();
+  activateAttached(steps.owner, children);
   return commitError;
 }

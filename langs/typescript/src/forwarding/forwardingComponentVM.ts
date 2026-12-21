@@ -5,6 +5,7 @@ import { RelayCommand } from "../commands/relayCommand.js";
 import type { IMessageHub } from "../services/messageHub.js";
 import { ComponentVMBase, type IOwningParentVM } from "../components/componentVMBase.js";
 import { NullDispatcher } from "../services/nullDispatcher.js";
+import { markLibraryClass } from "../reactive/library.js";
 import { forwardingParentOf, setForwardingParent } from "./forwardingParents.js";
 import { ForwardingVMBase } from "./forwardingVMBase.js";
 
@@ -15,6 +16,9 @@ function requireComponentVMBase(wrapped: unknown, action: string): ComponentVMBa
   }
   return wrapped;
 }
+
+/** Set once the first instance has marked this library class for registered reactive state (R3.3). */
+let libraryClassMarked = false;
 
 /**
  * ForwardingComponentVM<M> — forwarding decorator for IComponentVMOf<M>.
@@ -34,6 +38,7 @@ export class ForwardingComponentVM<M> extends ForwardingVMBase implements ICompo
       hub: wrapped.hub,
       dispatcher: NullDispatcher.INSTANCE,
     });
+    libraryClassMarked ||= markLibraryClass(ForwardingComponentVM.prototype);
     this._wrapped = wrapped;
   }
 

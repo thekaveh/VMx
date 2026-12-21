@@ -38,6 +38,8 @@ import type {
   ObservableMembershipSource,
 } from "../collections/index.js";
 import type { Subscription } from "rxjs";
+import { startDisposal } from "../reactive/activation.js";
+import { markLibraryClass } from "../reactive/library.js";
 
 /**
  * A selection call can receive `null` or `undefined` from untyped code. It is
@@ -51,6 +53,9 @@ function isAbsent(vm: unknown): vm is null | undefined {
 function nameOf(vm: ComponentVMBase | null | undefined): string {
   return isAbsent(vm) ? String(vm) : vm.name;
 }
+
+/** Set once the first instance has marked this library class for registered reactive state (R3.3). */
+let libraryClassMarked = false;
 
 /**
  * CompositeVMBase — abstract base for all CompositeVM variants.
@@ -134,6 +139,10 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     onCurrentChanged?: ((vm: VM | null) => void) | null;
   }) {
     super(opts);
+    libraryClassMarked ||= markLibraryClass(
+      CompositeVMBase.prototype,
+      (vm: CompositeVMBase<ComponentVMBase>) => vm._children,
+    );
     this.#asyncSelection = opts.asyncSelection ?? false;
     this.#autoConstructOnAdd = opts.autoConstructOnAdd ?? false;
     this.#destructOrder = requireChildOrder(opts.destructOrder ?? "insertion");
@@ -627,6 +636,8 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
 
   override dispose(): void {
     if (this.#membership.disposeRequested) return;
+    // R13.3 step 1 of registered reactive state starts at this call, also when the rest is deferred.
+    startDisposal(this);
     // spec/06 §4.2 and §4.3 rule 5: a disposal requested during a membership
     // transaction or a current publication is deferred. The flag stays set
     // until this call admits the disposal, so no transaction and no non-null

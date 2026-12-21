@@ -23,6 +23,8 @@ import type { IMessageHub } from "../services/messageHub.js";
 import type { IDispatcher } from "../services/dispatcher.js";
 import { MessageHub } from "../services/messageHub.js";
 import { RxDispatcher } from "../services/dispatcher.js";
+import { activateAttached } from "../reactive/activation.js";
+import { markLibraryClass } from "../reactive/library.js";
 
 /** Options for constructing a HierarchicalVM node. */
 export interface HierarchicalVMOptions<TModel, TVM> {
@@ -129,6 +131,9 @@ interface InvalidationFrame<TVM> {
   readonly live: boolean;
 }
 
+/** Set once the first instance has marked this library class for registered reactive state (R3.3). */
+let libraryClassMarked = false;
+
 /**
  * Abstract recursive tree ViewModel. Concrete subclasses must satisfy the
  * recursive generic constraint: `class MyNode extends HierarchicalVM<MyModel, MyNode>`.
@@ -177,6 +182,10 @@ export abstract class HierarchicalVM<
       hub,
       dispatcher,
     });
+    libraryClassMarked ||= markLibraryClass(
+      HierarchicalVM.prototype,
+      (vm: HierarchicalVM<unknown, never>) => vm.#children,
+    );
     this.#model = opts.model;
     this.#childrenFactory = opts.childrenFactory;
     this.#eagerChildren = opts.eagerChildren ?? false;
@@ -262,10 +271,7 @@ export abstract class HierarchicalVM<
 
   /** The ordered list of child nodes (lazily materialized by default). */
   get children(): readonly TVM[] {
-    if (this.#children === null) {
-      this.#children = this.#materializeChildren();
-    }
-    return this.#children;
+    return this.#requireChildren();
   }
 
   /**
@@ -425,6 +431,9 @@ export abstract class HierarchicalVM<
       this.#treeRoot().#parkedAttachItems.push(...child.#parkedAttachItems);
       child.#parkedAttachItems = [];
     }
+    // Trigger (c) of registered reactive state: the linked child of an activated node is activated before the
+    // structure message (R4.2).
+    activateAttached(this, [child]);
     this._hub.send(
       new TreeStructureChangedMessage(
         this.#self,
@@ -938,9 +947,12 @@ export abstract class HierarchicalVM<
   }
 
   #ensureChildrenMaterialized(): void {
-    if (this.#children === null) {
-      this.#children = this.#materializeChildren();
-    }
+    if (this.#children !== null) return;
+    const children = this.#materializeChildren();
+    this.#children = children;
+    // Trigger (c) of registered reactive state: the children of an activated node are activated after the
+    // assignment, so a baseline that reads `children` does not call the factory again (R4.2).
+    activateAttached(this, children);
   }
 
   /** Materialize if needed and return the non-null children list. */

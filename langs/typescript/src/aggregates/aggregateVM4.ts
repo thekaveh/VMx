@@ -12,6 +12,10 @@ import {
   type AggregateVMInit,
 } from "./ownership.js";
 import { disposeBestEffort } from "../components/disposal.js";
+import { markLibraryClass } from "../reactive/library.js";
+
+/** Set once the first instance has marked this library class for registered reactive state (R3.3). */
+let libraryClassMarked = false;
 
 /**
  * AggregateVM4<VM1..VM4> — arity-4 aggregate viewmodel.
@@ -50,6 +54,10 @@ export class AggregateVM4<
     | { component1: () => VM1; component2: () => VM2; component3: () => VM3; component4: () => VM4 }
   )) {
     super(opts);
+    libraryClassMarked ||= markLibraryClass(
+      AggregateVM4.prototype,
+      (vm: AggregateVM4<ComponentVMBase, ComponentVMBase, ComponentVMBase, ComponentVMBase>) => vm.components(),
+    );
     this.#aggregateParent = new AggregateParent(this, () => this.components());
     if ("component1" in opts) {
       this.#factory1 = opts.component1; this.#factory2 = opts.component2;
