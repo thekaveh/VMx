@@ -1298,6 +1298,8 @@ was published. Its earlier changes are recorded inside the `VMx` sections of
 
 ### Fixed
 
+- Disposing one `NotificationHub.Pending` subscription no longer detaches the other subscriptions of the same observer. A failed replay removes only its own subscription.
+
 - A cross-thread notification-hub `Post`, `Resolve` or `Dispose` wait joins the wait-for graph. A cyclic wait is refused and returns at once; its snapshot is delivered later, in order (ADR-0280, `NOTIF-024`, #1877).
 
 - A failing `Pending` subscriber no longer drops the snapshots queued behind it. Each snapshot reaches every subscriber, and a caller raises only its own failure (ADR-0274, `NOTIF-022`).
