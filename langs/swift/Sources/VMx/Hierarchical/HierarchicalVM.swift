@@ -36,9 +36,11 @@ import Foundation
 /// Errors from `HierarchicalVM` structural changes.
 ///
 /// - `invalidReparent`: `reparentChild(_:)` would create a cycle (HIER-018):
-///   the child is `self` or one of `self`'s ancestors.
+///   the child is `self` or one of `self`'s ancestors. `addChild` and
+///   `reparentChild` also report it for a child that has an owner.
 /// - `invalidFactoryOutput`: the lazy children factory returned invalid output,
-///   or a structural change re-entered while children were loading (HIER-032).
+///   such as a child that has an owner, or a structural change re-entered
+///   while children were loading (HIER-032).
 ///   `addChild` and `removeChild` return it; `reparentChild` throws it.
 /// - `disposed`: a structural call reached a disposed node, or would take a
 ///   child out of a disposed parent (spec/18 §7.1, ADR-0190, HIER-041).
@@ -330,7 +332,10 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
             let identity = ObjectIdentifier(child)
             guard seen.insert(identity).inserted,
                 child !== top,
-                node(child).parentLink == nil
+                node(child).parentLink == nil,
+                // R11.3: a view-model that has an owner is refused before
+                // any parent is set.
+                node(child)._ownershipIdentity._memberOwner == nil
             else {
                 return .failure(.invalidFactoryOutput)
             }
@@ -531,7 +536,11 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
             return .failure(.disposed)
         }
         // HIER-018: child is self or one of self's ancestors → cycle (ADR-0248 R2).
-        if createsCycle(child) {
+        // R11.3: a child that has an owner is refused the same way, before any
+        // change. Like the rest of a structural call, the check is not
+        // synchronized; `member(_:)` checks the hierarchical parent under the
+        // child's ownership gate.
+        if createsCycle(child) || node(child)._ownershipIdentity._memberOwner != nil {
             return .failure(.invalidReparent)
         }
 
@@ -1149,6 +1158,20 @@ extension HierarchicalVM: ReactiveMaterializedChildren {
     var reactiveMaterializedChildren: [ComponentVMBase] {
         _children?.map { node($0) } ?? []
     }
+}
+
+// MARK: - Owner links (R11.3)
+
+/// A view-model that can have a hierarchical parent. `HierarchicalVM` is
+/// generic, so the member refusal and the owner-cycle walk of
+/// `ComponentVMBase` read the parent through this protocol (R11.3).
+protocol _HierarchicalNode: AnyObject {
+    /// The hierarchical parent, read untracked; `nil` for a root.
+    var _hierarchicalParentNode: ComponentVMBase? { get }
+}
+
+extension HierarchicalVM: _HierarchicalNode {
+    var _hierarchicalParentNode: ComponentVMBase? { parentLink.map { node($0) } }
 }
 
 /// A weak reference to one node of a cached hierarchical path.

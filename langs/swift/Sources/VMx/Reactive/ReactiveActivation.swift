@@ -1,8 +1,9 @@
 //
 // ReactiveActivation — activation of a view-model (R4): the steps of R4.1,
 // the triggers of R4.2 (a) to (e), idempotence and the disposal window
-// (R4.3), and the cascade over members, materialized container children and
-// forwarding decorators (R3.8, R4.1 step 2).
+// (R4.3), and the cascade over registered members, materialized container
+// children and forwarding decorators (R3.8, R4.1 step 2). A member's
+// registration with an activated owner is trigger (c) (`member(_:)`).
 //
 // The cascade uses an explicit stack, so neither the depth of a composite
 // nesting nor of a hierarchical subtree is bounded by the call stack
@@ -166,14 +167,15 @@ enum ReactiveActivation {
         }
     }
 
-    /// Step 2, the cascade of `vm`, in order (R4.1): its registered members,
-    /// its materialized container children in container order, then the
-    /// forwarding decorators that follow it. A child that is a forwarding
-    /// decorator comes after its ownership identity (R3.8).
+    /// Step 2, the cascade of `vm`, in order (R4.1): its registered members
+    /// in registration order, its materialized container children in
+    /// container order, then the forwarding decorators that follow it. A
+    /// member or a child that is a forwarding decorator comes after its
+    /// ownership identity (R3.8). Swift activation has no usage error to
+    /// collect (step 1 has no Swift case), so the cascade raises nothing.
     private static func cascade(of vm: ComponentVMBase) -> [ComponentVMBase] {
         var cascade: [ComponentVMBase] = []
-        // The registered members, in registration order, belong here (#2145).
-        for child in materializedChildren(of: vm) {
+        for child in vm._lifecycleMembers() + materializedChildren(of: vm) {
             let identity = child._ownershipIdentity
             if identity !== child { cascade.append(identity) }
             cascade.append(child)

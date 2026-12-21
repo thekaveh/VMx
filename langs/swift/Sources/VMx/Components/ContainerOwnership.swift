@@ -238,6 +238,11 @@ func beginParentTransfer(
         guard !destination.containsIdentity(child) else {
             throw ContainerOwnershipError.duplicate
         }
+        // R11.3: a container refuses a view-model that has an owner, before
+        // it changes anything. `member(_:)` writes the link under this gate.
+        guard identity._memberOwner == nil else {
+            throw ContainerOwnershipError.inconsistentParent
+        }
 
         var cursor: OwnershipParentVM? = destination
         while let current = cursor {

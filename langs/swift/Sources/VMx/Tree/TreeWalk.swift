@@ -9,6 +9,11 @@
 // UTIL-006 TreeChildrenProviding — a view-model that is not a container lists
 //                      the children the walks visit (ADR-0402).
 //
+// Every node's registered members follow its children, in registration order
+// and depth-first (R11.6, ADR-0236 §2.4); a member that the children already
+// yielded is not visited twice. A view-model registered only with
+// `ownMember` is not visited.
+//
 // All three throw `HierarchyError.invalidFactoryOutput` when they reach a
 // `HierarchicalVM` whose lazy children factory returns invalid output
 // (spec/13 §6.1, ADR-0170), and the error that a `TreeChildrenProviding` hook
@@ -93,12 +98,25 @@ private func childNodes(of node: ComponentVMBase) throws -> [ComponentVMBase]? {
     return nil
 }
 
+/// The nodes a walk visits below `node`, read once: its children
+/// (`childNodes(of:)`), then its registered members in registration order
+/// that the children did not yield (R11.6).
+private func descendants(of node: ComponentVMBase) throws -> [ComponentVMBase] {
+    let children = try childNodes(of: node) ?? []
+    let members = node._lifecycleMembers()
+    if members.isEmpty { return children }
+    if children.isEmpty { return members }
+    let yielded = Set(children.map(ObjectIdentifier.init))
+    return children + members.filter { !yielded.contains(ObjectIdentifier($0)) }
+}
+
 // MARK: - Public API
 
-/// DFS pre-order walk: yields `root`, then each child subtree left to right.
+/// DFS pre-order walk: yields `root`, then each child subtree left to right,
+/// then the subtree of each registered member in registration order (R11.6).
 /// Empty aggregate slots are skipped (UTIL-002). A view-model that is neither a
-/// container nor `TreeChildrenProviding` yields exactly itself. No lifecycle
-/// transitions are triggered; this is a pure read.
+/// container nor `TreeChildrenProviding` yields itself, then its registered
+/// members. No lifecycle transitions are triggered; this is a pure read.
 ///
 /// - Throws: `HierarchyError.invalidFactoryOutput` when a `HierarchicalVM`
 ///   in the tree has a lazy children factory that returns invalid output.
@@ -108,10 +126,11 @@ public func walk(_ root: ComponentVMBase) throws -> [ComponentVMBase] {
     try preOrder(root, shouldDescend: { _ in true })
 }
 
-/// DFS pre-order like `walk`, but does NOT descend into the children of a node
-/// that is `Expandable` and currently collapsed (`isExpanded == false`). A node
-/// that is not `Expandable` is always descended (EXP-005). Materialized array,
-/// consistent with `walk`/`find` (ADR-0059 §2.5).
+/// DFS pre-order like `walk`, but does NOT descend into the children or the
+/// registered members of a node that is `Expandable` and currently collapsed
+/// (`isExpanded == false`). A node that is not `Expandable` is always
+/// descended (EXP-005). Materialized array, consistent with `walk`/`find`
+/// (ADR-0059 §2.5).
 ///
 /// - Throws: `HierarchyError.invalidFactoryOutput`, as `walk` does, for a
 ///   descended `HierarchicalVM` whose lazy children factory returns invalid
@@ -128,15 +147,17 @@ private func isExpandedOrNotExpandable(_ node: ComponentVMBase) -> Bool {
 }
 
 /// Pre-order traversal with an explicit stack of pending child lists, so tree
-/// depth is not limited by the call stack. A node's children are read only when
-/// the walk descends into it, in the same order as the recursive walk, so the
-/// read order and the ADR-0170 error timing (spec/13 §6.1) are unchanged.
+/// depth is not limited by the call stack. A node's children and members are
+/// read only when the walk descends into it, in the same order as the
+/// recursive walk, so the read order and the ADR-0170 error timing (spec/13
+/// §6.1) are unchanged.
 private func preOrder(
     _ root: ComponentVMBase,
     shouldDescend: (ComponentVMBase) -> Bool
 ) throws -> [ComponentVMBase] {
     var out: [ComponentVMBase] = []
-    // Each frame holds the children of one open node and the next child to visit.
+    // Each frame holds the children and members of one open node and the next
+    // one to visit.
     var frames: [(children: [ComponentVMBase], next: Int)] = [(children: [root], next: 0)]
     while let top = frames.indices.last {
         guard frames[top].next < frames[top].children.count else {
@@ -146,9 +167,9 @@ private func preOrder(
         let node = frames[top].children[frames[top].next]
         frames[top].next += 1
         out.append(node)
-        if shouldDescend(node), let children = try childNodes(of: node), !children.isEmpty {
-            frames.append((children: children, next: 0))
-        }
+        guard shouldDescend(node) else { continue }
+        let below = try descendants(of: node)
+        if !below.isEmpty { frames.append((children: below, next: 0)) }
     }
     return out
 }
@@ -175,9 +196,8 @@ public func find(
         let node = frames[top].children[frames[top].next]
         frames[top].next += 1
         if predicate(node) { return node }
-        if let children = try childNodes(of: node), !children.isEmpty {
-            frames.append((children: children, next: 0))
-        }
+        let below = try descendants(of: node)
+        if !below.isEmpty { frames.append((children: below, next: 0)) }
     }
     return nil
 }
