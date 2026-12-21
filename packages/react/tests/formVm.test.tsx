@@ -1,4 +1,4 @@
-import type { JSX } from "react";
+import { startTransition, Suspense, useState, type JSX } from "react";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { defer, finalize, Observable } from "rxjs";
 import { afterEach, describe, expect, it } from "vitest";
@@ -78,7 +78,7 @@ describe("useFormVm", () => {
     expect(text()).toBe("b|false|true|{}|-");
   });
 
-  it("shows a rejected persister in approveError, clears it on a successful approve, and clears it on a form switch", async () => {
+  it("shows a rejected persister in approveError and clears it on a successful approve", async () => {
     const hub = new MessageHub();
     let fail = true;
     const form = noteForm(hub, () => (fail ? Promise.reject(new Error("boom")) : Promise.resolve()));
@@ -107,8 +107,78 @@ describe("useFormVm", () => {
       form.approveCommand.execute();
     });
     await waitFor(() => expect(text()).toBe("c|false|true|{}|-"));
-    view.rerender(<View form={noteForm(hub)} store={store} />);
+  });
+
+  it("shows an approve failure of the shown form after React discards a render with another form", async () => {
+    const hub = new MessageHub();
+    const store = createVmxStore(hub);
+    const a = noteForm(hub, () => Promise.reject(new Error("boom")));
+    const b = noteForm(hub);
+    const never = new Promise<never>(() => {});
+    function View({ form, suspend }: { form: FormVM<Note>; suspend: boolean }): JSX.Element {
+      const state = useFormVm(form, store);
+      if (suspend) throw never; // React discards this render and keeps the shown form
+      const approveError = state.approveError === undefined ? "-" : String(state.approveError);
+      return <span data-testid="view">{`${state.model.title}|${approveError}`}</span>;
+    }
+    let switchToB: () => void = () => {};
+    function Harness(): JSX.Element {
+      const [useB, setUseB] = useState(false);
+      switchToB = () => startTransition(() => setUseB(true));
+      return (
+        <Suspense fallback={<span>loading</span>}>
+          <View form={useB ? b : a} suspend={useB} />
+        </Suspense>
+      );
+    }
+
+    const view = render(<Harness />);
+    const text = (): string | null => view.getByTestId("view").textContent;
+    expect(text()).toBe("a|-");
+
+    await act(async () => {
+      switchToB();
+    });
+    expect(text()).toBe("a|-");
+
+    await act(async () => {
+      a.setModel({ title: "b" });
+    });
+    await act(async () => {
+      a.approveCommand.execute();
+    });
+    await waitFor(() => expect(text()).toBe("b|Error: boom"));
+  });
+
+  it("clears a shown approveError on a form switch and shows the new form's own failure", async () => {
+    const hub = new MessageHub();
+    const store = createVmxStore(hub);
+    const formA = noteForm(hub, () => Promise.reject(new Error("boom A")));
+    const formB = noteForm(hub, () => Promise.reject(new Error("boom B")));
+    const view = render(<View form={formA} store={store} />);
+    const text = (): string | null => view.container.textContent;
+
+    await act(async () => {
+      formA.setModel({ title: "b" });
+    });
+    await act(async () => {
+      formA.approveCommand.execute();
+    });
+    await waitFor(() => expect(text()).toBe("b|true|true|{}|Error: boom A"));
+
+    view.rerender(<View form={formB} store={store} />);
     expect(text()).toBe("a|false|true|{}|-");
+
+    await act(async () => {
+      formB.setModel({ title: "c" });
+    });
+    await act(async () => {
+      formB.approveCommand.execute();
+    });
+    await waitFor(() => expect(text()).toBe("c|true|true|{}|Error: boom B"));
+
+    view.rerender(<View form={formA} store={store} />);
+    expect(text()).toBe("b|true|true|{}|-");
   });
 
   it("renders a null form as none and binds the form once it is supplied", () => {

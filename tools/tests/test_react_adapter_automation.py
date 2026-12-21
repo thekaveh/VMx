@@ -84,6 +84,27 @@ def test_react_18_tree_matches_the_adapter_manifest_except_its_react_ranges() ->
     assert lock["packages"][core] == adapter_lock["packages"][core]
 
 
+def test_adapter_core_peer_range_matches_the_matrix_and_the_showcase_lock() -> None:
+    # #2998: the compatibility matrix row of the adapter's version and the
+    # showcase lock entry for the adapter record the manifest's core peer range.
+    package = json.loads((ROOT / "packages/react/package.json").read_text())
+    version = package["version"]
+    core_range = package["peerDependencies"]["@thekaveh/vmx"]
+
+    matrix = (ROOT / "compatibility-matrix.md").read_text()
+    rows = [line for line in matrix.splitlines() if line.startswith(f"| {version} | ")]
+    assert len(rows) == 1, rows
+    cells = [cell.strip() for cell in rows[0].strip("|").split("|")]
+    assert cells[1] == core_range
+
+    lock = json.loads(
+        (ROOT / "examples/typescript/react/notes-showcase/package-lock.json").read_text()
+    )
+    entry = lock["packages"]["node_modules/@thekaveh/vmx-react"]
+    assert entry["version"] == version
+    assert entry["peerDependencies"]["@thekaveh/vmx"] == core_range
+
+
 def test_showcase_job_builds_adapter_before_suppressing_lifecycle_scripts() -> None:
     workflow = (ROOT / ".github/workflows/typescript.yml").read_text()
     examples = workflow_job(workflow, "examples")
