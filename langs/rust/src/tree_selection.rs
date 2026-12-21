@@ -2,12 +2,18 @@
 //!
 //! Spec: `spec/18-hierarchical-vm.md` §10; ADR-0164.
 
+use crate::reactive::{mutation, mutation_or, Natives, ReadSource};
 use crate::ReadOnlyValueStream;
 use crate::{
     finish_with_first_failure, lock, retain_first_failure, Arc, AtomicU64, AtomicUsize,
     ConstructionStatus, HashMap, HashSet, HierarchicalVm, MessageHub, Mutex, Ordering,
     Subscription, ValueStream, VmxError, VmxResult, Weak,
 };
+
+/// The native node of [`TreeSelection`]: `current` announces its changes on
+/// `current_changed`, a library channel, so R15.1 makes it a native node
+/// (outside the R15.1 table; #2168 adds it to chapter 24).
+const CURRENT: &str = "current";
 
 /// Hub subscriptions keyed by [`MessageHub::identity`].
 type HubSubscriptions = HashMap<usize, Subscription>;
@@ -87,6 +93,7 @@ struct SelectionShared<M: Clone + PartialEq + Send + Sync + 'static, N: Send + S
     /// start at 1.
     last_emitted: AtomicUsize,
     changed: ValueStream<Option<HierarchicalVm<M, N>>>,
+    natives: Natives,
     #[cfg(test)]
     hub_deliveries: AtomicUsize,
 }
@@ -141,6 +148,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Tre
                 revision: AtomicU64::new(0),
                 last_emitted: AtomicUsize::new(0),
                 changed: ValueStream::hot(None),
+                natives: Natives::default(),
                 #[cfg(test)]
                 hub_deliveries: AtomicUsize::new(0),
             }),
@@ -158,6 +166,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Tre
     /// assert!(selection.current() == Some(root.clone()));
     /// ```
     pub fn current(&self) -> Option<HierarchicalVm<M, N>> {
+        self.shared.natives.track(CURRENT);
         lock(&self.shared.state).current.clone()
     }
 
@@ -215,6 +224,12 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Tre
     /// assert!(selection.current() == Some(child.clone()));
     /// ```
     pub fn select(&self, node: &HierarchicalVm<M, N>) -> VmxResult<()> {
+        // R5.7, R16.7: a selection change inside an evaluation frame returns
+        // the write error and changes nothing.
+        mutation("TreeSelection::select", || self.select_now(node))
+    }
+
+    fn select_now(&self, node: &HierarchicalVm<M, N>) -> VmxResult<()> {
         let shared = &self.shared;
         let id = node.id();
         if lock(&shared.state).disposed {
@@ -275,7 +290,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Tre
     /// assert!(selection.current().is_none());
     /// ```
     pub fn clear(&self) {
-        self.shared.clear_at(None);
+        mutation_or("TreeSelection::clear", (), || self.shared.clear_at(None));
     }
 
     /// Returns the hot stream of effective changes to
@@ -339,6 +354,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Tre
     /// assert!(selection.current().is_none());
     /// ```
     pub fn dispose(&self) {
+        mutation_or("TreeSelection::dispose", (), || self.dispose_now());
+    }
+
+    fn dispose_now(&self) {
         let shared = &self.shared;
         let (current, subscriptions) = {
             let mut state = lock(&shared.state);
@@ -355,6 +374,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Tre
                 std::mem::take(&mut state.subscriptions),
             )
         };
+        shared.natives.release();
         let mut first_failure = None;
         for subscription in subscriptions.into_values() {
             retain_first_failure(&mut first_failure, || {
@@ -536,13 +556,26 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Sel
     }
 
     /// Emits `value` unless a newer change superseded `revision` or the value
-    /// repeats the last emission.
+    /// repeats the last emission. `current` changed, so it commits before the
+    /// send (R15.2).
     fn emit(&self, value: Option<HierarchicalVm<M, N>>, revision: u64) {
         let identity = value.as_ref().map_or(0, HierarchicalVm::id);
-        self.changed.send_if(value, || {
-            self.revision.load(Ordering::SeqCst) == revision
-                && self.last_emitted.swap(identity, Ordering::SeqCst) != identity
+        self.natives.publish(&[CURRENT], || {
+            self.changed.send_if(value, || {
+                self.revision.load(Ordering::SeqCst) == revision
+                    && self.last_emitted.swap(identity, Ordering::SeqCst) != identity
+            });
         });
+    }
+}
+
+impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> ReadSource
+    for TreeSelection<M, N>
+{
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.shared
+            .natives
+            .track_read("TreeSelection", &[CURRENT], name)
     }
 }
 

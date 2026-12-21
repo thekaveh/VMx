@@ -14,18 +14,18 @@ use crate::{
     HierarchicalVm, Message, MessageHub, MissingParentPolicy, NullDispatcher, VmxResult,
 };
 
-type Call = Box<dyn Fn() -> Option<VmxResult<()>> + Send + Sync>;
-type Observe = Box<dyn Fn() -> String + Send + Sync>;
+pub(super) type Call = Box<dyn Fn() -> Option<VmxResult<()>> + Send + Sync>;
+pub(super) type Observe = Box<dyn Fn() -> String + Send + Sync>;
 
 /// One operation of step 8: `call` runs it inside a computed and returns the
 /// result of a fallible one; `observe` reads the state it would change.
-struct Case {
-    name: &'static str,
-    call: Call,
-    observe: Observe,
+pub(super) struct Case {
+    pub(super) name: &'static str,
+    pub(super) call: Call,
+    pub(super) observe: Observe,
 }
 
-fn case(
+pub(super) fn case(
     name: &'static str,
     call: impl Fn() -> Option<VmxResult<()>> + Send + Sync + 'static,
     observe: impl Fn() -> String + Send + Sync + 'static,
@@ -377,6 +377,13 @@ fn every_library_operation_inside_a_computed_is_refused_and_changes_nothing() {
     .flatten()
     .collect();
     assert_eq!(cases.len(), 44);
+    assert_refused(cases);
+}
+
+/// Runs each case inside a computed: the computed fails with the write
+/// error, a fallible operation returns it, and nothing changes (R5.7,
+/// R16.7).
+pub(super) fn assert_refused(cases: impl IntoIterator<Item = Case>) {
     for Case {
         name,
         call,

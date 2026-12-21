@@ -6,7 +6,11 @@ use super::{
     finish_with_first_failure, lock, retain_first_failure, Arc, AtomicBool, AtomicU64,
     ConstructionStatus, Message, MessageHub, Mutex, Ordering, RelayCommand, ValueStream, VmNode,
 };
-use crate::{MessageStream, ReadOnlyValueStream};
+use crate::reactive::{mutation_or, Natives, ReadSource};
+use crate::{MessageStream, ReadOnlyValueStream, VmxResult};
+
+/// The native node of [`ExpandableState`] (R15.1).
+const IS_EXPANDED: &str = "is_expanded";
 
 /// Opt-in selection capability.
 pub trait Selectable {
@@ -280,6 +284,8 @@ struct ExpansionCore {
     expanded_changed: MessageHub,
     expansion_changes: ValueStream<bool>,
     disposed: Arc<AtomicBool>,
+    /// `is_expanded` (R15.1).
+    natives: Natives,
 }
 
 impl Default for ExpansionCore {
@@ -303,6 +309,7 @@ impl ExpansionCore {
             expanded_changed: MessageHub::new(),
             expansion_changes: ValueStream::hot(expanded),
             disposed: Arc::new(AtomicBool::new(false)),
+            natives: Natives::default(),
         }
     }
 
@@ -328,17 +335,21 @@ impl ExpansionCore {
             }
         };
         if let Some(generation) = changed {
-            // The typed stream goes first, as in `DiscriminatorVm`. A newer
-            // change that committed in the gap publishes its own value, so
-            // this one is skipped and the stream ends on the current value.
-            let current = Arc::clone(&self.generation);
-            self.expansion_changes.send_if(expanded, move || {
-                current.load(Ordering::Acquire) == generation
-            });
-            self.expanded_changed.send(Message::Custom {
-                sender_id: 0,
-                sender_name: "ExpandableState".into(),
-                name: expanded.to_string(),
+            // R15.2: `is_expanded` commits before either send delivers.
+            self.natives.publish(&[IS_EXPANDED], || {
+                // The typed stream goes first, as in `DiscriminatorVm`. A
+                // newer change that committed in the gap publishes its own
+                // value, so this one is skipped and the stream ends on the
+                // current value.
+                let current = Arc::clone(&self.generation);
+                self.expansion_changes.send_if(expanded, move || {
+                    current.load(Ordering::Acquire) == generation
+                });
+                self.expanded_changed.send(Message::Custom {
+                    sender_id: 0,
+                    sender_name: "ExpandableState".into(),
+                    name: expanded.to_string(),
+                });
             });
         }
     }
@@ -365,6 +376,7 @@ impl ExpandableState {
 
     /// Reports whether the state is expanded.
     pub fn is_expanded(&self) -> bool {
+        self.core.natives.track(IS_EXPANDED);
         self.core.is_expanded()
     }
 
@@ -385,12 +397,12 @@ impl ExpandableState {
 
     /// Expands the state and publishes one effective change.
     pub fn expand(&self) {
-        self.core.set_expanded(true);
+        self.set_expanded(true);
     }
 
     /// Collapses the state and publishes one effective change.
     pub fn collapse(&self) {
-        self.core.set_expanded(false);
+        self.set_expanded(false);
     }
 
     /// Sets the state from a `bool`: `true` behaves as [`ExpandableState::expand`]
@@ -409,12 +421,18 @@ impl ExpandableState {
     /// assert!(!state.is_expanded());
     /// ```
     pub fn set_expanded(&self, expanded: bool) {
-        self.core.set_expanded(expanded);
+        // R5.7, R16.7: an expansion change inside an evaluation frame is
+        // refused and changes nothing.
+        mutation_or("ExpandableState::set_expanded", (), || {
+            self.core.set_expanded(expanded);
+        });
     }
 
     /// Toggles the expansion state.
     pub fn toggle_expansion(&self) {
-        self.core.toggle_expansion();
+        mutation_or("ExpandableState::toggle_expansion", (), || {
+            self.core.toggle_expansion();
+        });
     }
 
     /// Returns the hub that publishes effective expansion changes.
@@ -491,9 +509,14 @@ impl ExpandableState {
     /// Every step runs, and the first panic resumes after the last step.
     /// Disposal is idempotent.
     pub fn dispose(&self) {
+        mutation_or("ExpandableState::dispose", (), || self.dispose_now());
+    }
+
+    fn dispose_now(&self) {
         if self.core.disposed.swap(true, Ordering::AcqRel) {
             return;
         }
+        self.core.natives.release();
         // The commands stay cached, so a later read returns the same inert
         // command.
         let commands = {
@@ -553,6 +576,14 @@ impl ExpandableState {
         }
         *slot = Some(command.clone());
         command
+    }
+}
+
+impl ReadSource for ExpandableState {
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.core
+            .natives
+            .track_read("ExpandableState", &[IS_EXPANDED], name)
     }
 }
 

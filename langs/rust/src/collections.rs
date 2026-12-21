@@ -9,12 +9,19 @@ use super::{
     VmNode, VmxError, VmxResult,
 };
 use crate::clone_locked;
-use crate::reactive::ListOwner;
+use crate::reactive::{
+    flush_sender, library_operation, mutation, mutation_or, ListOwner, Natives, OperationKind,
+    ReadSource,
+};
 use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 use crate::MessageStream;
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
+
+/// The native node of every chapter 21 collection (R15.1): its length, item
+/// access, keys and snapshots read it.
+const ITEMS: &str = "items";
 
 /// A copy-on-write vector shared with lock-free readers.
 ///
@@ -95,6 +102,8 @@ fn publish_then_drop<D>(displaced: D, publish: impl FnOnce()) {
 struct ServicedCollectionDelivery {
     state: Mutex<ServicedCollectionDeliveryState>,
     ready: Condvar,
+    /// The collection's `items` node (R15.1), shared by its clones.
+    natives: Natives,
 }
 
 #[derive(Default)]
@@ -194,24 +203,32 @@ impl ServicedCollectionAdmission {
     }
 
     /// Queues one committed change. The caller holds the collection's state
-    /// lock, so the queue order is the commit order (ADR-0260).
+    /// lock, so the queue order is the commit order (ADR-0260). The `items`
+    /// node commits here, on the mutating thread, also when another thread
+    /// delivers the change (R15.2).
     fn enqueue(&self, message: Message) {
-        let mut state = lock(&self.delivery.state);
-        debug_assert!(self.refused || state.draining_owner == Some(self.current));
-        state.pending.push_back(message);
-        state.revision = state.revision.wrapping_add(1);
+        {
+            let mut state = lock(&self.delivery.state);
+            debug_assert!(self.refused || state.draining_owner == Some(self.current));
+            state.pending.push_back(message);
+            state.revision = state.revision.wrapping_add(1);
+        }
+        self.delivery.natives.commit(&[ITEMS]);
     }
 
     /// Ends the admission and delivers what it queued. The owner delivers
     /// every queued change in commit order, then releases the drain. A refused
     /// admission takes a drain that was released with changes queued. A
-    /// nested admission leaves delivery to its outer admission.
+    /// nested admission leaves delivery to its outer admission. The delivery
+    /// is a library publication: it holds the drain (R15.2).
     fn deliver(mut self, local_hub: &MessageHub, external_hub: Option<&MessageHub>) {
         self.armed = false;
         let drains =
             self.owns_drain || (self.refused && self.delivery.claim_released_drain(self.current));
         if drains {
-            drain_as_owner(&self.delivery, self.current, local_hub, external_hub);
+            library_operation(OperationKind::Publication, || {
+                drain_as_owner(&self.delivery, self.current, local_hub, external_hub);
+            });
         }
     }
 }
@@ -275,6 +292,8 @@ fn drain_delivery(
             message
         };
 
+        // R9.8: the owner's queued announcements go first.
+        flush_sender(message.sender_id());
         local_hub.send(message.clone());
         if let Some(hub) = external_hub {
             hub.send(message);
@@ -332,6 +351,7 @@ where
 
     /// Returns the number of items.
     pub fn len(&self) -> usize {
+        self.delivery.natives.track(ITEMS);
         lock(&self.inner).len()
     }
 
@@ -343,6 +363,7 @@ where
     /// Returns the item at `index`, if present. `T::clone` runs with no lock
     /// held, so a clone may read this collection (#1925).
     pub fn get(&self, index: usize) -> Option<T> {
+        self.delivery.natives.track(ITEMS);
         let snapshot = Arc::clone(&lock(&self.inner));
         snapshot.get(index).map(|item| (**item).clone())
     }
@@ -350,12 +371,19 @@ where
     /// Returns an ordered snapshot of all items. `T::clone` runs with no lock
     /// held (#1925).
     pub fn to_vec(&self) -> Vec<T> {
+        self.delivery.natives.track(ITEMS);
         let snapshot = Arc::clone(&lock(&self.inner));
         snapshot.iter().map(|item| (**item).clone()).collect()
     }
 
     /// Appends an item and synchronously publishes an add change.
     pub fn push(&self, item: T) {
+        mutation_or("ServicedObservableCollection::push", (), || {
+            self.push_now(item)
+        });
+    }
+
+    fn push_now(&self, item: T) {
         let admission = ServicedCollectionAdmission::acquire(Arc::clone(&self.delivery));
         let mut retired = None;
         {
@@ -370,6 +398,15 @@ where
 
     /// Removes the first item equal to `item`.
     pub fn remove(&self, item: &T) -> bool
+    where
+        T: PartialEq,
+    {
+        mutation_or("ServicedObservableCollection::remove", false, || {
+            self.remove_now(item)
+        })
+    }
+
+    fn remove_now(&self, item: &T) -> bool
     where
         T: PartialEq,
     {
@@ -414,6 +451,13 @@ where
 
     /// Removes and returns the item at `index`.
     pub fn remove_at(&self, index: usize) -> VmxResult<T> {
+        let removed = mutation("ServicedObservableCollection::remove_at", || {
+            self.remove_at_now(index)
+        })?;
+        Ok(into_item(removed))
+    }
+
+    fn remove_at_now(&self, index: usize) -> VmxResult<Arc<T>> {
         let admission = ServicedCollectionAdmission::acquire(Arc::clone(&self.delivery));
         let mut retired = None;
         let removed = {
@@ -431,11 +475,18 @@ where
             removed
         };
         publish_then_drop(retired, || self.deliver(admission));
-        Ok(into_item(removed))
+        Ok(removed)
     }
 
     /// Replaces and returns the item at `index`.
     pub fn replace(&self, index: usize, item: T) -> VmxResult<T> {
+        let old = mutation("ServicedObservableCollection::replace", || {
+            self.replace_now(index, item)
+        })?;
+        Ok(into_item(old))
+    }
+
+    fn replace_now(&self, index: usize, item: T) -> VmxResult<Arc<T>> {
         let admission = ServicedCollectionAdmission::acquire(Arc::clone(&self.delivery));
         let mut retired = None;
         let old = {
@@ -456,11 +507,20 @@ where
             old
         };
         publish_then_drop(retired, || self.deliver(admission));
-        Ok(into_item(old))
+        Ok(old)
     }
 
     /// Atomically replaces the collection from a materialized input snapshot.
     pub fn replace_all<I>(&self, items: I)
+    where
+        I: IntoIterator<Item = T>,
+    {
+        mutation_or("ServicedObservableCollection::replace_all", (), || {
+            self.replace_all_now(items);
+        });
+    }
+
+    fn replace_all_now<I>(&self, items: I)
     where
         I: IntoIterator<Item = T>,
     {
@@ -482,6 +542,12 @@ where
 
     /// Moves an item between valid indices and publishes one move change.
     pub fn move_item(&self, from_index: usize, to_index: usize) -> VmxResult<()> {
+        mutation("ServicedObservableCollection::move_item", || {
+            self.move_item_now(from_index, to_index)
+        })
+    }
+
+    fn move_item_now(&self, from_index: usize, to_index: usize) -> VmxResult<()> {
         let admission = ServicedCollectionAdmission::acquire(Arc::clone(&self.delivery));
         let mut retired = None;
         {
@@ -510,6 +576,12 @@ where
 
     /// Clears a non-empty collection and publishes one reset change.
     pub fn clear(&self) {
+        mutation_or("ServicedObservableCollection::clear", (), || {
+            self.clear_now()
+        });
+    }
+
+    fn clear_now(&self) {
         let admission = ServicedCollectionAdmission::acquire(Arc::clone(&self.delivery));
         // The items drop after the reset is published (#1295).
         let previous = {
@@ -741,6 +813,7 @@ where
 
     /// Returns the number of keyed memberships.
     pub fn len(&self) -> usize {
+        self.delivery.natives.track(ITEMS);
         lock(&self.inner).items.len()
     }
 
@@ -752,6 +825,7 @@ where
     /// Returns the item at `index`, preserving the unkeyed collection's read API.
     /// `T::clone` runs with no lock held (#1925).
     pub fn get(&self, index: usize) -> Option<T> {
+        self.delivery.natives.track(ITEMS);
         let items = Arc::clone(&lock(&self.inner).items);
         items.get(index).map(|item| (**item).clone())
     }
@@ -774,6 +848,7 @@ where
     /// The lookup searches a snapshot of the index with no lock held, so
     /// `K::hash` and `K::eq` may read this collection.
     pub fn get_by_key(&self, key: &K) -> Option<T> {
+        self.delivery.natives.track(ITEMS);
         let hash = self.hash_of(key);
         let (candidates, items) = {
             let inner = lock(&self.inner);
@@ -788,6 +863,7 @@ where
     /// Like [`get_by_key`](Self::get_by_key), it runs `K::hash` and `K::eq`
     /// with no lock held.
     pub fn contains_key(&self, key: &K) -> bool {
+        self.delivery.natives.track(ITEMS);
         let hash = self.hash_of(key);
         let candidates = lock(&self.inner).candidates(hash);
         find_key(&candidates, key).is_some()
@@ -796,12 +872,19 @@ where
     /// Returns an insertion-ordered item snapshot. `T::clone` runs with no
     /// lock held (#1925).
     pub fn to_vec(&self) -> Vec<T> {
+        self.delivery.natives.track(ITEMS);
         let items = Arc::clone(&lock(&self.inner).items);
         items.iter().map(|item| (**item).clone()).collect()
     }
 
     /// Projects and appends `item`, rejecting duplicate keys atomically.
     pub fn push(&self, item: T) -> VmxResult<()> {
+        mutation("KeyedServicedObservableCollection::push", || {
+            self.push_now(item)
+        })
+    }
+
+    fn push_now(&self, item: T) -> VmxResult<()> {
         let key = self.capture((self.key_of)(&item)?);
         let admission = ServicedCollectionAdmission::acquire(Arc::clone(&self.delivery));
         // `K::eq` runs on a snapshot of the bucket, with no lock held; the
@@ -843,6 +926,15 @@ where
     where
         T: PartialEq,
     {
+        mutation_or("KeyedServicedObservableCollection::remove", false, || {
+            self.remove_now(item)
+        })
+    }
+
+    fn remove_now(&self, item: &T) -> bool
+    where
+        T: PartialEq,
+    {
         let admission = ServicedCollectionAdmission::acquire(Arc::clone(&self.delivery));
         // `PartialEq` runs on a shared snapshot, with no lock held (see
         // `ServicedObservableCollection::remove`).
@@ -878,6 +970,13 @@ where
 
     /// Removes and returns the membership at `index`.
     pub fn remove_at(&self, index: usize) -> VmxResult<T> {
+        let removed = mutation("KeyedServicedObservableCollection::remove_at", || {
+            self.remove_at_now(index)
+        })?;
+        Ok(into_item(removed))
+    }
+
+    fn remove_at_now(&self, index: usize) -> VmxResult<Arc<T>> {
         let admission = ServicedCollectionAdmission::acquire(Arc::clone(&self.delivery));
         let removed = {
             let mut inner = lock(&self.inner);
@@ -895,11 +994,20 @@ where
         };
         let (removed, old_key, retired) = removed;
         publish_then_drop((old_key, retired), || self.deliver(admission));
-        Ok(into_item(removed))
+        Ok(removed)
     }
 
     /// Removes and returns the membership captured under `key`.
     pub fn remove_key(&self, key: &K) -> Option<T> {
+        let removed = mutation_or(
+            "KeyedServicedObservableCollection::remove_key",
+            None,
+            || self.remove_key_now(key),
+        );
+        removed.map(into_item)
+    }
+
+    fn remove_key_now(&self, key: &K) -> Option<Arc<T>> {
         let hash = self.hash_of(key);
         let admission = ServicedCollectionAdmission::acquire(Arc::clone(&self.delivery));
         loop {
@@ -927,15 +1035,22 @@ where
             };
             let (removed, old_key, retired) = removed;
             publish_then_drop((old_key, retired), || self.deliver(admission));
-            return Some(into_item(removed));
+            return Some(removed);
         }
     }
 
     /// Replaces a membership and its captured key atomically.
     pub fn replace(&self, index: usize, item: T) -> VmxResult<T> {
+        let old = mutation("KeyedServicedObservableCollection::replace", || {
+            self.replace_now(index, item)
+        })?;
+        Ok(into_item(old))
+    }
+
+    fn replace_now(&self, index: usize, item: T) -> VmxResult<Arc<T>> {
         let key = self.capture((self.key_of)(&item)?);
         let admission = ServicedCollectionAdmission::acquire(Arc::clone(&self.delivery));
-        if index >= self.len() {
+        if index >= lock(&self.inner).items.len() {
             return Err(VmxError::InvalidArgument("index out of range".to_string()));
         }
         loop {
@@ -968,12 +1083,21 @@ where
                 replaced
             };
             publish_then_drop((old_key, retired), || self.deliver(admission));
-            return Ok(into_item(old));
+            return Ok(old);
         }
     }
 
     /// Preflights keys and atomically replaces every membership.
     pub fn replace_all<I>(&self, items: I) -> VmxResult<()>
+    where
+        I: IntoIterator<Item = T>,
+    {
+        mutation("KeyedServicedObservableCollection::replace_all", || {
+            self.replace_all_now(items)
+        })
+    }
+
+    fn replace_all_now<I>(&self, items: I) -> VmxResult<()>
     where
         I: IntoIterator<Item = T>,
     {
@@ -1010,6 +1134,12 @@ where
     ///
     /// Returns `true` for Add and `false` for Replace.
     pub fn upsert(&self, item: T) -> VmxResult<bool> {
+        mutation("KeyedServicedObservableCollection::upsert", || {
+            self.upsert_now(item)
+        })
+    }
+
+    fn upsert_now(&self, item: T) -> VmxResult<bool> {
         let key = self.capture((self.key_of)(&item)?);
         let admission = ServicedCollectionAdmission::acquire(Arc::clone(&self.delivery));
         loop {
@@ -1049,6 +1179,12 @@ where
 
     /// Moves a membership while preserving and reindexing captured keys.
     pub fn move_item(&self, from_index: usize, to_index: usize) -> VmxResult<()> {
+        mutation("KeyedServicedObservableCollection::move_item", || {
+            self.move_item_now(from_index, to_index)
+        })
+    }
+
+    fn move_item_now(&self, from_index: usize, to_index: usize) -> VmxResult<()> {
         let admission = ServicedCollectionAdmission::acquire(Arc::clone(&self.delivery));
         let mut retired = None;
         {
@@ -1080,6 +1216,12 @@ where
 
     /// Clears every membership and captured key, publishing one reset.
     pub fn clear(&self) {
+        mutation_or("KeyedServicedObservableCollection::clear", (), || {
+            self.clear_now();
+        });
+    }
+
+    fn clear_now(&self) {
         let admission = ServicedCollectionAdmission::acquire(Arc::clone(&self.delivery));
         // Memberships and keys are dropped after the reset is published, with
         // no lock held (#1295).
@@ -1317,6 +1459,9 @@ struct ListStreams<T: 'static> {
     item_replaced: EventStream<ItemReplacedEvent<T>>,
     reset: EventStream<()>,
     property_changed: PropertyChangedStream,
+    /// The `items` node of a list that no container owns (R15.1); a
+    /// container's list reads its owner's membership node instead.
+    natives: Natives,
 }
 
 impl<T: 'static> ListStreams<T> {
@@ -1327,6 +1472,7 @@ impl<T: 'static> ListStreams<T> {
             item_replaced: EventStream::new(),
             reset: EventStream::new(),
             property_changed: PropertyChangedStream::default(),
+            natives: Natives::default(),
         }
     }
 }
@@ -1503,6 +1649,14 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         None
     }
 
+    /// Records a read of the items of a list that no container owns
+    /// (R15.1); a container records its own membership node.
+    fn track(&self) {
+        if self.owner().is_none() {
+            self.streams.natives.track(ITEMS);
+        }
+    }
+
     /// Test-only seam: sets the callback `publish` runs after it sees an open
     /// batch and before it marks the batch dirty. Production code never sets
     /// it. Only the non-default `test-seams` feature exports it.
@@ -1654,6 +1808,7 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
 
     /// Returns the number of items.
     pub fn len(&self) -> usize {
+        self.track();
         lock(&self.inner).len()
     }
 
@@ -1664,6 +1819,7 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
 
     /// Returns an ordered snapshot of all items.
     pub fn to_vec(&self) -> Vec<T> {
+        self.track();
         let snapshot = Arc::clone(&lock(&self.inner));
         snapshot.iter().map(|item| (**item).clone()).collect()
     }
@@ -1671,12 +1827,17 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     /// Returns the item at `index`, if present. `T::clone` runs with no lock
     /// held, so a clone may read this list (#1925).
     pub fn get(&self, index: usize) -> Option<T> {
+        self.track();
         let snapshot = Arc::clone(&lock(&self.inner));
         snapshot.get(index).map(|item| (**item).clone())
     }
 
     /// Appends an item and publishes add and count changes.
     pub fn push(&self, item: T) {
+        mutation_or("ObservableList::push", (), || self.push_now(item));
+    }
+
+    fn push_now(&self, item: T) {
         let event_item = self
             .streams
             .item_added
@@ -1703,6 +1864,10 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
 
     /// Inserts an item at a valid boundary index.
     pub fn insert(&self, index: usize, item: T) -> VmxResult<()> {
+        mutation("ObservableList::insert", || self.insert_now(index, item))
+    }
+
+    fn insert_now(&self, index: usize, item: T) -> VmxResult<()> {
         let event_item = self
             .streams
             .item_added
@@ -1739,6 +1904,13 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     /// item event is sent. The collection messages are still sent, and the
     /// panic reaches the caller after them (#1925).
     pub fn remove(&self, item: &T) -> bool
+    where
+        T: PartialEq,
+    {
+        mutation_or("ObservableList::remove", false, || self.remove_now(item))
+    }
+
+    fn remove_now(&self, item: &T) -> bool
     where
         T: PartialEq,
     {
@@ -1797,9 +1969,10 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     /// is published. In that case no item event is sent, and the collection
     /// messages are sent (#1925).
     pub fn remove_at(&self, index: usize) -> VmxResult<T> {
-        let item = self
-            .remove_at_published(index)
-            .ok_or_else(|| VmxError::InvalidArgument("index out of range".to_string()))?;
+        let item = mutation("ObservableList::remove_at", || {
+            self.remove_at_published(index)
+                .ok_or_else(|| VmxError::InvalidArgument("index out of range".to_string()))
+        })?;
         Ok(into_item(item))
     }
 
@@ -1967,6 +2140,10 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     /// case no `item_replaced` event is sent, and the collection message is
     /// (#1925).
     pub fn replace(&self, index: usize, item: T) -> VmxResult<T> {
+        mutation("ObservableList::replace", || self.replace_now(index, item))
+    }
+
+    fn replace_now(&self, index: usize, item: T) -> VmxResult<T> {
         let new_item = self
             .streams
             .item_replaced
@@ -2001,6 +2178,15 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
 
     /// Atomically replaces the list from a materialized input snapshot.
     pub fn replace_all<I>(&self, items: I)
+    where
+        I: IntoIterator<Item = T>,
+    {
+        mutation_or("ObservableList::replace_all", (), || {
+            self.replace_all_now(items);
+        });
+    }
+
+    fn replace_all_now<I>(&self, items: I)
     where
         I: IntoIterator<Item = T>,
     {
@@ -2059,12 +2245,14 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
 
     /// Clears a non-empty list and publishes reset and count changes.
     pub fn clear(&self) {
-        let previous = self.take_silent();
-        // Items are dropped after the reset is published, with no lock held
-        // (#1295).
-        if !previous.is_empty() {
-            publish_then_drop(previous, || self.publish_reset());
-        }
+        mutation_or("ObservableList::clear", (), || {
+            let previous = self.take_silent();
+            // Items are dropped after the reset is published, with no lock
+            // held (#1295).
+            if !previous.is_empty() {
+                publish_then_drop(previous, || self.publish_reset());
+            }
+        });
     }
 
     /// Empties the list without notifying and returns the removed items, so
@@ -2086,7 +2274,11 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     where
         F: FnOnce(),
     {
-        self.batch_update_publishing(action, BatchReset::publish);
+        // R5.7, R15.2: one library mutation, refused inside an evaluation
+        // frame; it settles once, after its Reset.
+        mutation_or("ObservableList::batch_update", (), || {
+            self.batch_update_publishing(action, BatchReset::publish);
+        });
     }
 
     /// Runs `action` as [`batch_update`](Self::batch_update) does, except that
@@ -2110,7 +2302,7 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
                 self.run_batch_close_probe();
                 let dirty = std::mem::take(&mut batch.dirty);
                 dirty.then(|| {
-                    let len = self.len();
+                    let len = lock(&self.inner).len();
                     let count_changed = len != batch.announced_len;
                     batch.announced_len = len;
                     count_changed
@@ -2153,16 +2345,17 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
                 if count_changed {
                     // Read under the batch lock, so a batch that opens next
                     // sees this count as announced (#2308).
-                    batch.announced_len = self.len();
+                    batch.announced_len = lock(&self.inner).len();
                 }
                 false
             }
         };
         if batched {
-            // R15.2: a read inside the batch is fresh; the owner's batch
-            // operation settles once, after the batch's Reset.
-            if let Some(owner) = self.owner() {
-                owner.commit_membership();
+            // R15.2: a read inside the batch is fresh; the batch operation
+            // settles once, after the batch's Reset.
+            match self.owner() {
+                Some(owner) => owner.commit_membership(),
+                None => self.streams.natives.commit(&[ITEMS]),
             }
             return;
         }
@@ -2172,7 +2365,9 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     /// Sends the granular event, the local and hub collection messages, and
     /// then the `Count` change, in that order (spec/21 §3.3). It holds no
     /// batch lock. A container's list delivers as a publication of its owner,
-    /// which commits the membership node before the granular event (R15.2).
+    /// which commits the membership node before the granular event; another
+    /// list delivers as its own publication, after the view-model that its
+    /// messages name delivered its queued announcements (R9.8, R15.2).
     fn deliver(
         &self,
         action: CollectionChangeAction,
@@ -2185,7 +2380,10 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
             return;
         }
         let Some(owner) = self.owner() else {
-            return self.deliver_now(action, old_index, new_index, count_changed, event);
+            flush_sender(self.owner_id);
+            return self.streams.natives.publish(&[ITEMS], || {
+                self.deliver_now(action, old_index, new_index, count_changed, event);
+            });
         };
         let mut change = Some((action, event));
         owner.publish_membership(&mut || {
@@ -2701,6 +2899,9 @@ where
     hasher: RandomState,
     hub: MessageHub,
     owner_id: usize,
+    /// `items`, which `get` and `keys` read (R15.1). The dictionary has no
+    /// length getter.
+    natives: Natives,
 }
 
 impl<K, V> ObservableDictionary<K, V>
@@ -2715,6 +2916,7 @@ where
             hasher: RandomState::new(),
             hub,
             owner_id,
+            natives: Natives::default(),
         }
     }
 
@@ -2724,6 +2926,12 @@ where
 
     /// Adds `key` or replaces its existing value in place.
     pub fn insert(&self, key: K, value: V) {
+        mutation_or("ObservableDictionary::insert", (), || {
+            self.insert_now(key, value);
+        });
+    }
+
+    fn insert_now(&self, key: K, value: V) {
         let hash = self.hasher.hash_one(&key);
         let mut entry = Some((key, value));
         let ((action, replaced, (old_index, new_index)), retired) = loop {
@@ -2766,6 +2974,7 @@ where
     /// `V::clone` must not wait for another clone of the same value, and must
     /// not read that value again on its own thread.
     pub fn get(&self, key: &K) -> Option<V> {
+        self.natives.track(ITEMS);
         let hash = self.hasher.hash_one(key);
         loop {
             let (revision, index) = self.locate(key, hash);
@@ -2782,6 +2991,13 @@ where
     /// stored value then drops on whichever of the two threads releases it
     /// last.
     pub fn remove(&self, key: &K) -> Option<V> {
+        let removed = mutation_or("ObservableDictionary::remove", None, || {
+            self.remove_now(key)
+        });
+        removed.map(take_value)
+    }
+
+    fn remove_now(&self, key: &K) -> Option<StoredValue<V>> {
         let hash = self.hasher.hash_one(key);
         let removed = loop {
             let (revision, index) = self.locate(key, hash);
@@ -2801,11 +3017,15 @@ where
         publish_then_drop((removed_key, retired), || {
             self.publish_at(CollectionChangeAction::Remove, Some(index), None);
         });
-        Some(take_value(value))
+        Some(value)
     }
 
     /// Clears a non-empty dictionary and publishes one reset.
     pub fn clear(&self) {
+        mutation_or("ObservableDictionary::clear", (), || self.clear_now());
+    }
+
+    fn clear_now(&self) {
         let removed = {
             let mut inner = lock(&self.inner);
             inner.revision = inner.revision.wrapping_add(1);
@@ -2822,6 +3042,7 @@ where
 
     /// Returns keys in insertion order.
     pub fn keys(&self) -> Vec<K> {
+        self.natives.track(ITEMS);
         let keys = key_snapshot(&self.inner);
         keys.iter().map(|key| K::clone(key)).collect()
     }
@@ -2830,21 +3051,27 @@ where
         self.publish_at(action, None, None);
     }
 
+    /// The hub send of a change: the view-model it names delivers its
+    /// queued announcements first, and `items` commits before the send
+    /// (R9.8, R15.2).
     fn publish_at(
         &self,
         action: CollectionChangeAction,
         old_index: Option<usize>,
         new_index: Option<usize>,
     ) {
-        self.hub
-            .send(Message::CollectionChanged(CollectionChangedMessage {
-                sender_id: self.owner_id,
-                sender_name: "ObservableDictionary".into(),
-                property_name: "items".into(),
-                action,
-                old_index,
-                new_index,
-            }));
+        flush_sender(self.owner_id);
+        self.natives.publish(&[ITEMS], || {
+            self.hub
+                .send(Message::CollectionChanged(CollectionChangedMessage {
+                    sender_id: self.owner_id,
+                    sender_name: "ObservableDictionary".into(),
+                    property_name: ITEMS.into(),
+                    action,
+                    old_index,
+                    new_index,
+                }));
+        });
     }
 }
 
@@ -2913,6 +3140,8 @@ fn release_axis_key<K: Clone>(
 struct DictionaryDelivery<K1, K2> {
     state: Mutex<DictionaryDeliveryState<K1, K2>>,
     ready: Condvar,
+    /// The dictionary's `items` node (R15.1), shared by its clones.
+    natives: Natives,
 }
 
 struct DictionaryDeliveryState<K1, K2> {
@@ -2937,6 +3166,7 @@ impl<K1, K2> Default for DictionaryDelivery<K1, K2> {
                 waiters: 0,
             }),
             ready: Condvar::new(),
+            natives: Natives::default(),
         }
     }
 }
@@ -3169,15 +3399,22 @@ where
 
     /// Queues a committed change. The caller holds the entries lock, so the
     /// queue order is the commit order, also when a mutation whose wait was
-    /// refused commits beside the delivering thread.
+    /// refused commits beside the delivering thread. The `items` node
+    /// commits here, on the mutating thread (R15.2).
     fn enqueue(&self, change: DictionaryChange<K1, K2>) {
         lock(&self.delivery.state).pending.push_back(change);
+        self.delivery.natives.commit(&[ITEMS]);
     }
 
     /// Delivers every queued change in commit order, then ends the delivery.
     /// While the thread unwinds, it applies the queued key-view changes with
-    /// no notification, so the views stay in step with the entries.
+    /// no notification, so the views stay in step with the entries. The
+    /// delivery is a library publication: it holds the drain (R15.2).
     fn drain(&self, current: ThreadId) {
+        library_operation(OperationKind::Publication, || self.drain_now(current));
+    }
+
+    fn drain_now(&self, current: ThreadId) {
         loop {
             let change = {
                 let mut state = lock(&self.delivery.state);
@@ -3238,8 +3475,10 @@ where
     }
 
     /// Updates the key views, then sends the local event and the hub message
-    /// (spec/21 §4.2 and §4.6).
+    /// (spec/21 §4.2 and §4.6). The view-model that the messages name
+    /// delivers its queued announcements first (R9.8).
     fn deliver(&self, change: DictionaryChange<K1, K2>) {
+        flush_sender(self.owner_id);
         fn apply<K: Clone + Send + 'static>(list: &ObservableList<K>, change: KeyViewChange<K>) {
             match change {
                 KeyViewChange::Push(key) => list.push(key),
@@ -3294,6 +3533,12 @@ where
     /// Adds a new key pair, rejecting a pair that is already present without
     /// changing the dictionary (spec/21 §4.1 `Add`).
     pub fn add(&self, key1: K1, key2: K2, value: V) -> VmxResult<()> {
+        mutation("ObservableMultiDictionary::add", || {
+            self.add_now(key1, key2, value)
+        })
+    }
+
+    fn add_now(&self, key1: K1, key2: K2, value: V) -> VmxResult<()> {
         let admission = self.admit();
         let hashes = self.hashes(&key1, &key2);
         let mut entry = Some((key1, key2, value));
@@ -3315,6 +3560,12 @@ where
 
     /// Adds a key pair or replaces its existing value in place.
     pub fn insert(&self, key1: K1, key2: K2, value: V) {
+        mutation_or("ObservableMultiDictionary::insert", (), || {
+            self.insert_now(key1, key2, value);
+        });
+    }
+
+    fn insert_now(&self, key1: K1, key2: K2, value: V) {
         let admission = self.admit();
         let hashes = self.hashes(&key1, &key2);
         let mut entry = Some((key1, key2, value));
@@ -3453,6 +3704,10 @@ where
     /// Removes every entry and publishes one `Reset`. Clearing an empty
     /// dictionary changes nothing and publishes nothing (spec/21 §4.2).
     pub fn clear(&self) {
+        mutation_or("ObservableMultiDictionary::clear", (), || self.clear_now());
+    }
+
+    fn clear_now(&self) {
         let admission = self.admit();
         let removed = {
             let mut inner = lock(&self.inner);
@@ -3482,6 +3737,7 @@ where
     /// may read this dictionary (#1276). Clones of one stored value take
     /// turns, as in [`get`](Self::get).
     pub fn entries(&self) -> Vec<(K1, K2, V)> {
+        self.delivery.natives.track(ITEMS);
         let (keys, values) = {
             let inner = lock(&self.inner);
             (
@@ -3505,6 +3761,13 @@ where
     /// returns a clone of its own. The stored value then drops on whichever of
     /// the two threads releases it last.
     pub fn remove(&self, key1: &K1, key2: &K2) -> Option<V> {
+        let removed = mutation_or("ObservableMultiDictionary::remove", None, || {
+            self.remove_now(key1, key2)
+        });
+        removed.map(take_value)
+    }
+
+    fn remove_now(&self, key1: &K1, key2: &K2) -> Option<StoredValue<V>> {
         let admission = self.admit();
         let hashes = self.hashes(key1, key2);
         let removed = loop {
@@ -3522,7 +3785,7 @@ where
         };
         // The removed keys drop after the change is delivered (#1295).
         publish_then_drop(displaced, || drop(admission));
-        Some(take_value(value))
+        Some(value)
     }
 
     /// Removes the entry at `index` when no write happened since `revision`,
@@ -3573,6 +3836,7 @@ where
     /// `V::clone` runs with no dictionary lock held, as in
     /// [`ObservableDictionary::get`].
     pub fn get(&self, key1: &K1, key2: &K2) -> Option<V> {
+        self.delivery.natives.track(ITEMS);
         let hashes = self.hashes(key1, key2);
         loop {
             let location = self.locate(key1, key2, hashes, false);
@@ -3584,6 +3848,7 @@ where
 
     /// Reports whether a key pair is present. It clones no value.
     pub fn contains_key(&self, key1: &K1, key2: &K2) -> bool {
+        self.delivery.natives.track(ITEMS);
         let hashes = self.hashes(key1, key2);
         loop {
             let location = self.locate(key1, key2, hashes, false);
@@ -3608,6 +3873,7 @@ where
 
     /// Returns the number of key-pair memberships.
     pub fn count(&self) -> usize {
+        self.delivery.natives.track(ITEMS);
         lock(&self.inner).entries.values.len()
     }
 
@@ -3621,5 +3887,62 @@ where
     /// keys, in the order of their first appearance (spec/21 §4.2).
     pub fn keys2(&self) -> ReadOnlyObservableList<K2> {
         ReadOnlyObservableList::new(self.keys2.clone())
+    }
+}
+
+// ── read() sources (R15.3) ───────────────────────────────────────────────────
+
+impl<T: Clone + Send + 'static> ReadSource for ServicedObservableCollection<T> {
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.delivery
+            .natives
+            .track_read("ServicedObservableCollection", &[ITEMS], name)
+    }
+}
+
+impl<K: Eq + Hash + Send + 'static, T: Clone + Send + 'static> ReadSource
+    for KeyedServicedObservableCollection<K, T>
+{
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.delivery
+            .natives
+            .track_read("KeyedServicedObservableCollection", &[ITEMS], name)
+    }
+}
+
+impl<T: Clone + Send + 'static> ReadSource for ObservableList<T> {
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.streams
+            .natives
+            .track_read("ObservableList", &[ITEMS], name)
+    }
+}
+
+/// A read-only view reads the nodes of the list it views.
+impl<T: Clone + Send + 'static> ReadSource for ReadOnlyObservableList<T> {
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.list.track_read(name)
+    }
+}
+
+impl<K: Clone + Eq + Hash + Send + 'static, V: Clone + Send + 'static> ReadSource
+    for ObservableDictionary<K, V>
+{
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.natives
+            .track_read("ObservableDictionary", &[ITEMS], name)
+    }
+}
+
+impl<K1, K2, V> ReadSource for ObservableMultiDictionary<K1, K2, V>
+where
+    K1: Clone + Eq + Hash + Send + 'static,
+    K2: Clone + Eq + Hash + Send + 'static,
+    V: Clone + Send + 'static,
+{
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.delivery
+            .natives
+            .track_read("ObservableMultiDictionary", &[ITEMS], name)
     }
 }

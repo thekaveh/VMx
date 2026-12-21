@@ -7,7 +7,10 @@
 //! computeds into memoized, announced nodes. Phase 3a (`native`) makes the
 //! library properties of the view-model classes native nodes, orders their
 //! publications and refuses their operations inside evaluation frames, behind
-//! the internal switch `native_tracking_enabled()`.
+//! the internal switch `native_tracking_enabled()`. Phase 3b does the same for
+//! the other library classes and every view-model's `is_expanded`, and adds
+//! `read()`, which follows a view-model that notifies by hand through
+//! announcement nodes.
 //!
 //! Rules of `spec/proposals/2026-11-15-registered-reactive-state.md` §3:
 //! R3 (registration), R4.1 to R4.6 except trigger R4.2 (f) (activation),
@@ -15,7 +18,8 @@
 //! (ordering), R9 (the drain; for R9.5 and R9.8 only the producer flush), R16
 //! (errors), R18.7 (frames are per thread), R19.11 and R19.13 (the development
 //! switch and its override); with phase 3a also R5.7, R5.8, R9.5, R9.8, R15.1
-//! and R15.2 for the view-model classes.
+//! and R15.2 for the view-model classes; with phase 3b also R10.5, R15.3 and
+//! R15.4, and R5.7, R9.8, R15.1 and R15.2 for the other library classes.
 //!
 //! The graph knows no view-model type. A node's owner supplies its label, its
 //! disposal and its announcement through `NodeOwner`; a command or a reaction
@@ -58,9 +62,10 @@ mod native;
 pub(crate) mod tests;
 
 pub(crate) use native::{
-    commit_native, flush, has_queued_announcements, library_operation, lifecycle, list_owner,
-    mutation, mutation_or, publication, report_publication_in_frame, take_graph_emission,
-    track_native, untracked_delivery, ListOwner, OperationKind, MEMBERSHIP,
+    commit_announcement, commit_native, flush, flush_sender, has_queued_announcements,
+    library_operation, lifecycle, list_owner, mutation, mutation_or, publication,
+    report_publication_in_frame, take_graph_emission, track_native, untracked_delivery, ListOwner,
+    Natives, OperationKind, ReadSource, MEMBERSHIP,
 };
 
 /// The internal switch of native tracking (proposal §7.1): on in the library
@@ -610,9 +615,10 @@ impl Version {
         Self::new(NodeKind::Announcement, owner, name.into())
     }
 
-    /// The native node `name` of a view-model (R15.1).
-    fn native(owner: &Arc<NodeOwner>, name: &'static str) -> Self {
-        Self::new(NodeKind::Native, Some(owner), Cow::Borrowed(name))
+    /// The native node `name` of a view-model, or of a library object that
+    /// has no owner (R15.1).
+    fn native(owner: Option<&Arc<NodeOwner>>, name: &'static str) -> Self {
+        Self::new(NodeKind::Native, owner, Cow::Borrowed(name))
     }
 
     fn new(kind: NodeKind, owner: Option<&Arc<NodeOwner>>, name: Cow<'static, str>) -> Self {
@@ -923,6 +929,32 @@ fn link(node: &Node, consumer: &Consumer) {
 
 fn unlink(node: &Node, consumer: u64) {
     lock(&node.data).observers.remove(&consumer);
+}
+
+/// The graph release of one version node (R17.1): every edge to `node` goes.
+/// Its dependents keep their values and no longer read it, so no frame keeps
+/// it, or its source, reachable (R17.2).
+fn release_node(node: &Arc<Node>) {
+    let observers = std::mem::take(&mut lock(&node.data).observers);
+    for observer in observers.into_values() {
+        let removed = match observer {
+            Observer::Derived(consumer) => consumer.upgrade().and_then(|consumer| {
+                let mut data = lock(&consumer.data);
+                let index = data.sources.iter().position(|s| Arc::ptr_eq(s, node))?;
+                Some(data.sources.remove(index))
+            }),
+            Observer::Frame(frame) => frame.upgrade().and_then(|frame| {
+                let mut data = lock(&frame.data);
+                let index = data.sources.iter().position(|s| Arc::ptr_eq(s, node))?;
+                if index < data.versions.len() {
+                    data.versions.remove(index);
+                }
+                Some(data.sources.remove(index))
+            }),
+        };
+        // The removed edge drops after the consumer's lock is released.
+        drop(removed);
+    }
 }
 
 /// Records a read of `node` in the running frame and installs the edge (R5.1).
@@ -1674,6 +1706,19 @@ fn baseline(node: &Arc<Node>) {
     rebase(node);
 }
 
+/// Records a read of the registered node `node` as its handle's `get` does,
+/// whatever value `read`'s getter returns (R15.3): a state or a signal, and
+/// an activated computed brought up to date. A computed before activation is
+/// a plain call (R3.10) that no node memoizes, so only its getter records
+/// its reads.
+fn track_registered(node: &Arc<Node>) {
+    if !node.is_derived() {
+        let _ = read_source(node);
+    } else if lock(&node.data).activated {
+        let _ = read_derived(node, true);
+    }
+}
+
 /// A tracked read of a source node. A disposed owner's node records nothing (R5.6).
 fn read_source(node: &Arc<Node>) -> Value {
     if !node.owner_disposed() {
@@ -2369,25 +2414,42 @@ fn vm_state<D: Dispatcher>(core: &ComponentCore<D>) -> Option<Arc<VmState>> {
     // development switch of the view-model's hub.
     let development_diagnostics = core.hub().development_diagnostics();
     let owner_core = core.downgrade();
-    core.with_reactive(|reactive| {
+    let id = core.id();
+    let mut made = false;
+    let state = core.with_reactive(|reactive| {
         if reactive.disposal_started {
             return None;
         }
         let class = reactive.class;
         let state = reactive.state.get_or_insert_with(|| {
+            made = true;
             Arc::new(VmState {
+                id,
                 owner: NodeOwner::new(owner_core, class, development_diagnostics),
                 registry: Mutex::default(),
             })
         });
         Some(Arc::clone(state))
-    })
+    })?;
+    if made {
+        native::register_owner(id, &state.owner);
+    }
+    Some(state)
 }
 
 /// The registrations of one view-model (R3).
 pub(crate) struct VmState {
+    /// The view-model's id: a library object that sends with it as sender
+    /// finds the owner through it (R9.8).
+    id: usize,
     owner: Arc<NodeOwner>,
     registry: Mutex<Registry>,
+}
+
+impl Drop for VmState {
+    fn drop(&mut self) {
+        native::unregister_owner(self.id, &self.owner);
+    }
 }
 
 #[derive(Default)]
@@ -2395,23 +2457,32 @@ struct Registry {
     /// Each registered name; a computed's holds its invalidation node (R3.3,
     /// R6.1).
     names: BTreeMap<String, Option<Version>>,
+    /// The node of each registered name, held weakly: `read` records it
+    /// (R15.3).
+    nodes: BTreeMap<String, Weak<Node>>,
     /// The registered computeds, in index order (R3.5, R4.1 step 3).
     computeds: Vec<Arc<Node>>,
     /// The native nodes of the view-model's library properties, made at the
     /// first read inside a frame (R15.1).
     natives: BTreeMap<&'static str, Version>,
+    /// The announcement nodes of the names that `read` follows and the
+    /// view-model did not register, made at the first such read inside a
+    /// frame (R15.3).
+    announcements: BTreeMap<String, Version>,
+    /// Releases the announcement nodes when the VM-local stream completes.
+    announcement_release: Option<crate::PropertyChangedSubscription>,
 }
 
 impl VmState {
     /// Registers what `create` makes under `name`, or returns why `name` is
     /// refused (R3.3). `create` runs under the registry lock, so it must run
-    /// no user code; it returns the handle, and for a computed its
-    /// invalidation node and its node.
+    /// no user code; it returns the handle, its node, and for a computed its
+    /// invalidation node.
     fn register<R>(
         &self,
         name: &str,
         library_names: &[&str],
-        create: impl FnOnce(&Arc<NodeOwner>) -> (R, Option<(Version, Arc<Node>)>),
+        create: impl FnOnce(&Arc<NodeOwner>) -> (R, Arc<Node>, Option<Version>),
     ) -> Result<R, &'static str> {
         let mut registry = lock(&self.registry);
         if library_names.contains(&name) {
@@ -2420,13 +2491,21 @@ impl VmState {
         if registry.names.contains_key(name) {
             return Err("is already registered");
         }
-        let (handle, computed) = create(&self.owner);
-        let invalidation = computed.map(|(invalidation, node)| {
+        let (handle, node, invalidation) = create(&self.owner);
+        registry
+            .nodes
+            .insert(name.to_owned(), Arc::downgrade(&node));
+        if invalidation.is_some() {
             registry.computeds.push(node);
-            invalidation
-        });
+        }
         registry.names.insert(name.to_owned(), invalidation);
         Ok(handle)
+    }
+
+    /// The node registered under `name`, when `name` is registered: `None`
+    /// for a name that is not, `Some(None)` for a node that is gone.
+    fn registered_node(&self, name: &str) -> Option<Option<Arc<Node>>> {
+        lock(&self.registry).nodes.get(name).map(Weak::upgrade)
     }
 
     /// The invalidation nodes of `names`, or the first name that is not a
@@ -2610,7 +2689,11 @@ impl<D: Dispatcher> Reactive<D> {
             return Ok(State(make(&self.released_owner())));
         };
         let source = state
-            .register(name, self.library_names, |owner| (make(owner), None))
+            .register(name, self.library_names, |owner| {
+                let source = make(owner);
+                let node = Arc::clone(&source.node);
+                (source, node, None)
+            })
             .map_err(|reason| self.usage_error(name, reason))?;
         if self.is_activated() {
             // R3.13: one write that evaluates every registered computed again.
@@ -2645,8 +2728,9 @@ impl<D: Dispatcher> Reactive<D> {
         let derived = state
             .register(name, self.library_names, |owner| {
                 let derived = make(owner);
-                let entry = (derived.invalidation.clone(), Arc::clone(&derived.node));
-                (derived, Some(entry))
+                let node = Arc::clone(&derived.node);
+                let invalidation = derived.invalidation.clone();
+                (derived, node, Some(invalidation))
             })
             .map_err(|reason| self.usage_error(name, reason))?;
         // R4.3: registered on an activated view-model, it takes its baseline.
@@ -2810,13 +2894,27 @@ pub(crate) trait VmClass {
 }
 
 macro_rules! vm_class {
-    ($class:ident<$($param:ident),+> { $($gen:tt)* } $dispatcher:ty, $names:ident) => {
+    (
+        $class:ident<$($param:ident),+> { $($gen:tt)* }
+        $dispatcher:ty, $names:ident, $natives:ident
+    ) => {
         impl<$($gen)*> VmClass for $class<$($param),+> {
             type Dispatcher = $dispatcher;
             const LIBRARY_NAMES: &'static [&'static str] = $names;
 
             fn handle(&self) -> Reactive<$dispatcher> {
                 self.reactive()
+            }
+        }
+
+        impl<$($gen)*> ReadSource for $class<$($param),+> {
+            fn track_read(&self, name: &str) -> VmxResult<()> {
+                // A forwarding decorator's handle is the one of the
+                // view-model it wraps (R3.8).
+                if let Some(core) = self.handle().core.upgrade() {
+                    native::track_vm_read(&core, $natives, name);
+                }
+                Ok(())
             }
         }
     };
@@ -2907,6 +3005,30 @@ const HIERARCHICAL_VM: &[&str] = library_names!(
     materialized_subtree model node_data parent parked_attach_count path remove_child reparent_child
     try_children with_children_factory with_node_data
 );
+/// The native nodes of every view-model type, then `$own` (R15.1): the names
+/// that `read` resolves to a native node of a view-model of the type.
+macro_rules! native_names {
+    ($($own:ident)*) => {
+        names!(status is_constructed is_current $($own)*)
+    };
+}
+
+const COMPONENT_NATIVES: &[&str] = native_names!(is_expanded model modeled_hint);
+const COMPOSITE_NATIVES: &[&str] = native_names!(is_expanded current items);
+const GROUP_NATIVES: &[&str] = native_names!(is_expanded items);
+const ASYNC_RESOURCE_NATIVES: &[&str] = native_names!(is_expanded state);
+const HIERARCHICAL_NATIVES: &[&str] = native_names!(children parent);
+const AGGREGATE_NATIVES1: &[&str] = native_names!(is_expanded component_1);
+const AGGREGATE_NATIVES2: &[&str] = native_names!(is_expanded component_1 component_2);
+const AGGREGATE_NATIVES3: &[&str] = native_names!(is_expanded component_1 component_2 component_3);
+const AGGREGATE_NATIVES4: &[&str] =
+    native_names!(is_expanded component_1 component_2 component_3 component_4);
+const AGGREGATE_NATIVES5: &[&str] =
+    native_names!(is_expanded component_1 component_2 component_3 component_4 component_5);
+const AGGREGATE_NATIVES6: &[&str] = native_names!(
+    is_expanded component_1 component_2 component_3 component_4 component_5 component_6
+);
+
 const AGGREGATE_VM1: &[&str] = aggregate_names!(component_1 component1);
 const AGGREGATE_VM2: &[&str] = aggregate_names!(component_1 component1 component_2 component2);
 const AGGREGATE_VM3: &[&str] = aggregate_names!(
@@ -2924,46 +3046,58 @@ const AGGREGATE_VM6: &[&str] = aggregate_names!(
     component_5 component5 component_6 component6
 );
 
-vm_class!(ComponentVm<M, D> { M: Clone + PartialEq + Send + 'static, D: Dispatcher } D, COMPONENT_VM);
+vm_class!(
+    ComponentVm<M, D> { M: Clone + PartialEq + Send + 'static, D: Dispatcher }
+    D, COMPONENT_VM, COMPONENT_NATIVES
+);
 vm_class!(
     ReadonlyComponentVm<M, D> { M: Clone + PartialEq + Send + 'static, D: Dispatcher }
-    D, READONLY_COMPONENT_VM
+    D, READONLY_COMPONENT_VM, COMPONENT_NATIVES
 );
-vm_class!(CompositeVm<T, D> { T: VmNode, D: Dispatcher } D, COMPOSITE_VM);
+vm_class!(CompositeVm<T, D> { T: VmNode, D: Dispatcher } D, COMPOSITE_VM, COMPOSITE_NATIVES);
 vm_class!(
     ModeledCompositeVm<M, T, D> { M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher }
-    D, MODELED_COMPOSITE_VM
+    D, MODELED_COMPOSITE_VM, COMPOSITE_NATIVES
 );
-vm_class!(GroupVm<T, D> { T: VmNode, D: Dispatcher } D, GROUP_VM);
-vm_class!(AsyncResourceVm<T, D> { T: Clone + Send + 'static, D: Dispatcher } D, ASYNC_RESOURCE_VM);
+vm_class!(GroupVm<T, D> { T: VmNode, D: Dispatcher } D, GROUP_VM, GROUP_NATIVES);
+vm_class!(
+    AsyncResourceVm<T, D> { T: Clone + Send + 'static, D: Dispatcher }
+    D, ASYNC_RESOURCE_VM, ASYNC_RESOURCE_NATIVES
+);
 vm_class!(
     ForwardingComponentVm<M, D> { M: Clone + PartialEq + Send + 'static, D: Dispatcher }
-    D, FORWARDING_COMPONENT_VM
+    D, FORWARDING_COMPONENT_VM, COMPONENT_NATIVES
 );
-vm_class!(ForwardingCompositeVm<T, D> { T: VmNode, D: Dispatcher } D, FORWARDING_COMPOSITE_VM);
+vm_class!(
+    ForwardingCompositeVm<T, D> { T: VmNode, D: Dispatcher }
+    D, FORWARDING_COMPOSITE_VM, COMPOSITE_NATIVES
+);
 vm_class!(
     HierarchicalVm<M, N> { M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static }
-    NullDispatcher, HIERARCHICAL_VM
+    NullDispatcher, HIERARCHICAL_VM, HIERARCHICAL_NATIVES
 );
-vm_class!(AggregateVm1<T1, D> { T1: VmNode, D: Dispatcher } D, AGGREGATE_VM1);
-vm_class!(AggregateVm2<T1, T2, D> { T1: VmNode, T2: VmNode, D: Dispatcher } D, AGGREGATE_VM2);
+vm_class!(AggregateVm1<T1, D> { T1: VmNode, D: Dispatcher } D, AGGREGATE_VM1, AGGREGATE_NATIVES1);
+vm_class!(
+    AggregateVm2<T1, T2, D> { T1: VmNode, T2: VmNode, D: Dispatcher }
+    D, AGGREGATE_VM2, AGGREGATE_NATIVES2
+);
 vm_class!(
     AggregateVm3<T1, T2, T3, D> { T1: VmNode, T2: VmNode, T3: VmNode, D: Dispatcher }
-    D, AGGREGATE_VM3
+    D, AGGREGATE_VM3, AGGREGATE_NATIVES3
 );
 vm_class!(
     AggregateVm4<T1, T2, T3, T4, D> { T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode, D: Dispatcher }
-    D, AGGREGATE_VM4
+    D, AGGREGATE_VM4, AGGREGATE_NATIVES4
 );
 vm_class!(
     AggregateVm5<T1, T2, T3, T4, T5, D> {
         T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode, T5: VmNode, D: Dispatcher
     }
-    D, AGGREGATE_VM5
+    D, AGGREGATE_VM5, AGGREGATE_NATIVES5
 );
 vm_class!(
     AggregateVm6<T1, T2, T3, T4, T5, T6, D> {
         T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode, T5: VmNode, T6: VmNode, D: Dispatcher
     }
-    D, AGGREGATE_VM6
+    D, AGGREGATE_VM6, AGGREGATE_NATIVES6
 );

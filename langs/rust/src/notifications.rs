@@ -8,9 +8,17 @@ use super::{
     Context, Future, HashMap, HashSet, Message, MessageHub, Mutex, Ordering, Pin, Poll, ThreadId,
     ValueStream, VecDeque,
 };
+use crate::reactive::{
+    library_operation, mutation_or, refuse_in_frame, Natives, OperationKind, ReadSource,
+};
 use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
-use crate::{MessageStream, ReadOnlyValueStream};
+use crate::{MessageStream, ReadOnlyValueStream, VmxResult};
+
+/// The native node of [`NotificationHub`]: `pending` announces on
+/// `pending_changed` and `pending_stream`, so R15.1 makes it a node (outside
+/// its table; #2168). `reaction` changes with it and reads it too.
+const PENDING: &str = "pending";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Classifies a notification's presentation and interaction contract.
@@ -224,6 +232,7 @@ pub struct NotificationHub {
     state: Arc<Mutex<NotificationHubState>>,
     pending_changed: MessageHub,
     pending_stream: ValueStream<Vec<Notification>>,
+    natives: Natives,
 }
 
 impl Default for NotificationHub {
@@ -232,6 +241,7 @@ impl Default for NotificationHub {
             state: Arc::new(Mutex::new(NotificationHubState::default())),
             pending_changed: MessageHub::new(),
             pending_stream: ValueStream::new(Vec::new()),
+            natives: Natives::default(),
         }
     }
 }
@@ -244,6 +254,17 @@ impl NotificationHub {
 
     /// Posts `notification` or reuses its existing pending waiter.
     pub fn post_notification(&self, notification: Notification) -> NotificationWaiter {
+        // R5.7, R16.7: refused inside an evaluation frame, where it returns
+        // a pending result and posts nothing, as after dispose.
+        if refuse_in_frame("NotificationHub::post_notification").is_err() {
+            return NotificationWaiter {
+                completion: AsyncValue::ready(NotificationReaction::Pending),
+            };
+        }
+        library_operation(OperationKind::Mutation, || self.post_now(notification))
+    }
+
+    fn post_now(&self, notification: Notification) -> NotificationWaiter {
         let notification_id = notification.id;
         let (completion, admission) = {
             let mut state = lock(&self.state);
@@ -275,9 +296,16 @@ impl NotificationHub {
             }
         };
         if let Some(admission) = admission {
-            self.complete_pending_publication(admission);
+            self.commit_and_deliver(admission);
         }
         NotificationWaiter { completion }
+    }
+
+    /// `pending` commits on the mutating thread, when the change is queued,
+    /// and before any thread delivers it (R15.2).
+    fn commit_and_deliver(&self, admission: PendingPublicationAdmission) {
+        self.natives.commit(&[PENDING]);
+        self.complete_pending_publication(admission);
     }
 
     /// Creates and posts a notification, returning its identity value.
@@ -300,6 +328,12 @@ impl NotificationHub {
 
     /// Resolves a pending notification once and removes it from the queue.
     pub fn resolve(&self, notification_id: u64, reaction: NotificationReaction) {
+        mutation_or("NotificationHub::resolve", (), || {
+            self.resolve_now(notification_id, reaction);
+        });
+    }
+
+    fn resolve_now(&self, notification_id: u64, reaction: NotificationReaction) {
         let admission = {
             let mut state = lock(&self.state);
             let Some(index) = state
@@ -321,7 +355,7 @@ impl NotificationHub {
             let snapshot = state.pending.clone();
             Self::enqueue_pending_publication(&mut state, Some(snapshot), completions, false)
         };
-        self.complete_pending_publication(admission);
+        self.commit_and_deliver(admission);
     }
 
     /// Reports whether `resolve` removed `notification_id` from the pending
@@ -332,6 +366,7 @@ impl NotificationHub {
 
     /// Returns a snapshot of currently pending notifications.
     pub fn pending(&self) -> Vec<Notification> {
+        self.natives.track(PENDING);
         lock(&self.state).pending.clone()
     }
 
@@ -360,6 +395,7 @@ impl NotificationHub {
 
     /// Returns a pending or terminal reaction for `notification_id`.
     pub fn reaction(&self, notification_id: u64) -> NotificationReaction {
+        self.natives.track(PENDING);
         lock(&self.state)
             .reactions
             .get(&notification_id)
@@ -376,6 +412,10 @@ impl NotificationHub {
     /// once. A `pending_stream()` subscription made after dispose returns
     /// completes at once with no replay (ADR-0197, `NOTIF-020`).
     pub fn dispose(&self) {
+        mutation_or("NotificationHub::dispose", (), || self.dispose_now());
+    }
+
+    fn dispose_now(&self) {
         let current = thread::current().id();
         let admission = {
             let mut state = lock(&self.state);
@@ -408,6 +448,7 @@ impl NotificationHub {
             state.dispose_completion = Some(admission.completion.clone());
             admission
         };
+        self.natives.release();
         // Late subscribers receive completion only, not the last snapshot.
         self.pending_stream.refuse_new_subscriptions();
         self.complete_pending_publication(admission);
@@ -450,7 +491,13 @@ impl NotificationHub {
         }
     }
 
+    /// Delivers the queued publications, as one library publication that
+    /// holds the drain (R15.2).
     fn drain_pending_publications(&self, current: ThreadId) {
+        library_operation(OperationKind::Publication, || self.drain_now(current));
+    }
+
+    fn drain_now(&self, current: ThreadId) {
         loop {
             let publication = {
                 let mut state = lock(&self.state);
@@ -478,6 +525,12 @@ impl NotificationHub {
             }
             publication.completion.finish();
         }
+    }
+}
+
+impl ReadSource for NotificationHub {
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.natives.track_read("NotificationHub", &[PENDING], name)
     }
 }
 

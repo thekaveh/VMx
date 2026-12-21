@@ -6,8 +6,10 @@
 //! `containers`) port `state`, `activation` and `rules` through
 //! `vm.reactive()`. The phase-3a files (`native`, `producer`, `operations`)
 //! test the native nodes, producer order and library operations of the
-//! view-model classes, with native tracking on. Each test names the rules it
-//! checks.
+//! view-model classes, with native tracking on. The phase-3b files
+//! (`library`, `notifications`, `refusals`, `interop`) test them for the
+//! other library classes, and `read()` with its announcement nodes. Each test
+//! names the rules it checks.
 
 /// Clones the named handles into a closure: `with!(a, b => move || ...)`.
 macro_rules! with {
@@ -23,10 +25,15 @@ mod containers;
 mod cycles;
 mod drain;
 mod errors;
+mod interop;
+mod library;
 mod memo;
 mod native;
+#[cfg(feature = "notifications")]
+mod notifications;
 mod operations;
 mod producer;
+mod refusals;
 mod registration;
 mod settle;
 pub(crate) mod support;

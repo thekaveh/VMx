@@ -45,7 +45,7 @@ fn delivered(hub: &MessageHub) -> (Log, crate::Subscription) {
 }
 
 /// P's registered state `a` and computed `b = a + 1`, on `vm`, activated.
-fn producer<V: VmClass>(vm: &V) -> (State<i32>, Computed<i32>) {
+pub(super) fn producer<V: VmClass>(vm: &V) -> (State<i32>, Computed<i32>) {
     let reactive = vm.handle();
     let a = reactive.observable("a", 0).unwrap();
     let b = reactive
@@ -56,7 +56,7 @@ fn producer<V: VmClass>(vm: &V) -> (State<i32>, Computed<i32>) {
 }
 
 /// Runs `send` from a hub observer of P's `a` message, the first time.
-fn on_a(
+pub(super) fn on_a(
     hub: &MessageHub,
     p_id: usize,
     send: impl Fn() + Send + Sync + 'static,

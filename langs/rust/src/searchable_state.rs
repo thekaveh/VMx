@@ -2,8 +2,13 @@
 //!
 //! Spec: `spec/06-composite-vm.md` §Search / filter; ADR-0014, ADR-0219.
 
-use crate::MessageStream;
+use crate::reactive::{library_operation, mutation_or, Natives, OperationKind, ReadSource};
+use crate::{MessageStream, VmxResult};
 use std::time::Duration;
+
+/// The native node of [`SearchableState`] (R15.1). `filtered` is a stream,
+/// not a node.
+const SEARCH_TERM: &str = "search_term";
 
 use super::{
     lock, Arc, AtomicBool, DelayedTask, Message, MessageHub, Mutex, Ordering, Scheduler,
@@ -42,6 +47,7 @@ pub struct SearchableState<T: Clone + Send + Sync + 'static> {
     disposed: Arc<AtomicBool>,
     debounce: Duration,
     term_delivery: DelayedTask,
+    natives: Natives,
 }
 
 impl<T: Clone + Send + Sync + 'static> SearchableState<T> {
@@ -105,6 +111,7 @@ impl<T: Clone + Send + Sync + 'static> SearchableState<T> {
             disposed: Arc::new(AtomicBool::new(false)),
             debounce: DEFAULT_DEBOUNCE,
             term_delivery: DelayedTask::new(SystemScheduler),
+            natives: Natives::default(),
         };
         if let Some(source_changes) = source_changes {
             let filtered_changed = state.filtered_changed.clone();
@@ -153,6 +160,7 @@ impl<T: Clone + Send + Sync + 'static> SearchableState<T> {
 
     /// Returns the current search term.
     pub fn search_term(&self) -> String {
+        self.natives.track(SEARCH_TERM);
         if self.disposed.load(Ordering::Acquire) {
             return String::new();
         }
@@ -166,6 +174,14 @@ impl<T: Clone + Send + Sync + 'static> SearchableState<T> {
     /// debounce sends the message before this call returns. Equal assignments
     /// and assignments after disposal are inert.
     pub fn set_search_term(&self, term: impl Into<String>) {
+        // R5.7, R16.7: refused inside an evaluation frame, where it changes
+        // nothing.
+        mutation_or("SearchableState::set_search_term", (), || {
+            self.set_search_term_now(term);
+        });
+    }
+
+    fn set_search_term_now(&self, term: impl Into<String>) {
         if self.disposed.load(Ordering::Acquire) {
             return;
         }
@@ -182,8 +198,12 @@ impl<T: Clone + Send + Sync + 'static> SearchableState<T> {
         if !changed {
             return;
         }
+        // R15.2: the term commits before the recompute is sent or scheduled.
+        self.natives.commit(&[SEARCH_TERM]);
         if self.debounce.is_zero() {
-            self.filtered_changed.send(filtered_message());
+            library_operation(OperationKind::Publication, || {
+                self.filtered_changed.send(filtered_message());
+            });
             return;
         }
         let (filtered_changed, disposed) = (self.filtered_changed.clone(), self.disposed.clone());
@@ -200,12 +220,18 @@ impl<T: Clone + Send + Sync + 'static> SearchableState<T> {
     ///
     /// A pending term delivery is not cancelled and still sends its message.
     pub fn search(&self) -> Vec<T> {
-        if self.disposed.load(Ordering::Acquire) {
-            return Vec::new();
-        }
-        let filtered = self.filtered();
-        self.filtered_changed.send(filtered_message());
-        filtered
+        // R5.7, R16.7: a search inside an evaluation frame is refused and
+        // returns no item.
+        mutation_or("SearchableState::search", Vec::new(), || {
+            if self.disposed.load(Ordering::Acquire) {
+                return Vec::new();
+            }
+            let filtered = self.filtered();
+            library_operation(OperationKind::Publication, || {
+                self.filtered_changed.send(filtered_message());
+            });
+            filtered
+        })
     }
 
     /// Pulls the source and returns items accepted by the current term.
@@ -235,12 +261,24 @@ impl<T: Clone + Send + Sync + 'static> SearchableState<T> {
     ///
     /// Disposal is idempotent. It never disposes the scheduler.
     pub fn dispose(&self) {
+        mutation_or("SearchableState::dispose", (), || self.dispose_now());
+    }
+
+    fn dispose_now(&self) {
         if self.disposed.swap(true, Ordering::AcqRel) {
             return;
         }
+        self.natives.release();
         self.term_delivery.dispose();
         lock(&self.source_changes_subscription).take();
         self.filtered_changed.dispose();
+    }
+}
+
+impl<T: Clone + Send + Sync + 'static> ReadSource for SearchableState<T> {
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.natives
+            .track_read("SearchableState", &[SEARCH_TERM], name)
     }
 }
 

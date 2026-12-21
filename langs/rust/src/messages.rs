@@ -1581,6 +1581,31 @@ impl PropertyChangedStream {
         self.admitted(inner, id)
     }
 
+    /// Registers only `completion`, which runs when the stream completes, or
+    /// at once when it completed already. It is no subscription to the names,
+    /// so it never runs the first-subscribe action (R4.2 b): the release of a
+    /// view-model's announcement nodes uses it (R15.3).
+    pub(crate) fn on_complete(
+        &self,
+        completion: impl Fn() + Send + Sync + 'static,
+    ) -> PropertyChangedSubscription {
+        let mut inner = lock(&self.inner);
+        if inner.disposed {
+            drop(inner);
+            completion();
+            return PropertyChangedSubscription::noop();
+        }
+        inner.next_subscription_id += 1;
+        let id = inner.next_subscription_id;
+        inner
+            .completion_subscribers
+            .insert(id, Arc::new(completion));
+        PropertyChangedSubscription {
+            id,
+            stream: Arc::downgrade(&self.inner),
+        }
+    }
+
     /// Sends `property_name` to the current subscribers unless the stream is
     /// disposed. Subscriber panics are isolated.
     pub(crate) fn notify(&self, property_name: &str) {

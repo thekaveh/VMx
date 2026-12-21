@@ -15,7 +15,9 @@ use super::{
 use crate::aggregates::{dispose_unowned_candidates, PopulationCandidate};
 use crate::collections::{into_item, MemberList};
 use crate::components::{BuilderLifecycleHook, ComponentCommands, LazyCommands};
-use crate::reactive::{library_operation, mutation, mutation_or, OperationKind, MEMBERSHIP};
+use crate::reactive::{
+    library_operation, mutation, mutation_or, Natives, OperationKind, ReadSource, MEMBERSHIP,
+};
 use crate::selection_inputs::membership_section;
 use crate::{Message, Subscription, ValueStream};
 use crate::{MessageStream, ReadOnlyValueStream};
@@ -1590,6 +1592,12 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         self.items.reader()
     }
 
+    /// The children, read untracked: for a view over the composite whose
+    /// own nodes follow it (R15.1).
+    pub(crate) fn peek_items(&self) -> Vec<T> {
+        self.items.to_vec()
+    }
+
     /// Returns the local collection-change stream of the children.
     ///
     /// Each effective mutation sends one `CollectionChangedMessage` here
@@ -1679,7 +1687,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Toggles the composite's expanded state.
     pub fn toggle_expansion(&self) {
-        self.core.set_expanded(!self.core.is_expanded());
+        self.core.toggle_expanded();
     }
 
     /// Reports whether the composite is expanded.
@@ -1954,7 +1962,16 @@ struct FilteredInner<T: VmNode, D: Dispatcher> {
     /// The source membership subscription. Its handler holds only a weak
     /// reference to this state, so the source never keeps the view alive.
     source_subscription: Mutex<Option<Subscription>>,
+    /// `visible` and `current`, which announce on `visible_changed` and
+    /// `changed`: native nodes by R15.1, outside its table (#2168).
+    natives: Natives,
 }
+
+/// The native nodes of [`FilteredCompositeVm`]: `visible` (also read by
+/// `visible_count`) and `current`.
+const VISIBLE: &str = "visible";
+const FILTERED_CURRENT: &str = "current";
+const FILTERED_NATIVES: &[&str] = &[VISIBLE, FILTERED_CURRENT];
 
 impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// Returns the source composite's family discriminator.
@@ -2074,6 +2091,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
                 changed: ValueStream::hot(()),
                 visible_changed: ValueStream::hot(()),
                 source_subscription: Mutex::new(None),
+                natives: Natives::default(),
             }),
         };
         filtered.reconcile_current();
@@ -2149,6 +2167,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// [`refresh_scores`](Self::refresh_scores), so `visible()` and
     /// [`current`](Self::current) always agree (COMP-061).
     pub fn visible(&self) -> Vec<T> {
+        self.inner.natives.track(VISIBLE);
         if *lock(&self.inner.disposed) {
             return lock(&self.inner.frozen).clone();
         }
@@ -2165,7 +2184,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
         let mut indexed = self
             .inner
             .source
-            .items()
+            .peek_items()
             .into_iter()
             .enumerate()
             .filter(|(_, item)| predicate(item))
@@ -2205,6 +2224,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// stays cleared until the next source change, predicate change, or
     /// refresh.
     pub fn current(&self) -> Option<T> {
+        self.inner.natives.track(FILTERED_CURRENT);
         self.reconcile_if_source_changed();
         lock(&self.inner.current).clone()
     }
@@ -2219,7 +2239,12 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     }
 
     fn source_member_ids(&self) -> Vec<usize> {
-        self.inner.source.items().iter().map(VmNode::id).collect()
+        self.inner
+            .source
+            .peek_items()
+            .iter()
+            .map(VmNode::id)
+            .collect()
     }
 
     /// Assigns a visible current item or clears it.
@@ -2227,6 +2252,13 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// A change of the current item sends one [`changed`](Self::changed)
     /// notification; assigning the current item again sends none.
     pub fn set_current(&self, item: Option<T>) -> VmxResult<()> {
+        // R5.7, R16.7: inside an evaluation frame it returns the write error.
+        mutation("FilteredCompositeVm::set_current", || {
+            self.set_current_now(item)
+        })
+    }
+
+    fn set_current_now(&self, item: Option<T>) -> VmxResult<()> {
         // A disposed projection stays frozen (disposal contract, DISP-006).
         if *lock(&self.inner.disposed) {
             return Ok(());
@@ -2251,11 +2283,21 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     where
         F: Fn(&T) -> bool + Send + Sync + 'static,
     {
-        if *lock(&self.inner.disposed) {
-            return;
-        }
-        replace_locked(&self.inner.predicate, Arc::new(predicate));
-        self.recompute();
+        self.mutation("FilteredCompositeVm::set_predicate", || {
+            replace_locked(&self.inner.predicate, Arc::new(predicate));
+            self.recompute();
+        });
+    }
+
+    /// A projection or cursor change, a library mutation (R5.7): refused
+    /// inside an evaluation frame, where it changes nothing (R16.7), and
+    /// inert on a disposed projection.
+    fn mutation(&self, operation: &str, body: impl FnOnce()) {
+        mutation_or(operation, (), || {
+            if !*lock(&self.inner.disposed) {
+                body();
+            }
+        });
     }
 
     /// Orders the visible items by `compare`, replacing any comparer, then
@@ -2269,11 +2311,10 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     where
         F: Fn(&T, &T) -> std::cmp::Ordering + Send + Sync + 'static,
     {
-        if *lock(&self.inner.disposed) {
-            return;
-        }
-        replace_locked(&self.inner.order, Some(Arc::new(compare)));
-        self.recompute();
+        self.mutation("FilteredCompositeVm::set_order", || {
+            replace_locked(&self.inner.order, Some(Arc::new(compare)));
+            self.recompute();
+        });
     }
 
     /// Removes the comparer, so the visible items return to source order (or
@@ -2281,11 +2322,10 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// and sends one [`changed`](Self::changed) notification. A disposed
     /// projection ignores the call.
     pub fn clear_order(&self) {
-        if *lock(&self.inner.disposed) {
-            return;
-        }
-        replace_locked(&self.inner.order, None);
-        self.recompute();
+        self.mutation("FilteredCompositeVm::clear_order", || {
+            replace_locked(&self.inner.order, None);
+            self.recompute();
+        });
     }
 
     /// Sets the policy for a current item hidden by filtering. The next
@@ -2301,14 +2341,14 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// [`changed`](Self::changed) notification. A predicate input change shows
     /// in [`visible`](Self::visible) only after this call (COMP-061).
     pub fn refresh(&self) {
-        self.recompute();
+        self.mutation("FilteredCompositeVm::refresh", || self.recompute());
     }
 
     /// Re-evaluates scores, reconciles current selection, and sends one
     /// [`changed`](Self::changed) notification. A score input change shows in
     /// [`visible`](Self::visible) only after this call.
     pub fn refresh_scores(&self) {
-        self.recompute();
+        self.mutation("FilteredCompositeVm::refresh_scores", || self.recompute());
     }
 
     /// Advances current within the visible projection. Past the last visible
@@ -2321,9 +2361,12 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// [`changed`](Self::changed) notification only when the current item
     /// changes.
     pub fn move_next_visible(&self) {
-        if *lock(&self.inner.disposed) {
-            return;
-        }
+        self.mutation("FilteredCompositeVm::move_next_visible", || {
+            self.move_next_now();
+        });
+    }
+
+    fn move_next_now(&self) {
         let visible = self.visible();
         if visible.is_empty() {
             self.assign_current(None);
@@ -2351,9 +2394,12 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// last. The rules for a missing or hidden current item match
     /// [`move_next_visible`](Self::move_next_visible).
     pub fn move_previous_visible(&self) {
-        if *lock(&self.inner.disposed) {
-            return;
-        }
+        self.mutation("FilteredCompositeVm::move_previous_visible", || {
+            self.move_previous_now();
+        });
+    }
+
+    fn move_previous_now(&self) {
         let visible = self.visible();
         if visible.is_empty() {
             self.assign_current(None);
@@ -2398,21 +2444,19 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// assert_eq!(view.current().map(|vm| vm.model()), Some(2));
     /// ```
     pub fn move_first_visible(&self) {
-        if *lock(&self.inner.disposed) {
-            return;
-        }
-        let first = self.visible().first().cloned();
-        self.assign_current(first);
+        self.mutation("FilteredCompositeVm::move_first_visible", || {
+            let first = self.visible().first().cloned();
+            self.assign_current(first);
+        });
     }
 
     /// Selects the last visible item, or clears current when nothing is
     /// visible. A disposed projection ignores the call.
     pub fn move_last_visible(&self) {
-        if *lock(&self.inner.disposed) {
-            return;
-        }
-        let last = self.visible().last().cloned();
-        self.assign_current(last);
+        self.mutation("FilteredCompositeVm::move_last_visible", || {
+            let last = self.visible().last().cloned();
+            self.assign_current(last);
+        });
     }
 
     /// Returns whether next on the last visible item selects the first, and
@@ -2434,9 +2478,10 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// the source subscription, and completes [`changed`](Self::changed) and
     /// [`visible_changed`](Self::visible_changed).
     pub fn dispose(&self) {
-        if *lock(&self.inner.disposed) {
-            return;
-        }
+        self.mutation("FilteredCompositeVm::dispose", || self.dispose_now());
+    }
+
+    fn dispose_now(&self) {
         // Apply a source change no reconciliation has seen yet, so the frozen
         // `current` is a member of the frozen `visible`. A predicate input
         // change needs no reconciliation: `current` is always in the cached
@@ -2445,6 +2490,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
         let visible = lock(&self.inner.visible).clone();
         replace_locked(&self.inner.frozen, visible);
         *lock(&self.inner.disposed) = true;
+        self.inner.natives.release();
         let subscription = lock(&self.inner.source_subscription).take();
         drop(subscription);
         self.inner.visible_changed.dispose();
@@ -2452,18 +2498,26 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     }
 
     /// Reconciles the current item, publishes the paging-source stream, and
-    /// sends one change notification.
+    /// sends one change notification. `visible`, and `current` when the
+    /// reconciliation moved it, commit before both sends (R15.2).
     fn recompute(&self) {
         if *lock(&self.inner.disposed) {
             return;
         }
-        self.reconcile_current();
-        self.inner.visible_changed.send(());
-        self.inner.changed.send(());
+        let names = if self.reconcile_current() {
+            FILTERED_NATIVES
+        } else {
+            &FILTERED_NATIVES[..1]
+        };
+        self.inner.natives.publish(names, || {
+            self.inner.visible_changed.send(());
+            self.inner.changed.send(());
+        });
     }
 
     /// Replaces the current item and sends one change notification when the
-    /// item changes. The replaced item is dropped after the lock is released.
+    /// item changes; `current` commits before it (R15.2). The replaced item
+    /// is dropped after the lock is released.
     fn assign_current(&self, next: Option<T>) {
         let previous = {
             let mut current = lock(&self.inner.current);
@@ -2473,27 +2527,41 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
             std::mem::replace(&mut *current, next)
         };
         drop(previous);
-        self.inner.changed.send(());
+        self.inner
+            .natives
+            .publish(&[FILTERED_CURRENT], || self.inner.changed.send(()));
     }
 
     /// Computes the projection once, stores it as the cached `visible`, and
     /// reconciles `current` against it. Every recompute, the constructor,
-    /// `with_order` and an unseen source change reach this method.
-    fn reconcile_current(&self) {
+    /// `with_order` and an unseen source change reach this method. Returns
+    /// whether `current` changed.
+    fn reconcile_current(&self) -> bool {
         replace_locked(&self.inner.source_ids, self.source_member_ids());
         let visible = self.compute_visible();
         replace_locked(&self.inner.visible, visible.clone());
-        let current_is_visible = lock(&self.inner.current)
-            .clone()
-            .is_some_and(|current| visible.iter().any(|item| same_node(item, &current)));
+        let previous = lock(&self.inner.current).clone();
+        let current_is_visible = previous
+            .as_ref()
+            .is_some_and(|current| visible.iter().any(|item| same_node(item, current)));
         if current_is_visible {
-            return;
+            return false;
         }
         let next = match *lock(&self.inner.cursor_policy) {
             FilteredCursorPolicy::Clear | FilteredCursorPolicy::PreserveIfVisible => None,
             FilteredCursorPolicy::SnapToFirst => visible.first().cloned(),
         };
+        let changed = !same_optional_node(previous.as_ref(), next.as_ref());
         replace_locked(&self.inner.current, next);
+        changed
+    }
+}
+
+impl<T: VmNode, D: Dispatcher> ReadSource for FilteredCompositeVm<T, D> {
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.inner
+            .natives
+            .track_read("FilteredCompositeVm", FILTERED_NATIVES, name)
     }
 }
 

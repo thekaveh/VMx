@@ -3,6 +3,7 @@
 //! Spec: `spec/19-dialogs.md`.
 
 use super::{lock, Arc, AsyncValue, Mutex};
+use crate::reactive::mutation_or;
 
 #[derive(Clone)]
 /// A modal interaction with one first-wins result and a cancellation fallback.
@@ -53,6 +54,12 @@ impl<T: Clone + Send + 'static> ModalVm<T> {
 
     /// Accepts the first dismissal result and resolves all completion waiters.
     pub fn dismiss(&self, result: T) {
+        // R5.7, R16.7: refused inside an evaluation frame, where it changes
+        // nothing.
+        mutation_or("ModalVm::dismiss", (), || self.dismiss_now(result));
+    }
+
+    fn dismiss_now(&self, result: T) {
         let accepted = {
             let mut stored = lock(&self.result);
             if stored.is_some() {
@@ -69,7 +76,9 @@ impl<T: Clone + Send + 'static> ModalVm<T> {
 
     /// Dismisses with the cancellation result if still pending.
     pub fn dispose(&self) {
-        self.dismiss(self.cancellation_result.clone());
+        mutation_or("ModalVm::dispose", (), || {
+            self.dismiss_now(self.cancellation_result.clone());
+        });
     }
 
     /// Returns a cloneable completion handle for the modal result.

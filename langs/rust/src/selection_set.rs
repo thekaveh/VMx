@@ -10,7 +10,12 @@ use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::{lock, ValueStream};
+use crate::reactive::{mutation_or, Natives, ReadSource};
+use crate::{lock, ValueStream, VmxResult};
+
+/// The native node of [`SelectionSet`] (R15.1): `items`, `count` and
+/// `contains` read it.
+const ITEMS: &str = "items";
 
 /// Holds the keys of the selected items in selection order.
 ///
@@ -63,6 +68,7 @@ struct SelectionShared<K: Hash + Eq + Clone + Send + Sync + 'static> {
     /// the state lock. A newer change makes an older emission stale.
     revision: AtomicU64,
     changed: ValueStream<Vec<K>>,
+    natives: Natives,
 }
 
 struct SelectionState<K> {
@@ -103,22 +109,26 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> SelectionSet<K> {
                 }),
                 revision: AtomicU64::new(0),
                 changed: ValueStream::hot(Vec::new()),
+                natives: Natives::default(),
             }),
         }
     }
 
     /// Returns the selected keys in selection order.
     pub fn items(&self) -> Vec<K> {
+        self.shared.natives.track(ITEMS);
         lock(&self.shared.state).keys.clone()
     }
 
     /// Returns the number of selected keys.
     pub fn count(&self) -> usize {
+        self.shared.natives.track(ITEMS);
         lock(&self.shared.state).keys.len()
     }
 
     /// Returns `true` when `key` is selected.
     pub fn contains(&self, key: &K) -> bool {
+        self.shared.natives.track(ITEMS);
         lock(&self.shared.state).members.contains(key)
     }
 
@@ -134,7 +144,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> SelectionSet<K> {
     /// Returns `false`, and changes nothing, when `key` is already selected or
     /// the set is disposed.
     pub fn add(&self, key: K) -> bool {
-        self.apply(|state, spare| {
+        self.apply("SelectionSet::add", false, |state, spare| {
             if state.disposed || state.members.contains(&key) {
                 spare.push(key);
                 return (false, false);
@@ -147,7 +157,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> SelectionSet<K> {
     /// Deselects `key` and returns `true`. Returns `false`, and changes nothing,
     /// when `key` is not selected or the set is disposed.
     pub fn remove(&self, key: &K) -> bool {
-        self.apply(|state, spare| {
+        self.apply("SelectionSet::remove", false, |state, spare| {
             if state.disposed || !state.members.contains(key) {
                 return (false, false);
             }
@@ -160,7 +170,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> SelectionSet<K> {
     /// Returns the new state: `true` when `key` is now selected. After disposal
     /// it returns `false`.
     pub fn toggle(&self, key: K) -> bool {
-        self.apply(|state, spare| {
+        self.apply("SelectionSet::toggle", false, |state, spare| {
             if state.disposed {
                 spare.push(key);
                 (false, false)
@@ -178,12 +188,16 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> SelectionSet<K> {
     /// Selects each key in `keys`, in order. A key that is already selected
     /// keeps its place. The range is one operation, so it emits at most once.
     pub fn add_range(&self, keys: impl IntoIterator<Item = K>) {
+        mutation_or("SelectionSet::add_range", (), || self.add_range_now(keys));
+    }
+
+    fn add_range_now(&self, keys: impl IntoIterator<Item = K>) {
         if self.is_disposed() {
             return;
         }
         // The iterator runs with no lock held.
         let keys: Vec<K> = keys.into_iter().collect();
-        self.apply(|state, spare| {
+        self.apply_now(|state, spare| {
             if state.disposed {
                 spare.extend(keys);
                 return ((), false);
@@ -204,6 +218,10 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> SelectionSet<K> {
     /// Makes `keys` the whole selection, in their order. A repeated key counts
     /// once, at its first position. Emits when the keys or their order change.
     pub fn replace(&self, keys: impl IntoIterator<Item = K>) {
+        mutation_or("SelectionSet::replace", (), || self.replace_now(keys));
+    }
+
+    fn replace_now(&self, keys: impl IntoIterator<Item = K>) {
         if self.is_disposed() {
             return;
         }
@@ -215,7 +233,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> SelectionSet<K> {
                 next.push(key);
             }
         }
-        self.apply(|state, spare| {
+        self.apply_now(|state, spare| {
             if state.disposed || state.keys == next {
                 spare.extend(next);
                 spare.extend(members);
@@ -231,6 +249,11 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> SelectionSet<K> {
     /// the others. `keep` runs with no lock held, on a snapshot of the keys, so
     /// it may read or change the set. Emits when a key is removed.
     pub fn retain(&self, mut keep: impl FnMut(&K) -> bool) {
+        // R5.7: refused inside an evaluation frame; `keep` reads untracked.
+        mutation_or("SelectionSet::retain", (), || self.retain_now(&mut keep));
+    }
+
+    fn retain_now(&self, keep: &mut dyn FnMut(&K) -> bool) {
         if self.is_disposed() {
             return;
         }
@@ -238,7 +261,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> SelectionSet<K> {
         if rejected.is_empty() {
             return;
         }
-        self.apply(|state, spare| {
+        self.apply_now(|state, spare| {
             if state.disposed {
                 spare.extend(rejected);
                 return ((), false);
@@ -264,7 +287,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> SelectionSet<K> {
 
     /// Deselects every key. Emits when at least one key was selected.
     pub fn clear(&self) {
-        self.apply(|state, spare| {
+        self.apply("SelectionSet::clear", (), |state, spare| {
             if state.disposed || state.keys.is_empty() {
                 return ((), false);
             }
@@ -278,6 +301,10 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> SelectionSet<K> {
     /// [`changed`](Self::changed). Afterwards the operations do nothing:
     /// `add`, `remove` and `toggle` return `false`. A second call does nothing.
     pub fn dispose(&self) {
+        mutation_or("SelectionSet::dispose", (), || self.dispose_now());
+    }
+
+    fn dispose_now(&self) {
         let shared = &*self.shared;
         let emptied = {
             let mut state = lock(&shared.state);
@@ -294,6 +321,7 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> SelectionSet<K> {
         };
         // The keys are dropped after the lock is released.
         drop(emptied);
+        shared.natives.release();
         // The stream retains its last emitted items. Release them, so a kept
         // `changed()` clone does not keep them alive (as `TreeSelection` does).
         shared.changed.reset_value(Vec::new());
@@ -309,7 +337,23 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> SelectionSet<K> {
     /// key it drops into `spare`. A change bumps the revision, and the new items
     /// are emitted after the lock is released. `spare` is dropped then too, so
     /// a user `Drop` cannot re-enter the lock.
-    fn apply<R>(&self, edit: impl FnOnce(&mut SelectionState<K>, &mut Vec<K>) -> (R, bool)) -> R {
+    ///
+    /// The operation is a library mutation: refused inside an evaluation
+    /// frame, where it returns `refused` (R5.7, R16.7). A change commits
+    /// `items` after the lock is released and before the emission (R15.2).
+    fn apply<R>(
+        &self,
+        operation: &str,
+        refused: R,
+        edit: impl FnOnce(&mut SelectionState<K>, &mut Vec<K>) -> (R, bool),
+    ) -> R {
+        mutation_or(operation, refused, || self.apply_now(edit))
+    }
+
+    fn apply_now<R>(
+        &self,
+        edit: impl FnOnce(&mut SelectionState<K>, &mut Vec<K>) -> (R, bool),
+    ) -> R {
         let shared = &*self.shared;
         let mut spare = Vec::new();
         let (result, emission) = {
@@ -323,12 +367,23 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> SelectionSet<K> {
         };
         drop(spare);
         if let Some((items, revision)) = emission {
-            // A newer change has a higher revision, so this value is then stale.
-            shared
-                .changed
-                .send_if(items, || shared.revision.load(Ordering::SeqCst) == revision);
+            shared.natives.publish(&[ITEMS], || {
+                // A newer change has a higher revision, so this value is then
+                // stale.
+                shared
+                    .changed
+                    .send_if(items, || shared.revision.load(Ordering::SeqCst) == revision);
+            });
         }
         result
+    }
+}
+
+impl<K: Hash + Eq + Clone + Send + Sync + 'static> ReadSource for SelectionSet<K> {
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.shared
+            .natives
+            .track_read("SelectionSet", &[ITEMS], name)
     }
 }
 

@@ -1445,7 +1445,7 @@ macro_rules! impl_fixed_aggregate_baseline {
 
             /// Toggles the aggregate's expanded state.
             pub fn toggle_expansion(&self) {
-                self.core.set_expanded(!self.core.is_expanded());
+                self.core.toggle_expanded();
             }
 
             /// Reports whether the aggregate is expanded.
