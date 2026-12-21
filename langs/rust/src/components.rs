@@ -1214,8 +1214,8 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     /// # Errors
     ///
     /// [`VmxError::OwnershipCycle`] when `member` is this component (the same
-    /// identity) or an owner above it, reached through container parents and
-    /// member owners; [`VmxError::InconsistentParent`] when `member` has a
+    /// identity) or an owner above it, reached through container parents,
+    /// hierarchy parents and member owners; [`VmxError::InconsistentParent`] when `member` has a
     /// container parent or another view model registered it (ADR-0403); the
     /// error of disposing a late member.
     pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {

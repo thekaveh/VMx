@@ -35,7 +35,8 @@ use crate::reactive::{
 use crate::services::{Dispatcher, LifecycleErrorStream, NullDispatcher};
 use crate::sync_support::{lock, next_id, wait_for_owner};
 use crate::tree::{
-    member_owners, walk_child_result, MemberCheck, MemberOwner, ParentHandle, ParentLookup, VmNode,
+    closes_owner_cycle, member_owner_of, member_owners, walk_child_result, MemberCheck, MemberNode,
+    MemberOwner, OwnerLink, ParentHandle, VmNode,
 };
 use crate::wait_for_graph::{waits, Resource};
 use std::sync::atomic::AtomicU8;
@@ -95,6 +96,38 @@ impl<D: Dispatcher> WeakComponentCore<D> {
             hook_ready: Arc::clone(&self.hook_ready),
         })
     }
+}
+
+impl<D: Dispatcher> OwnerLink for WeakComponentCore<D> {
+    fn up(&self) -> Option<(usize, Arc<dyn OwnerLink>)> {
+        let core = self.upgrade()?;
+        if let Some(parent) = core.parent_handle() {
+            return Some((parent.id()?, Arc::new(parent)));
+        }
+        if let Some(parent) = core.hierarchy_parent() {
+            return Some((parent.id(), Arc::new(parent.downgrade())));
+        }
+        member_owner_of(core.id())
+    }
+
+    fn member_disposed(&self, member_id: usize) {
+        if let Some(core) = self.upgrade() {
+            core.forget_member(member_id);
+        }
+    }
+}
+
+/// What a `member()` registration does once its checks passed (R11.4).
+pub(crate) enum MemberAdmission {
+    /// The owner's disposal started: the member is disposed at once.
+    DisposeNow,
+    /// Another owner registered the member meanwhile (R11.3).
+    Owned,
+    /// This owner registered the member meanwhile (R11.1).
+    Repeated,
+    /// The member is registered; a Constructed owner, or a Constructing one
+    /// whose member walk is over, constructs it at once.
+    Registered { construct_now: bool },
 }
 
 struct ComponentCoreInner<D: Dispatcher> {
@@ -171,6 +204,7 @@ impl<D: Dispatcher> ComponentCoreInner<D> {
         self.transition_generation = self.transition_generation.wrapping_add(1);
         self.transitioning = true;
         self.status = transient;
+        self.reactive.start_transition();
         self.transition_generation
     }
 }
@@ -407,12 +441,24 @@ impl<D: Dispatcher> ComponentCore<D> {
             if operation != LifecycleOperation::Dispose && lock(&self.inner).background {
                 return self.transition_background(operation, Some(body));
             }
-            self.transition_with(operation, || body(self))
+            let _release = ReleaseSettleWaiters(self);
+            self.transition_with_body(operation, || Ok(()), || Ok(()), Some(body))
         })
     }
 
     pub(crate) fn reconstruct(&self) -> VmxResult<()> {
         crate::reactive::lifecycle("reconstruct", || {
+            if crate::reactive::members_registered()
+                && self.with_reactive(|reactive| reactive.has_members())
+            {
+                // R13.1, R13.2: both phases walk the members, as a
+                // reconstruct with walks does (spec/02 §6.1).
+                self.admit_reconstruct()?;
+                self.transition_with(LifecycleOperation::Destruct, || Ok(()))?;
+                return self.construct_after_destruct(|core| {
+                    core.transition_with(LifecycleOperation::Construct, || Ok(()))
+                });
+            }
             let _release = ReleaseSettleWaiters(self);
             self.reconstruct_sync()
         })
@@ -440,9 +486,13 @@ impl<D: Dispatcher> ComponentCore<D> {
     }
 
     fn run_sync_hook(&self, hook: Option<Hook>) -> thread::Result<VmxResult<()>> {
-        let execution = catch_unwind(AssertUnwindSafe(|| {
-            hook.map(|hook| (lock(&hook))()).unwrap_or(Ok(()))
-        }));
+        self.run_admitted(|| hook.map(|hook| (lock(&hook))()).unwrap_or(Ok(())))
+    }
+
+    /// Runs `work` inside the hook admission that this thread holds, then
+    /// ends the admission and finishes a disposal that `work` deferred.
+    fn run_admitted(&self, work: impl FnOnce() -> VmxResult<()>) -> thread::Result<VmxResult<()>> {
+        let execution = catch_unwind(AssertUnwindSafe(work));
         let deferred = {
             let mut inner = lock(&self.inner);
             if inner.active_hook_owner == Some(thread::current().id()) {
@@ -559,6 +609,9 @@ impl<D: Dispatcher> ComponentCore<D> {
             inner.transitioning = transitioning;
             if claim_hook {
                 inner.active_hook_owner = Some(thread::current().id());
+                // A hook-only reconstruct walks no member: one that its
+                // construct hook registers is constructed at once (R11.4).
+                inner.reactive.end_member_walk();
             }
             (
                 true,
@@ -636,6 +689,24 @@ impl<D: Dispatcher> ComponentCore<D> {
                 resume_unwind(payload);
             }
         }
+        if crate::reactive::members_registered()
+            && self.with_reactive(|reactive| reactive.has_members())
+        {
+            // R11.4, R13.1: the destruct hook registered a member, so the
+            // construct phase walks the members, as a construct does.
+            if !self.publish_reconstruct_status(
+                &hub,
+                sender_id,
+                &sender_name,
+                generation,
+                ConstructionStatus::Destructed,
+                false,
+                false,
+            ) {
+                return Ok(());
+            }
+            return self.transition_with(LifecycleOperation::Construct, || Ok(()));
+        }
         if !self.publish_reconstruct_status(
             &hub,
             sender_id,
@@ -702,6 +773,7 @@ impl<D: Dispatcher> ComponentCore<D> {
         hook: Option<Hook>,
         body: Option<TransitionBody<D>>,
         generation: u64,
+        members: bool,
     ) -> Option<VmxResult<()>> {
         {
             let mut inner = lock(&self.inner);
@@ -725,22 +797,25 @@ impl<D: Dispatcher> ComponentCore<D> {
                 // R4.2 (a): Constructing is published, the hook has not run.
                 activate_core(self);
             }
+            if members {
+                // R13.2 steps 4 and 5: the members, then the hook and the
+                // body, once the members settled.
+                return self.destruct_members_then_hook(generation, hook, body, true);
+            }
             hook.map(|hook| (lock(&hook))())
                 .unwrap_or(Ok(()))
+                .and_then(|()| self.run_body(generation, body))
                 .and_then(|()| {
-                    let body_allowed = {
-                        let inner = lock(&self.inner);
-                        inner.transition_generation == generation
-                            && inner.status != ConstructionStatus::Disposed
-                    };
-                    match body {
-                        Some(body) if body_allowed => body(self),
-                        _ => Ok(()),
+                    if operation == LifecycleOperation::Construct {
+                        self.construct_members(generation)
+                    } else {
+                        Ok(())
                     }
                 })
         }));
         let deferred = {
             let mut inner = lock(&self.inner);
+            self.end_skipped_member_walk(&mut inner, operation, generation);
             if inner.active_hook_owner == Some(thread::current().id()) {
                 inner.active_hook_owner = None;
             }
@@ -836,6 +911,10 @@ impl<D: Dispatcher> ComponentCore<D> {
                 sender_name: inner.name.clone(),
                 status: transition_status,
             });
+            // The destruct member walk (R13.2 step 4), as in the foreground.
+            let members = operation == LifecycleOperation::Destruct
+                && crate::reactive::members_registered()
+                && inner.reactive.has_members();
             (
                 Ok(Some((
                     inner.id,
@@ -844,11 +923,13 @@ impl<D: Dispatcher> ComponentCore<D> {
                     hook,
                     target,
                     generation,
+                    members,
                 ))),
                 Some(message),
             )
         })?;
-        let Some((sender_id, sender_name, dispatcher, hook, target, generation)) = started else {
+        let Some((sender_id, sender_name, dispatcher, hook, target, generation, members)) = started
+        else {
             return Ok(());
         };
         let rollback = match operation {
@@ -862,7 +943,8 @@ impl<D: Dispatcher> ComponentCore<D> {
         let scheduling_name = sender_name.clone();
         let action_dispatcher = dispatcher.clone();
         let background_action = Box::new(move || {
-            let Some(result) = core.run_background_hook(operation, hook, body, generation) else {
+            let Some(result) = core.run_background_hook(operation, hook, body, generation, members)
+            else {
                 return;
             };
             // A member walk still waiting on a child hands the terminal
@@ -1018,7 +1100,7 @@ impl<D: Dispatcher> ComponentCore<D> {
     {
         crate::reactive::lifecycle(operation.name(), || {
             let _release = ReleaseSettleWaiters(self);
-            self.transition_with_body(operation, || Ok(()), action)
+            self.transition_with_body(operation, || Ok(()), action, None)
         })
     }
 
@@ -1040,15 +1122,19 @@ impl<D: Dispatcher> ComponentCore<D> {
     {
         crate::reactive::lifecycle(operation.name(), || {
             let _release = ReleaseSettleWaiters(self);
-            self.transition_with_body(operation, prelude, action)
+            self.transition_with_body(operation, prelude, action, None)
         })
     }
 
+    /// A construct, destruct or dispose: `prelude`, the hook, `action`, then
+    /// `body`, a member walk that a destruct with members can run after a
+    /// member wait.
     fn transition_with_body<P, F>(
         &self,
         operation: LifecycleOperation,
         prelude: P,
         action: F,
+        body: Option<TransitionBody<D>>,
     ) -> VmxResult<()>
     where
         P: FnOnce() -> VmxResult<()>,
@@ -1062,7 +1148,7 @@ impl<D: Dispatcher> ComponentCore<D> {
         // handle; it drops after `send_status` releases the hub lock.
         let mut stale_settle = None;
         let started = self.send_status(&hub, || {
-            let (sender_id, sender_name, hook, transition_status, target, generation) = {
+            let (sender_id, sender_name, hook, transition_status, target, generation, members) = {
                 let mut inner = lock(&self.inner);
                 // Once the inline dispose cascade has started, a construct or
                 // destruct fails as from Disposed, before the idempotent
@@ -1128,6 +1214,12 @@ impl<D: Dispatcher> ComponentCore<D> {
                     LifecycleOperation::Destruct => inner.on_destruct.clone(),
                     LifecycleOperation::Dispose => inner.on_dispose.clone(),
                 };
+                // The destruct member walk of R13.2 step 4. A construct reads
+                // its members after the hook (R11.4), and a dispose disposes
+                // them through its disposal list (R13.3 step 3).
+                let members = operation == LifecycleOperation::Destruct
+                    && crate::reactive::members_registered()
+                    && inner.reactive.has_members();
                 (
                     inner.id,
                     inner.name.clone(),
@@ -1135,6 +1227,7 @@ impl<D: Dispatcher> ComponentCore<D> {
                     transition_status,
                     target,
                     generation,
+                    members,
                 )
             };
 
@@ -1144,12 +1237,19 @@ impl<D: Dispatcher> ComponentCore<D> {
                 status: transition_status,
             });
             (
-                Ok(Some((sender_id, sender_name, hook, target, generation))),
+                Ok(Some((
+                    sender_id,
+                    sender_name,
+                    hook,
+                    target,
+                    generation,
+                    members,
+                ))),
                 Some(message),
             )
         })?;
         drop(stale_settle);
-        let Some((sender_id, sender_name, hook, target, generation)) = started else {
+        let Some((sender_id, sender_name, hook, target, generation, members)) = started else {
             return Ok(());
         };
 
@@ -1189,7 +1289,15 @@ impl<D: Dispatcher> ComponentCore<D> {
                 activate_core(self);
             }
             let prelude_result = prelude();
-            let hook_result = hook.map(|hook| (lock(&hook))()).unwrap_or(Ok(()));
+            let mut body = body;
+            let hook_result = if members {
+                // R13.2 steps 4 and 5: the members, then the hook and the
+                // body, once they settled. `action` runs now: its child
+                // steps queue behind the hook.
+                self.destruct_members_then_hook(generation, hook, body.take(), false)
+            } else {
+                hook.map(|hook| (lock(&hook))()).unwrap_or(Ok(()))
+            };
             let action_allowed = operation == LifecycleOperation::Dispose || {
                 let inner = lock(&self.inner);
                 inner.transition_generation == generation
@@ -1197,12 +1305,24 @@ impl<D: Dispatcher> ComponentCore<D> {
             };
             hook_result
                 .and_then(|_| if action_allowed { action() } else { Ok(()) })
+                .and_then(|()| match body {
+                    Some(body) if action_allowed => body(self),
+                    _ => Ok(()),
+                })
+                .and_then(|()| {
+                    if action_allowed && operation == LifecycleOperation::Construct {
+                        self.construct_members(generation)
+                    } else {
+                        Ok(())
+                    }
+                })
                 .and(prelude_result)
         }));
         let deferred_disposal = if operation == LifecycleOperation::Dispose {
             false
         } else {
             let mut inner = lock(&self.inner);
+            self.end_skipped_member_walk(&mut inner, operation, generation);
             if inner.active_hook_owner == Some(thread::current().id()) {
                 inner.active_hook_owner = None;
             }
@@ -1605,6 +1725,241 @@ impl<D: Dispatcher> ComponentCore<D> {
         }))
     }
 
+    /// The construct member walk (R13.1 step 4), after the hook and the body:
+    /// the members registered with `member()`, in registration order, as
+    /// steps of the child-transition helper (spec/02 §6.1). It skips a
+    /// Constructed or Disposed member, joins one in transition, and waits on
+    /// a background member. A last step walks the members registered
+    /// meanwhile, until none is left; the walk is then over (R11.4). A member
+    /// that does not reach Constructed fails the walk, and this component
+    /// rolls back (spec/02 §2.5).
+    fn construct_members(&self, generation: u64) -> VmxResult<()> {
+        if !crate::reactive::members_registered() {
+            return Ok(());
+        }
+        // A step, so that it follows the steps that the body queued: a
+        // member registered while they run joins the walk.
+        self.child_step(
+            self.weak_step(move |core| {
+                core.construct_unvisited_members(generation, HashSet::new())
+            }),
+        )
+    }
+
+    /// Without a member registered in the process, a construct skips its
+    /// member walk (`construct_members`); its walk is over once the hook and
+    /// the body returned (R11.4). Call it under the core guard after them.
+    fn end_skipped_member_walk(
+        &self,
+        inner: &mut ComponentCoreInner<D>,
+        operation: LifecycleOperation,
+        generation: u64,
+    ) {
+        if operation == LifecycleOperation::Construct
+            && inner.transition_generation == generation
+            && !crate::reactive::members_registered()
+        {
+            inner.reactive.end_member_walk();
+        }
+    }
+
+    fn construct_unvisited_members(
+        &self,
+        generation: u64,
+        mut visited: HashSet<usize>,
+    ) -> VmxResult<()> {
+        let pending = {
+            let mut inner = lock(&self.inner);
+            let current = inner.transition_generation == generation && inner.transitioning;
+            inner.reactive.unvisited_members(&mut visited, current)
+        };
+        if pending.is_empty() {
+            return Ok(());
+        }
+        for member in &pending {
+            self.transition_or_join_child(member, LifecycleOperation::Construct)?;
+        }
+        self.child_step(
+            self.weak_step(move |core| core.construct_unvisited_members(generation, visited)),
+        )
+    }
+
+    /// The destruct member walk (R13.2 step 4), then `hook` (step 5) and
+    /// `body`: the members destruct in reverse registration order, as steps
+    /// of the child-transition helper (spec/02 §6.1), and the hook runs as
+    /// the next step, so a background member settles first. A member that
+    /// does not reach Destructed fails the walk, and this component rolls
+    /// back. Members that reached Destructed stay Destructed.
+    fn destruct_members_then_hook(
+        &self,
+        generation: u64,
+        hook: Option<Hook>,
+        body: Option<TransitionBody<D>>,
+        background: bool,
+    ) -> VmxResult<()> {
+        let members = self.with_reactive(|reactive| reactive.members());
+        for member in members.iter().rev() {
+            self.transition_or_join_child(member, LifecycleOperation::Destruct)?;
+        }
+        self.child_step(
+            self.weak_step(move |core| core.hook_after_members(generation, hook, body, background)),
+        )
+    }
+
+    /// The destruct hook after the member walk, then `body`, the transition's
+    /// member walk. On the thread that runs the transition they run at once,
+    /// inside the transition's hook admission. Once a member settled
+    /// elsewhere, they run inside a hook admission of their own, so a
+    /// concurrent dispose waits for them (spec/02 §2.4): on the foreground
+    /// thread that resumed the walk, or on the background dispatcher for a
+    /// `background` component (spec/11 §4). A disposal that started
+    /// meanwhile runs neither (LIFE-015).
+    fn hook_after_members(
+        &self,
+        generation: u64,
+        hook: Option<Hook>,
+        body: Option<TransitionBody<D>>,
+        background: bool,
+    ) -> VmxResult<()> {
+        let inline = {
+            let inner = lock(&self.inner);
+            if inner.transition_generation != generation || inner.hook_admission_closed {
+                return Ok(());
+            }
+            inner.active_hook_owner == Some(thread::current().id())
+        };
+        if inline {
+            return self.hook_then_body(generation, hook, body);
+        }
+        if background {
+            return self.hook_on_background(generation, hook, body);
+        }
+        self.claimed(generation, || self.hook_then_body(generation, hook, body))
+    }
+
+    fn hook_then_body(
+        &self,
+        generation: u64,
+        hook: Option<Hook>,
+        body: Option<TransitionBody<D>>,
+    ) -> VmxResult<()> {
+        hook.map_or(Ok(()), |hook| (lock(&hook))())
+            .and_then(|()| self.run_body(generation, body))
+    }
+
+    /// Runs a transition's `body` when the transition is still current.
+    fn run_body(&self, generation: u64, body: Option<TransitionBody<D>>) -> VmxResult<()> {
+        let Some(body) = body else {
+            return Ok(());
+        };
+        let allowed = {
+            let inner = lock(&self.inner);
+            inner.transition_generation == generation
+                && inner.status != ConstructionStatus::Disposed
+        };
+        if allowed {
+            body(self)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Runs `work` on this thread inside a hook admission of its own, as the
+    /// transition that started it would (spec/02 §2.4). A dispose that
+    /// `work` requests finishes after it.
+    fn claimed(&self, generation: u64, work: impl FnOnce() -> VmxResult<()>) -> VmxResult<()> {
+        {
+            let mut inner = lock(&self.inner);
+            if inner.transition_generation != generation
+                || inner.status == ConstructionStatus::Disposed
+                || inner.hook_admission_closed
+            {
+                return Ok(());
+            }
+            inner.active_hook_owner = Some(thread::current().id());
+        }
+        match self.run_admitted(work) {
+            Ok(result) => result,
+            Err(payload) => resume_unwind(payload),
+        }
+    }
+
+    /// The destruct hook and `body` of a background component after a member
+    /// wait: they run on the background dispatcher, and the walk waits for
+    /// them as for a child (spec/11 §4). Their failure fails the walk.
+    fn hook_on_background(
+        &self,
+        generation: u64,
+        hook: Option<Hook>,
+        body: Option<TransitionBody<D>>,
+    ) -> VmxResult<()> {
+        let stale = {
+            let mut inner = lock(&self.inner);
+            if inner.transition_generation != generation
+                || !inner.transitioning
+                || inner.status == ConstructionStatus::Disposed
+            {
+                return Ok(());
+            }
+            Self::begin_child_wait(&mut inner, generation)
+        };
+        drop(stale);
+        let outcome: Arc<Mutex<Option<VmxResult<()>>>> = Arc::default();
+        let awaited: AwaitedChild = {
+            let outcome = Arc::clone(&outcome);
+            Box::new(move || lock(&outcome).take().unwrap_or(Ok(())))
+        };
+        let displaced = {
+            let mut inner = lock(&self.inner);
+            if !self.settle_is_current(&inner, generation) {
+                return Ok(());
+            }
+            inner
+                .child_settle
+                .as_mut()
+                .and_then(|settle| settle.awaited.replace(awaited))
+        };
+        drop(displaced);
+        let (callback, wait) = self.settle_continuation(generation);
+        // The work holds this component weakly while it is queued (#750).
+        let core = self.downgrade();
+        let work: Box<dyn FnOnce() + Send> = Box::new(move || {
+            if let Some(core) = core.upgrade() {
+                let result = catch_unwind(AssertUnwindSafe(|| {
+                    core.claimed(generation, || core.hook_then_body(generation, hook, body))
+                }))
+                .unwrap_or_else(|_| {
+                    Err(VmxError::Other(
+                        "background lifecycle hook panicked".to_string(),
+                    ))
+                });
+                *lock(&outcome) = Some(result);
+            }
+            callback();
+        });
+        let dispatcher = self.dispatcher();
+        if catch_unwind(AssertUnwindSafe(|| dispatcher.dispatch_background(work))).is_err() {
+            // The rejected work never ends the wait, so the walk stops here.
+            let unused = {
+                let mut inner = lock(&self.inner);
+                inner
+                    .child_settle
+                    .as_mut()
+                    .filter(|settle| settle.generation == generation)
+                    .and_then(|settle| {
+                        settle.waiting = false;
+                        settle.awaited.take()
+                    })
+            };
+            drop(unused);
+            return Err(VmxError::Other(
+                "background dispatcher rejected lifecycle work".to_string(),
+            ));
+        }
+        self.end_settle_registration(&wait, generation);
+        Ok(())
+    }
+
     /// Registers a member disposed before this component (spec/02 §7.1).
     /// A registration after the members were disposed disposes the member
     /// now. The component itself and an owner above it are rejected with
@@ -1619,10 +1974,9 @@ impl<D: Dispatcher> ComponentCore<D> {
         dispose: MemberDisposal,
     ) -> VmxResult<()> {
         let own_id = self.id();
-        if member_id == own_id {
+        if member_id == own_id || self.closes_owner_cycle(member_id) {
             return Err(VmxError::OwnershipCycle);
         }
-        self.refuse_member_cycle(member_id)?;
         let registered_by = lock(member_owners()).get(&member_id).map(|o| o.owner_id);
         if registered_by == Some(own_id) {
             return Ok(());
@@ -1630,9 +1984,7 @@ impl<D: Dispatcher> ComponentCore<D> {
         if member_has_parent || registered_by.is_some() {
             return Err(VmxError::InconsistentParent);
         }
-        let weak = self.downgrade();
-        let owner_parent: ParentLookup =
-            Arc::new(move || weak.upgrade().and_then(|core| core.parent_handle()));
+        let owner: Arc<dyn OwnerLink> = Arc::new(self.downgrade());
         let (now, duplicate) = {
             let mut inner = lock(&self.inner);
             if inner.member_phase != MemberPhase::Open
@@ -1647,7 +1999,8 @@ impl<D: Dispatcher> ComponentCore<D> {
                     member_id,
                     MemberOwner {
                         owner_id: own_id,
-                        owner_parent,
+                        owner,
+                        lifecycle: false,
                     },
                 );
                 (None, None)
@@ -1658,36 +2011,125 @@ impl<D: Dispatcher> ComponentCore<D> {
         now.map_or(Ok(()), |dispose| dispose())
     }
 
-    /// Refuses `member_id` when it is an owner above this component: the walk
-    /// goes up through container parents and, where a component has none,
-    /// through the component that registered it as a member (ADR-0403).
-    fn refuse_member_cycle(&self, member_id: usize) -> VmxResult<()> {
-        let mut id = self.id();
-        let mut parent = self.parent_handle();
-        let mut visited = HashSet::from([id]);
-        loop {
-            let (next_id, next_parent) = if let Some(handle) = parent {
-                let Some(owner_id) = handle.id() else {
-                    return Ok(());
-                };
-                (owner_id, handle.parent())
+    /// Whether `member_id` is an owner above this component: the walk goes
+    /// up through container parents, hierarchy parents and member owners
+    /// (ADR-0403, R11.3).
+    pub(crate) fn closes_owner_cycle(&self, member_id: usize) -> bool {
+        closes_owner_cycle(Arc::new(self.downgrade()), self.id(), member_id)
+    }
+
+    /// The parent of a hierarchical node's core (R11.3): its container part
+    /// answers it.
+    fn hierarchy_parent(&self) -> Option<ComponentCore> {
+        let part = self.with_reactive(|reactive| reactive.container_part())?;
+        part.hierarchy_parent()
+    }
+
+    /// The locked part of a `member()` registration (R11.1, R11.4): it
+    /// records the owner link of `member`, appends it to this component's
+    /// member list and its disposal list, and reads whether it is
+    /// constructed at once. A member that `own_member` registered keeps its
+    /// disposal position. The caller made the registrations, so the member
+    /// list exists.
+    pub(crate) fn admit_member(
+        &self,
+        member: MemberNode,
+        dispose: MemberDisposal,
+    ) -> MemberAdmission {
+        let member_id = member.id();
+        let owner: Arc<dyn OwnerLink> = Arc::new(self.downgrade());
+        // Handles of the member that the registration does not keep.
+        let mut unused: (Option<MemberNode>, Option<MemberDisposal>) = (None, None);
+        let (admission, listed) = {
+            let mut inner = lock(&self.inner);
+            let own_id = inner.id;
+            let mut owners = lock(member_owners());
+            let refused = if inner.member_phase != MemberPhase::Open
+                || inner.status == ConstructionStatus::Disposed
+                || inner.reactive.disposal_started()
+            {
+                Some(MemberAdmission::DisposeNow)
             } else {
-                let owner = lock(member_owners())
-                    .get(&id)
-                    .map(|o| (o.owner_id, Arc::clone(&o.owner_parent)));
-                let Some((owner_id, owner_parent)) = owner else {
-                    return Ok(());
-                };
-                (owner_id, owner_parent())
+                match owners.get(&member_id) {
+                    Some(entry) if entry.owner_id != own_id => Some(MemberAdmission::Owned),
+                    Some(entry) if entry.lifecycle => Some(MemberAdmission::Repeated),
+                    _ => None,
+                }
             };
-            if next_id == member_id {
-                return Err(VmxError::OwnershipCycle);
+            if let Some(refused) = refused {
+                unused = (Some(member), Some(dispose));
+                (refused, None)
+            } else {
+                match owners.get_mut(&member_id) {
+                    // `own_member` registered it: it keeps its place.
+                    Some(entry) => {
+                        entry.lifecycle = true;
+                        unused.1 = Some(dispose);
+                    }
+                    None => {
+                        owners.insert(
+                            member_id,
+                            MemberOwner {
+                                owner_id: own_id,
+                                owner,
+                                lifecycle: true,
+                            },
+                        );
+                        inner.members.push((member_id, dispose));
+                    }
+                }
+                drop(owners);
+                let (walk_over, listed) = inner.reactive.list_member(member);
+                let construct_now = match (inner.status, inner.transitioning) {
+                    (ConstructionStatus::Constructed, false) => true,
+                    // A sealed container construct flips to Constructed
+                    // before its member walk runs.
+                    (ConstructionStatus::Constructing | ConstructionStatus::Constructed, true) => {
+                        walk_over
+                    }
+                    _ => false,
+                };
+                (MemberAdmission::Registered { construct_now }, listed)
             }
-            if !visited.insert(next_id) {
-                return Ok(());
-            }
-            (id, parent) = (next_id, next_parent);
+        };
+        if let Some(state) = listed {
+            crate::reactive::list_members(self.id(), &state);
         }
+        // Handles of the member can be its last ones; drop them outside the
+        // guard.
+        drop(unused);
+        admission
+    }
+
+    /// R11.5: forgets the member `member_id`, which reached `Disposed`: it
+    /// leaves the member list and the disposal list.
+    fn forget_member(&self, member_id: usize) {
+        let removed = {
+            let mut inner = lock(&self.inner);
+            let disposal = inner
+                .members
+                .iter()
+                .position(|(id, _)| *id == member_id)
+                .map(|index| inner.members.remove(index));
+            (disposal, inner.reactive.forget_member(member_id))
+        };
+        // The removed handles can be the member's last ones.
+        drop(removed);
+    }
+
+    /// Whether `dispose()` started: from the start of `dispose()`, also
+    /// before this component publishes `Disposed` (R11.4, R13.3 step 1).
+    pub(crate) fn disposal_started(&self) -> bool {
+        let inner = lock(&self.inner);
+        inner.reactive.disposal_started()
+            || inner.status == ConstructionStatus::Disposed
+            || inner.member_phase != MemberPhase::Open
+    }
+
+    /// The dispatcher that this component was built with, for a member that
+    /// it builds (R11.2).
+    pub(crate) fn dispatcher(&self) -> D {
+        lock(&self.inner).foreground.clone()
     }
 
     /// Takes the registered members for disposal, in registration order,
@@ -1699,7 +2141,7 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// component with no members never marks a cascade, so its disposal is
     /// unchanged.
     pub(crate) fn begin_member_disposal(&self) -> Option<Vec<MemberDisposal>> {
-        let (own_id, members) = {
+        let (own_id, members, listed) = {
             let mut inner = lock(&self.inner);
             match inner.member_phase {
                 MemberPhase::Open if inner.members.is_empty() => {
@@ -1708,12 +2150,19 @@ impl<D: Dispatcher> ComponentCore<D> {
                 }
                 MemberPhase::Open => {
                     inner.member_phase = MemberPhase::Running;
-                    (inner.id, std::mem::take(&mut inner.members))
+                    (
+                        inner.id,
+                        std::mem::take(&mut inner.members),
+                        // The disposal disposes the `member()` members too,
+                        // so the walks no longer visit them (R11.5).
+                        inner.reactive.take_members(),
+                    )
                 }
                 MemberPhase::Running => return None,
                 MemberPhase::Done => return Some(Vec::new()),
             }
         };
+        drop(listed);
         // The members leave this owner (ADR-0403).
         lock(member_owners()).retain(|_, owner| owner.owner_id != own_id);
         Some(members.into_iter().map(|(_, dispose)| dispose).collect())
@@ -2687,9 +3136,41 @@ impl<D: Dispatcher> ComponentCore<D> {
             self.run_terminal_cleanups();
         }
         let cleared = catch_unwind(AssertUnwindSafe(|| self.report_disposal_to_parent()));
-        match (result, cleared) {
-            (Err(payload), _) | (Ok(_), Err(payload)) => resume_unwind(payload),
-            (Ok(result), Ok(cleared)) => result.and(cleared),
+        let left = catch_unwind(AssertUnwindSafe(|| self.report_disposal_to_owner()));
+        match (result, cleared, left) {
+            (Err(payload), _, _) | (Ok(_), Err(payload), _) | (Ok(_), Ok(_), Err(payload)) => {
+                resume_unwind(payload)
+            }
+            (Ok(result), Ok(cleared), Ok(())) => result.and(cleared),
+        }
+    }
+
+    /// R11.5: a member registered with `member()` reports its `Disposed`
+    /// publication to its owner once, whoever disposed it, and leaves the
+    /// owner: its owner link, the owner's member list and the owner's
+    /// disposal list. A member that only `own_member` registered keeps its
+    /// registration (ADR-0236 §2.1 rule 5). No lock is held while the owner
+    /// forgets it.
+    fn report_disposal_to_owner(&self) {
+        if !crate::reactive::members_registered() {
+            return;
+        }
+        let id = {
+            let inner = lock(&self.inner);
+            if inner.status != ConstructionStatus::Disposed {
+                return;
+            }
+            inner.id
+        };
+        let owner = {
+            let mut owners = lock(member_owners());
+            match owners.get(&id) {
+                Some(owner) if owner.lifecycle => owners.remove(&id),
+                _ => None,
+            }
+        };
+        if let Some(owner) = owner {
+            owner.owner.member_disposed(id);
         }
     }
 

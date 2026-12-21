@@ -32,7 +32,7 @@ fn forwards_every_vm_node_method() {
         .map(|rest| rest.split(['(', '<']).next().unwrap_or(""))
         .collect();
 
-    assert_eq!(names.len(), 16, "VmNode method count changed: {names:?}");
+    assert_eq!(names.len(), 18, "VmNode method count changed: {names:?}");
     let macro_source = include_str!("../src/node_delegation.rs");
     for name in names {
         assert!(
