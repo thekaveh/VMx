@@ -183,5 +183,9 @@ jobs:
       - name: Build TypeScript
         working-directory: langs/typescript
         run: npm run build
+      - name: Run the pilot unit tests with the TypeScript runner
+        env:
+          VMX_DIFFERENTIAL_REQUIRE_TYPESCRIPT: "1"
+        run: uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m pytest tools/tests/test_differential_pilot.py -v
       - name: Run the differential pilot
         run: uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/differential-pilot.py pilot --seed 1 --count 200 --budget-seconds 120
