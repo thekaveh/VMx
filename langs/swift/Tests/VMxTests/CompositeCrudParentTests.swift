@@ -31,12 +31,6 @@ private final class VMRecorder {
     func record(_ vm: TestVM) { calls.append(vm) }
 }
 
-/// Reference holder for a mutable `current` value captured by @escaping closures.
-private final class CurrentHolder {
-    var value: TestVM?
-    init(_ v: TestVM? = nil) { value = v }
-}
-
 /// One confirm prompt driven by a test: `opened` yields when the prompt opens,
 /// and `answers` delivers the test's answer. Both streams buffer, so the
 /// prompt and the test may reach their steps in either order.
@@ -81,7 +75,7 @@ final class CompositeCrudParentTests: XCTestCase {
     /// COMP-020 — UpdateCurrentCommand invokes updateCurrent with the current VM.
     func testComp020UpdateCurrentCommandInvokesUpdateWithCurrentVM() {
         let vm = TestVM()
-        let holder = CurrentHolder(vm)
+        let holder = SharedValue<TestVM?>(vm)
         let recorder = VMRecorder()
         let crud = ModeledCrudCommands<TestVM>(
             current: { holder.value },
@@ -116,7 +110,7 @@ final class CompositeCrudParentTests: XCTestCase {
     /// COMP-022 — DeleteCurrentCommand invokes deleteCurrent with the current VM.
     func testComp022DeleteCurrentCommandInvokesDeleteWithCurrentVM() {
         let vm = TestVM()
-        let holder = CurrentHolder(vm)
+        let holder = SharedValue<TestVM?>(vm)
         let recorder = VMRecorder()
         let crud = ModeledCrudCommands<TestVM>(
             current: { holder.value },
@@ -224,7 +218,7 @@ final class CompositeCrudParentTests: XCTestCase {
     private func runSelectionChangeWhileConfirming(
         updateOperation: Bool, from a: TestVM, to b: TestVM
     ) async throws -> (asked: [TestVM], acted: [TestVM]) {
-        let holder = CurrentHolder(a)
+        let holder = SharedValue<TestVM?>(a)
         let asked = VMRecorder()
         let acted = VMRecorder()
         let prompt = PromptGate()
