@@ -439,8 +439,8 @@ def find_swift_skips(
     hits: list[tuple[frozenset[str], str]] = []
     for path in sorted(directory.rglob("*.swift")):
         text = path.read_text(encoding="utf-8")
-        # Keep the newlines of block comments so that line numbers stay true.
-        text = cm.BLOCK_COMMENT_RE.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+        # Blank nested block comments and keep their newlines, so line numbers stay true.
+        text = cm.mask_swift_block_comments(text)
         owner = func = ""
         for number, raw in enumerate(text.splitlines(), start=1):
             line = raw.split("//", 1)[0]

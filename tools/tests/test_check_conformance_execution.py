@@ -786,3 +786,26 @@ def test_real_catalog_requires_every_library_id(tmp_path: Path, skipped: bool) -
     rc = cce.check("python", [report], evidence_path=tmp_path / "evidence.json")
 
     assert rc == (1 if skipped else 0)
+
+
+def test_swift_skip_inside_a_nested_block_comment_is_ignored(tmp_path: Path) -> None:
+    directory = tmp_path / "VMxTests"
+    _write(
+        directory / "LifecycleTests.swift",
+        """\
+        import XCTest
+
+        final class LifecycleTests: XCTestCase {
+            /// LIFE-002 — destruct transitions
+            func testLife002Live() throws {
+                /* outer /* inner */
+                throw XCTSkip("disabled")
+                */
+                XCTAssertTrue(true)
+            }
+        }
+        """,
+    )
+    mapping = cce.map_swift(directory)
+    assert mapping == {("LifecycleTests", "testLife002Live"): {"LIFE-002"}}
+    assert cce.find_swift_skips(directory, mapping, tmp_path) == []

@@ -31,7 +31,9 @@ the language allows:
   ``Views.Foo`` in code. A member access such as ``this.Views.Count`` is not a
   layer reference. A type declared in the root namespace ``NotesShowcase`` (such
   as ``App``) belongs to no layer, and C# lets a nested namespace name it without
-  a qualifier, so a bare use of its name is also a reference. Comments and string
+  a qualifier, so a bare use of its name is also a reference. A type that the
+  scanned file declares hides the root type of that name. A member, parameter or
+  local named like a root type is still reported; rename it. Comments and string
   literals are ignored.
 * TypeScript: ``import``, ``export ... from``, side-effect ``import "x"`` and
   dynamic ``import("x")``, including forms that span several lines. Comments
@@ -115,6 +117,10 @@ _CSHARP_ROOT_NAMESPACE_RE = re.compile(r"(?m)^[ \t]*namespace\s+NotesShowcase\s*
 # C#: the name of each type that such a file declares.
 _CSHARP_TYPE_DECLARATION_RE = re.compile(
     r"\b(?:class|struct|interface|enum|record(?:\s+(?:class|struct))?)\s+([A-Za-z_]\w*)"
+)
+# C#: the name of a delegate type, as in `public delegate void AppHook();`.
+_CSHARP_DELEGATE_DECLARATION_RE = re.compile(
+    r"\bdelegate\s+[\w<>\[\],.?\s]+?\s([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\("
 )
 # C#: `global using NotesShowcase.Views;` (also static, alias and `global::` forms). Such a
 # using makes the Views, ViewModels or Messages namespace visible to every layer. The
@@ -328,8 +334,15 @@ def _csharp_root_types(base: Path) -> frozenset[str]:
             continue
         masked = _mask_source(src.read_text(encoding="utf-8"), keep_strings=False)
         if _CSHARP_ROOT_NAMESPACE_RE.search(masked):
-            names.update(_CSHARP_TYPE_DECLARATION_RE.findall(masked))
+            names.update(_csharp_declared_types(masked))
     return frozenset(names)
+
+
+def _csharp_declared_types(masked: str) -> set[str]:
+    """Names of the types, delegate types included, that masked C# source declares."""
+    return set(_CSHARP_TYPE_DECLARATION_RE.findall(masked)) | set(
+        _CSHARP_DELEGATE_DECLARATION_RE.findall(masked)
+    )
 
 
 def _refs(
@@ -356,8 +369,10 @@ def _refs(
         masked = _mask_source(text, keep_strings=False)
         csharp_refs: list[tuple[int, str]] = []
         regexes = [_CSHARP_QUALIFIED_RE, _CSHARP_NAMESPACE_RE, _CSHARP_UNLAYERED_RE]
-        if root_types:
-            names = "|".join(sorted(re.escape(name) for name in root_types))
+        # A type that this file declares hides the root type of the same name.
+        visible = sorted(root_types - _csharp_declared_types(masked))
+        if visible:
+            names = "|".join(re.escape(name) for name in visible)
             # A bare root type name; `x.App` is a member access, not the type.
             regexes.append(re.compile(rf"(?<!\w)(?<!\.)({names})\b"))
         for regex in regexes:
