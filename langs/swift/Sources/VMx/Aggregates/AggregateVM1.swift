@@ -10,7 +10,9 @@ open class AggregateVM1<C1: ComponentVMBase>: ComponentVMBase {
     /// race to create it (a `lazy var` could create two, #1546).
     private var aggregateParent: AggregateParent!
     private let factory1: () -> C1
-    public private(set) var component1: C1?
+    /// Native nodes: a read of a slot inside a frame is tracked (R15.1).
+    public var component1: C1? { _tracked("component1", slot1) }
+    private var slot1: C1?
 
     public init(
         name: String, hint: String = "",
@@ -30,18 +32,14 @@ open class AggregateVM1<C1: ComponentVMBase>: ComponentVMBase {
         try aggregateParent.withTransaction {
             try super._onConstruct()
             let c1 = factory1()
-            let previous: [ComponentVMBase?] = [component1]
+            let previous: [ComponentVMBase?] = [slot1]
             guard
-                try replaceAggregateSlots(
+                try installAggregateSlots(
                     parent: aggregateParent, previous: previous, next: [c1],
                     assign: {
-                        component1 = c1
+                        slot1 = c1
                     })
             else { return }
-            // R4.2 c: the populated slots of an activated aggregate are
-            // activated, before their own construct.
-            _activateAttached([c1])
-            _notifyPropertyChanged("component1")
             // Background components defer Constructed until each is (spec/02 §6).
             try _transitionContainerChildren([c1] as [ComponentVMBase], construct: true)
         }

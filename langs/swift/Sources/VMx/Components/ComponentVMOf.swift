@@ -148,21 +148,36 @@ open class ComponentVMOf<Model>: ComponentVMBase {
 
     open override var type: ViewModelType { .component }
 
+    /// A native node: a read inside a frame is tracked (R15.1). Inside an
+    /// evaluation frame an assignment traps (R5.7, R16.7).
     public var model: Model {
-        get { _model }
+        get { _tracked("model", _model) }
         set { _setModel(newValue) }
     }
 
-    public var modeledHint: String { _modeledHint }
+    /// A native node: a read inside a frame is tracked (R15.1).
+    public var modeledHint: String { _tracked("modeledHint", _modeledHint) }
 
-    /// Republish the retained model without running assignment work.
+    /// Republish the retained model without running assignment work. The
+    /// explicit republish commits the native `model` node first (R15.1,
+    /// R15.2); inside an evaluation frame it still delivers and commits
+    /// nothing (R16.7).
     open func republishModel() {
-        _notifyPropertyChanged("model")
+        ReactiveLibrary.run(.mutation) {
+            _commitNative(["model"], publication: true)
+            _notifyPropertyChanged("model")
+        }
     }
 
     /// Internal setter so subclasses (e.g. `ReadonlyComponentVMOf`) can
-    /// gate writes while still using the same machinery.
+    /// gate writes while still using the same machinery. An assignment is
+    /// one library mutation (R5.7, R15.2).
     func _setModel(_ value: Model) {
+        ReactiveLibrary.trap("model assignment")
+        ReactiveLibrary.run(.mutation) { _assignModel(value) }
+    }
+
+    private func _assignModel(_ value: Model) {
         guard status != .disposed else { return }
         if modelEquals(_model, value) { return }
 
@@ -172,8 +187,12 @@ open class ComponentVMOf<Model>: ComponentVMBase {
         let newHint = modeledHinter(value)
         modelGeneration &+= 1
         let generation = modelGeneration
+        let hintChanged = newHint != _modeledHint
         _model = value
         _modeledHint = newHint
+        // R15.2: both native nodes commit where they are assigned together,
+        // before the `model` send; the helper calls below commit nothing.
+        _commitNative(hintChanged ? ["model", "modeledHint"] : ["model"])
 
         _notifyPropertyChanged("model")
 

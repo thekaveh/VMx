@@ -138,6 +138,9 @@ final class ReactiveDerived<Value>: ReactiveDerivedNode {
     }
 
     override func evaluate() {
+        // A library change that the function made commits once the outermost
+        // evaluation returned (R15.2, `ReactiveLibrary`).
+        defer { ReactiveLibrary.commitDeferredNatives() }
         touch()
         let hadValue = evaluated
         let hadError = error != nil

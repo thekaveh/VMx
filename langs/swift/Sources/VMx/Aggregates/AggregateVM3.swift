@@ -14,9 +14,13 @@ open class AggregateVM3<
     private let factory1: () -> C1
     private let factory2: () -> C2
     private let factory3: () -> C3
-    public private(set) var component1: C1?
-    public private(set) var component2: C2?
-    public private(set) var component3: C3?
+    /// Native nodes: a read of a slot inside a frame is tracked (R15.1).
+    public var component1: C1? { _tracked("component1", slot1) }
+    public var component2: C2? { _tracked("component2", slot2) }
+    public var component3: C3? { _tracked("component3", slot3) }
+    private var slot1: C1?
+    private var slot2: C2?
+    private var slot3: C3?
 
     public init(
         name: String, hint: String = "",
@@ -42,22 +46,16 @@ open class AggregateVM3<
             let c1 = factory1()
             let c2 = factory2()
             let c3 = factory3()
-            let previous: [ComponentVMBase?] = [component1, component2, component3]
+            let previous: [ComponentVMBase?] = [slot1, slot2, slot3]
             guard
-                try replaceAggregateSlots(
+                try installAggregateSlots(
                     parent: aggregateParent, previous: previous, next: [c1, c2, c3],
                     assign: {
-                        component1 = c1
-                        component2 = c2
-                        component3 = c3
+                        slot1 = c1
+                        slot2 = c2
+                        slot3 = c3
                     })
             else { return }
-            // R4.2 c: the populated slots of an activated aggregate are
-            // activated, before their own construct.
-            _activateAttached([c1, c2, c3])
-            _notifyPropertyChanged("component1")
-            _notifyPropertyChanged("component2")
-            _notifyPropertyChanged("component3")
             // Background components defer Constructed until each is (spec/02 §6).
             try _transitionContainerChildren([c1, c2, c3] as [ComponentVMBase], construct: true)
         }

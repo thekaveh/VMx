@@ -104,6 +104,35 @@ func disposeUnownedCandidates(parent: OwnershipParentVM, _ candidates: [Componen
     }
 }
 
+/// Replaces the slots of `parent`'s aggregate with `next` as one library
+/// mutation (R15.2), then activates them (R4.2 c) and publishes `component1`
+/// to `componentN`, in slot order. `assign` stores the new slots; the native
+/// slot nodes commit right after it, under the aggregate's lifecycle lock.
+/// Returns `false` when the slots were not replaced.
+func installAggregateSlots(
+    parent: AggregateParent,
+    previous: [ComponentVMBase?],
+    next: [ComponentVMBase],
+    assign: () -> Void
+) throws -> Bool {
+    let owner = parent.owner
+    let names = next.indices.map { "component\($0 + 1)" }
+    return try ReactiveLibrary.run(.mutation) {
+        let replaced = try replaceAggregateSlots(
+            parent: parent, previous: previous, next: next,
+            assign: {
+                assign()
+                owner._commitNative(names)
+            })
+        guard replaced else { return false }
+        // R4.2 c: the populated slots of an activated aggregate are
+        // activated, before their own construct.
+        owner._activateAttached(next)
+        for name in names { owner._notifyPropertyChanged(name) }
+        return true
+    }
+}
+
 func replaceAggregateSlots(
     parent: AggregateParent,
     previous: [ComponentVMBase?],

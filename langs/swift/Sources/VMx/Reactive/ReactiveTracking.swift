@@ -16,6 +16,17 @@ final class ReactiveThread {
     var records: [ReactiveFrameRecord] = []
     /// The number of open change scopes (R7.1, R7.2).
     var changeDepth = 0
+    /// The number of open library operations (R15.2): their native commits
+    /// settle when the outermost one returns (`ReactiveLibrary`).
+    var libraryDepth = 0
+    /// The announcement that the graph is delivering through the helper now:
+    /// the ownership identity of its view-model and its name. The helper skips
+    /// the producer flush for it (R9.8).
+    var graphEmission: (identity: ObjectIdentifier, name: String)?
+    /// Native nodes that a library change committed inside an evaluation
+    /// frame (a lazy children factory that a getter runs). They are marked
+    /// when the outermost evaluation returns (`ReactiveLibrary`).
+    var deferredNative: [ReactiveVersion] = []
 
     private static let key = "dev.vmx.reactive.thread"
 
@@ -122,6 +133,15 @@ enum ReactiveTracking {
         ReactiveThread.current.tracker?.record(node)
     }
 
+    /// True while a frame records reads on this thread (R5.1, R5.5).
+    static var isTracking: Bool { ReactiveThread.current.tracker != nil }
+
+    /// True inside an evaluation frame or an equality context on this thread
+    /// (R16.7, R6.10).
+    static var isEvaluating: Bool {
+        ReactiveThread.current.records.contains { $0.kind != .direct }
+    }
+
     /// Runs `body` in the frame of `consumer`; its reads become the consumer's
     /// sources (R5.2). An evaluation frame refuses writes (R16.7). Returns the
     /// result with the error that failed the frame, if any.
@@ -186,6 +206,7 @@ enum ReactiveTracking {
         body()
         thread.records.removeLast()
         thread.tracker = saved
+        ReactiveLibrary.commitDeferredNatives()
     }
 
     /// Runs a custom equality in its own context (R6.10): untracked, and as an
@@ -198,6 +219,7 @@ enum ReactiveTracking {
         let equal = body()
         thread.records.removeLast()
         thread.tracker = saved
+        ReactiveLibrary.commitDeferredNatives()
         return equal
     }
 
@@ -205,13 +227,19 @@ enum ReactiveTracking {
     /// (R6.2, R16.7). The running evaluation frame is failed, so a computed
     /// ends in error state even when its function catches the error.
     static func assertWritable(_ what: String) throws {
+        if let error = refusal(what) { throw error }
+    }
+
+    /// The error of `what` inside an evaluation frame, or `nil` outside every
+    /// one (R6.2, R16.7). The running evaluation frame is failed with it.
+    static func refusal(_ what: String) -> ReactiveError? {
         let records = ReactiveThread.current.records
-        guard let record = records.last(where: { $0.kind != .direct }) else { return }
+        guard let record = records.last(where: { $0.kind != .direct }) else { return nil }
         let error = ReactiveError.write(
             "\(what) inside an evaluation frame (a computed, a memo, a command predicate, "
                 + "a reaction select or an equality) is not allowed")
         if record.kind == .evaluation { record.fail(error) }
-        throw error
+        return error
     }
 
     /// Fails the evaluation of `node` on this thread (R16.8).

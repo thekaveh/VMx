@@ -70,6 +70,7 @@ final class ReactiveCommandFrame: ReactiveFrame {
     /// write inside it fails the run, and the reads stay (R16.4, R16.7).
     func evaluate<T>(_ predicate: () -> T) -> Result<T, ReactiveError> {
         let (result, failure) = ReactiveTracking.run(.frame(self), evaluation: true, predicate)
+        ReactiveLibrary.commitDeferredNatives()
         if let failure { return .failure(failure) }
         return .success(result)
     }

@@ -418,27 +418,33 @@ open class ComponentVMBase {
 
     // ── Status ──────────────────────────────────────────────────────────
 
-    public var status: ConstructionStatus { _statusSnapshot() }
+    /// A native node: a read inside a frame is tracked (R15.1).
+    public var status: ConstructionStatus { _tracked("status", _statusSnapshot()) }
 
-    public var isConstructed: Bool { _statusSnapshot() == .constructed }
+    /// A native node: a read inside a frame is tracked (R15.1).
+    public var isConstructed: Bool { _tracked("isConstructed", _statusSnapshot() == .constructed) }
 
     // ── isCurrent ───────────────────────────────────────────────────────
 
+    /// A native node: a read inside a frame is tracked (R15.1).
     public var isCurrent: Bool {
-        return lifecycleLock.withLock {
-            return _isCurrent
-        }
+        _tracked("isCurrent", lifecycleLock.withLock { _isCurrent })
     }
 
     /// Commits the flag and reserves its paired notification without invoking
     /// consumer code. Composite selection uses this phase for atomic state.
     /// Once disposal is requested, a commit to `false` still clears the flag
     /// and reports no change to publish, and a commit to `true` changes
-    /// nothing (spec/02 §3 invariant 3, ADR-0189).
+    /// nothing (spec/02 §3 invariant 3, ADR-0189). A change commits the
+    /// native `isCurrent` node here, as part of the selection's one write
+    /// (R15.2).
     func _commitIsCurrent(_ value: Bool) -> Bool {
         lifecycleLock.lock()
         if disposalRequested || _status == .disposed {
-            if !value { _isCurrent = false }
+            if !value && _isCurrent {
+                _isCurrent = false
+                _commitNative(["isCurrent"])
+            }
             lifecycleLock.unlock()
             return false
         }
@@ -447,6 +453,7 @@ open class ComponentVMBase {
             return false
         }
         _isCurrent = value
+        _commitNative(["isCurrent"])
         activePropertyNotifications += 1
         lifecycleLock.unlock()
         return true
@@ -486,7 +493,7 @@ open class ComponentVMBase {
                 // R4.2 b: a subscription activates this view-model. A forwarding
                 // decorator returns the wrapped view-model's publisher, so a
                 // subscription through it activates the wrapped identity.
-                if let self { Reactive.activate(self) }
+                if let self { ReactiveActivation.activate(self) }
             })
             .eraseToAnyPublisher()
     }
@@ -516,7 +523,8 @@ open class ComponentVMBase {
     public func _raisePropertyChanged(_ propertyName: String) {
         guard _beginPropertyPublication() else { return }
         defer { _endPropertyPublication() }
-        propertyChangedSubject.send(propertyName)
+        // R9.8: a send outside the graph comes after the queued announcements.
+        _libraryPublication { propertyChangedSubject.send(propertyName) }
     }
 
     /// Publishes one hub message followed by one VM-local property change for
@@ -536,17 +544,21 @@ open class ComponentVMBase {
         _publishAdmittedPropertyChanged(propertyName)
     }
 
+    /// The helper's publication, and `isCurrent`'s. When the graph did not
+    /// make the call, the queued announcements come first (R9.8).
     private func _publishAdmittedPropertyChanged(_ propertyName: String) {
         defer {
             _endPropertyPublication()
         }
 
-        hub.send(
-            PropertyChangedMessage(
-                sender: self, senderName: name, propertyName: propertyName
-            ))
-        // Complete the admitted pair even when a hub observer disposes this VM.
-        propertyChangedSubject.send(propertyName)
+        _libraryPublication(flushing: !_takeGraphEmission(propertyName)) {
+            hub.send(
+                PropertyChangedMessage(
+                    sender: self, senderName: name, propertyName: propertyName
+                ))
+            // Complete the admitted pair even when a hub observer disposes this VM.
+            propertyChangedSubject.send(propertyName)
+        }
     }
 
     private func _beginPropertyPublication(allowDisposed: Bool = false) -> Bool {
@@ -657,12 +669,21 @@ open class ComponentVMBase {
         }
     }
 
+    /// Inside an evaluation frame it throws `ReactiveError.write` and changes
+    /// nothing (R5.7, R16.7); the same holds for `destruct()` and
+    /// `reconstruct()`. A lifecycle call runs untracked.
     public func construct() throws {
-        try _runTransition(.construct, hook: { try $0._onConstruct() })
+        try ReactiveLibrary.refuse("construct()")
+        try ReactiveLibrary.run(.call) {
+            try _runTransition(.construct, hook: { try $0._onConstruct() })
+        }
     }
 
     public func destruct() throws {
-        try _runTransition(.destruct, hook: { try $0._onDestruct() })
+        try ReactiveLibrary.refuse("destruct()")
+        try ReactiveLibrary.run(.call) {
+            try _runTransition(.destruct, hook: { try $0._onDestruct() })
+        }
     }
 
     /// The one body of construct and destruct, run for one direction value.
@@ -670,6 +691,7 @@ open class ComponentVMBase {
         _ transition: _Transition,
         hook: @escaping (ComponentVMBase) throws -> Void
     ) throws {
+        _flushProducer()
         guard
             let admission = try _admit(
                 transition.operation,
@@ -679,7 +701,7 @@ open class ComponentVMBase {
         else {
             // A construct of a constructed view-model still reaches activation,
             // which activates a forwarding decorator made since (R3.8, R4.3).
-            if transition.settled == .constructed { Reactive.activate(self) }
+            if transition.settled == .constructed { ReactiveActivation.activate(self) }
             return
         }
         _publishLifecycle(admission.plan)
@@ -688,7 +710,7 @@ open class ComponentVMBase {
         // R4.2 a, R13.1 step 2: the first construct activates this view-model
         // after Constructing is published and before `_onConstruct`, on the
         // inline and the background path. Activation is idempotent.
-        if transition.settled == .constructed { Reactive.activate(self) }
+        if transition.settled == .constructed { ReactiveActivation.activate(self) }
 
         if background {
             dispatcher.scheduleBackground { [weak self] in
@@ -728,6 +750,12 @@ open class ComponentVMBase {
     }
 
     public func reconstruct() throws {
+        try ReactiveLibrary.refuse("reconstruct()")
+        try ReactiveLibrary.run(.call) { try _reconstruct() }
+    }
+
+    private func _reconstruct() throws {
+        _flushProducer()
         guard
             let admission = try _admit(
                 "reconstruct",
@@ -864,6 +892,8 @@ open class ComponentVMBase {
         _ status: ConstructionStatus,
         generation: UInt64
     ) {
+        // Before the seal can flip the status (R9.8, R15.2).
+        _flushProducer()
         if status == .constructed, let walker = _sealWalker(generation) {
             // Commit or keep walking (spec/06 §5.1): the seal joins each late
             // child an add attached since the walk's last pull, then flips the
@@ -953,6 +983,9 @@ open class ComponentVMBase {
                 _status == .constructing,
                 let sealWalker, sealWalker.generation == transitionGeneration
             else { return false }
+            // R15.2: state first, before the flip is visible (a mark only);
+            // the Constructed publication that follows settles it.
+            _commitStatusNodes(from: _status, to: .constructed)
             _status = .constructed
             commitPending = true
             return true
@@ -1237,6 +1270,11 @@ open class ComponentVMBase {
     private func _disposeAtHookBoundary(children: (() -> [ComponentVMBase])?) {
         // R13.3 step 1: the disposal starts before anything is disposed.
         _startReactiveDisposal()
+        // R5.7: the disposal runs untracked.
+        ReactiveLibrary.run(.call) { _disposeUntracked(children: children) }
+    }
+
+    private func _disposeUntracked(children: (() -> [ComponentVMBase])?) {
         lifecycleLock.lock()
         if baseDisposeStarted || disposalRequested || _status == .disposed {
             lifecycleLock.unlock()
@@ -1265,9 +1303,22 @@ open class ComponentVMBase {
             // Depth-first, before this VM publishes Disposed. Swift dispose
             // does not throw, so every child and member is attempted.
             for vm in cascade() { vm.dispose() }
+            // R9.5: while this view-model can still announce, before
+            // disposal is requested.
+            _flushProducer()
             lifecycleLock.lock()
         } else {
             deferredDisposalCascade = cascade
+            if _hasQueuedAnnouncements() {
+                // R9.5, as above. As in the cascade branch, no hook is
+                // admitted while the lock is released for the flush.
+                if lease == nil || lease?.threadID == ThreadWaitGraph.currentThread {
+                    hookAdmissionClosed = true
+                }
+                lifecycleLock.unlock()
+                _flushProducer()
+                lifecycleLock.lock()
+            }
         }
 
         if disposalRequested || _status == .disposed {
@@ -1310,6 +1361,23 @@ open class ComponentVMBase {
         (holder as? ChildDisposalObserver)?.childDisposed(self)
     }
 
+    /// The producer flush of this view-model (R9.8): its queued
+    /// announcements are delivered before it assigns a status, so no user
+    /// code runs between the status commit and its publication (R15.2), and
+    /// before it requests its disposal, while it can still announce (R9.5).
+    /// The flush settles nothing, so inside an open change scope the scope is
+    /// not settled here (R17.4). Call it holding no lock.
+    private func _flushProducer() {
+        guard Reactive.nativeTracking else { return }
+        ReactiveDrain.flushProducer(self)
+    }
+
+    /// True when this view-model has announcements queued in the drain (R9.8).
+    private func _hasQueuedAnnouncements() -> Bool {
+        guard Reactive.nativeTracking else { return false }
+        return ReactiveGraph.shared.withLock { $0.queuedAnnouncements(of: self) > 0 }
+    }
+
     // ── Selection ───────────────────────────────────────────────────────
 
     /// spec/09 §1 (FWD-001): when this VM is wrapped by a forwarding
@@ -1338,7 +1406,10 @@ open class ComponentVMBase {
             && _statusSnapshot() == .constructed
     }
 
+    /// Inside an evaluation frame it traps (R5.7, R16.7), as `deselect()`
+    /// does.
     public func select() {
+        ReactiveLibrary.trap("select()")
         guard !_isDisposalRequested() else { return }
         if let owner = _forwardingSelectionOwner {
             owner.select()
@@ -1355,6 +1426,7 @@ open class ComponentVMBase {
     }
 
     public func deselect() {
+        ReactiveLibrary.trap("deselect()")
         guard !_isDisposalRequested() else { return }
         if let owner = _forwardingSelectionOwner {
             owner.deselect()
@@ -1580,6 +1652,7 @@ open class ComponentVMBase {
         _ status: ConstructionStatus,
         generation: UInt64
     ) -> Bool {
+        _flushProducer()
         lifecycleLock.lock()
         // Once the inline dispose cascade has started, the next and last
         // status is `.disposed`: a settled commit, a rollback, a queued
@@ -1708,8 +1781,21 @@ open class ComponentVMBase {
                 _status != .disposed
             else { return }
         }
+        // R15.2: state first, before the status is assigned (a mark only).
+        // The publication that delivers this status is a library publication
+        // (`_deliverLifecyclePublication`), and it settles the commit when it
+        // returns: one write per status transition.
+        _commitStatusNodes(from: _status, to: publication.status)
         _status = publication.status
         publication.succeeded = true
+    }
+
+    /// Commits `status`, and `isConstructed` when it changes, for a status
+    /// transition (R15.1, R15.2). Call under `lifecycleLock`.
+    private func _commitStatusNodes(from old: ConstructionStatus, to new: ConstructionStatus) {
+        guard old != new else { return }
+        let flipsConstructed = (old == .constructed) != (new == .constructed)
+        _commitNative(flipsConstructed ? ["status", "isConstructed"] : ["status"])
     }
 
     private func _publishLifecycle(_ plan: LifecyclePublicationPlan) {
@@ -1819,23 +1905,30 @@ open class ComponentVMBase {
         }
     }
 
+    /// The status publication, a library publication (R15.2). Its producer
+    /// flush ran before the status was assigned (`_flushProducer`), so no
+    /// user code runs between the commit and the publication. A status that
+    /// another thread queued is delivered here after that thread's flush;
+    /// what may be queued meanwhile is #2164's (threading).
     private func _deliverLifecyclePublication(
         _ publication: LifecyclePublication
     ) {
-        hub.send(
-            ConstructionStatusChangedMessage(
-                sender: self,
-                senderName: name,
-                status: publication.status
-            ))
-        guard _publicationIsCurrent(publication) else { return }
-        _publishStatusProperty("status")
-        guard _publicationIsCurrent(publication) else { return }
-        _publishStatusProperty("isConstructed")
-        guard _publicationIsCurrent(publication) else { return }
-        statusTriggerSubject.send(())
-        guard _publicationIsCurrent(publication) else { return }
-        publication.afterDelivery()
+        let delivered = _libraryPublication(flushing: false) { () -> Bool in
+            hub.send(
+                ConstructionStatusChangedMessage(
+                    sender: self,
+                    senderName: name,
+                    status: publication.status
+                ))
+            guard _publicationIsCurrent(publication) else { return false }
+            _publishStatusProperty("status")
+            guard _publicationIsCurrent(publication) else { return false }
+            _publishStatusProperty("isConstructed")
+            guard _publicationIsCurrent(publication) else { return false }
+            statusTriggerSubject.send(())
+            return _publicationIsCurrent(publication)
+        }
+        if delivered { publication.afterDelivery() }
     }
 
     private func _publicationIsCurrent(

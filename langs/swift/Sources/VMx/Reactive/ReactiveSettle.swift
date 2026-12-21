@@ -37,6 +37,15 @@ enum ReactiveSettle {
         if accepted { afterCommit() }
     }
 
+    /// The commit of native nodes at a library publication point (R15.1,
+    /// R15.2): each node changed, so its version grows and its dependents are
+    /// marked. It only marks: the library operation that encloses it settles
+    /// when the outermost operation returns (`ReactiveLibrary`). It takes only
+    /// the graph lock, so it may run under a view-model's leaf locks.
+    static func markNative(_ nodes: [ReactiveVersion]) {
+        for node in nodes { commit(node) {} }
+    }
+
     /// R6.3: stores the value, adds one to the version, and marks the
     /// dependents. The first node that an epoch commits names its bound owner
     /// (R19.11).

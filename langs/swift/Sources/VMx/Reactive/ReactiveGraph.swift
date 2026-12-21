@@ -1,8 +1,8 @@
 //
 // ReactiveGraph — the process-wide state of the reactive graph (R9.1): the
 // index counter, the open epoch and its bound owner, the settle flags, the
-// drain queue with its per-owner counts and repetitions, and the development
-// switch.
+// drain queue with its per-owner counts and repetitions, the drain hold of
+// library publications (R15.2), and the development switch.
 //
 // Lock order: the graph lock is a leaf. No user code runs, and no reference
 // that the state drops is released, while it is held: a state change that
@@ -50,6 +50,9 @@ struct ReactiveGraphState {
     private var queue: [ReactiveEntry?] = []
     private var head = 0
     private var draining = false
+    /// The library publications that hold the drain now (R15.2): no drain
+    /// starts until the outermost one returns.
+    private(set) var holds = 0
     /// Queued announcement entries per owner, so that a direct send with
     /// nothing queued costs one lookup (R9.8).
     private var queuedAnnouncements: [ObjectIdentifier: Int] = [:]
@@ -60,11 +63,11 @@ struct ReactiveGraphState {
     /// The most repeated entries, once a delivery passed the bound (R9.6).
     private var overflow: [ReactiveRepetition]?
 
-    /// True when no epoch, settle, drain or flush is open and nothing is
-    /// queued or bound.
+    /// True when no epoch, settle, drain, flush or hold is open and nothing
+    /// is queued or bound.
     var isIdle: Bool {
         epoch == nil && epochOwner == nil && drainOwner == nil && !settling && !draining
-            && flushDepth == 0 && queue.isEmpty && queuedAnnouncements.isEmpty
+            && flushDepth == 0 && holds == 0 && queue.isEmpty && queuedAnnouncements.isEmpty
     }
 
     mutating func nextIndex() -> UInt64 {
@@ -83,7 +86,9 @@ struct ReactiveGraphState {
     /// The first node that an epoch commits names the owner whose switch
     /// decides the drain bound (R19.11).
     mutating func noteCommit(owner: (any ReactiveOwner)?) {
-        if epochOwner == nil { epochOwner = ReactiveBoundOwner(owner: owner) }
+        // A commit during a settle (a deferred native commit) joins the
+        // settle, whose drain owner is decided.
+        if epochOwner == nil && !settling { epochOwner = ReactiveBoundOwner(owner: owner) }
     }
 
     mutating func appendTouched(_ node: ReactiveNode) {
@@ -156,10 +161,23 @@ struct ReactiveGraphState {
         queue[head...].reduce(0) { $1 == nil ? $0 : $0 + 1 }
     }
 
+    /// Holds the drain for a library publication (R15.2).
+    mutating func holdDrain() {
+        holds += 1
+    }
+
+    /// Ends one hold of the drain.
+    mutating func releaseDrain() {
+        holds -= 1
+    }
+
     /// Starts a drain, or returns `false` when one is active or the queue is
     /// empty. Either way the drain owner is consumed: a drain keeps the bound
-    /// owner it started with (R19.11).
+    /// owner it started with (R19.11). While a library publication holds the
+    /// drain, nothing starts and the owner is kept for the drain that starts
+    /// when the outermost publication returns (R15.2).
     mutating func beginDrain() -> (started: Bool, bound: (any ReactiveOwner)?) {
+        guard holds == 0 else { return (false, nil) }
         let bound = drainOwner
         drainOwner = nil
         guard !draining, head < queue.count else { return (false, bound) }

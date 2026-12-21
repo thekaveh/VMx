@@ -2,9 +2,10 @@
 // Test support for the reactive graph core (phase 1, #2120): a view-model
 // that owns graph nodes, a light owner whose disposal and switch a test
 // controls, the diamond of R6.9, delivery recorders, and a base class that
-// captures overflow reports and resets the development override. The tests at
-// the end cover the development switch (R19.11, R19.13) and error equality
-// (R16.2).
+// captures overflow reports and resets the development override. Phase 3a
+// (#2130) adds a recorder of every hub message and a base class that turns
+// native tracking on. The tests at the end cover the development switch
+// (R19.11, R19.13) and error equality (R16.2).
 //
 import Combine
 import XCTest
@@ -291,6 +292,47 @@ func reactiveHubLog(_ hub: MessageHubProtocol) -> ReactiveLog<String> {
             log.append("\(message.senderName).\(message.propertyName)")
         })
     return log
+}
+
+/// Every message of `hub`, in delivery order: `sender.name` for a property
+/// change, `sender:Status` for a status change, `sender:tree` for a tree
+/// structure change and `sender:collection` for a collection change. Only the
+/// hub is observed, so no view-model is activated by it (R4.2 b).
+func reactiveMessageLog(_ hub: MessageHubProtocol) -> ReactiveLog<String> {
+    let log = ReactiveLog<String>()
+    log.keep(
+        hub.messages.sink { message in
+            switch message {
+            case let change as PropertyChangedMessage:
+                log.append("\(change.senderName).\(change.propertyName)")
+            case let change as ConstructionStatusChangedMessage:
+                log.append("\(change.senderName):\(change.status.name)")
+            case is TreeStructureChangedMessage:
+                log.append("\(message.senderName):tree")
+            case is CollectionChangedMessage<ComponentVMBase>:
+                log.append("\(message.senderName):collection")
+            default:
+                log.append("\(message.senderName):\(type(of: message))")
+            }
+        })
+    return log
+}
+
+/// The base of the phase 3a tests (#2130): native tracking is on during each
+/// test and restored afterwards (proposal §7.1).
+class ReactiveNativeTestCase: ReactiveTestCase {
+    private var savedNativeTracking = false
+
+    override func setUp() {
+        super.setUp()
+        savedNativeTracking = Reactive.nativeTracking
+        Reactive.nativeTracking = true
+    }
+
+    override func tearDown() {
+        super.tearDown()
+        Reactive.nativeTracking = savedNativeTracking
+    }
 }
 
 /// The base of the reactive tests: it captures the overflow reports, and

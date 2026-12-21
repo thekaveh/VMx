@@ -454,6 +454,11 @@ final class ReactiveDrainTests: ReactiveTestCase {
 
     func testTheQueuedEntriesOfAnOwnerThatPublishedDisposedAreDropped() throws {
         // R9.2, R9.5, R6.2
+        // The drop of the graph core: with native tracking on, the disposal
+        // first flushes `b` (R9.5), which ReactiveProducerOrderTests covers.
+        let savedNativeTracking = Reactive.nativeTracking
+        Reactive.nativeTracking = false
+        defer { Reactive.nativeTracking = savedNativeTracking }
         let vm = ReactiveTestVM("gone")
         let a = vm.state("a", 0)
         let b = vm.state("b", 0)
