@@ -8,7 +8,11 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::{Arc, Mutex};
 
-use crate::{lock, ValueStream};
+use crate::reactive::{library_operation, mutation_or, Natives, OperationKind, ReadSource};
+use crate::{lock, ValueStream, VmxResult};
+
+/// The native node of [`ChangeSet`] (R15.1): `count` and `is_empty` read it.
+const COUNT: &str = "count";
 
 /// The kind of pending change of one key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +76,7 @@ pub struct ChangeSetDiff<K> {
 pub struct ChangeSet<K: Hash + Eq + Clone + Send + 'static> {
     state: Arc<Mutex<State<K>>>,
     pending: ValueStream<()>,
+    natives: Natives,
 }
 
 impl<K: Hash + Eq + Clone + Send + 'static> ChangeSet<K> {
@@ -84,11 +89,13 @@ impl<K: Hash + Eq + Clone + Send + 'static> ChangeSet<K> {
                 disposed: false,
             })),
             pending: ValueStream::hot(()),
+            natives: Natives::default(),
         }
     }
 
     /// Returns the number of keys with a pending change.
     pub fn count(&self) -> usize {
+        self.natives.track(COUNT);
         lock(&self.state).entries.len()
     }
 
@@ -120,8 +127,23 @@ impl<K: Hash + Eq + Clone + Send + 'static> ChangeSet<K> {
 
     /// Returns the pending changes in the set's order and empties the set.
     pub fn take(&self) -> ChangeSetDiff<K> {
+        let refused = ChangeSetDiff {
+            added: Vec::new(),
+            changed: Vec::new(),
+            removed: Vec::new(),
+        };
+        // R5.7, R16.7: refused inside an evaluation frame, where it takes
+        // nothing.
+        mutation_or("ChangeSet::take", refused, || self.take_now())
+    }
+
+    fn take_now(&self) -> ChangeSetDiff<K> {
         // Moving the map out lets the keys be consumed after the lock is released.
         let entries = std::mem::take(&mut lock(&self.state).entries);
+        // R15.2: emptying a non-empty set changes `count`.
+        if !entries.is_empty() {
+            self.natives.commit(&[COUNT]);
+        }
         let mut ordered: Vec<(u64, Kind, K)> = entries
             .into_iter()
             .map(|(key, (kind, sequence))| (sequence, kind, key))
@@ -146,6 +168,10 @@ impl<K: Hash + Eq + Clone + Send + 'static> ChangeSet<K> {
     /// Clears the pending changes and completes [`pending`](Self::pending).
     /// Later marks do nothing, and a second call does nothing.
     pub fn dispose(&self) {
+        mutation_or("ChangeSet::dispose", (), || self.dispose_now());
+    }
+
+    fn dispose_now(&self) {
         let cleared = {
             let mut guard = lock(&self.state);
             if guard.disposed {
@@ -155,10 +181,18 @@ impl<K: Hash + Eq + Clone + Send + 'static> ChangeSet<K> {
             std::mem::take(&mut guard.entries)
         };
         drop(cleared);
+        self.natives.release();
         self.pending.dispose();
     }
 
+    /// One mark, a library mutation: refused inside an evaluation frame,
+    /// where it changes nothing (R5.7, R16.7). A mark that adds or removes a
+    /// key commits `count` before the `pending` send (R15.2).
     fn mark(&self, key: K, mark: Kind) {
+        mutation_or("ChangeSet::mark", (), || self.mark_now(key, mark));
+    }
+
+    fn mark_now(&self, key: K, mark: Kind) {
         // A key the set does not keep is dropped after the lock is released, so a
         // user `Drop` that marks this set cannot deadlock on the lock.
         let (became_non_empty, removed) = {
@@ -183,16 +217,24 @@ impl<K: Hash + Eq + Clone + Send + 'static> ChangeSet<K> {
                         if let Some(entry) = entries.get_mut(&key) {
                             entry.0 = next;
                         }
-                        (false, None)
+                        return;
                     }
                     None => (false, entries.remove_entry(&key).map(|(stored, _)| stored)),
                 },
             }
         };
+        // An insert or a removal changed `count`; a new kind did not.
+        self.natives.commit(&[COUNT]);
         drop(removed);
         if became_non_empty {
-            self.pending.send(());
+            library_operation(OperationKind::Publication, || self.pending.send(()));
         }
+    }
+}
+
+impl<K: Hash + Eq + Clone + Send + 'static> ReadSource for ChangeSet<K> {
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.natives.track_read("ChangeSet", &[COUNT], name)
     }
 }
 

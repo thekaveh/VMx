@@ -8,8 +8,12 @@ use super::{
     Mutex, NullMessageHub, OnceLock, Ordering, Pin, Poll, Subscription, ThreadId, ValueStream,
     ValueSubscription, VmxError, VmxResult, Weak,
 };
+use crate::reactive::{Natives, ReadSource};
 use crate::wait_for_graph::{waits, Resource};
 use crate::MessageStream;
+
+/// The native node of [`AsyncRelayCommand`] (R10.5, R15.1).
+const IS_EXECUTING: &str = "is_executing";
 
 /// A parameterless action with queryable execution eligibility.
 pub trait Command: Send + Sync {
@@ -1296,6 +1300,7 @@ pub struct AsyncRelayCommand {
     error_stream: CommandErrorStream,
     throw_on_cancel: bool,
     trigger_subscriptions: Arc<Mutex<Vec<Subscription>>>,
+    natives: Natives,
     #[cfg(test)]
     test_executions: Arc<Mutex<Option<Arc<test_execution::Collector>>>>,
 }
@@ -1316,6 +1321,7 @@ struct AsyncExecutionGuard {
     cancel_pending: Arc<AtomicBool>,
     can_execute_changed: MessageHub,
     disposed: Arc<AtomicBool>,
+    natives: Natives,
 }
 
 impl Drop for AsyncExecutionGuard {
@@ -1325,10 +1331,13 @@ impl Drop for AsyncExecutionGuard {
         *active_token = None;
         self.cancel_pending.store(false, Ordering::SeqCst);
         drop(active_token);
-        if !self.disposed.load(Ordering::SeqCst) {
-            self.can_execute_changed
-                .send(can_execute_changed_message(0, "AsyncRelayCommand"));
-        }
+        // R10.5, R15.2: `is_executing` commits before the completion send.
+        self.natives.publish(&[IS_EXECUTING], || {
+            if !self.disposed.load(Ordering::SeqCst) {
+                self.can_execute_changed
+                    .send(can_execute_changed_message(0, "AsyncRelayCommand"));
+            }
+        });
     }
 }
 
@@ -1364,6 +1373,7 @@ impl AsyncRelayCommand {
             error_stream: CommandErrorStream::new(),
             throw_on_cancel,
             trigger_subscriptions: Arc::new(Mutex::new(Vec::new())),
+            natives: Natives::default(),
             #[cfg(test)]
             test_executions: Arc::new(Mutex::new(None)),
         };
@@ -1563,7 +1573,9 @@ impl AsyncRelayCommand {
             self.execution_epoch.fetch_add(1, Ordering::SeqCst);
             return None;
         }
-        self.raise_can_execute_changed();
+        // R10.5, R15.2: `is_executing` commits before the start raise.
+        self.natives
+            .publish(&[IS_EXECUTING], || self.raise_can_execute_changed());
         let action = self.action.clone();
         let errors = self.errors.clone();
         let error_stream = self.error_stream.clone();
@@ -1575,6 +1587,7 @@ impl AsyncRelayCommand {
             cancel_pending: self.cancel_pending.clone(),
             can_execute_changed: self.can_execute_changed.clone(),
             disposed: self.disposed.clone(),
+            natives: self.natives.clone(),
         };
         #[cfg(test)]
         let collector = lock(&self.test_executions).clone();
@@ -1648,11 +1661,11 @@ impl AsyncRelayCommand {
 
     /// Requests cancellation of the admitted execution, if any.
     pub fn cancel(&self) {
-        if !self.is_executing() {
+        if !self.executing() {
             return;
         }
         let active_token = lock(&self.active_token);
-        if !self.is_executing() {
+        if !self.executing() {
             return;
         }
         if let Some(token) = active_token.as_ref() {
@@ -1664,6 +1677,12 @@ impl AsyncRelayCommand {
 
     /// Reports whether an execution is currently admitted.
     pub fn is_executing(&self) -> bool {
+        self.natives.track(IS_EXECUTING);
+        self.executing()
+    }
+
+    /// `is_executing`, read untracked by the command itself (R5.7).
+    fn executing(&self) -> bool {
         !self
             .execution_epoch
             .load(Ordering::SeqCst)
@@ -1677,6 +1696,7 @@ impl AsyncRelayCommand {
             return;
         }
         self.cancel();
+        self.natives.release();
         // One final notification once the command is inert (spec/04 §10.2, CMD-025).
         // The completion notification of a run cancelled here is dropped by its guard.
         self.can_execute_changed
@@ -1727,6 +1747,13 @@ impl AsyncRelayCommand {
         }
         self.can_execute_changed
             .send(can_execute_changed_message(0, "AsyncRelayCommand"));
+    }
+}
+
+impl ReadSource for AsyncRelayCommand {
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.natives
+            .track_read("AsyncRelayCommand", &[IS_EXECUTING], name)
     }
 }
 

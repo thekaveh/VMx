@@ -9,12 +9,23 @@ use super::{
 };
 use crate::clone_locked;
 use crate::collections::{store_value, take_value, StoredValue};
+use crate::reactive::{mutation_or, Natives, ReadSource};
+use crate::VmxResult;
 
 const PAGE_SIZE: &str = "page_size";
 const IS_PAGING_ENABLED: &str = "is_paging_enabled";
 const PAGE_COUNT: &str = "page_count";
 const CURRENT_PAGE_INDEX: &str = "current_page_index";
 const ITEMS: &str = "items";
+/// The native nodes (R15.1): the published names. `PagedComposition` has no
+/// `count` getter.
+const NATIVES: &[&str] = &[
+    PAGE_SIZE,
+    IS_PAGING_ENABLED,
+    PAGE_COUNT,
+    CURRENT_PAGE_INDEX,
+    ITEMS,
+];
 
 /// Wraps each item in its own handle. It runs before any lock is taken.
 fn store_all<T>(items: Vec<T>) -> Vec<StoredValue<T>> {
@@ -87,12 +98,18 @@ struct PagerCore<T> {
     page_changes: MessageHub,
     id: usize,
     disposed: AtomicBool,
+    natives: Natives,
 }
 
 impl<T> PagerCore<T> {
     /// Publishes each name as a `PropertyChangedMessage`, unless the pager
-    /// is disposed. No lock is held.
-    fn publish(&self, names: &[&str]) {
+    /// is disposed. No lock is held. The names commit first, as one write
+    /// (R15.2).
+    fn publish(&self, names: &[&'static str]) {
+        self.natives.publish(names, || self.send(names));
+    }
+
+    fn send(&self, names: &[&'static str]) {
         for name in names {
             if self.disposed.load(Ordering::Acquire) {
                 return;
@@ -241,6 +258,7 @@ impl<T: Clone + Send + 'static> PagedComposition<T> {
                 page_changes: MessageHub::new(),
                 id: next_id(),
                 disposed: AtomicBool::new(false),
+                natives: Natives::default(),
             }),
             source_subscription: Arc::new(Mutex::new(None)),
             view_subscription: Arc::new(Mutex::new(None)),
@@ -264,6 +282,10 @@ impl<T: Clone + Send + 'static> PagedComposition<T> {
     /// ADR-0214, ADR-0254). It also disposes the page commands that were
     /// read, so each one is inert. Repeated calls are inert.
     pub fn dispose(&self) {
+        mutation_or("PagedComposition::dispose", (), || self.dispose_now());
+    }
+
+    fn dispose_now(&self) {
         {
             // Set under the state lock, so a mutator that takes the lock after
             // this call returns sees the flag, and one that held it finished
@@ -271,6 +293,7 @@ impl<T: Clone + Send + 'static> PagedComposition<T> {
             let _state = lock(&self.core.state);
             self.core.disposed.store(true, Ordering::Release);
         }
+        self.core.natives.release();
         let subscription = lock(&self.source_subscription).take();
         drop(subscription);
         let view_subscription = lock(&self.view_subscription).take();
@@ -295,6 +318,7 @@ impl<T: Clone + Send + 'static> PagedComposition<T> {
 
     /// Returns the maximum number of items exposed by a page.
     pub fn page_size(&self) -> usize {
+        self.core.natives.track(PAGE_SIZE);
         lock(&self.core.state).page_size
     }
 
@@ -303,40 +327,40 @@ impl<T: Clone + Send + 'static> PagedComposition<T> {
     /// A new value publishes `page_size`, `is_paging_enabled`, `page_count`,
     /// `current_page_index` and `items`. The same value publishes nothing.
     pub fn set_page_size(&self, page_size: usize) {
-        {
-            let mut state = lock(&self.core.state);
-            if self.core.disposed.load(Ordering::Acquire) || state.page_size == page_size {
-                return;
+        mutation_or("PagedComposition::set_page_size", (), || {
+            {
+                let mut state = lock(&self.core.state);
+                if self.core.disposed.load(Ordering::Acquire) || state.page_size == page_size {
+                    return;
+                }
+                state.page_size = page_size;
+                state.clamp();
             }
-            state.page_size = page_size;
-            state.clamp();
-        }
-        self.core.publish(&[
-            PAGE_SIZE,
-            IS_PAGING_ENABLED,
-            PAGE_COUNT,
-            CURRENT_PAGE_INDEX,
-            ITEMS,
-        ]);
+            self.core.publish(NATIVES);
+        });
     }
 
     /// Replaces the complete source and clamps the current page.
     pub fn set_source(&self, source: Vec<T>) {
-        self.core.replace_source(source);
+        mutation_or("PagedComposition::set_source", (), || {
+            self.core.replace_source(source);
+        });
     }
 
     /// Appends an item to the source.
     pub fn push(&self, item: T) {
-        let item = store_value(item);
-        let clamped = {
-            let mut state = lock(&self.core.state);
-            if self.core.disposed.load(Ordering::Acquire) {
-                return;
-            }
-            state.source.push(item);
-            state.clamp()
-        };
-        self.core.publish_source_change(clamped);
+        mutation_or("PagedComposition::push", (), || {
+            let item = store_value(item);
+            let clamped = {
+                let mut state = lock(&self.core.state);
+                if self.core.disposed.load(Ordering::Acquire) {
+                    return;
+                }
+                state.source.push(item);
+                state.clamp()
+            };
+            self.core.publish_source_change(clamped);
+        });
     }
 
     /// Removes and returns the item at `index`, or returns `None` when absent.
@@ -360,16 +384,19 @@ impl<T: Clone + Send + 'static> PagedComposition<T> {
     /// The wait is the cost of keeping `Send` and `Sync` for a `Send`-only item,
     /// which needs one lock per item (#1925).
     pub fn remove_at(&self, index: usize) -> Option<T> {
-        let (removed, clamped) = {
-            let mut state = lock(&self.core.state);
-            if self.core.disposed.load(Ordering::Acquire) || index >= state.source.len() {
-                return None;
-            }
-            let removed = state.source.remove(index);
-            (removed, state.clamp())
-        };
-        self.core.publish_source_change(clamped);
-        Some(take_value(removed))
+        let removed = mutation_or("PagedComposition::remove_at", None, || {
+            let (removed, clamped) = {
+                let mut state = lock(&self.core.state);
+                if self.core.disposed.load(Ordering::Acquire) || index >= state.source.len() {
+                    return None;
+                }
+                let removed = state.source.remove(index);
+                (removed, state.clamp())
+            };
+            self.core.publish_source_change(clamped);
+            Some(removed)
+        });
+        removed.map(take_value)
     }
 
     /// Returns the number of available pages.
@@ -378,22 +405,27 @@ impl<T: Clone + Send + 'static> PagedComposition<T> {
     /// an empty source (spec/21-collections.md §5.3). When paging is enabled an
     /// empty source has zero pages (§5.4).
     pub fn page_count(&self) -> usize {
+        self.core.natives.track(PAGE_COUNT);
         lock(&self.core.state).page_count()
     }
 
     /// Returns the zero-based index of the current page.
     pub fn current_page_index(&self) -> usize {
+        self.core.natives.track(CURRENT_PAGE_INDEX);
         lock(&self.core.state).current_page_index
     }
 
     /// Selects a page index, clamped to the available range.
     pub fn set_current_page_index(&self, index: usize) {
-        self.core.navigate(|_| index);
+        mutation_or("PagedComposition::set_current_page_index", (), || {
+            self.core.navigate(|_| index);
+        });
     }
 
     /// Reports whether finite paging is enabled.
     pub fn is_paging_enabled(&self) -> bool {
-        self.page_size() > 0
+        self.core.natives.track(IS_PAGING_ENABLED);
+        lock(&self.core.state).page_size > 0
     }
 
     /// Returns a snapshot of the items in the current page.
@@ -412,38 +444,51 @@ impl<T: Clone + Send + 'static> PagedComposition<T> {
     ///   `Send` and `Sync` for a `Send`-only item, which needs one lock per item
     ///   (#1925).
     pub fn current_page(&self) -> Vec<T> {
+        self.core.natives.track(ITEMS);
         let handles = self.core.page_handles();
         handles.iter().map(|handle| clone_locked(handle)).collect()
     }
 
     /// Advances one page, remaining at the final page when already there.
     pub fn next_page(&self) {
-        self.core.move_to_next();
+        mutation_or("PagedComposition::next_page", (), || {
+            self.core.move_to_next();
+        });
     }
 
     /// Moves back one page, remaining at the first page when already there.
     pub fn previous_page(&self) {
-        self.core.move_to_previous();
+        mutation_or("PagedComposition::previous_page", (), || {
+            self.core.move_to_previous();
+        });
     }
 
     /// Moves to the first page, remaining there when already at the bound.
     pub fn move_to_first_page(&self) {
-        self.core.move_to_first();
+        mutation_or("PagedComposition::move_to_first_page", (), || {
+            self.core.move_to_first();
+        });
     }
 
     /// Moves to the previous page, remaining there when already at the bound.
     pub fn move_to_previous_page(&self) {
-        self.core.move_to_previous();
+        mutation_or("PagedComposition::move_to_previous_page", (), || {
+            self.core.move_to_previous();
+        });
     }
 
     /// Moves to the next page, remaining there when already at the bound.
     pub fn move_to_next_page(&self) {
-        self.core.move_to_next();
+        mutation_or("PagedComposition::move_to_next_page", (), || {
+            self.core.move_to_next();
+        });
     }
 
     /// Moves to the last page, remaining at zero for an empty source.
     pub fn move_to_last_page(&self) {
-        self.core.move_to_last();
+        mutation_or("PagedComposition::move_to_last_page", (), || {
+            self.core.move_to_last();
+        });
     }
 
     /// Returns the command that moves to the first page when
@@ -631,6 +676,14 @@ impl<T: VmNode> PagedComposition<T> {
             }
         };
         drop(previous);
+    }
+}
+
+impl<T: Clone + Send + 'static> ReadSource for PagedComposition<T> {
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.core
+            .natives
+            .track_read("PagedComposition", NATIVES, name)
     }
 }
 

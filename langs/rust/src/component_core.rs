@@ -2871,6 +2871,9 @@ impl<D: Dispatcher> ComponentCore<D> {
             crate::reactive::flush(self);
         }
         library_operation(OperationKind::Publication, || {
+            // R15.3: an announcement node of the name is one write of this
+            // publication, also for the graph's own announcement.
+            crate::reactive::commit_announcement(self, &property_name);
             self.notify_now(property_name);
         });
     }
@@ -3021,13 +3024,34 @@ impl<D: Dispatcher> ComponentCore<D> {
         });
     }
 
+    /// Whether the view-model is expanded, a native node (R15.1: it
+    /// announces on the helper channel).
     pub(crate) fn is_expanded(&self) -> bool {
+        crate::reactive::track_native(self, "is_expanded");
         lock(&self.inner).expanded
     }
 
+    /// An expansion change, a library mutation (R5.7, R15.2): refused inside
+    /// an evaluation frame, where it changes nothing (R16.7).
     pub(crate) fn set_expanded(&self, expanded: bool) {
+        crate::reactive::mutation_or("set_expanded()", (), || self.expand_now(|_| expanded));
+    }
+
+    /// Toggles the expansion, as one library mutation that reads the flag
+    /// untracked (R5.7).
+    pub(crate) fn toggle_expanded(&self) {
+        crate::reactive::mutation_or("toggle_expansion()", (), || {
+            self.expand_now(|expanded| !expanded);
+        });
+    }
+
+    /// The queued announcements go first (R9.8), then the flag changes and
+    /// `is_expanded` commits before the helper delivers it (R15.2).
+    fn expand_now(&self, next: impl FnOnce(bool) -> bool) {
+        crate::reactive::flush(self);
         let changed = {
             let mut inner = lock(&self.inner);
+            let expanded = next(inner.expanded);
             // A disposed view model's expansion is inert (disposal contract).
             if inner.status == ConstructionStatus::Disposed || inner.expanded == expanded {
                 false
@@ -3037,8 +3061,20 @@ impl<D: Dispatcher> ComponentCore<D> {
             }
         };
         if changed {
+            crate::reactive::commit_native(self, &["is_expanded"]);
             self.notify_property_changed("is_expanded");
         }
+    }
+
+    /// Registers `completion` to run when the VM-local stream completes, at
+    /// the view-model's disposal. It is no subscription, so it does not
+    /// activate the view-model (R4.2 b).
+    pub(crate) fn on_local_completion(
+        &self,
+        completion: impl Fn() + Send + Sync + 'static,
+    ) -> crate::PropertyChangedSubscription {
+        let local = lock(&self.inner).property_changed.clone();
+        local.on_complete(completion)
     }
 }
 

@@ -8,6 +8,7 @@ use super::{
     Mutex, MutexGuard, PropertyChangedMessage, VmNode, VmxResult,
 };
 use crate::commands::can_execute_changed_message;
+use crate::reactive::{mutation, mutation_or, Natives, ReadSource};
 use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 use std::{
@@ -213,7 +214,24 @@ struct TokenPagerCommit {
     lifecycle: Arc<TokenPagerLifecycle>,
 }
 
-fn publish_pager_changes(hub: &MessageHub, id: usize, reset: bool, commit: &TokenPagerCommit) {
+/// The native nodes of [`TokenPagedComposition`] (R15.1).
+const ITEMS: &str = "items";
+const NATIVES: &[&str] = &[ITEMS, "current_token", "has_more"];
+
+/// Publishes a committed load or refresh. Its native nodes commit first, as
+/// one write: `items` when the items changed, and the cursor (R15.2).
+fn publish_pager_changes(
+    natives: &Natives,
+    hub: &MessageHub,
+    id: usize,
+    reset: bool,
+    commit: &TokenPagerCommit,
+) {
+    let names = if reset { NATIVES } else { &NATIVES[1..] };
+    natives.publish(names, || send_pager_changes(hub, id, reset, commit));
+}
+
+fn send_pager_changes(hub: &MessageHub, id: usize, reset: bool, commit: &TokenPagerCommit) {
     if reset {
         hub.send(Message::CollectionChanged(CollectionChangedMessage {
             sender_id: id,
@@ -227,7 +245,7 @@ fn publish_pager_changes(hub: &MessageHub, id: usize, reset: bool, commit: &Toke
             return;
         }
     }
-    for property_name in ["items", "current_token", "has_more"] {
+    for &property_name in NATIVES {
         hub.send(Message::PropertyChanged(PropertyChangedMessage {
             sender_id: id,
             sender_name: "TokenPagedComposition".into(),
@@ -638,6 +656,7 @@ pub struct TokenPagedComposition<
     operation_generation: Arc<AtomicUsize>,
     operation_gate: Arc<Mutex<()>>,
     item_release: Arc<ItemRelease<T>>,
+    natives: Natives,
 }
 
 impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static>
@@ -698,7 +717,9 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
         let operation_generation = Arc::new(AtomicUsize::new(0));
         let operation_gate = Arc::new(Mutex::new(()));
         let item_release = Arc::new(ItemRelease::new());
+        let natives = Natives::default();
 
+        let load_more_natives = natives.clone();
         let load_more_items = items.clone();
         let load_more_token = next_token.clone();
         let load_more_has_more = has_more.clone();
@@ -771,7 +792,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                     |items| items.extend(page),
                     || write_cursor(&load_more_token, &load_more_has_more, next),
                 );
-                publish_pager_changes(&load_more_hub, id, changed, &commit);
+                publish_pager_changes(&load_more_natives, &load_more_hub, id, changed, &commit);
                 let publish_command = commit.is_allowed();
                 drop(commit);
                 if publish_command {
@@ -787,6 +808,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
             .trigger(command_change_trigger.clone())
             .build();
 
+        let refresh_natives = natives.clone();
         let refresh_items = items.clone();
         let refresh_next_token = next_token.clone();
         let refresh_has_more = has_more.clone();
@@ -871,7 +893,13 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                     |items| plan.apply_items(items, page),
                     || plan.apply_token(&refresh_next_token, &refresh_has_more, next),
                 );
-                publish_pager_changes(&refresh_hub, id, plan.replace_items, &commit);
+                publish_pager_changes(
+                    &refresh_natives,
+                    &refresh_hub,
+                    id,
+                    plan.replace_items,
+                    &commit,
+                );
                 let publish_command = commit.is_allowed();
                 drop(commit);
                 if publish_command {
@@ -898,6 +926,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
             operation_generation,
             operation_gate,
             item_release,
+            natives,
         }
     }
 
@@ -940,6 +969,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
     /// - The lock is not re-entrant. A `T::clone` must not call `items()`
     ///   again on its own thread. That call blocks forever.
     pub fn items(&self) -> Vec<T> {
+        self.natives.track(ITEMS);
         copy_items(&self.items, |item| &item.read)
     }
 
@@ -952,11 +982,13 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
     /// because `Token: Sync`. A clone can also read the cursor again on its
     /// own thread, for example through `current_token()`.
     pub fn current_token(&self) -> Option<Token> {
+        self.natives.track("current_token");
         read_cursor(&self.next_token)
     }
 
     /// Reports whether the loader supplied another continuation token.
     pub fn has_more(&self) -> bool {
+        self.natives.track("has_more");
         *lock(&self.has_more)
     }
 
@@ -995,6 +1027,11 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
     /// and returns `Ok(())`. When the wait-for graph refuses the join (ADR-0260),
     /// the call returns `Ok(())` and the command finishes on its worker.
     pub fn refresh(&self) -> VmxResult<()> {
+        // R5.7, R16.7: inside an evaluation frame it returns the write error.
+        mutation("TokenPagedComposition::refresh", || self.refresh_now())
+    }
+
+    fn refresh_now(&self) -> VmxResult<()> {
         if self.lifecycle.is_terminal() {
             return Ok(());
         }
@@ -1032,6 +1069,15 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
     where
         F: FnOnce(Option<Token>) -> VmxResult<(Vec<T>, Option<Token>)>,
     {
+        mutation("TokenPagedComposition::load_more", || {
+            self.load_more_now(loader)
+        })
+    }
+
+    fn load_more_now<F>(&self, loader: F) -> VmxResult<()>
+    where
+        F: FnOnce(Option<Token>) -> VmxResult<(Vec<T>, Option<Token>)>,
+    {
         if self.lifecycle.is_terminal() {
             return Ok(());
         }
@@ -1064,7 +1110,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
             |items| items.extend(page),
             || write_cursor(&self.next_token, &self.has_more, next_token),
         );
-        publish_pager_changes(&self.hub, self.id, changed, &commit);
+        publish_pager_changes(&self.natives, &self.hub, self.id, changed, &commit);
         let publish_command = commit.is_allowed();
         drop(commit);
         if publish_command {
@@ -1084,6 +1130,10 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
     /// and returns `Ok(())`. When the wait-for graph refuses the join (ADR-0260),
     /// the call returns `Ok(())` and the command finishes on its worker.
     pub fn load_next(&self) -> VmxResult<()> {
+        mutation("TokenPagedComposition::load_next", || self.load_next_now())
+    }
+
+    fn load_next_now(&self) -> VmxResult<()> {
         if self.lifecycle.is_terminal() {
             return Ok(());
         }
@@ -1099,11 +1149,25 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
 
     /// Makes loading and refreshing terminally inert and disposes both commands.
     pub fn dispose(&self) {
+        mutation_or("TokenPagedComposition::dispose", (), || self.dispose_now());
+    }
+
+    fn dispose_now(&self) {
         let _held = self.held_items();
         self.lifecycle.request_dispose();
+        self.natives.release();
         self.load_more_command.dispose();
         self.refresh_command.dispose();
         self.command_change_trigger.dispose();
+    }
+}
+
+impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static> ReadSource
+    for TokenPagedComposition<T, Token>
+{
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.natives
+            .track_read("TokenPagedComposition", NATIVES, name)
     }
 }
 

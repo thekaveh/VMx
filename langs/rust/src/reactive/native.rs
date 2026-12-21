@@ -1,16 +1,19 @@
-//! Native nodes and library operations (phase 3a, crate-private).
+//! Native nodes, library operations and `read()` (phases 3a and 3b,
+//! crate-private).
 //!
 //! Rules of `spec/proposals/2026-11-15-registered-reactive-state.md` §3:
 //! R15.1 (native nodes), R15.2 (state first), R5.7 (library operations run
 //! untracked and are refused inside evaluation frames), R5.8 (deliveries run
-//! untracked), R9.5 and R9.8 (producer order at the view-model send paths),
-//! and R16.7.
+//! untracked), R9.5 and R9.8 (producer order at the view-model send paths
+//! and, by the sender's id, at the sends of the other library classes),
+//! R10.5, R15.3 and R15.4 (`read()` and announcement nodes), and R16.7.
 //!
 //! A view-model's native nodes live in its registry (`VmState`), keyed by the
-//! property name. A node is made at the first read of its property inside a
-//! frame, and a commit at the publication point looks it up: a property that
-//! no frame read costs one lookup. The nodes hold their dependents weakly
-//! (R17.2).
+//! property name; a library object that is not a view-model keeps its own
+//! table (`Natives`). A node is made at the first read of its property inside
+//! a frame, and a commit at the publication point looks it up: a property
+//! that no frame read costs one lookup. The nodes hold their dependents
+//! weakly (R17.2).
 //!
 //! Every function here does nothing new while `native_tracking_enabled()` is
 //! false: an operation runs its body directly, a getter records nothing and a
@@ -24,16 +27,17 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe, RefUnwindSafe, UnwindSafe};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 
 use super::{
     drain, flush_producer, graph, lock, mark_observers, native_tracking_enabled, note_commit,
     open_epoch, refuse_in_frame, report_stream_fed, settle, touch, vmx_error, with_local, Failure,
-    Node, NodeOwner, ReactiveError, RecordKind, Untracked, Value,
+    Node, NodeOwner, ReactiveError, RecordKind, Untracked, Value, Version,
 };
 use crate::component_core::{ComponentCore, WeakComponentCore};
-use crate::{Dispatcher, VmxResult};
+use crate::{Dispatcher, VmxError, VmxResult};
 
 // ── Per-thread state ─────────────────────────────────────────────────────────
 
@@ -232,7 +236,7 @@ fn native_node<D: Dispatcher>(core: &ComponentCore<D>, name: &'static str) -> Op
     let node = registry
         .natives
         .entry(name)
-        .or_insert_with(|| super::Version::native(&state.owner, name));
+        .or_insert_with(|| super::Version::native(Some(&state.owner), name));
     Some(Arc::clone(&node.node))
 }
 
@@ -449,4 +453,302 @@ pub(crate) const MEMBERSHIP: &str = "items";
 /// the switch off, so a list costs nothing then.
 pub(crate) fn list_owner<D: Dispatcher>(core: &ComponentCore<D>) -> Option<Arc<dyn ListOwner>> {
     native_tracking_enabled().then(|| Arc::new(core.downgrade()) as Arc<dyn ListOwner>)
+}
+
+// ── Library objects that are not view-models (R15.1, phase 3b) ───────────────
+
+/// The native nodes of one library object that is not a view-model (R15.1),
+/// keyed by the property name and shared by the object's clones. A node is
+/// made at the first read of its property inside a frame and holds its
+/// dependents weakly (R17.2). The object releases the table at its disposal,
+/// or drops it with its last clone.
+#[derive(Clone, Default)]
+pub(crate) struct Natives {
+    /// Limited to the unit tests, where native tracking can be on, so that
+    /// an object does not grow with it off; #2168 removes the gate with the
+    /// switch.
+    #[cfg(test)]
+    table: Arc<Mutex<NativeTable>>,
+}
+
+#[derive(Default)]
+struct NativeTable {
+    nodes: BTreeMap<&'static str, Version>,
+    /// Set at the object's disposal: from then on a read records nothing.
+    released: bool,
+}
+
+impl Natives {
+    fn table(&self) -> Option<&Mutex<NativeTable>> {
+        #[cfg(test)]
+        return Some(&self.table);
+        #[cfg(not(test))]
+        None
+    }
+
+    /// The node `name`, made at the first call; `None` once released.
+    fn node(&self, name: &'static str) -> Option<Arc<Node>> {
+        let mut table = lock(self.table()?);
+        if table.released {
+            return None;
+        }
+        let version = table
+            .nodes
+            .entry(name)
+            .or_insert_with(|| Version::native(None, name));
+        Some(Arc::clone(&version.node))
+    }
+
+    /// Records a read of the native node `name` in the running frame (R15.1,
+    /// R5.1). A read outside every frame costs no lookup.
+    pub(crate) fn track(&self, name: &'static str) {
+        if !native_tracking_enabled() || !is_tracking() {
+            return;
+        }
+        if let Some(node) = self.node(name) {
+            let _ = super::read_source(&node);
+        }
+    }
+
+    /// Commits the nodes `names` that exist (R15.2), as `commit_native` does
+    /// for a view-model: call it inside a library operation.
+    pub(crate) fn commit(&self, names: &[&'static str]) {
+        if !native_tracking_enabled() {
+            return;
+        }
+        let Some(table) = self.table() else {
+            return;
+        };
+        let nodes = {
+            let table = lock(table);
+            names
+                .iter()
+                .filter_map(|name| table.nodes.get(name))
+                .map(|version| Arc::clone(&version.node))
+                .collect()
+        };
+        commit_nodes(nodes);
+    }
+
+    /// A library publication of the object (R15.2): commits `names`, then
+    /// runs `deliver` with the drain held; the outermost operation settles
+    /// and drains. Call it holding no VMx lock.
+    pub(crate) fn publish<R>(&self, names: &[&'static str], deliver: impl FnOnce() -> R) -> R {
+        if !native_tracking_enabled() {
+            return deliver();
+        }
+        library_operation(OperationKind::Publication, || {
+            self.commit(names);
+            deliver()
+        })
+    }
+
+    /// The release at the object's disposal (R15.1, R17.1): the nodes lose
+    /// their edges, and a later read records nothing.
+    pub(crate) fn release(&self) {
+        if !native_tracking_enabled() {
+            return;
+        }
+        let Some(table) = self.table() else {
+            return;
+        };
+        let nodes = {
+            let mut table = lock(table);
+            table.released = true;
+            std::mem::take(&mut table.nodes)
+        };
+        for version in nodes.values() {
+            super::release_node(&version.node);
+        }
+    }
+
+    /// `read` of `name` on the object of class `class`, whose native nodes
+    /// are `names` (R15.3): the usage error when `name` is none of them.
+    pub(crate) fn track_read(
+        &self,
+        class: &str,
+        names: &[&'static str],
+        name: &str,
+    ) -> VmxResult<()> {
+        let Some(native) = names.iter().find(|native| **native == name) else {
+            return Err(VmxError::InvalidArgument(format!(
+                "read(): {class} has no change stream for '{name}' (not a view-model)"
+            )));
+        };
+        self.track(native);
+        Ok(())
+    }
+}
+
+// ── Producer order of library objects (R9.8) ─────────────────────────────────
+
+/// The owners of the view-models with registrations or native nodes, by
+/// view-model id, held weakly: a library object that sends with the id as
+/// its sender finds the owner to flush (R9.8).
+static OWNERS: Mutex<BTreeMap<usize, Weak<NodeOwner>>> = Mutex::new(BTreeMap::new());
+
+pub(super) fn register_owner(id: usize, owner: &Arc<NodeOwner>) {
+    let previous = lock(&OWNERS).insert(id, Arc::downgrade(owner));
+    drop(previous);
+}
+
+pub(super) fn unregister_owner(id: usize, owner: &Arc<NodeOwner>) {
+    let mut owners = lock(&OWNERS);
+    if owners
+        .get(&id)
+        .is_some_and(|known| std::ptr::eq(known.as_ptr(), Arc::as_ptr(owner)))
+    {
+        owners.remove(&id);
+    }
+}
+
+/// R9.8: before a library object sends a message whose sender is the
+/// view-model `id`, that view-model's queued announcements are delivered. A
+/// send of a view-model with nothing queued costs one lookup.
+pub(crate) fn flush_sender(id: usize) {
+    if !native_tracking_enabled() {
+        return;
+    }
+    let owner = lock(&OWNERS).get(&id).and_then(Weak::upgrade);
+    if let Some(owner) = owner {
+        flush_producer(&owner);
+    }
+}
+
+// ── read() and announcement nodes (R15.3, R15.4) ─────────────────────────────
+
+/// A source that [`read`] takes (R15.3): a view-model, or a library object
+/// with native nodes. A plain Rust value does not implement it, so the
+/// compiler rejects `read` of a plain object: that is the Rust form of
+/// R15.3's usage error. It must stay sealed, by a private supertrait, when
+/// #2166 or #2168 makes `read` public.
+pub(crate) trait ReadSource {
+    /// Records, in the running frame, the node that `name` resolves to.
+    ///
+    /// Errors: the usage error for a library object that has no native node
+    /// `name`.
+    fn track_read(&self, name: &str) -> VmxResult<()>;
+}
+
+/// Returns `get()`, and inside a frame records a dependency on `name` of
+/// `source` (R15.3, R15.4). The name resolves at every call: the node of a
+/// registered state or computed of a view-model, whatever `get` reads; else
+/// a native node of the source; else, for a view-model, the announcement
+/// node of (view-model, name), which every emission of `name` on its
+/// VM-local surface outside an evaluation frame bumps. A computed that is
+/// not activated yet is a plain call (R3.10), so only `get` records its
+/// reads. A view-model that published Disposed records nothing (R5.6). A
+/// forwarding decorator resolves to the view-model it wraps.
+///
+/// Errors: the usage error for a library object that has no native node
+/// `name`; `get` is then not called.
+pub(crate) fn read<S: ReadSource + ?Sized, T>(
+    source: &S,
+    name: &str,
+    get: impl FnOnce() -> T,
+) -> VmxResult<T> {
+    source.track_read(name)?;
+    Ok(get())
+}
+
+/// `read` of `name` on the view-model of `core`, whose native nodes are
+/// `natives` (R15.3).
+pub(crate) fn track_vm_read<D: Dispatcher>(
+    core: &ComponentCore<D>,
+    natives: &[&'static str],
+    name: &str,
+) {
+    if !native_tracking_enabled() || !is_tracking() {
+        return;
+    }
+    // R5.6: once its disposal started, a view-model's names record nothing.
+    let Some(state) = super::vm_state(core) else {
+        return;
+    };
+    if let Some(registered) = state.registered_node(name) {
+        // A registered state or computed: that node, also when the getter
+        // reads a copy of its value (R15.3, R15.4).
+        if let Some(node) = registered {
+            super::track_registered(&node);
+        }
+        return;
+    }
+    if let Some(native) = natives.iter().find(|native| **native == name) {
+        return track_native(core, native);
+    }
+    if let Some(node) = announcement_node(core, &state, name) {
+        let _ = super::read_source(&node);
+    }
+}
+
+/// The announcement node of (view-model, `name`), made at the first call.
+/// The first one registers the release of every announcement node of the
+/// view-model when its VM-local stream completes (R15.3, R17.1); that
+/// registration is no subscription, so it does not activate the view-model
+/// (R4.2 b).
+fn announcement_node<D: Dispatcher>(
+    core: &ComponentCore<D>,
+    state: &Arc<super::VmState>,
+    name: &str,
+) -> Option<Arc<Node>> {
+    let (node, first) = {
+        let mut registry = lock(&state.registry);
+        if let Some(version) = registry.announcements.get(name) {
+            return Some(Arc::clone(&version.node));
+        }
+        let first = registry.announcements.is_empty();
+        let version = Version::announcement(Some(&state.owner), name.to_owned());
+        let node = Arc::clone(&version.node);
+        registry.announcements.insert(name.to_owned(), version);
+        (node, first)
+    };
+    if first {
+        let weak = Arc::downgrade(state);
+        let release = core.on_local_completion(move || {
+            if let Some(state) = weak.upgrade() {
+                release_announcements(&state);
+            }
+        });
+        let previous = lock(&state.registry).announcement_release.replace(release);
+        drop(previous);
+    }
+    Some(node)
+}
+
+/// Releases the announcement nodes of a view-model whose VM-local stream
+/// completed (R15.3, R17.1).
+fn release_announcements(state: &super::VmState) {
+    let (nodes, release) = {
+        let mut registry = lock(&state.registry);
+        (
+            std::mem::take(&mut registry.announcements),
+            registry.announcement_release.take(),
+        )
+    };
+    for version in nodes.values() {
+        super::release_node(&version.node);
+    }
+    drop((nodes, release));
+}
+
+/// Bumps the announcement node of `name` of the view-model of `core`, when
+/// one exists, as one write of the publication that emits `name` (R15.3, §6
+/// question 1): also the graph's own announcement bumps it. A publication
+/// inside an evaluation frame bumps nothing: it commits no node (R16.7),
+/// and a frame applies no write (R6.2), so a getter that notifies cannot
+/// re-run its own readers.
+pub(crate) fn commit_announcement<D: Dispatcher>(core: &ComponentCore<D>, name: &str) {
+    if !native_tracking_enabled() || in_evaluation() {
+        return;
+    }
+    let Some(state) = core.with_reactive(|reactive| reactive.state.clone()) else {
+        return;
+    };
+    let node = lock(&state.registry)
+        .announcements
+        .get(name)
+        .map(|version| Arc::clone(&version.node));
+    if let Some(node) = node {
+        commit_nodes(vec![node]);
+    }
 }

@@ -830,7 +830,7 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
 
     /// Toggles the group's expanded state.
     pub fn toggle_expansion(&self) {
-        self.core.set_expanded(!self.core.is_expanded());
+        self.core.toggle_expanded();
     }
 
     /// Reports whether the group is expanded.

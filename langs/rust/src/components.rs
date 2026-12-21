@@ -684,6 +684,12 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
         clone_locked(&self.model)
     }
 
+    /// The model, read untracked: for a getter of a wrapper that is a native
+    /// node of its own (R15.1).
+    pub(crate) fn peek_model(&self) -> M {
+        clone_locked(&self.model)
+    }
+
     /// Publishes a model change without replacing the retained model.
     pub fn republish_model(&self) {
         if crate::reactive::refuse_in_frame("republish_model()").is_err() {
@@ -1123,7 +1129,7 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
 
     /// Toggles between expanded and collapsed states.
     pub fn toggle_expansion(&self) {
-        self.core.set_expanded(!self.core.is_expanded());
+        self.core.toggle_expanded();
     }
 
     /// Reports whether the component is expanded.
