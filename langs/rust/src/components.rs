@@ -667,6 +667,7 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     /// Computes the current model-derived presentation hint. Without a hinter this
     /// returns an empty string and clones nothing.
     pub fn modeled_hint(&self) -> String {
+        crate::reactive::track_native(&self.core, "modeled_hint");
         match &self.model_hint {
             None => String::new(),
             Some(hint) => {
@@ -679,12 +680,25 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     /// Returns a snapshot of the current model. This clones the model; for a model
     /// that owns heap data, use `M = Arc<T>`, so a clone copies a pointer.
     pub fn model(&self) -> M {
+        crate::reactive::track_native(&self.core, "model");
         clone_locked(&self.model)
     }
 
     /// Publishes a model change without replacing the retained model.
     pub fn republish_model(&self) {
-        self.core.notify_property_changed("model");
+        if crate::reactive::refuse_in_frame("republish_model()").is_err() {
+            return;
+        }
+        // R15.2: `modeled_hint` is computed from the live model, so an
+        // in-place change that is republished changes it too.
+        let natives: &[&'static str] = if self.model_hint.is_some() {
+            &["model", "modeled_hint"]
+        } else {
+            &["model"]
+        };
+        crate::reactive::publication(&self.core, natives, || {
+            self.core.notify_property_changed("model");
+        });
     }
 
     /// Replaces the model and publishes effective model and modeled-hint changes.
@@ -704,10 +718,17 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     /// model it replaced when the assignment took effect. It returns `None` for an
     /// equal value and after disposal, when nothing changed.
     pub fn replace_model(&self, model: M) -> Option<M> {
-        if self.status() == ConstructionStatus::Disposed {
+        crate::reactive::mutation_or("replace_model()", None, || self.replace_now(model))
+    }
+
+    fn replace_now(&self, model: M) -> Option<M> {
+        if self.core.peek_status() == ConstructionStatus::Disposed {
             return None;
         }
         let install = self.install_model(model, self.on_model_changed.is_some())?;
+        // R15.2: the model and its hint are installed together (ADR-0282), so
+        // they commit as one write before anything is delivered.
+        crate::reactive::commit_native(&self.core, &["model", "modeled_hint"]);
         let ModelInstall {
             generation,
             hint,
@@ -1015,6 +1036,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     /// returns `Ok(())` at once without waiting; the first call finishes the
     /// work. A component with no members disposes as before.
     pub fn dispose(&self) -> VmxResult<()> {
+        crate::reactive::lifecycle("dispose()", || self.dispose_now())
+    }
+
+    fn dispose_now(&self) -> VmxResult<()> {
         self.core.abandon_child_settle();
         let Some(members) = self.core.begin_member_disposal() else {
             return Ok(());
@@ -1053,7 +1078,7 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
 
     /// Reports whether the component is constructed.
     pub fn is_constructed(&self) -> bool {
-        self.status() == ConstructionStatus::Constructed
+        self.core.is_constructed()
     }
 
     /// Reports whether this constructed component can select itself through its parent.

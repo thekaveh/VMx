@@ -21,11 +21,11 @@ static SERIAL: Mutex<()> = Mutex::new(());
 /// Serializes the reactive tests, because the drain queue and the override
 /// are process-wide. It clears the override and the reports when it starts
 /// and resets the override when it drops.
-pub(super) struct Serial {
+pub(crate) struct Serial {
     _guard: MutexGuard<'static, ()>,
 }
 
-pub(super) fn serial() -> Serial {
+pub(crate) fn serial() -> Serial {
     let guard = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
     set_development_diagnostics(None);
     take_reports();
@@ -39,7 +39,7 @@ impl Drop for Serial {
 }
 
 /// A shared list that closures append to.
-pub(super) struct Log<T = String>(Arc<Mutex<Vec<T>>>);
+pub(crate) struct Log<T = String>(Arc<Mutex<Vec<T>>>);
 
 impl<T> Clone for Log<T> {
     fn clone(&self) -> Self {
@@ -54,18 +54,18 @@ impl<T> Default for Log<T> {
 }
 
 impl Log {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 }
 
 impl<T> Log<T> {
-    pub(super) fn push(&self, item: impl Into<T>) {
+    pub(crate) fn push(&self, item: impl Into<T>) {
         lock(&self.0).push(item.into());
     }
 
     /// The items so far, and clears the list.
-    pub(super) fn take(&self) -> Vec<T> {
+    pub(crate) fn take(&self) -> Vec<T> {
         std::mem::take(&mut *lock(&self.0))
     }
 

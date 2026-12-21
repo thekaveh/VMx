@@ -9,6 +9,7 @@ use super::{
     VmNode, VmxError, VmxResult,
 };
 use crate::clone_locked;
+use crate::reactive::ListOwner;
 use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 use crate::MessageStream;
@@ -1422,6 +1423,12 @@ pub struct ObservableList<T: Clone + Send + 'static> {
     batch_commit_probe: Arc<Mutex<Option<BatchProbe>>>,
     publication_closed: Arc<AtomicBool>,
     hub_publication_closed: Arc<AtomicBool>,
+    /// The view-model that owns a container's list: each delivery is its
+    /// publication (R9.8, R15.2). It exists only where native tracking can be
+    /// on, so a list does not grow with it off; #2168 removes the gate with
+    /// the switch.
+    #[cfg(test)]
+    owner: Option<Arc<dyn ListOwner>>,
 }
 
 impl<T: Clone + Send + 'static> ObservableList<T> {
@@ -1470,7 +1477,30 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
             batch_commit_probe: Arc::default(),
             publication_closed: Arc::new(AtomicBool::new(false)),
             hub_publication_closed: Arc::new(AtomicBool::new(false)),
+            #[cfg(test)]
+            owner: None,
         }
+    }
+
+    /// Makes each delivery of this container's list a publication of
+    /// `owner`, the container view-model (R9.8, R15.2). `owner` is `None`
+    /// with native tracking off.
+    pub(crate) fn owned_by(self, owner: Option<Arc<dyn ListOwner>>) -> Self {
+        #[cfg(test)]
+        return Self { owner, ..self };
+        #[cfg(not(test))]
+        {
+            drop(owner);
+            self
+        }
+    }
+
+    /// The owning view-model of a container's list, with native tracking on.
+    fn owner(&self) -> Option<&dyn ListOwner> {
+        #[cfg(test)]
+        return self.owner.as_deref();
+        #[cfg(not(test))]
+        None
     }
 
     /// Test-only seam: sets the callback `publish` runs after it sees an open
@@ -2113,25 +2143,36 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
             return;
         }
         self.run_batch_commit_probe();
-        {
+        let batched = {
             let mut batch = lock(&self.batch);
             if batch.depth > 0 {
                 self.run_batch_publish_probe();
                 batch.dirty = true;
-                return;
+                true
+            } else {
+                if count_changed {
+                    // Read under the batch lock, so a batch that opens next
+                    // sees this count as announced (#2308).
+                    batch.announced_len = self.len();
+                }
+                false
             }
-            if count_changed {
-                // Read under the batch lock, so a batch that opens next sees
-                // this count as announced (#2308).
-                batch.announced_len = self.len();
+        };
+        if batched {
+            // R15.2: a read inside the batch is fresh; the owner's batch
+            // operation settles once, after the batch's Reset.
+            if let Some(owner) = self.owner() {
+                owner.commit_membership();
             }
+            return;
         }
         self.deliver(action, old_index, new_index, count_changed, event);
     }
 
     /// Sends the granular event, the local and hub collection messages, and
     /// then the `Count` change, in that order (spec/21 §3.3). It holds no
-    /// batch lock.
+    /// batch lock. A container's list delivers as a publication of its owner,
+    /// which commits the membership node before the granular event (R15.2).
     fn deliver(
         &self,
         action: CollectionChangeAction,
@@ -2143,6 +2184,25 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         if self.publication_closed.load(Ordering::Acquire) {
             return;
         }
+        let Some(owner) = self.owner() else {
+            return self.deliver_now(action, old_index, new_index, count_changed, event);
+        };
+        let mut change = Some((action, event));
+        owner.publish_membership(&mut || {
+            if let Some((action, event)) = change.take() {
+                self.deliver_now(action, old_index, new_index, count_changed, event);
+            }
+        });
+    }
+
+    fn deliver_now(
+        &self,
+        action: CollectionChangeAction,
+        old_index: Option<usize>,
+        new_index: Option<usize>,
+        count_changed: bool,
+        event: Option<ItemEvent<T>>,
+    ) {
         match &event {
             Some(ItemEvent::Added(event)) => self.streams.item_added.send(event),
             Some(ItemEvent::Removed(event)) => self.streams.item_removed.send(event),

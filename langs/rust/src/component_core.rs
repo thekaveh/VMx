@@ -29,7 +29,9 @@ use crate::messages::{
     ConstructionStatusChangedMessage, Message, MessageHub, NullMessageHub, PropertyChangedMessage,
     PropertyChangedStream,
 };
-use crate::reactive::{activate_core, CoreReactive};
+use crate::reactive::{
+    activate_core, library_operation, native_tracking_enabled, CoreReactive, OperationKind,
+};
 use crate::services::{Dispatcher, LifecycleErrorStream, NullDispatcher};
 use crate::sync_support::{lock, next_id, wait_for_owner};
 use crate::tree::{
@@ -260,6 +262,12 @@ impl<D: Dispatcher> ComponentCore<D> {
         lock(&self.inner).id
     }
 
+    /// The identity of this core, without its lock: the graph marks its own
+    /// announcements of the view-model with it (R9.8).
+    pub(crate) fn identity(&self) -> usize {
+        Arc::as_ptr(&self.inner) as *const () as usize
+    }
+
     /// Identifies this core's hook lease in the wait-for graph.
     fn hook_resource(&self) -> Resource {
         Resource::Hook(Arc::as_ptr(&self.inner) as *const () as usize)
@@ -319,8 +327,23 @@ impl<D: Dispatcher> ComponentCore<D> {
         lock(&self.inner).background = background;
     }
 
+    /// The status, a native node (R15.1): a read inside a frame is tracked.
     pub(crate) fn status(&self) -> ConstructionStatus {
+        crate::reactive::track_native(self, "status");
+        self.peek_status()
+    }
+
+    /// The status, read untracked: for the graph and `is_constructed`.
+    pub(crate) fn peek_status(&self) -> ConstructionStatus {
         lock(&self.inner).status
+    }
+
+    /// Whether the status is `Constructed`, a native node of its own
+    /// (R15.1): a read inside a frame records it, not `status`, so a change
+    /// that keeps it changes nothing for its readers.
+    pub(crate) fn is_constructed(&self) -> bool {
+        crate::reactive::track_native(self, "is_constructed");
+        self.peek_status() == ConstructionStatus::Constructed
     }
 
     /// Whether a sealed construct walk already flipped the state to
@@ -363,10 +386,12 @@ impl<D: Dispatcher> ComponentCore<D> {
     }
 
     pub(crate) fn transition(&self, operation: LifecycleOperation) -> VmxResult<()> {
-        if operation != LifecycleOperation::Dispose && lock(&self.inner).background {
-            return self.transition_background(operation, None);
-        }
-        self.transition_with(operation, || Ok(()))
+        crate::reactive::lifecycle(operation.name(), || {
+            if operation != LifecycleOperation::Dispose && lock(&self.inner).background {
+                return self.transition_background(operation, None);
+            }
+            self.transition_with(operation, || Ok(()))
+        })
     }
 
     /// Runs a construct or destruct with `body` after the hook, where the
@@ -378,15 +403,19 @@ impl<D: Dispatcher> ComponentCore<D> {
         operation: LifecycleOperation,
         body: TransitionBody<D>,
     ) -> VmxResult<()> {
-        if operation != LifecycleOperation::Dispose && lock(&self.inner).background {
-            return self.transition_background(operation, Some(body));
-        }
-        self.transition_with(operation, || body(self))
+        crate::reactive::lifecycle(operation.name(), || {
+            if operation != LifecycleOperation::Dispose && lock(&self.inner).background {
+                return self.transition_background(operation, Some(body));
+            }
+            self.transition_with(operation, || body(self))
+        })
     }
 
     pub(crate) fn reconstruct(&self) -> VmxResult<()> {
-        let _release = ReleaseSettleWaiters(self);
-        self.reconstruct_sync()
+        crate::reactive::lifecycle("reconstruct", || {
+            let _release = ReleaseSettleWaiters(self);
+            self.reconstruct_sync()
+        })
     }
 
     /// Admits `reconstruct` as [`reconstruct_admission`] does, after the
@@ -439,14 +468,48 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// `is_constructed` notifications (spec/01 §1, spec/02 §6). Computed
     /// lifecycle properties raise only the local notification, never a hub
     /// `PropertyChanged`.
+    ///
+    /// With native tracking on it is a library publication (R9.8, R15.2): the
+    /// producer flush runs before `prepare` assigns the status, `status` and,
+    /// when it changes, `is_constructed` commit right after the assignment
+    /// under the same hub lock, and the transition settles when the
+    /// publication returns.
     fn send_status<R, F>(&self, hub: &MessageHub, prepare: F) -> R
+    where
+        F: FnOnce() -> (R, Option<Message>),
+    {
+        if !native_tracking_enabled() {
+            return self.send_status_now(hub, prepare, false);
+        }
+        crate::reactive::flush(self);
+        library_operation(OperationKind::Publication, || {
+            self.send_status_now(hub, prepare, true)
+        })
+    }
+
+    fn send_status_now<R, F>(&self, hub: &MessageHub, prepare: F, commit: bool) -> R
     where
         F: FnOnce() -> (R, Option<Message>),
     {
         let mut published = false;
         let result = hub.send_prepared(|| {
+            // A sealed construct that flipped the status is still
+            // Constructing to its readers, so `is_constructed` commits when
+            // the flip is published.
+            let before = commit.then(|| observed_status(&lock(&self.inner)));
             let (result, message) = prepare();
             published = message.is_some();
+            if let (Some(before), Some(Message::ConstructionStatusChanged(changed))) =
+                (before, &message)
+            {
+                let constructed = |status| status == ConstructionStatus::Constructed;
+                let names: &[&'static str] = if constructed(before) == constructed(changed.status) {
+                    &["status"]
+                } else {
+                    &["status", "is_constructed"]
+                };
+                crate::reactive::commit_native(self, names);
+            }
             (result, message)
         });
         if published {
@@ -457,6 +520,8 @@ impl<D: Dispatcher> ComponentCore<D> {
     }
 
     fn raise_status_properties(&self) {
+        // R9.8: the local-only raise is a send outside the graph.
+        crate::reactive::flush(self);
         let local = lock(&self.inner).property_changed.clone();
         if !local.begin_notification() {
             return;
@@ -951,8 +1016,10 @@ impl<D: Dispatcher> ComponentCore<D> {
     where
         F: FnOnce() -> VmxResult<()>,
     {
-        let _release = ReleaseSettleWaiters(self);
-        self.transition_with_body(operation, || Ok(()), action)
+        crate::reactive::lifecycle(operation.name(), || {
+            let _release = ReleaseSettleWaiters(self);
+            self.transition_with_body(operation, || Ok(()), action)
+        })
     }
 
     /// Runs `prelude` once the transition has started and before the hook,
@@ -971,8 +1038,10 @@ impl<D: Dispatcher> ComponentCore<D> {
         P: FnOnce() -> VmxResult<()>,
         F: FnOnce() -> VmxResult<()>,
     {
-        let _release = ReleaseSettleWaiters(self);
-        self.transition_with_body(operation, prelude, action)
+        crate::reactive::lifecycle(operation.name(), || {
+            let _release = ReleaseSettleWaiters(self);
+            self.transition_with_body(operation, prelude, action)
+        })
     }
 
     fn transition_with_body<P, F>(
@@ -986,6 +1055,9 @@ impl<D: Dispatcher> ComponentCore<D> {
         F: FnOnce() -> VmxResult<()>,
     {
         let hub = lock(&self.inner).hub.clone();
+        if operation == LifecycleOperation::Dispose {
+            self.flush_before_disposal();
+        }
         // A stale settle can still queue a step that owns a view-model's last
         // handle; it drops after `send_status` releases the hub lock.
         let mut stale_settle = None;
@@ -1265,6 +1337,25 @@ impl<D: Dispatcher> ComponentCore<D> {
             )
         });
         Ok(())
+    }
+
+    /// R9.5: before Disposed is published, the view-model's queued
+    /// announcements are delivered while it can still announce, outside the
+    /// hub lock. The observers that the flush runs may not start a
+    /// transition of this view-model: hook admission closes first, as a
+    /// container's disposal closes it (spec/02 §7.2).
+    fn flush_before_disposal(&self) {
+        if !crate::reactive::has_queued_announcements(self) {
+            return;
+        }
+        {
+            let mut inner = lock(&self.inner);
+            if inner.status == ConstructionStatus::Disposed {
+                return;
+            }
+            inner.hook_admission_closed = true;
+        }
+        crate::reactive::flush(self);
     }
 
     fn finish_deferred_core_disposal(&self) -> VmxResult<()> {
@@ -2762,8 +2853,29 @@ impl<D: Dispatcher> ComponentCore<D> {
         lock(&self.inner).status_trigger.clone()
     }
 
+    /// The helper: the hub `PropertyChanged`, then the local name. With
+    /// native tracking on it is a library publication (R15.2) whose
+    /// deliveries run untracked (R5.8). A call that the graph did not make
+    /// first delivers this view-model's queued announcements (R9.8); inside
+    /// an evaluation frame it still delivers and reports the write error
+    /// (R16.7).
     pub(crate) fn notify_property_changed(&self, property_name: impl Into<Cow<'static, str>>) {
         let property_name = property_name.into();
+        if !native_tracking_enabled() {
+            return self.notify_now(property_name);
+        }
+        // The graph's own announcement is neither a direct send nor a
+        // publication of user code, so it flushes and reports nothing.
+        if !crate::reactive::take_graph_emission(self.identity(), &property_name) {
+            crate::reactive::report_publication_in_frame(|| self.name());
+            crate::reactive::flush(self);
+        }
+        library_operation(OperationKind::Publication, || {
+            self.notify_now(property_name);
+        });
+    }
+
+    fn notify_now(&self, property_name: Cow<'static, str>) {
         let (sender_id, sender_name, hub, local) = {
             let inner = lock(&self.inner);
             if inner.status == ConstructionStatus::Disposed {
@@ -2801,7 +2913,10 @@ impl<D: Dispatcher> ComponentCore<D> {
         foreground.dispatch(action);
     }
 
+    /// Whether the view-model is current in its container, a native node
+    /// (R15.1).
     pub(crate) fn is_selected(&self) -> bool {
+        crate::reactive::track_native(self, "is_current");
         lock(&self.inner).selected
     }
 
@@ -2828,6 +2943,10 @@ impl<D: Dispatcher> ComponentCore<D> {
     }
 
     pub(crate) fn select_via_parent(&self) {
+        crate::reactive::mutation_or("select()", (), || self.select_through_parent());
+    }
+
+    fn select_through_parent(&self) {
         let (id, status, parent) = {
             let inner = lock(&self.inner);
             (inner.id, inner.status, inner.parent.clone())
@@ -2841,6 +2960,10 @@ impl<D: Dispatcher> ComponentCore<D> {
     }
 
     pub(crate) fn deselect_via_parent(&self) {
+        crate::reactive::mutation_or("deselect()", (), || self.deselect_through_parent());
+    }
+
+    fn deselect_through_parent(&self) {
         let (id, status, parent) = {
             let inner = lock(&self.inner);
             (inner.id, inner.status, inner.parent.clone())
@@ -2857,8 +2980,16 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// changed (spec/06 §4.3). On a `Disposed` node a commit to `false` sets
     /// the flag and reports no change to publish, and a commit to `true`
     /// changes nothing (spec/02 §3 invariant 3, ADR-0189).
+    ///
+    /// With native tracking on, a change commits `is_current` (R15.2): the
+    /// container commits it under its gate, inside its selection operation,
+    /// which settles it once with `current`.
     pub(crate) fn commit_current_flag(&self, selected: bool) -> bool {
-        Self::commit_selected(&mut lock(&self.inner), selected)
+        let changed = Self::commit_selected(&mut lock(&self.inner), selected);
+        if changed {
+            crate::reactive::commit_native(self, &["is_current"]);
+        }
+        changed
     }
 
     fn commit_selected(inner: &mut ComponentCoreInner<D>, selected: bool) -> bool {
@@ -2883,11 +3014,11 @@ impl<D: Dispatcher> ComponentCore<D> {
     }
 
     pub(crate) fn set_current_flag(&self, selected: bool) {
-        let changed = Self::commit_selected(&mut lock(&self.inner), selected);
-        if changed {
-            self.notify_property_changed("is_current");
-            self.raise_selection_inputs();
-        }
+        library_operation(OperationKind::Mutation, || {
+            if self.commit_current_flag(selected) {
+                self.publish_current_flag();
+            }
+        });
     }
 
     pub(crate) fn is_expanded(&self) -> bool {

@@ -15,6 +15,7 @@ use super::{
 use crate::aggregates::{dispose_unowned_candidates, PopulationCandidate};
 use crate::collections::{into_item, MemberList};
 use crate::components::{BuilderLifecycleHook, ComponentCommands, LazyCommands};
+use crate::reactive::{library_operation, mutation, mutation_or, OperationKind, MEMBERSHIP};
 use crate::selection_inputs::membership_section;
 use crate::{Message, Subscription, ValueStream};
 use crate::{MessageStream, ReadOnlyValueStream};
@@ -298,6 +299,16 @@ impl<T: VmNode> CompositeSelection<T> {
         core: &ComponentCore<D>,
         child_id: usize,
     ) -> VmxResult<()> {
+        library_operation(OperationKind::Mutation, || {
+            self.clear_for_disposed_child_now(core, child_id)
+        })
+    }
+
+    fn clear_for_disposed_child_now<D: Dispatcher>(
+        &self,
+        core: &ComponentCore<D>,
+        child_id: usize,
+    ) -> VmxResult<()> {
         let commit = {
             let _gate = lock(&self.gate);
             if self.disposal_pending() || core.status() == ConstructionStatus::Disposed {
@@ -311,7 +322,9 @@ impl<T: VmNode> CompositeSelection<T> {
 
     /// Publishes a committed change under its lease: the current flags, then
     /// `current`, then the callback. Ending the lease can run a disposal that
-    /// a callback deferred; its result is returned.
+    /// a callback deferred; its result is returned. `current` commits first,
+    /// with the flags that the commit committed (R15.2): a selection move is
+    /// one write of the three nodes, settled by the selection operation.
     fn publish<D: Dispatcher>(
         &self,
         core: &ComponentCore<D>,
@@ -324,6 +337,7 @@ impl<T: VmNode> CompositeSelection<T> {
             publish_value,
             lease,
         } = commit;
+        crate::reactive::commit_native(core, &["current"]);
         if publish_previous {
             if let Some(previous) = &previous {
                 previous.publish_current_flag(false);
@@ -354,6 +368,16 @@ impl<T: VmNode> CompositeSelection<T> {
         core: &ComponentCore<D>,
         selected: &T,
     ) -> VmxResult<()> {
+        library_operation(OperationKind::Mutation, || {
+            self.assign_selector_result_now(core, selected)
+        })
+    }
+
+    fn assign_selector_result_now<D: Dispatcher>(
+        &self,
+        core: &ComponentCore<D>,
+        selected: &T,
+    ) -> VmxResult<()> {
         let commit = {
             let _gate = lock(&self.gate);
             if self.disposal_pending()
@@ -370,11 +394,47 @@ impl<T: VmNode> CompositeSelection<T> {
 
     /// The destruct clear (spec/06 §5): no refusal, no wait, no skip.
     fn clear_for_destruct<D: Dispatcher>(&self, core: &ComponentCore<D>) -> VmxResult<()> {
+        library_operation(OperationKind::Mutation, || {
+            let commit = {
+                let _gate = lock(&self.gate);
+                self.commit_locked(None)
+            };
+            commit.map_or(Ok(()), |commit| self.publish(core, commit))
+        })
+    }
+
+    /// An async selection, when the dispatcher delivers it: it validates
+    /// again and drops silently when no longer valid.
+    fn deliver<D: Dispatcher>(
+        &self,
+        core: &ComponentCore<D>,
+        next: Option<T>,
+        require_constructed: bool,
+        expected_current_id: Option<usize>,
+    ) {
+        // A container disposed before the queued selection ran stays
+        // inert (disposal contract).
+        if core.status() == ConstructionStatus::Disposed {
+            return;
+        }
         let commit = {
             let _gate = lock(&self.gate);
-            self.commit_locked(None)
+            self.validate_locked(next.as_ref(), require_constructed, expected_current_id)
+                .ok()
+                .filter(|()| !Self::destructing_refuses_locked(core, next.as_ref()))
+                .and_then(|()| self.commit_locked(next.clone()))
         };
-        commit.map_or(Ok(()), |commit| self.publish(core, commit))
+        if let Some(commit) = commit {
+            // No caller awaits a delivered selection, so a failure of
+            // its publication (such as a deferred dispose, ADR-0200
+            // §2.1) reaches `background_errors`, once.
+            let errors = core.background_errors();
+            let emission = errors.begin_emission();
+            if let Err(error) = self.publish(core, commit) {
+                errors.send(error);
+            }
+            drop(emission);
+        }
     }
 
     /// A selection call: the setter, `select_component`,
@@ -383,7 +443,8 @@ impl<T: VmNode> CompositeSelection<T> {
     /// delivery validates again and drops silently when no longer valid.
     /// While the composite is `Destructing`, a non-null selection that
     /// passes validation returns `Ok(())` and changes nothing; an async call
-    /// schedules nothing (rule 8, ADR-0188).
+    /// schedules nothing (rule 8, ADR-0188). Every caller runs it inside a
+    /// library mutation, which settles its commits once (R15.2).
     fn request<D: Dispatcher>(
         &self,
         core: &ComponentCore<D>,
@@ -405,32 +466,15 @@ impl<T: VmNode> CompositeSelection<T> {
             let selection = self.clone();
             let delivery_core = core.clone();
             core.dispatch(Box::new(move || {
-                // A container disposed before the queued selection ran stays
-                // inert (disposal contract).
-                if delivery_core.status() == ConstructionStatus::Disposed {
-                    return;
-                }
-                let commit = {
-                    let _gate = lock(&selection.gate);
-                    selection
-                        .validate_locked(next.as_ref(), require_constructed, expected_current_id)
-                        .ok()
-                        .filter(|()| {
-                            !Self::destructing_refuses_locked(&delivery_core, next.as_ref())
-                        })
-                        .and_then(|()| selection.commit_locked(next.clone()))
-                };
-                if let Some(commit) = commit {
-                    // No caller awaits a delivered selection, so a failure of
-                    // its publication (such as a deferred dispose, ADR-0200
-                    // §2.1) reaches `background_errors`, once.
-                    let errors = delivery_core.background_errors();
-                    let emission = errors.begin_emission();
-                    if let Err(error) = selection.publish(&delivery_core, commit) {
-                        errors.send(error);
-                    }
-                    drop(emission);
-                }
+                // R15.2: the delivered selection is one write of its own.
+                library_operation(OperationKind::Mutation, || {
+                    selection.deliver(
+                        &delivery_core,
+                        next,
+                        require_constructed,
+                        expected_current_id,
+                    );
+                });
             }));
             return Ok(());
         }
@@ -678,8 +722,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         destruct_order: ChildOrder,
     ) -> Self {
         let core = ComponentCore::new("CompositeVm", name, hub.clone(), dispatcher);
-        let items: MemberList<T> =
-            MemberList::new(ObservableList::with_owner_name(core.id(), core.name(), hub));
+        let items: MemberList<T> = MemberList::new(
+            ObservableList::with_owner_name(core.id(), core.name(), hub)
+                .owned_by(crate::reactive::list_owner(&core)),
+        );
         // R4.1 step 2: the activation cascade reaches the children.
         let children = items.weak_reader();
         crate::reactive::set_cascade(&core, move || {
@@ -925,26 +971,34 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Returns an ordered child snapshot.
     pub fn items(&self) -> Vec<T> {
+        crate::reactive::track_native(&self.core, MEMBERSHIP);
         self.items.to_vec()
     }
 
     /// Returns the child at `index`, if present.
     pub fn get(&self, index: usize) -> Option<T> {
+        crate::reactive::track_native(&self.core, MEMBERSHIP);
         self.items.get(index)
     }
 
     /// Returns the number of children.
     pub fn len(&self) -> usize {
+        crate::reactive::track_native(&self.core, MEMBERSHIP);
         self.items.len()
     }
 
     /// Reports whether the composite has no children.
     pub fn is_empty(&self) -> bool {
+        crate::reactive::track_native(&self.core, MEMBERSHIP);
         self.items.is_empty()
     }
 
     /// Appends a child, atomically transferring it from any previous parent.
     pub fn add(&self, item: T) -> VmxResult<()> {
+        mutation("CompositeVm::add()", || self.add_now(item))
+    }
+
+    fn add_now(&self, item: T) -> VmxResult<()> {
         let site = self.attach_site();
         let mut staged = self.selection.staging();
         attach_child(
@@ -997,6 +1051,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Inserts a child at `index` with atomic ownership transfer.
     pub fn insert(&self, index: usize, item: T) -> VmxResult<()> {
+        mutation("CompositeVm::insert()", || self.insert_now(index, item))
+    }
+
+    fn insert_now(&self, index: usize, item: T) -> VmxResult<()> {
         let site = self.attach_site();
         let mut staged = self.selection.staging();
         attach_child(
@@ -1015,6 +1073,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Removes a child, clearing ownership and current selection if needed.
     pub fn remove(&self, item: &T) -> VmxResult<()> {
+        mutation("CompositeVm::remove()", || self.remove_now(item))
+    }
+
+    fn remove_now(&self, item: &T) -> VmxResult<()> {
         self.reject_if_disposed()?;
         let transaction = begin_membership_transaction(
             &self.membership_transaction_active,
@@ -1050,6 +1112,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// membership gate is released, so its `Clone` runs with no gate held
     /// (#1925).
     pub fn remove_at(&self, index: usize) -> VmxResult<T> {
+        mutation("CompositeVm::remove_at()", || self.remove_at_now(index))
+    }
+
+    fn remove_at_now(&self, index: usize) -> VmxResult<T> {
         self.reject_if_disposed()?;
         let transaction = begin_membership_transaction(
             &self.membership_transaction_active,
@@ -1078,6 +1144,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Replaces and returns a child using atomic ownership transfer.
     pub fn replace(&self, index: usize, item: T) -> VmxResult<T> {
+        mutation("CompositeVm::replace()", || self.replace_now(index, item))
+    }
+
+    fn replace_now(&self, index: usize, item: T) -> VmxResult<T> {
         let site = self.attach_site();
         let mut staged = self.selection.staging();
         let displaced = attach_child(
@@ -1117,6 +1187,12 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Moves a child without changing its ownership or selection state.
     pub fn move_item(&self, from_index: usize, to_index: usize) -> VmxResult<()> {
+        mutation("CompositeVm::move_item()", || {
+            self.move_item_now(from_index, to_index)
+        })
+    }
+
+    fn move_item_now(&self, from_index: usize, to_index: usize) -> VmxResult<()> {
         let transaction = begin_membership_transaction(
             &self.membership_transaction_active,
             &self.membership_transaction_control,
@@ -1141,6 +1217,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// nothing, while a membership transaction of this composite is open on
     /// any thread (spec/06 §4.2, ADR-0187).
     pub fn clear(&self) -> VmxResult<()> {
+        mutation("CompositeVm::clear()", || self.clear_now())
+    }
+
+    fn clear_now(&self) -> VmxResult<()> {
         self.reject_if_disposed()?;
         let transaction = begin_membership_transaction(
             &self.membership_transaction_active,
@@ -1183,6 +1263,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Returns the current child, if selected.
     pub fn current(&self) -> Option<T> {
+        crate::reactive::track_native(&self.core, "current");
         lock(&self.current).clone()
     }
 
@@ -1201,20 +1282,26 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// composite is `Destructing`, a value that passes these checks returns
     /// `Ok(())` and changes nothing (spec/06 §4.3 rule 8, ADR-0188).
     pub fn set_current(&self, item: Option<T>) -> VmxResult<()> {
-        self.selection.request(&self.core, item, false, None)
+        mutation("CompositeVm::set_current()", || {
+            self.selection.request(&self.core, item, false, None)
+        })
     }
 
     /// Selects a constructed child. Refusals follow [`Self::set_current`].
     pub fn select_component(&self, item: &T) -> VmxResult<()> {
-        self.selection
-            .request(&self.core, Some(item.clone()), true, None)
+        mutation("CompositeVm::select_component()", || {
+            self.selection
+                .request(&self.core, Some(item.clone()), true, None)
+        })
     }
 
     /// Deselects `item`, rejecting values that are not current. Refusals
     /// follow [`Self::set_current`] for `None`.
     pub fn deselect_component(&self, item: &T) -> VmxResult<()> {
-        self.selection
-            .request(&self.core, None, false, Some(item.id()))
+        mutation("CompositeVm::deselect_component()", || {
+            self.selection
+                .request(&self.core, None, false, Some(item.id()))
+        })
     }
 
     /// Reports whether [`Self::select_component`] would succeed now: `item` is
@@ -1316,12 +1403,14 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     where
         F: FnOnce(),
     {
-        self.items.batch_update_publishing(action, |reset| {
-            publish_in_membership_transaction(
-                &self.membership_transaction_active,
-                &self.membership_transaction_control,
-                Box::new(move || reset.publish()),
-            );
+        mutation_or("CompositeVm::batch_update()", (), || {
+            self.items.batch_update_publishing(action, |reset| {
+                publish_in_membership_transaction(
+                    &self.membership_transaction_active,
+                    &self.membership_transaction_control,
+                    Box::new(move || reset.publish()),
+                );
+            });
         });
     }
 
@@ -1413,6 +1502,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// first. It disposes no child until that hook returns (LIFE-015). A
     /// second `dispose()` returns `Ok(())` at once.
     pub fn dispose(&self) -> VmxResult<()> {
+        crate::reactive::lifecycle("dispose()", || self.dispose_now())
+    }
+
+    fn dispose_now(&self) -> VmxResult<()> {
         self.core.start_disposal();
         self.core.abandon_child_settle();
         let snapshot = loop {
@@ -1541,7 +1634,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Reports whether the composite is constructed.
     pub fn is_constructed(&self) -> bool {
-        self.status() == ConstructionStatus::Constructed
+        self.core.is_constructed()
     }
 
     /// Returns the current parent identity, when attached.
