@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { captureRxUnhandledErrors } from "../../setup.js";
 import { MessageHub } from "../../../src/index.js";
-import { setReactiveDevelopmentDiagnostics } from "../../../src/reactive/diagnostics.js";
+import { developmentDiagnosticsFor, setReactiveDevelopmentDiagnostics } from "../../../src/reactive/diagnostics.js";
 import { ReactiveOverflowError } from "../../../src/reactive/errors.js";
 import { flushProducer, type NodeOwner, ReactiveNode, writeSources } from "../../../src/reactive/graph.js";
 import {
@@ -32,7 +32,7 @@ function thrownBy(fn: () => void): unknown {
   return undefined;
 }
 
-describe("drain (R8, R9, R16.10, R19.11)", () => {
+describe("drain (R8, R9, R16.10, R19)", () => {
   it("R9.2 a queued run is skipped when an effect's own write was read after it, and a reaction that read a value before its write runs again", () => {
     const vm = new TestVM("skip");
     const x = stateNode(vm, "x", 0);
@@ -199,6 +199,45 @@ describe("drain (R8, R9, R16.10, R19.11)", () => {
       write(loudGo, true);
     });
     expect(error).toBeInstanceOf(ReactiveOverflowError);
+  });
+
+  it("R19.11 a re-entrant write by a second owner keeps the bound owner of the active drain", () => {
+    setReactiveDevelopmentDiagnostics(null);
+    /** A `relay` effect sets `counter`'s go once `relay`'s trigger is true; a `counter` effect counts to 12,000. */
+    const relayThenCount = (relay: TestVM, counter: TestVM): { error: unknown; count: unknown } => {
+      const trigger = stateNode(relay, "trigger", false);
+      const go = stateNode(counter, "go", false);
+      const count = stateNode(counter, "count", 0);
+      new StubEffect(relay.owner, () => {
+        if (read(trigger) === true) write(go, true);
+      }).start();
+      new StubEffect(counter.owner, () => {
+        if (read(go) !== true) return;
+        const current = read(count) as number;
+        if (current < 12_000) write(count, current + 1);
+      }).start();
+      const error = thrownBy(() => {
+        write(trigger, true);
+      });
+      return { error, count: peek(count) };
+    };
+    const quiet = new TestVM("quiet", undefined, false);
+    const loud = new TestVM("loud");
+
+    expect(relayThenCount(quiet, loud)).toEqual({ error: undefined, count: 12_000 });
+    expect(relayThenCount(loud, quiet).error).toBeInstanceOf(ReactiveOverflowError);
+  });
+
+  it("R19.11 a drain with no bound owner takes the Node default", () => {
+    setReactiveDevelopmentDiagnostics(null);
+    expect(developmentDiagnosticsFor(null)).toBe(true);
+    const free = new ReactiveNode("state", null, "free", 0, Object.is);
+    free.publish = () => {
+      const value = free.value as number;
+      if (value < 12_000) write(free, value + 1);
+    };
+
+    expect(() => writeSources([[free, 1]])).toThrow(ReactiveOverflowError);
   });
 
   it("R8.3 each announcement is one helper call, hub message first; R9.7 inside hub.batch the local name is emitted at once and the hub message waits", () => {
