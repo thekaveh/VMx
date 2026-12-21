@@ -16,17 +16,18 @@ default or an explicit equality function such as `shallowEqual`.
 
 ## 9.8.2. Mapping
 
-| React binding                           | VMx source                                                                                                                               |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `createVmxStore` / `useVmx`             | one shared `IMessageHub` selector boundary                                                                                               |
-| `useVm`                                 | every hub message sent by one VM, or by the VM a forwarding decorator wraps (needs 0.1.3; 0.1.1 re-renders on property changes only)     |
-| `useCommand`                            | `ICommand.canExecuteChanged`, stable execution, and an optional `errors` hook (needs 0.1.3)                                              |
-| `useParameterizedCommand`               | `canExecuteChanged` for the parameter, an `execute` that changes when the parameter changes, and an optional `errors` hook (needs 0.1.3) |
-| `useVmChildren`                         | `HierarchicalVM` children snapshot, refreshed on add, remove, and reparent (needs 0.1.3)                                                 |
-| `useObservableList` / `useVmCollection` | identity-preserving collection snapshots                                                                                                 |
-| `useObservableState`                    | change stream of a hub-less VMx object, with its read value (needs 0.1.3)                                                                |
-| `useDerivedProperty`                    | first and later derived values; unseeded state                                                                                           |
-| `useAsyncResource`                      | discriminated async-resource state                                                                                                       |
+| React binding                           | VMx source                                                                                                                                                      |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createVmxStore` / `useVmx`             | one shared `IMessageHub` selector boundary                                                                                                                      |
+| `useVm`                                 | every hub message sent by one VM, or by the VM a forwarding decorator wraps (needs 0.1.3; 0.1.1 re-renders on property changes only)                            |
+| `useCommand`                            | `ICommand.canExecuteChanged`, the blocked reason, stable execution, and an optional `errors` hook (needs 0.1.3)                                                 |
+| `useParameterizedCommand`               | `canExecuteChanged` and the blocked reason for the parameter, an `execute` that changes when the parameter changes, and an optional `errors` hook (needs 0.1.3) |
+| `useVmChildren`                         | `HierarchicalVM` children snapshot, refreshed on add, remove, and reparent (needs 0.1.3)                                                                        |
+| `useObservableList` / `useVmCollection` | identity-preserving collection snapshots                                                                                                                        |
+| `useObservableState`                    | change stream of a hub-less VMx object, with its read value (needs 0.1.3)                                                                                       |
+| `useFormVm`                             | `FormVM` model, snapshot, dirty and validity state, validation errors and the last `approveCommand` failure; the store must wrap the form's hub (needs 0.1.3)   |
+| `useDerivedProperty`                    | first and later derived values; unseeded state                                                                                                                  |
+| `useAsyncResource`                      | discriminated async-resource state                                                                                                                              |
 
 Text marked *needs 0.1.3* describes the unreleased `@thekaveh/vmx-react` 0.1.3
 source line. npm serves 0.1.1, so that text does not apply to the published
@@ -161,10 +162,10 @@ function Total() {
 A source that emits `undefined` as its value renders the same as an unseeded
 property.
 
-Do not call a hook conditionally. A hook may take `null`: `useVm` and
-`useObservableState` then return `null` without calling a selector or
-subscribing, and `useObservableList` returns an empty array. When a VM is
-optional, mount a child which owns one unconditional binding:
+Do not call a hook conditionally. A hook may take `null`: `useVm`,
+`useObservableState` and `useFormVm` then return `null` without calling a
+selector or subscribing, and `useObservableList` returns an empty array. When a
+VM is optional, mount a child which owns one unconditional binding:
 
 <!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-optional-vm -->
 

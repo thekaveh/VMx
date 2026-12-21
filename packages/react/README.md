@@ -134,8 +134,9 @@ command's reason text or `null`; show it as a tooltip on a disabled control.
 
 `useParameterizedCommand(command, parameter, options?)` binds an
 `ICommandOf<T>`. `canExecute` re-reads `canExecute(parameter)` on
-`canExecuteChanged` and whenever `parameter` changes. `execute()` runs the
-command with `parameter`. `options.onError` behaves as it does for `useCommand`.
+`canExecuteChanged` and whenever `parameter` changes. `blockedReason` re-reads
+`blockedReason(parameter)` the same way. `execute()` runs the command with
+`parameter`. `options.onError` behaves as it does for `useCommand`.
 Core `RelayCommandOf` has no `errors` channel: its `execute` throws, so handle
 that error at the call site. `onError` applies only to a custom command that
 exposes `errors`.
@@ -182,10 +183,11 @@ emits after mount.
 
 ## 4. Conditional VMs and the Rules of Hooks
 
-Do not call a hook conditionally. A hook may take `null`: `useVm` and
-`useObservableState` then return `null` without calling a selector or
-subscribing, and `useObservableList` returns an empty array. When an optional VM
-owns a subtree, mount a child component that owns one unconditional hook call:
+Do not call a hook conditionally. A hook may take `null`: `useVm`,
+`useObservableState` and `useFormVm` then return `null` without calling a
+selector or subscribing, and `useObservableList` returns an empty array. When
+an optional VM owns a subtree, mount a child component that owns one
+unconditional hook call:
 
 <!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-optional-vm -->
 

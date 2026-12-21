@@ -37,19 +37,19 @@ function sameState<TM>(a: FormVmState<TM> | null, b: FormVmState<TM> | null): bo
 export function useFormVm<TM>(form: FormVM<TM>, store: VmxStore): FormVmState<TM>;
 export function useFormVm<TM>(form: FormVM<TM> | null, store: VmxStore): FormVmState<TM> | null;
 export function useFormVm<TM>(form: FormVM<TM> | null, store: VmxStore): FormVmState<TM> | null {
-  const approveError = useRef<{ form: FormVM<TM> | null; error: unknown }>({ form, error: undefined });
-  if (approveError.current.form !== form) approveError.current = { form, error: undefined };
+  const approveError = useRef<{ form: FormVM<TM> | null; error: unknown }>({ form: null, error: undefined });
 
   const sourceSubscribe = useCallback(
     (invalidate: () => void): (() => void) => {
       if (form === null) return () => {};
+      if (approveError.current.form !== form) approveError.current = { form, error: undefined };
       const unsubscribeStore = store.subscribe(invalidate);
       const approved = form.onApproved.subscribe(() => {
-        if (approveError.current.form === form) approveError.current.error = undefined;
+        approveError.current = { form, error: undefined };
         invalidate();
       });
       const failed = form.approveErrors.subscribe((error) => {
-        if (approveError.current.form === form) approveError.current.error = error;
+        approveError.current = { form, error };
         invalidate();
       });
       const validated = form.errorsChanged.subscribe(() => invalidate());
@@ -74,7 +74,7 @@ export function useFormVm<TM>(form: FormVM<TM> | null, store: VmxStore): FormVmS
             isDirty: form.isDirty,
             isValid: form.isValid,
             errors: form.errors,
-            approveError: approveError.current.error,
+            approveError: approveError.current.form === form ? approveError.current.error : undefined,
           },
     sameState,
   );
