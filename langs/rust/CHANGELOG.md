@@ -606,6 +606,8 @@ A fixed aggregate slot refuses a view model that another view model registered w
 
 - `FilteredCompositeVm::with_order` ignores a call on a disposed view, and on a live view runs a projection recompute: it resets the current item to the start state and sends `visible_changed` and `changed`, so a `from_filtered` pager shows the new order. Before, it changed a disposed view's frozen current item, and a live reorder sent no notification (spec/06 §9, #2564, #2741).
 
+- `attach_many` rejects a repeated incoming instance once when a key selector fails while the existing tree is indexed. Before, each copy of the instance got a `SelectorFailed` rejection; the classify phase already rejected it once (`HIER-029`, ADR-0281 rule 2, #2983).
+
 ## [0.36.0] — unreleased source version
 
 0.36.0 implements spec 3.30.0.

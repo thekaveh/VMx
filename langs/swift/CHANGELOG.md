@@ -1422,6 +1422,8 @@ A fixed aggregate slot refuses a view-model that another view-model registered w
 
 - `AsyncResourceVM.reset()` publishes nothing further when its cleanup callback starts an operation or disposes the resource. Before, a load started from the callback was followed by a second `state` change, which read `Loading`, and three more `canExecuteChanged` sends (spec/23 §4, ADR-0410, `ARES-021`, #2747).
 
+- `attachMany` rejects a repeated incoming instance once when a key selector fails while the existing tree is indexed. Before, each copy of the instance got a `.selectorFailed` rejection; the classify phase already rejected it once (`HIER-029`, ADR-0281 rule 2, #2983).
+
 ## [3.31.0] — unreleased source version
 
 ### Changed

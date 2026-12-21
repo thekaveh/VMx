@@ -556,10 +556,15 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
                 existing.setdefault(key, node)
         except Exception as exc:  # selectors are consumer code; contain them
             root._parked_attach_items.extend(parked)
-            # A resent parked instance is in both lists; it is rejected once, as
-            # parked (HIER-029).
-            parked_ids = {id(item) for item in parked}
-            for item in [*parked, *(item for item in incoming if id(item) not in parked_ids)]:
+            # A parked instance and a repeated incoming instance are each
+            # rejected once (HIER-029, ADR-0281 rule 2).
+            seen_ids = {id(item) for item in parked}
+            fresh: list[TVM] = []
+            for item in incoming:
+                if id(item) not in seen_ids:
+                    seen_ids.add(id(item))
+                    fresh.append(item)
+            for item in [*parked, *fresh]:
                 rejections.append(
                     BatchAttachRejection(
                         item,

@@ -736,12 +736,12 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
                 }
             } catch {
                 root.parkedAttachItems.append(contentsOf: parked)
-                // A resent parked instance is in both lists; it is rejected
-                // once, as parked (HIER-029).
-                let parkedItems = Set(parked.map { ObjectIdentifier($0) })
-                let resentFree = items.filter { !parkedItems.contains(ObjectIdentifier($0)) }
+                // A parked instance and a repeated incoming instance are each
+                // rejected once (HIER-029, ADR-0281 rule 2).
+                var seen = Set(parked.map { ObjectIdentifier($0) })
+                let fresh = items.filter { seen.insert(ObjectIdentifier($0)).inserted }
                 rejections.append(
-                    contentsOf: (parked + resentFree).map {
+                    contentsOf: (parked + fresh).map {
                         BatchAttachRejection(
                             item: $0,
                             reason: .selectorFailed,

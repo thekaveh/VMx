@@ -264,6 +264,49 @@ def test_hier_029_an_index_failure_rejects_a_resent_parked_item_once() -> None:
     assert root.parked_attach_count == 1
 
 
+@pytest.mark.conformance("HIER-029")
+def test_hier_029_an_index_failure_rejects_a_repeated_incoming_instance_once() -> None:
+    root = Node("root")
+    item = Node("X")
+
+    def key_of(node: Node) -> str:
+        if node is root:
+            raise RuntimeError("bad key")
+        return node.model.key
+
+    result = root.attach_many(
+        [item, item],
+        key_of=key_of,
+        parent_key_of=lambda node: node.model.parent_key,
+        on_missing_parent=MissingParentPolicy.PARK,
+    )
+
+    assert [r.item for r in result.rejections] == [item]
+    assert result.rejections[0].reason is BatchAttachRejectionReason.SELECTOR_FAILED
+    assert root.parked_attach_count == 0
+
+
+@pytest.mark.conformance("HIER-029")
+def test_hier_029_a_repeated_incoming_instance_whose_selector_fails_is_rejected_once() -> None:
+    root = Node("root")
+    item = Node("X")
+
+    def key_of(node: Node) -> str:
+        if node is item:
+            raise RuntimeError("bad key")
+        return node.model.key
+
+    result = root.attach_many(
+        [item, item],
+        key_of=key_of,
+        parent_key_of=lambda node: node.model.parent_key,
+        on_missing_parent=MissingParentPolicy.PARK,
+    )
+
+    assert [r.item for r in result.rejections] == [item]
+    assert result.rejections[0].reason is BatchAttachRejectionReason.SELECTOR_FAILED
+
+
 @pytest.mark.conformance("HIER-030")
 def test_hier_030_dispose_clears_root_owned_parked_items() -> None:
     root = Node("root")

@@ -323,6 +323,63 @@ fn an_index_failure_rejects_a_resent_parked_item_once() {
     assert_eq!(root.parked_attach_count(), 1);
 }
 
+/// HIER-029 — an index-phase selector failure rejects a repeated incoming instance once.
+#[test]
+fn an_index_failure_rejects_a_repeated_incoming_instance_once() {
+    let root = node("root", None);
+    let item = node("X", None);
+
+    let failing = root.clone();
+    let result = root.attach_many(
+        vec![item.clone(), item.clone()],
+        move |node| {
+            if *node == failing {
+                Err(VmxError::Other("bad key".to_string()))
+            } else {
+                Ok(node.model().key)
+            }
+        },
+        |node| Ok(node.model().parent_key),
+        MissingParentPolicy::Park,
+    );
+
+    assert_eq!(result.rejections.len(), 1);
+    assert!(result.rejections[0].item == item);
+    assert_eq!(
+        result.rejections[0].reason,
+        BatchAttachRejectionReason::SelectorFailed
+    );
+    assert_eq!(root.parked_attach_count(), 0);
+}
+
+/// HIER-029 — a repeated incoming instance whose selector fails is rejected once.
+#[test]
+fn a_repeated_incoming_instance_whose_selector_fails_is_rejected_once() {
+    let root = node("root", None);
+    let item = node("X", None);
+
+    let failing = item.clone();
+    let result = root.attach_many(
+        vec![item.clone(), item.clone()],
+        move |node| {
+            if *node == failing {
+                Err(VmxError::Other("bad key".to_string()))
+            } else {
+                Ok(node.model().key)
+            }
+        },
+        |node| Ok(node.model().parent_key),
+        MissingParentPolicy::Park,
+    );
+
+    assert_eq!(result.rejections.len(), 1);
+    assert!(result.rejections[0].item == item);
+    assert_eq!(
+        result.rejections[0].reason,
+        BatchAttachRejectionReason::SelectorFailed
+    );
+}
+
 /// HIER-030 — disposal clears root-owned parked state.
 #[test]
 fn disposal_clears_parked_items() -> VmxResult<()> {

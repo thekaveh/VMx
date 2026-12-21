@@ -452,9 +452,11 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
             catch (Exception exception)
             {
                 _root._parkedAttachItems.AddRange(_parked);
-                // A resent parked instance is in both lists; it is rejected once, as parked (HIER-029).
-                var parkedItems = new HashSet<IComponentVM>(_parked, ChildReferenceComparer.Instance);
-                _rejections.AddRange(_parked.Concat(_incoming.Where(item => !parkedItems.Contains(item))).Select(item => new BatchAttachRejection<TVM>(
+                // A parked instance and a repeated incoming instance are each rejected once
+                // (HIER-029, ADR-0281 rule 2).
+                var seen = new HashSet<IComponentVM>(_parked, ChildReferenceComparer.Instance);
+                var fresh = _incoming.Where(item => seen.Add(item)).ToList();
+                _rejections.AddRange(_parked.Concat(fresh).Select(item => new BatchAttachRejection<TVM>(
                     item,
                     BatchAttachRejectionReason.SelectorFailed,
                     exception.Message)));
