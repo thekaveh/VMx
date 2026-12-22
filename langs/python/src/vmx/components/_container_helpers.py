@@ -13,9 +13,10 @@ import logging
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from threading import Condition, Lock, get_ident
-from typing import TYPE_CHECKING, Protocol, TypeVar
+from typing import TYPE_CHECKING, Protocol, TypeVar, cast
 
 from vmx._first_failure import run_every_step
+from vmx._reactive import native as _native
 from vmx._reactive.activation import activate_attached
 from vmx._refusals import container_disposing, transaction_in_progress
 from vmx._subscriber_failures import log_stream_fed_failure
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 VM = TypeVar("VM", bound=_ComponentVMBase)
+T = TypeVar("T")
 # Contravariant: a method that takes a child sequence is what the protocol needs.
 VM_IN = TypeVar("VM_IN", bound=_ComponentVMBase, contravariant=True)
 
@@ -142,7 +144,19 @@ def deliver_collection_changed(
     is re-raised afterwards. A container disposed before or during local
     delivery publishes nothing. So does one whose disposal a local
     subscriber requested, also when that disposal is deferred (ADR-0190).
+
+    While native tracking is on, the delivery is a publication of the
+    container: its queued announcements go first, and the local event and the
+    hub message hold the drain (R9.8, R15.2). The change committed the
+    membership node where it changed the children list (``index_add``).
     """
+    if _native.active:
+        _native.publish(_as_vm(container), (), lambda: _deliver(container, event))
+        return
+    _deliver(container, event)
+
+
+def _deliver(container: ChildContainer[VM], event: CollectionChangedEvent) -> None:
     subject = container._collection_changed_subject
     first_error: BaseException | None = None
     try:
@@ -176,16 +190,28 @@ def exit_batch(container: ChildContainer[VM]) -> None:
     after the publication. When another transaction is open, the Reset is
     deferred: that transaction's end raises it before it releases the
     transaction (see ``claim_deferred_batch_reset``).
+
+    While native tracking is on, the outermost close is one library operation,
+    with or without a Reset: it settles the native commits of the mutations
+    made inside the batch (R15.2).
     """
     with container._batch_lock:
         container._batch_depth -= 1
+        outermost = container._batch_depth == 0
         emit_reset = (
-            container._batch_depth == 0
+            outermost
             and container._batch_dirty
             and not container._collection_changed_subject.is_disposed
         )
         if emit_reset:
             container._batch_dirty = False
+    if outermost and _native.active:
+        _native.run(None, lambda: _close_batch(container, emit_reset))
+    else:
+        _close_batch(container, emit_reset)
+
+
+def _close_batch(container: ChildContainer[VM], emit_reset: bool) -> None:
     if not emit_reset:
         return
     with container._membership_gate:
@@ -460,19 +486,51 @@ def is_indexed_member(member_index: Mapping[int, _ComponentVMBase], child: objec
     return member_index.get(id(child._ownership_identity)) is child
 
 
+# Every write to the children list calls one of the three index helpers below
+# under the membership gate, in the same locked section. While native tracking is
+# on, each also commits the membership node there: ``count``, ``len()``,
+# iteration, item access, ``in`` and ``snapshot()`` read it (R15.1). It only
+# marks; the library operation around the change settles (R15.2).
+
+
 def index_add(container: ChildContainer[VM], child: VM) -> None:
     """Record *child* in the member index. The caller holds the membership gate (#2503)."""
     container._member_index[id(child._ownership_identity)] = child
+    if _native.active:
+        _native.commit(_as_vm(container), "count")
 
 
 def index_remove(container: ChildContainer[VM], child: VM) -> None:
     key = id(child._ownership_identity)
     if container._member_index.get(key) is child:
         del container._member_index[key]
+    if _native.active:
+        _native.commit(_as_vm(container), "count")
 
 
 def index_clear(container: ChildContainer[VM]) -> None:
+    cleared = bool(container._member_index)
     container._member_index.clear()
+    if cleared and _native.active:
+        _native.commit(_as_vm(container), "count")
+
+
+def _as_vm(container: ChildContainer[VM]) -> _ComponentVMBase:
+    """Every container is a view-model; the protocol only names what the helpers use."""
+    return cast(_ComponentVMBase, container)
+
+
+def run_mutation(container: ChildContainer[VM], operation: str | None, fn: Callable[[], T]) -> T:
+    """Run *fn* as one library mutation of *container* (R5.7, R15.2). Native tracking is on.
+
+    With an *operation* name it raises ``ReactiveWriteError`` inside an
+    evaluation frame, before anything changes. It runs untracked. Inside an
+    open batch its native commits keep reads fresh and settle when the batch
+    closes, or with a write that settles before.
+    """
+    with container._batch_lock:
+        batched = container._batch_depth > 0
+    return _native.run(operation, fn, batched=batched)
 
 
 def remove_member_locked(container: ChildContainer[VM], child: VM) -> None:
@@ -656,15 +714,24 @@ def attach_population(
         else:
             maybe_auto_construct(container, child)
 
-    attach_members(
-        container,
-        parent,
-        children,
-        place_locked=place_locked,
-        start=start,
-        late_start=False,
-        admission=admission,
-    )
+    def attach() -> None:
+        attach_members(
+            container,
+            parent,
+            children,
+            place_locked=place_locked,
+            start=start,
+            late_start=False,
+            admission=admission,
+        )
+
+    # R15.2: while native tracking is on, a population is one write. It runs inside a
+    # construct hook, so a failure of its drain goes to the stream-fed route, as a
+    # status transition's does: a failing observer of a dependent fails no construct.
+    if _native.active:
+        _native.run(None, attach, stream_fed=True)
+    else:
+        attach()
 
 
 def is_member(container: ChildContainer[VM], child: object) -> bool:

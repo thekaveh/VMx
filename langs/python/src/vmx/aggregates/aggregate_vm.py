@@ -14,7 +14,9 @@ from typing import Generic, TypeVar, overload
 
 from typing_extensions import deprecated
 
+from vmx._reactive import native as _native
 from vmx._reactive.activation import activate_attached
+from vmx._reactive.graph import in_frame
 from vmx._renamed_keywords import UNSET, _Unset, resolve_required
 from vmx.components._ownership import (
     _exclusive_ownership_reservation_batch,
@@ -25,6 +27,7 @@ from vmx.components._unowned_candidates import dispose_unowned_candidates
 from vmx.components.base import (
     _ComponentVMBase,
     _dispose_children_then_self,
+    _notify_committed,
     _selection_input_scope,
 )
 from vmx.components.protocols import ComponentVMProto, ViewModelType
@@ -41,6 +44,11 @@ V5 = TypeVar("V5", bound=ComponentVMProto)
 V6 = TypeVar("V6", bound=ComponentVMProto)
 A = TypeVar("A", bound="_AggregateVMBase")
 C = TypeVar("C", bound=ComponentVMProto)
+
+
+def _slot_property(slot_name: str) -> str:
+    """The public property of a slot field: ``_component1`` is ``component_1``."""
+    return f"component_{slot_name.removeprefix('_component')}"
 
 
 class _AggregateParent(_ParentCompositeVM):
@@ -163,6 +171,39 @@ class _AggregateVMBase(_ComponentVMBase):
         slot_names: tuple[str, ...],
         new_slots: tuple[ComponentVMProto, ...],
     ) -> bool:
+        """Replace the slots, then publish each in order. False when nothing was replaced.
+
+        While native tracking is on, the replacement is one library mutation:
+        the slot nodes commit where the slots are stored, and settle once, after
+        the slot notifications (R15.2). A failure of that drain is stream-fed.
+        The caller's slot lock stays held.
+        """
+        if _native.active:
+            # Inside a construct hook: a failure of its drain is stream-fed, as a status
+            # transition's is.
+            return _native.run(
+                None,
+                lambda: self._replace_and_publish_slots(slot_names, new_slots),
+                stream_fed=True,
+            )
+        return self._replace_and_publish_slots(slot_names, new_slots)
+
+    def _replace_and_publish_slots(
+        self,
+        slot_names: tuple[str, ...],
+        new_slots: tuple[ComponentVMProto, ...],
+    ) -> bool:
+        if not self._replace_slots_now(slot_names, new_slots):
+            return False
+        for name in slot_names:
+            _notify_committed(self, _slot_property(name))
+        return True
+
+    def _replace_slots_now(
+        self,
+        slot_names: tuple[str, ...],
+        new_slots: tuple[ComponentVMProto, ...],
+    ) -> bool:
         """Replace the slots. The slot lock is released before the scope closes (ADR-0242).
 
         The slots of an activated aggregate are activated once committed, before
@@ -223,6 +264,9 @@ class _AggregateVMBase(_ComponentVMBase):
                     if not disposed:
                         for name, child in zip(slot_names, new_slots, strict=True):
                             setattr(self, name, child)
+                        # R15.2: the slot nodes commit where the slots are stored.
+                        if _native.active:
+                            _native.commit(self, *map(_slot_property, slot_names))
             if disposed:
                 try:
                     _dispose_children_then_self(new_slots, lambda: None)
@@ -235,11 +279,16 @@ class _AggregateVMBase(_ComponentVMBase):
             self._replace_slot_parents(old_slots, new_slots)
             if first_error is not None:
                 for name in slot_names:
-                    self._notify_property_changed(f"component_{name.removeprefix('_component')}")
+                    _notify_committed(self, _slot_property(name))
                 raise first_error
             return True
 
     def _dispose_aggregate_slots(self, slot_names: tuple[str, ...]) -> None:
+        # The first step of every arity's dispose(). R5.7: refused inside an
+        # evaluation frame before anything changes, else untracked.
+        if _native.active and in_frame():
+            _native.call("dispose()", lambda: self._dispose_aggregate_slots(slot_names))
+            return
         # A re-entrant or concurrent dispose returns at once (spec/02 §7.1).
         with self._lifecycle_lock:
             if self._dispose_requested:
@@ -333,6 +382,8 @@ class AggregateVM1(Generic[V1], _AggregateVMBase):
     @property
     def component_1(self) -> V1 | None:
         """The first (and only) component slot; None until construct() is called."""
+        if _native.active:
+            _native.track(self, "component_1")
         return self._component1
 
     def components(self) -> list[ComponentVMProto]:
@@ -354,7 +405,6 @@ class AggregateVM1(Generic[V1], _AggregateVMBase):
         # overwriting so subscribers don't leak across the Reconstruct boundary.
         if not self._replace_slots(("_component1",), (next1,)):
             return
-        self._notify_property_changed("component_1")
         self._complete_lifecycle_hook_after(
             self._transition_children(self.components(), construct=True)
         )
@@ -438,10 +488,14 @@ class AggregateVM2(Generic[V1, V2], _AggregateVMBase):
 
     @property
     def component_1(self) -> V1 | None:
+        if _native.active:
+            _native.track(self, "component_1")
         return self._component1
 
     @property
     def component_2(self) -> V2 | None:
+        if _native.active:
+            _native.track(self, "component_2")
         return self._component2
 
     def components(self) -> list[ComponentVMProto]:
@@ -465,8 +519,6 @@ class AggregateVM2(Generic[V1, V2], _AggregateVMBase):
         # so their hub subscriptions and command Subjects don't leak.
         if not self._replace_slots(("_component1", "_component2"), (next1, next2)):
             return
-        self._notify_property_changed("component_1")
-        self._notify_property_changed("component_2")
 
         self._complete_lifecycle_hook_after(
             self._transition_children(self.components(), construct=True)
@@ -555,14 +607,20 @@ class AggregateVM3(Generic[V1, V2, V3], _AggregateVMBase):
 
     @property
     def component_1(self) -> V1 | None:
+        if _native.active:
+            _native.track(self, "component_1")
         return self._component1
 
     @property
     def component_2(self) -> V2 | None:
+        if _native.active:
+            _native.track(self, "component_2")
         return self._component2
 
     @property
     def component_3(self) -> V3 | None:
+        if _native.active:
+            _native.track(self, "component_3")
         return self._component3
 
     def components(self) -> list[ComponentVMProto]:
@@ -590,9 +648,6 @@ class AggregateVM3(Generic[V1, V2, V3], _AggregateVMBase):
             ("_component1", "_component2", "_component3"), (next1, next2, next3)
         ):
             return
-        self._notify_property_changed("component_1")
-        self._notify_property_changed("component_2")
-        self._notify_property_changed("component_3")
 
         self._complete_lifecycle_hook_after(
             self._transition_children(self.components(), construct=True)
@@ -688,18 +743,26 @@ class AggregateVM4(Generic[V1, V2, V3, V4], _AggregateVMBase):
 
     @property
     def component_1(self) -> V1 | None:
+        if _native.active:
+            _native.track(self, "component_1")
         return self._component1
 
     @property
     def component_2(self) -> V2 | None:
+        if _native.active:
+            _native.track(self, "component_2")
         return self._component2
 
     @property
     def component_3(self) -> V3 | None:
+        if _native.active:
+            _native.track(self, "component_3")
         return self._component3
 
     @property
     def component_4(self) -> V4 | None:
+        if _native.active:
+            _native.track(self, "component_4")
         return self._component4
 
     def components(self) -> list[ComponentVMProto]:
@@ -730,10 +793,6 @@ class AggregateVM4(Generic[V1, V2, V3, V4], _AggregateVMBase):
             (next1, next2, next3, next4),
         ):
             return
-        self._notify_property_changed("component_1")
-        self._notify_property_changed("component_2")
-        self._notify_property_changed("component_3")
-        self._notify_property_changed("component_4")
 
         self._complete_lifecycle_hook_after(
             self._transition_children(self.components(), construct=True)
@@ -836,22 +895,32 @@ class AggregateVM5(Generic[V1, V2, V3, V4, V5], _AggregateVMBase):
 
     @property
     def component_1(self) -> V1 | None:
+        if _native.active:
+            _native.track(self, "component_1")
         return self._component1
 
     @property
     def component_2(self) -> V2 | None:
+        if _native.active:
+            _native.track(self, "component_2")
         return self._component2
 
     @property
     def component_3(self) -> V3 | None:
+        if _native.active:
+            _native.track(self, "component_3")
         return self._component3
 
     @property
     def component_4(self) -> V4 | None:
+        if _native.active:
+            _native.track(self, "component_4")
         return self._component4
 
     @property
     def component_5(self) -> V5 | None:
+        if _native.active:
+            _native.track(self, "component_5")
         return self._component5
 
     def components(self) -> list[ComponentVMProto]:
@@ -890,11 +959,6 @@ class AggregateVM5(Generic[V1, V2, V3, V4, V5], _AggregateVMBase):
             (next1, next2, next3, next4, next5),
         ):
             return
-        self._notify_property_changed("component_1")
-        self._notify_property_changed("component_2")
-        self._notify_property_changed("component_3")
-        self._notify_property_changed("component_4")
-        self._notify_property_changed("component_5")
 
         self._complete_lifecycle_hook_after(
             self._transition_children(self.components(), construct=True)
@@ -1009,26 +1073,38 @@ class AggregateVM6(Generic[V1, V2, V3, V4, V5, V6], _AggregateVMBase):
 
     @property
     def component_1(self) -> V1 | None:
+        if _native.active:
+            _native.track(self, "component_1")
         return self._component1
 
     @property
     def component_2(self) -> V2 | None:
+        if _native.active:
+            _native.track(self, "component_2")
         return self._component2
 
     @property
     def component_3(self) -> V3 | None:
+        if _native.active:
+            _native.track(self, "component_3")
         return self._component3
 
     @property
     def component_4(self) -> V4 | None:
+        if _native.active:
+            _native.track(self, "component_4")
         return self._component4
 
     @property
     def component_5(self) -> V5 | None:
+        if _native.active:
+            _native.track(self, "component_5")
         return self._component5
 
     @property
     def component_6(self) -> V6 | None:
+        if _native.active:
+            _native.track(self, "component_6")
         return self._component6
 
     def components(self) -> list[ComponentVMProto]:
@@ -1070,12 +1146,6 @@ class AggregateVM6(Generic[V1, V2, V3, V4, V5, V6], _AggregateVMBase):
             (next1, next2, next3, next4, next5, next6),
         ):
             return
-        self._notify_property_changed("component_1")
-        self._notify_property_changed("component_2")
-        self._notify_property_changed("component_3")
-        self._notify_property_changed("component_4")
-        self._notify_property_changed("component_5")
-        self._notify_property_changed("component_6")
 
         self._complete_lifecycle_hook_after(
             self._transition_children(self.components(), construct=True)

@@ -1,12 +1,13 @@
-"""Registered reactive state, internal phases 1 and 2.
+"""Registered reactive state, internal phases 1 to 3a.
 
 ``graph`` is the reactive graph core: nodes and versions, per-thread tracking
 frames, the settle, change scopes, the drain, the producer-flush primitive,
-error states, cycles and the development bound. ``registration`` holds the
-state, computed, signal and memo helpers of ``ComponentVMBase`` and the
-record that owns a view-model's nodes; ``activation`` activates view-models
-and cascades over their container children and forwarding decorators
-(``spec/proposals/2026-11-15-registered-reactive-state.md``). Nothing here is
-public: the underscore keeps it out of the API baseline until #2166 renames it
-to ``vmx.reactive``.
+library operations, error states, cycles and the development bound.
+``registration`` holds the state, computed, signal and memo helpers of
+``ComponentVMBase`` and the record that owns a view-model's nodes;
+``activation`` activates view-models and cascades over their container children
+and forwarding decorators; ``native`` holds the native nodes of the view-model
+classes and their internal switch (``spec/proposals/2026-11-15-registered-reactive-state.md``).
+Nothing here is public: the underscore keeps it out of the API baseline until
+#2166 renames it to ``vmx.reactive``.
 """

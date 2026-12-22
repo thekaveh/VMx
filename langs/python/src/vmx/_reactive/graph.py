@@ -20,6 +20,12 @@ Frames and the open change scope are per thread (``threading.local``, R18.7).
 The queue, the index counter and the per-owner counts are process-wide (R9.1).
 This phase assumes one thread; #2163 adds the threading of the drain. No lock is
 held while user code runs.
+
+Library operations (R5.7, R15.2, phase 3a): :class:`LibraryOperation` runs one
+VMx library mutation or publication untracked. Native commits made inside it
+(:func:`commit_native`) only mark; the outermost operation settles them once,
+and a publication (``hold``) also holds the drain until it returns. Both depths
+are per thread, like the frames; the queue they hold stays process-wide.
 """
 
 from __future__ import annotations
@@ -51,7 +57,9 @@ DRAIN_LIMIT = 10_000
 #: Producer flushes deliver synchronously; this bounds their nesting (R9.8).
 FLUSH_DEPTH_LIMIT = 32
 
-GraphNodeKind = Literal["state", "signal", "computed", "memo", "announcement", "invalidation"]
+GraphNodeKind = Literal[
+    "state", "signal", "computed", "memo", "announcement", "invalidation", "native"
+]
 #: The three kinds of drain entry (R9.1).
 EntryKind = Literal["announce", "raise", "run"]
 #: Commands are raised before reactions run (R6.6, R8.1).
@@ -325,6 +333,19 @@ class _ThreadState(threading.local):
         self.change_depth = 0
         #: The asyncio task that opened the outermost scope, or None outside a task (R7.4).
         self.scope_task: object | None = None
+        #: The library operations open on this thread (R15.2): their native commits settle
+        #: when the outermost one returns.
+        self.operation_depth = 0
+        #: The library publications open on this thread: the drain waits for them (R15.2).
+        self.hold_depth = 0
+        #: Native commits made inside evaluation frames, committed when the outermost
+        #: evaluation returns (R15.2); None when there are none.
+        self.deferred_natives: list[ReactiveNode] | None = None
+        #: The node whose announcement the drain or a producer flush delivers now: the
+        #: helper call it makes is the graph's own, not a direct send (R8.3, R9.8).
+        self.emission: ReactiveNode | None = None
+        #: True while a settle runs on this thread, from its start to its scheduling.
+        self.in_settle = False
 
 
 _local = _ThreadState()
@@ -360,8 +381,10 @@ class _Graph:
 
     __slots__ = (
         "drain_counts",
+        "drain_counts_open",
         "drain_overflow",
         "drain_owner",
+        "drain_owner_held",
         "draining",
         "epoch",
         "epoch_counter",
@@ -387,6 +410,9 @@ class _Graph:
         self.epoch_owner_set = False
         #: The bound owner of the next drain, set by the settle that starts it (R19.11).
         self.drain_owner: NodeOwner | None = None
+        #: A drain that a publication holds keeps the bound owner of the first write that
+        #: asked for it (R15.2, R19.11).
+        self.drain_owner_held = False
         self.queue: list[QueueEntry | None] = []
         self.head = 0
         self.draining = False
@@ -397,6 +423,10 @@ class _Graph:
         #: The repetitions of the active drain by entry identity; None while no drain
         #: runs or its bound is off (R9.6).
         self.drain_counts: dict[int, _Repetition] | None = None
+        #: Set while ``drain_counts`` belongs to the coming drain: a producer flush under a
+        #: publication hold delivers entries of the drain the hold defers, so it counts
+        #: them for that drain (R9.6, R9.8).
+        self.drain_counts_open = False
         #: Set when a delivery of the active drain passed the bound; the drain raises it.
         self.drain_overflow: ReactiveOverflowError | None = None
 
@@ -464,6 +494,12 @@ def in_evaluation() -> bool:
     return _local.evaluation_depth > 0
 
 
+def in_frame() -> bool:
+    """True inside a frame, tracking or evaluating: a library call there runs untracked (R5.7)."""
+    state = _local
+    return state.tracker is not None or state.evaluation_depth > 0
+
+
 def is_consumer_read() -> bool:
     """True for a read from outside the graph: no frame and no settle (R19.1 "consumer read").
 
@@ -494,6 +530,9 @@ def run_frame(consumer: Consumer, fn: Callable[[], T], *, evaluation: bool) -> T
         _commit_sources(tracker)
         if isinstance(consumer, DerivedNode):
             _update_height(consumer)
+        elif evaluation and state.deferred_natives is not None:
+            # A derived node leaves its evaluation once its outcome is stored (_evaluate).
+            _left_evaluation()
 
 
 def untracked(fn: Callable[[], T]) -> T:
@@ -515,6 +554,8 @@ def as_evaluation(fn: Callable[[], T]) -> T:
         return fn()
     finally:
         state.evaluation_depth -= 1
+        if state.deferred_natives is not None:
+            _left_evaluation()
 
 
 def assert_writable(what: str) -> None:
@@ -569,6 +610,8 @@ def compare_values(equals: Equality, a: Any, b: Any) -> bool:
             return bool(a == b)
         finally:
             state.evaluation_depth -= 1
+            if state.deferred_natives is not None:
+                _left_evaluation()
     previous = state.tracker
     state.tracker = None
     state.evaluation_depth += 1
@@ -580,6 +623,8 @@ def compare_values(equals: Equality, a: Any, b: Any) -> bool:
     finally:
         state.evaluation_depth -= 1
         state.tracker = previous
+        if state.deferred_natives is not None:
+            _left_evaluation()
 
 
 def _remember_comparison(node: ReactiveNode, a: Any, b: Any, equal: bool) -> None:
@@ -704,7 +749,20 @@ def _describe(node: ReactiveNode) -> str:
 
 
 def _evaluate(node: DerivedNode, report: bool) -> None:
-    """Evaluate a derived node and commit its outcome (R3.9, R6.4, R16.1)."""
+    """Evaluate a derived node and commit its outcome (R3.9, R6.4, R16.1).
+
+    After the outcome is stored, the native commits that a library change
+    deferred inside the evaluation are committed, so they can mark the node
+    again (R15.2).
+    """
+    try:
+        _evaluate_now(node, report)
+    finally:
+        if _local.deferred_natives is not None:
+            _left_evaluation()
+
+
+def _evaluate_now(node: DerivedNode, report: bool) -> None:
     _touch(node)
     had_value = node.evaluated
     had_error = node.error is not None
@@ -959,6 +1017,141 @@ def bump_versions(nodes: Iterable[ReactiveNode]) -> None:
         raise failure
 
 
+def commit_native(nodes: Iterable[ReactiveNode], *, publication: bool = False) -> None:
+    """Commit native nodes at their publication point (R15.1, R15.2).
+
+    Each one changes, so its dependents are marked; it settles nothing: the
+    library operation around the commit settles. A node of an owner that
+    published Disposed is skipped. Inside an evaluation frame nothing can be
+    marked: a library change that runs there (a lazy children factory that a
+    computed calls) defers the commit until the outermost evaluation returns,
+    and a *publication* commits nothing (R16.7).
+    """
+    state = _local
+    if state.evaluation_depth == 0:
+        for node in nodes:
+            if not _owner_disposing(node):
+                _open_epoch()
+                _commit(node, node.value + 1)
+    elif not publication:
+        deferred = state.deferred_natives
+        if deferred is None:
+            state.deferred_natives = list(nodes)
+        else:
+            deferred.extend(nodes)
+
+
+def _left_evaluation() -> None:
+    """Commit the deferred native commits once no evaluation runs on this thread (R15.2).
+
+    They are one library operation: inside a settle they join it, otherwise
+    they settle as one write. A failure of its drain goes to the stream-fed
+    route, as the evaluation that deferred them has returned.
+    """
+    state = _local
+    nodes = state.deferred_natives
+    if nodes is None or state.evaluation_depth != 0:
+        return
+    if state.in_settle and _graph.epoch is None:
+        # An equality of the changed-set check: the settle commits them when it ends.
+        return
+    state.deferred_natives = None
+    try:
+        with LibraryOperation():
+            commit_native(nodes)
+    except Exception as error:
+        _report_stream_fed(error, "The drain of deferred native commits raised")
+
+
+class LibraryOperation(AbstractContextManager[None]):
+    """One VMx library operation (R5.7, R5.8, R15.2): ``with LibraryOperation(): ...``.
+
+    The body runs untracked: its reads are no dependency of the running frame.
+    It is one write of the native nodes it commits: they settle once, when the
+    outermost operation exits, after the library's own messages and callbacks.
+    A write that user code makes during it (a hub observer, ``on_model_changed``)
+    is its own write and settles at once, together with the native commits made
+    before it. Inside a change scope the scope settles (R7.1); inside an
+    evaluation frame or a settle nothing settles.
+
+    *hold* makes it a publication: the drain also waits until it exits, so the
+    entries that observers queue while the library delivers its own messages
+    come after them. *batched* is a mutation inside an open container batch:
+    its commits settle when the batch closes, or with a write before. The body
+    error takes precedence over a failure of the drain (R7.3); with *stream_fed*,
+    a drain failure goes to the stream-fed route instead of the caller.
+    """
+
+    __slots__ = ("batched", "hold", "saved", "stream_fed")
+
+    def __init__(
+        self, *, hold: bool = False, batched: bool = False, stream_fed: bool = False
+    ) -> None:
+        self.hold = hold
+        self.batched = batched
+        self.stream_fed = stream_fed
+        self.saved: _Tracker | None = None
+
+    def __enter__(self) -> None:
+        state = _local
+        self.saved = state.tracker
+        state.tracker = None
+        state.operation_depth += 1
+        if self.hold:
+            state.hold_depth += 1
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        state = _local
+        state.operation_depth -= 1
+        if self.hold:
+            state.hold_depth -= 1
+        state.tracker = self.saved
+        self.saved = None
+        graph = _graph
+        if state.change_depth or state.evaluation_depth or state.in_settle or graph.settling:
+            return
+        try:
+            if state.operation_depth == 0 and not self.batched:
+                _settle()
+            if state.hold_depth == 0 and (
+                graph.head < len(graph.queue)
+                or graph.drain_owner is not None
+                or graph.drain_counts_open
+            ):
+                drain()
+        except BaseException as error:
+            if exc is not None:
+                return
+            if self.stream_fed and isinstance(error, Exception):
+                _report_stream_fed(error, "The drain of a library publication raised")
+                return
+            raise
+
+
+def library_operation(
+    fn: Callable[[], T],
+    *,
+    hold: bool = False,
+    operation: str | None = None,
+    batched: bool = False,
+    stream_fed: bool = False,
+) -> T:
+    """Run *fn* as one library operation (:class:`LibraryOperation`) and return its result.
+
+    With an *operation* name, it first raises ``ReactiveWriteError`` inside an
+    evaluation frame, before anything changes (R5.7, R16.7).
+    """
+    if operation is not None:
+        assert_writable(operation)
+    with LibraryOperation(hold=hold, batched=batched, stream_fed=stream_fed):
+        return fn()
+
+
 def _after_commit(failure: BaseException | None) -> None:
     """Settle and drain after an accepted write, unless a change scope is open (R6.4, R6.7, R7.1).
 
@@ -1040,11 +1233,16 @@ def _settle() -> None:
     epoch = graph.epoch
     if epoch is None:
         return
-    graph.drain_owner = graph.epoch_owner
+    # A drain that a publication holds keeps the bound owner of the first write that asked
+    # for it (R19.11).
+    if not graph.drain_owner_held:
+        graph.drain_owner = graph.epoch_owner
     graph.epoch_owner = None
     graph.epoch_owner_set = False
     graph.settling = True
     graph.settle_counter += 1
+    state = _local
+    state.in_settle = True
     settled = False
     try:
         _refresh_eager_nodes()
@@ -1055,13 +1253,20 @@ def _settle() -> None:
             enqueue(entry)
         settled = True
     finally:
+        state.in_settle = False
         graph.settling = False
         graph.epoch = None
+        # A deferred native commit that joined this settle names no owner for the next
+        # epoch (R19.11).
+        graph.epoch_owner = None
+        graph.epoch_owner_set = False
         for node in epoch.touched:
             _release_snapshot(node)
         if not settled:
             graph.pending_derived.clear()
             graph.drain_owner = None
+    if state.deferred_natives is not None:
+        _left_evaluation()
 
 
 def _refresh_eager_nodes() -> None:
@@ -1138,6 +1343,52 @@ def _overflow_message(repetitions: Iterable[_Repetition]) -> str:
     )
 
 
+def _open_counts(bound: NodeOwner | None) -> None:
+    """Open the repetition counts of the coming drain, bound to *bound*, unless open (R9.6)."""
+    graph = _graph
+    if graph.drain_counts_open:
+        return
+    graph.drain_counts = {} if development_diagnostics_for(bound) else None
+    graph.drain_counts_open = True
+
+
+def _close_counts() -> None:
+    graph = _graph
+    graph.drain_counts = None
+    graph.drain_overflow = None
+    graph.drain_counts_open = False
+
+
+def _run_entry(entry: QueueEntry) -> None:
+    """Run one entry; the helper call of an announcement is the graph's own (R8.3, R9.8)."""
+    state = _local
+    saved = state.emission
+    identity = entry.identity
+    state.emission = (
+        identity if entry.kind == "announce" and isinstance(identity, ReactiveNode) else None
+    )
+    try:
+        entry.run()
+    finally:
+        state.emission = saved
+
+
+def current_emission() -> ReactiveNode | None:
+    """The node whose announcement the drain or a producer flush runs on this thread (R8.3)."""
+    return _local.emission
+
+
+def end_emission() -> None:
+    """The running announcement's helper call took it: a later send of its name is direct."""
+    _local.emission = None
+
+
+def has_queued_announcements(owner: NodeOwner | None = None) -> bool:
+    """True when an announcement, of *owner* when given, is queued (R9.8)."""
+    counts = _graph.queued_announcements
+    return bool(counts) if owner is None else id(owner) in counts
+
+
 def _count_delivery(entry: QueueEntry) -> bool:
     """Count one delivery of the active drain (R9.6, R9.8). False when it passed the bound."""
     graph = _graph
@@ -1174,23 +1425,34 @@ def drain() -> None:
     bound is on and one entry is processed more than :data:`DRAIN_LIMIT` times, the
     rest of the queue is abandoned and ``ReactiveOverflowError`` is raised instead
     (R9.6).
+
+    While a library publication on this thread holds the drain, the drain waits
+    until it exits (R15.2); the held drain keeps the bound owner of the first
+    write that asked for it.
     """
     graph = _graph
+    if graph.draining:
+        graph.drain_owner = None
+        return
+    state = _local
+    if state.hold_depth > 0:
+        if graph.drain_owner is not None:
+            graph.drain_owner_held = True
+        return
     bound = graph.drain_owner
     graph.drain_owner = None
-    if graph.draining:
-        return
+    graph.drain_owner_held = False
     queue = graph.queue
     if graph.head >= len(queue):
         queue.clear()
         graph.head = 0
+        _close_counts()
         return
     # R9.6: a cycle detector counts repetitions of one entry. One write that fans out to many
-    # distinct entries is finite and never cut; an entry that keeps coming back is.
-    counts: dict[int, _Repetition] | None = {} if development_diagnostics_for(bound) else None
+    # distinct entries is finite and never cut; an entry that keeps coming back is. A producer
+    # flush under the publication hold that deferred this drain counted for it already.
+    _open_counts(bound)
     graph.draining = True
-    graph.drain_counts = counts
-    state = _local
     saved_tracker = state.tracker
     state.tracker = None
     first_failure: Exception | None = None
@@ -1208,7 +1470,7 @@ def drain() -> None:
             if entry.owner is not None and entry.owner.disposing:
                 continue
             try:
-                entry.run()
+                _run_entry(entry)
             except Exception as error:
                 if first_failure is None:
                     first_failure = error
@@ -1217,8 +1479,7 @@ def drain() -> None:
                 break
     finally:
         overflow = graph.drain_overflow
-        graph.drain_counts = None
-        graph.drain_overflow = None
+        _close_counts()
         # An abandoned rest of the queue (the development overflow) leaves no pending count behind.
         for abandoned in queue[graph.head :]:
             if abandoned is not None:
@@ -1268,17 +1529,21 @@ def flush_producer(owner: NodeOwner) -> None:
     places. With nothing of *owner* queued it costs one lookup.
 
     The deliveries run untracked (R5.8). Each counts toward the bound of the
-    active drain; at the bound the entry stays queued and the drain raises the
-    overflow (R9.6). A failing delivery is logged on the stream-fed route,
-    because the flush runs inside the send of its owner, which is no caller of
-    the delivery. Flushes nest at most :data:`FLUSH_DEPTH_LIMIT` deep; past that
-    depth the entries keep their queue order for the drain.
+    active drain, or of the drain that a publication on this thread holds; at the
+    bound the entry stays queued and the drain raises the overflow (R9.6). A
+    failing delivery is logged on the stream-fed route, because the flush runs
+    inside the send of its owner, which is no caller of the delivery. Flushes
+    nest at most :data:`FLUSH_DEPTH_LIMIT` deep; past that depth the entries
+    keep their queue order for the drain.
     """
     graph = _graph
     key = id(owner)
     if key not in graph.queued_announcements or graph.flush_depth >= FLUSH_DEPTH_LIMIT:
         return
     state = _local
+    if not graph.draining and state.hold_depth > 0:
+        # The entries belong to the drain that the hold defers (R9.6, #3022).
+        _open_counts(graph.drain_owner)
     saved_tracker = state.tracker
     state.tracker = None
     graph.flush_depth += 1
@@ -1299,7 +1564,7 @@ def flush_producer(owner: NodeOwner) -> None:
             if entry.owner is not None and entry.owner.disposing:
                 continue
             try:
-                entry.run()
+                _run_entry(entry)
             except Exception as error:
                 _report_stream_fed(error, "A producer-flush delivery of %s raised", entry.key)
     finally:

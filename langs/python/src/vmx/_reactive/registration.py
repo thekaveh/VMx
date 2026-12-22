@@ -108,6 +108,7 @@ class VMState:
         "decorators",
         "entries",
         "identity",
+        "natives",
         "pending_decorators",
         "private_count",
         "vm",
@@ -127,6 +128,9 @@ class VMState:
         self.pending_decorators = False
         self.private_count = 0
         self._label: str | None = None
+        #: The native nodes of the view-model by property name, made at the first read of
+        #: each inside a frame; None until then and after Disposed (R15.1, vmx._reactive.native).
+        self.natives: dict[str, ReactiveNode] | None = None
 
     @property
     def label(self) -> str:

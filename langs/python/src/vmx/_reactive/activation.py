@@ -9,7 +9,7 @@ disposal started is never activated (R4.3).
 The triggers (R4.2) live in the library classes: (a) the first construct, (b) the
 first subscription to ``property_changed``, (c) the addition of a child to an
 activated container, (d) the cascade of this module and (e) :func:`activate`.
-Trigger (f) is #2129.
+Trigger (f) is #2134.
 
 The cascade (R4.1 step 2) reaches a view-model's materialized container children
 in container order, then the forwarding decorators that registered on its
@@ -29,7 +29,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Protocol
 
-from vmx._reactive.graph import DerivedNode, as_evaluation, baseline, untracked
+from vmx._reactive import native
+from vmx._reactive.graph import DerivedNode, as_evaluation, assert_writable, baseline, untracked
 
 if TYPE_CHECKING:
     from vmx.components.base import ComponentVMBase
@@ -121,9 +122,12 @@ def activate_identity(vm: ComponentVMBase) -> None:
 def activate(vm: ComponentVMBase) -> None:
     """Trigger (e): activate *vm*, or for a forwarding decorator its identity (R4.2 e, R3.8).
 
-    Idempotent, and a no-op once the disposal of *vm* started (R4.3). The
-    refusal inside an evaluation frame (R5.7) is #2129.
+    Idempotent, and a no-op once the disposal of *vm* started (R4.3). While
+    native tracking is on, it raises ``ReactiveWriteError`` inside an evaluation
+    frame (R5.7); the internal activation of the other triggers is not refused.
     """
+    if native.active:
+        assert_writable("activate()")
     activate_identity(vm._ownership_identity)
 
 
