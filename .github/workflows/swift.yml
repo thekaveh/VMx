@@ -173,7 +173,7 @@ jobs:
           )
           base_command = [
               "swift", "test", "--package-path", "langs/swift", "--filter",
-              f"AsyncRelayCommandTests.{method}",
+              f"VMxTests.AsyncRelayCommandTests/{method}",
           ]
 
           def run_case(label: str, expected: str, *, skip_build: bool) -> None:
