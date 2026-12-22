@@ -1,5 +1,6 @@
 using VMx.Components;
 using VMx.Internal;
+using VMx.Reactive;
 
 namespace VMx.Aggregates;
 
@@ -24,7 +25,35 @@ internal static class AggregateOwnership
         return next;
     }
 
+    /// <summary>
+    /// Replaces the slots, then publishes them with <paramref name="notify"/>
+    /// after the ownership reservation is released. A replacement that
+    /// commits the slots and then fails publishes them before it throws.
+    /// Returns false when the slots were not replaced. While native tracking
+    /// is on, it is one library mutation, and the slot nodes commit where the
+    /// slots are stored, before the first send (R15.2).
+    /// </summary>
     internal static bool Replace(
+        AggregateParent parent,
+        IComponentVM?[] previous,
+        IComponentVM[] next,
+        Action assign,
+        Action notify)
+        => ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Mutation,
+            (Parent: parent, Previous: previous, Next: next, Assign: assign, Notify: notify),
+            static s =>
+            {
+                if (!ReplaceSlots(s.Parent, s.Previous, s.Next, s.Assign, s.Notify)) return false;
+                s.Notify();
+                return true;
+            });
+
+    /// <summary>
+    /// Reserves the new identities across validation, cleanup and commit.
+    /// A replacement that commits the slots and then fails calls
+    /// <paramref name="notifyCommittedError"/> before it throws.
+    /// </summary>
+    private static bool ReplaceSlots(
         AggregateParent parent,
         IComponentVM?[] previous,
         IComponentVM[] next,
@@ -64,6 +93,7 @@ internal static class AggregateOwnership
             firstError?.Throw();
             return false;
         }
+        if (ReactiveGraph.NativeTracking) parent.CommitSlots(next.Length);
         Commit(parent, previous, next);
         // R4.2 (c): the populated slots of an activated aggregate are
         // activated, before their own construct.

@@ -22,6 +22,9 @@ internal enum ReactiveNodeKind
 
     /// <summary>The version counter of a computed or a memo, which an invalidation bumps (R3.10, R6.1).</summary>
     Invalidation,
+
+    /// <summary>A version counter of a VMx library property, which each commit bumps (R15.1).</summary>
+    Native,
 }
 
 /// <summary>The marks of a derived node (R6.3).</summary>
@@ -187,8 +190,8 @@ internal sealed class SourceNode<T> : ReactiveNode
 }
 
 /// <summary>
-/// An announcement or an invalidation node: a version counter with no value
-/// of its own (R3.10, R15.3). A bump is always accepted (R6.2).
+/// An announcement, an invalidation or a native node: a version counter with
+/// no value of its own (R3.10, R15.1, R15.3). A bump is always accepted (R6.2).
 /// </summary>
 internal sealed class VersionNode : ReactiveNode
 {

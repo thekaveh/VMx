@@ -9,6 +9,7 @@ using VMx.Commands;
 using VMx.Internal;
 using VMx.Lifecycle;
 using VMx.Messages;
+using VMx.Reactive;
 using VMx.Services;
 
 namespace VMx.Components;
@@ -484,6 +485,8 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
             // commits nothing; the hook marks it under this lock (ADR-0186).
             if (_status != ConstructionStatus.Constructing || !_inFlight || _childTransitionAbandoned ||
                 scope?.Abandoned == true) return;
+            // R15.2: a computed over IsConstructed read before the publication is fresh.
+            if (ReactiveGraph.NativeTracking) CommitStatusLocked(ConstructionStatus.Constructed);
             _status = ConstructionStatus.Constructed;
             _constructPublicationPending = true;
         }
@@ -724,19 +727,51 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     public abstract ViewModelType Type { get; }
 
     // ── IComponentVM: status ────────────────────────────────────────────────
-    /// <inheritdoc/>
-    public ConstructionStatus Status => _status;
+    // Status, IsConstructed and IsCurrent are native nodes of registered
+    // reactive state (R15.1): a read inside a frame is tracked.
 
     /// <inheritdoc/>
-    public bool IsConstructed => _status == ConstructionStatus.Constructed;
+    public ConstructionStatus Status
+    {
+        get
+        {
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(Status));
+            return _status;
+        }
+    }
+
+    /// <inheritdoc/>
+    public bool IsConstructed
+    {
+        get
+        {
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(IsConstructed));
+            return _status == ConstructionStatus.Constructed;
+        }
+    }
 
     /// <inheritdoc/>
     public bool IsCurrent
     {
-        get => _isCurrent;
+        get
+        {
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(IsCurrent));
+            return _isCurrent;
+        }
         internal set
         {
-            if (CommitIsCurrent(value)) PublishIsCurrentFlag();
+            if (!CommitIsCurrent(value)) return;
+            if (!ReactiveGraph.NativeTracking)
+            {
+                PublishIsCurrentFlag();
+                return;
+            }
+            // R15.2: one write, committed before the helper delivers.
+            ReactiveGraph.RunOperation(null, LibraryOperationKind.Mutation, this, static vm =>
+            {
+                vm.CommitNative(nameof(IsCurrent));
+                vm.PublishIsCurrentFlag();
+            });
         }
     }
 
@@ -770,7 +805,8 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     {
         try
         {
-            NotifyPropertyChanged(nameof(IsCurrent));
+            // The caller committed the native node (R15.2).
+            NotifyCommitted(nameof(IsCurrent));
         }
         finally
         {
@@ -957,16 +993,24 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
         ConstructionStatus.Destructed,
         ConstructionStatus.Constructed);
 
-    /// <inheritdoc/>
-    public void Construct() => RunTransition(ConstructTransition, OnConstruct);
+    // The lifecycle and selection calls are library operations while native
+    // tracking is on (R5.7): refused inside an evaluation frame before they
+    // change anything (R16.7), and run untracked.
 
     /// <inheritdoc/>
-    public void Destruct() => RunTransition(DestructTransition, OnDestruct);
+    public void Construct() => ReactiveGraph.LibraryOperation("Construct()", LibraryOperationKind.Call, this,
+        static vm => vm.RunTransition(ConstructTransition, vm.OnConstruct));
+
+    /// <inheritdoc/>
+    public void Destruct() => ReactiveGraph.LibraryOperation("Destruct()", LibraryOperationKind.Call, this,
+        static vm => vm.RunTransition(DestructTransition, vm.OnDestruct));
 
     /// <summary>The one body of construct and destruct, run for one direction value.</summary>
     private void RunTransition(LifecycleTransition transition, Action hook)
     {
         Admission? admission;
+        // R9.8, R13.1 step 1: this VM's queued announcements go before its status.
+        if (ReactiveGraph.NativeTracking) FlushAnnouncements();
         lock (_gate)
         {
             admission = AdmitTransitionLocked(transition.Operation, transition.Transient, transition.Settled);
@@ -1157,7 +1201,10 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     }
 
     /// <inheritdoc/>
-    public Task ConstructAsync()
+    public Task ConstructAsync() => ReactiveGraph.LibraryOperation("ConstructAsync()", LibraryOperationKind.Call, this,
+        static vm => vm.StartConstructAsync());
+
+    private Task StartConstructAsync()
     {
         bool constructed;
         lock (_gate)
@@ -1262,7 +1309,10 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     }
 
     /// <inheritdoc/>
-    public Task DestructAsync()
+    public Task DestructAsync() => ReactiveGraph.LibraryOperation("DestructAsync()", LibraryOperationKind.Call, this,
+        static vm => vm.StartDestructAsync());
+
+    private Task StartDestructAsync()
     {
         lock (_gate)
         {
@@ -1296,9 +1346,13 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
 
     // ── Lifecycle: Reconstruct ──────────────────────────────────────────────
     /// <inheritdoc/>
-    public void Reconstruct()
+    public void Reconstruct() => ReactiveGraph.LibraryOperation("Reconstruct()", LibraryOperationKind.Call, this,
+        static vm => vm.RunReconstruct());
+
+    private void RunReconstruct()
     {
         Admission? admission;
+        if (ReactiveGraph.NativeTracking) FlushAnnouncements();
         lock (_gate)
         {
             admission = AdmitTransitionLocked("reconstruct", ConstructionStatus.Destructing, null);
@@ -1342,7 +1396,8 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     }
 
     /// <inheritdoc/>
-    public Task ReconstructAsync() => RunLifecycleAsync(Reconstruct);
+    public Task ReconstructAsync() => ReactiveGraph.LibraryOperation("ReconstructAsync()", LibraryOperationKind.Call,
+        this, static vm => vm.RunLifecycleAsync(vm.Reconstruct));
 
     private bool ContinueReconstructWithConstructPhase()
     {
@@ -1455,7 +1510,11 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     }
 
     /// <inheritdoc/>
-    public virtual void Dispose() => DisposeAtHookBoundary(cascade: null, resumed: false);
+    public virtual void Dispose()
+    {
+        ReactiveGraph.RefuseInFrame("Dispose()");
+        DisposeAtHookBoundary(cascade: null, resumed: false);
+    }
 
     /// <summary>
     /// Disposes a container: its LIFE-013 child cascade, then this VM, at the
@@ -1488,7 +1547,16 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     /// </param>
     private void DisposeAtHookBoundary(Func<ExceptionDispatchInfo?>? cascade, bool resumed)
     {
+        // R5.7: a disposal runs untracked.
+        if (ReactiveGraph.NativeTracking && ReactiveGraph.IsTracking)
+        {
+            ReactiveGraph.RunOperation(null, LibraryOperationKind.Call, (Vm: this, Cascade: cascade, Resumed: resumed),
+                static s => s.Vm.DisposeAtHookBoundary(s.Cascade, s.Resumed));
+            return;
+        }
         StartReactiveDisposal();
+        if (ReactiveGraph.NativeTracking && ReactiveGraph.HasQueuedAnnouncements && !FlushBeforeDisposed(resumed))
+            return;
         ExceptionDispatchInfo? firstError = null;
         bool shouldDrain;
         LifecycleDelivery? delivery;
@@ -1540,10 +1608,13 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
         {
             // Terminal publication is best-effort: an observer failure must not
             // prevent the remaining channels or mandatory cleanup from running.
+            // R15.2: Status and IsConstructed commit before the assignment.
+            var native = ReactiveGraph.NativeTracking;
+            if (native) CommitStatusLocked(ConstructionStatus.Disposed);
             _status = ConstructionStatus.Disposed;
             _constructPublicationPending = false;
             var notifyTrigger = !_triggerDisposed;
-            var statusDelivery = QueueLifecycleDeliveryLocked(() =>
+            Action deliver = () =>
             {
                 FirstFailure.Capture(ref firstError, () =>
                     _hub.Send(ConstructionStatusChangedMessage.Create(
@@ -1555,7 +1626,11 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
                 if (notifyTrigger)
                     FirstFailure.Capture(ref firstError, () =>
                         _statusTrigger.OnNext(Unit.Default));
-            }, out drain);
+                // Later reads return the field values and record nothing (R5.6).
+                if (native) NativeNodes.Drop(this);
+            };
+            var statusDelivery = QueueLifecycleDeliveryLocked(
+                native ? StatusPublication(deliver) : deliver, out drain);
 
             var waiterDelivery = QueueSettledLifecycleWaitersLocked(out var waiterShouldDrain);
             drain |= waiterShouldDrain;
@@ -1650,6 +1725,25 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     }
 
     /// <summary>
+    /// R9.5: delivers this VM's queued announcements before it publishes
+    /// Disposed, while it can still announce. Hook admission closes first, as
+    /// for an inline dispose cascade, so an observer that the flush runs starts
+    /// no lifecycle transition (spec/02 §7.2). Returns false when this call is
+    /// a no-op, as the terminal checks below decide.
+    /// </summary>
+    private bool FlushBeforeDisposed(bool resumed)
+    {
+        lock (_gate)
+        {
+            if (_status == ConstructionStatus.Disposed || (_memberCascadeRunning && !resumed)) return false;
+            AbandonChildTransitionLocked();
+            _hookAdmissionClosed = true;
+        }
+        FlushAnnouncements();
+        return true;
+    }
+
+    /// <summary>
     /// Takes the registered members and appends their disposal to
     /// <paramref name="cascade"/>. Returns <paramref name="cascade"/> unchanged
     /// when no member is registered.
@@ -1683,12 +1777,12 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
         _status == ConstructionStatus.Constructed;
 
     /// <inheritdoc/>
-    public void Select()
+    public void Select() => ReactiveGraph.LibraryOperation("Select()", LibraryOperationKind.Call, this, static vm =>
     {
         // A disposed VM's selection calls are silent no-ops (spec/02 §3).
-        if (_status == ConstructionStatus.Disposed) return;
-        Parent?.SelectChild(this);
-    }
+        if (vm._status == ConstructionStatus.Disposed) return;
+        vm.Parent?.SelectChild(vm);
+    });
 
     /// <inheritdoc/>
     public bool CanDeselect() =>
@@ -1697,11 +1791,11 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
         ReferenceEquals(Parent.CurrentChild, this);
 
     /// <inheritdoc/>
-    public void Deselect()
+    public void Deselect() => ReactiveGraph.LibraryOperation("Deselect()", LibraryOperationKind.Call, this, static vm =>
     {
-        if (_status == ConstructionStatus.Disposed) return;
-        Parent?.DeselectChild(this);
-    }
+        if (vm._status == ConstructionStatus.Disposed) return;
+        vm.Parent?.DeselectChild(vm);
+    });
 
     private bool CanSelectNext() => false; // requires parent enumeration
     private void SelectNext() { }
@@ -1961,6 +2055,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     {
         LifecycleDelivery delivery;
         bool shouldDrain;
+        if (ReactiveGraph.NativeTracking) FlushAnnouncements();
         lock (_gate)
         {
             if (_status == ConstructionStatus.Disposed || _childTransitionAbandoned) return false;
@@ -2145,13 +2240,18 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
         ConstructionStatus newStatus,
         out bool shouldDrain)
     {
+        // R15.2: the commit comes before the assignment, under the gate, as a
+        // mark only. A status that the commit step assigned already commits
+        // nothing more.
+        var native = ReactiveGraph.NativeTracking;
+        if (native) CommitStatusLocked(newStatus);
         _status = newStatus;
         // The publication starts: a committed Constructed is no longer pending,
         // so subscribers observe a completed transition.
         _constructPublicationPending = false;
         var message = ConstructionStatusChangedMessage.Create(this, Name, newStatus);
         var notifyTrigger = !_triggerDisposed;
-        return QueueLifecycleDeliveryLocked(() =>
+        Action deliver = () =>
         {
             _hub.Send(message);
 
@@ -2163,7 +2263,8 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
 
             if (notifyTrigger)
                 _statusTrigger.OnNext(Unit.Default);
-        }, out shouldDrain);
+        };
+        return QueueLifecycleDeliveryLocked(native ? StatusPublication(deliver) : deliver, out shouldDrain);
     }
 
     private LifecycleDelivery QueueLifecycleDeliveryLocked(
@@ -2251,6 +2352,50 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     /// </summary>
     protected void NotifyPropertyChanged(string propertyName)
     {
+        if (ReactiveGraph.NativeTracking) NotifyNative(propertyName, commit: true);
+        else DeliverNotification(propertyName);
+    }
+
+    /// <summary>
+    /// The helper for a native node that the library committed where it stored
+    /// the new value (R15.2): it commits nothing more.
+    /// </summary>
+    internal void NotifyCommitted(string propertyName)
+    {
+        if (ReactiveGraph.NativeTracking) NotifyNative(propertyName, commit: false);
+        else DeliverNotification(propertyName);
+    }
+
+    /// <summary>
+    /// A helper call that the graph did not make (R9.8, R15.2): this VM's
+    /// queued announcements go first, and the pair is delivered as a library
+    /// publication that commits the native node <paramref name="propertyName"/>
+    /// unless <paramref name="commit"/> is false. Inside an evaluation frame it
+    /// still delivers, commits nothing and is reported (R16.7).
+    /// </summary>
+    private void NotifyNative(string propertyName, bool commit)
+    {
+        if (IsDisposed()) return;
+        ReportPublicationInFrame(propertyName);
+        // The flush can dispose this VM, so the pair checks again.
+        PublishNative(commit ? propertyName : null, (Vm: this, Name: propertyName),
+            static s => s.Vm.DeliverNotification(s.Name));
+    }
+
+    /// <summary>R16.7: a library publication inside an evaluation frame goes to the stream-fed route.</summary>
+    private void ReportPublicationInFrame(string propertyName)
+    {
+        if (ReactiveGraph.InEvaluation)
+            ReactiveGraph.DiscardStreamFed(new ReactiveWriteException(
+                $"A library publication of {((INodeOwner)this).Label}.{propertyName} inside an evaluation frame commits no native node"));
+    }
+
+    /// <summary>
+    /// The helper pair: one hub message, then one local event (spec 05 §2.3).
+    /// The graph's own announcement calls it directly (R8.3).
+    /// </summary>
+    private void DeliverNotification(string propertyName)
+    {
         lock (_gate)
         {
             if (_status == ConstructionStatus.Disposed) return;
@@ -2286,7 +2431,17 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
             if (_status == ConstructionStatus.Disposed) return;
         }
 
-        RaiseLocalPropertyChanged(propertyName);
+        if (!ReactiveGraph.NativeTracking)
+        {
+            RaiseLocalPropertyChanged(propertyName);
+            return;
+        }
+        // R9.8, R15.2, R16.7: as for the helper. The flush can dispose this VM.
+        ReportPublicationInFrame(propertyName);
+        PublishNative(propertyName, (Vm: this, Name: propertyName), static s =>
+        {
+            if (!s.Vm.IsDisposed()) s.Vm.RaiseLocalPropertyChanged(s.Name);
+        });
     }
 
     /// <summary>
@@ -2393,6 +2548,9 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
 
     /// <summary>Runs <see cref="NotifyPropertyChanged"/> for a forwarding decorator of this VM (#1352).</summary>
     internal void NotifyPropertyChangedForAlias(string propertyName) => NotifyPropertyChanged(propertyName);
+
+    /// <summary>The graph's announcement of a forwarding decorator's computed (R3.8, R8.3): no direct send (R9.8).</summary>
+    internal void AnnounceForAlias(string propertyName) => DeliverNotification(propertyName);
 
     /// <summary>Runs <see cref="RaisePropertyChanged"/> for a forwarding decorator of this VM (#1352).</summary>
     internal void RaisePropertyChangedForAlias(string propertyName) => RaisePropertyChanged(propertyName);

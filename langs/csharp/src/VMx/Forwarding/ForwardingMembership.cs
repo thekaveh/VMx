@@ -204,7 +204,7 @@ internal sealed class DecoratorReactiveHost(IComponentVM decorator, ComponentVMB
     public bool TryMarkActivated()
         => !DisposalStarted && Interlocked.CompareExchange(ref _activated, 1, 0) == 0;
 
-    public void Announce(string name) => identity.NotifyPropertyChangedForAlias(name);
+    public void Announce(string name) => identity.AnnounceForAlias(name);
 
     // A decorator's container children are its identity's.
     public void AddCascade(List<IReactiveHost> cascade)

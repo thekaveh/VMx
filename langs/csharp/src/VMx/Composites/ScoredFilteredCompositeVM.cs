@@ -1,4 +1,5 @@
 using VMx.Components;
+using VMx.Reactive;
 
 namespace VMx.Composites;
 
@@ -42,5 +43,6 @@ public sealed class ScoredFilteredCompositeVM<VM> : FilteredCompositeVM<VM>
     }
 
     /// <summary>Recompute scores and ordering.</summary>
-    public void RefreshScores() => Recompute();
+    public void RefreshScores() => ReactiveGraph.LibraryOperation("RefreshScores()", LibraryOperationKind.Call,
+            this, static self => self.Recompute());
 }

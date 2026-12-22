@@ -37,7 +37,7 @@ namespace VMx.Reactive;
 /// lock is held while user code runs (R18.3).
 /// </para>
 /// </remarks>
-internal static class ReactiveGraph
+internal static partial class ReactiveGraph
 {
     /// <summary>The development switch of the <c>DEBUG</c> build, for an owner whose hub has none (R19.11).</summary>
 #if DEBUG
@@ -146,6 +146,8 @@ internal static class ReactiveGraph
             if (evaluation) t_evaluationDepth--;
             CommitSources(tracker);
             if (consumer is DerivedNode node) UpdateHeight(node);
+            // A derived node leaves its evaluation once its outcome is stored (Evaluate).
+            else if (evaluation) LeftEvaluation();
         }
     }
 
@@ -288,6 +290,7 @@ internal static class ReactiveGraph
         {
             t_evaluationDepth--;
             t_tracker = previous;
+            LeftEvaluation();
         }
     }
 
@@ -438,6 +441,7 @@ internal static class ReactiveGraph
         {
             node.DropNext();
             Fail(node, failure, hadError, report);
+            LeftEvaluation();
             return;
         }
         var changed = !hadValue || hadError;
@@ -453,6 +457,7 @@ internal static class ReactiveGraph
                 // value and stays dirty, so a later read evaluates it again.
                 node.DropNext();
                 node.Color = ReactiveColor.Dirty;
+                LeftEvaluation();
                 throw;
             }
             if (changed) NoteComparedChange(node);
@@ -462,11 +467,15 @@ internal static class ReactiveGraph
         if (!changed)
         {
             node.DropNext();
-            return;
         }
-        node.CommitNext();
-        node.Version++;
-        MarkObservers(node);
+        else
+        {
+            node.CommitNext();
+            node.Version++;
+            MarkObservers(node);
+        }
+        // After the outcome is stored, so that a deferred native commit can mark this node again (R15.2).
+        LeftEvaluation();
     }
 
     /// <summary>Commits an evaluation that failed with <paramref name="error"/> (R16.1 to R16.3).</summary>
@@ -579,6 +588,7 @@ internal static class ReactiveGraph
         {
             t_evaluationDepth--;
             t_tracker = previous;
+            LeftEvaluation();
         }
     }
 
@@ -631,20 +641,24 @@ internal static class ReactiveGraph
     {
         AssertWritable("An invalidation");
         var accepted = false;
-        foreach (var node in nodes)
-        {
-            if (node.OwnerDisposing) continue;
-            if (!accepted)
-            {
-                OpenEpoch();
-                accepted = true;
-            }
-            NoteCommit(node);
-            Touch(node);
-            node.Version++;
-            MarkObservers(node);
-        }
+        foreach (var node in nodes) accepted |= CommitVersion(node);
         if (accepted) AfterCommit();
+    }
+
+    /// <summary>
+    /// Adds one to the version of <paramref name="node"/> and marks its
+    /// dependents (R6.3). It settles nothing. A node of an owner that
+    /// published Disposed is skipped (R6.2).
+    /// </summary>
+    private static bool CommitVersion(VersionNode node)
+    {
+        if (node.OwnerDisposing) return false;
+        OpenEpoch();
+        NoteCommit(node);
+        Touch(node);
+        node.Version++;
+        MarkObservers(node);
+        return true;
     }
 
     /// <summary>Settles and drains after an accepted write, unless a change scope is open (R6.4, R6.7, R7.1).</summary>
@@ -722,7 +736,8 @@ internal static class ReactiveGraph
     {
         var epoch = s_epoch;
         if (epoch is null) return;
-        s_drainOwner = s_epochOwner;
+        // A drain that a publication holds keeps the bound owner of the first write that asked for it (R19.11).
+        if (!s_drainOwnerHeld) s_drainOwner = s_epochOwner;
         s_epochOwner = null;
         s_epochOwnerSet = false;
         s_settling = true;
@@ -748,6 +763,9 @@ internal static class ReactiveGraph
             t_inSettle = false;
             s_settling = false;
             s_epoch = null;
+            // A deferred native commit that joined this settle names no owner for the next epoch (R19.11).
+            s_epochOwner = null;
+            s_epochOwnerSet = false;
             // The settled outcomes are released, so an old value does not outlive the settle (R6.5).
             foreach (var node in epoch.Touched)
             {
@@ -859,7 +877,8 @@ internal static class ReactiveGraph
     /// <summary>
     /// Runs the queue in FIFO order until it is empty (R9.2). A write made while
     /// a drain is active only appends its entries and returns (R9.3), so
-    /// delivery never recurses on the call stack. Entries run untracked (R5.8).
+    /// delivery never recurses on the call stack. While a library publication
+    /// on this thread holds the drain, the drain waits until it returns (R15.2). Entries run untracked (R5.8).
     /// An entry of an owner that published Disposed is dropped (R9.5).
     /// </summary>
     /// <remarks>
@@ -873,13 +892,25 @@ internal static class ReactiveGraph
     /// </remarks>
     internal static void Drain()
     {
+        if (s_draining)
+        {
+            s_drainOwner = null;
+            return;
+        }
+        // A library publication holds the drain until it returns (R15.2).
+        if (t_holdDepth > 0)
+        {
+            if (s_drainOwner is not null) s_drainOwnerHeld = true;
+            return;
+        }
         var bound = s_drainOwner;
         s_drainOwner = null;
-        if (s_draining) return;
+        s_drainOwnerHeld = false;
         if (s_head >= s_queue.Count)
         {
             s_queue.Clear();
             s_head = 0;
+            CloseCounts();
             return;
         }
         s_draining = true;
@@ -888,12 +919,9 @@ internal static class ReactiveGraph
         // R9.6: a cycle detector counts repetitions of one entry. One write that
         // fans out to many distinct entries is finite and is never cut; an
         // entry that keeps coming back is. The bound applies only when the
-        // bound owner's diagnostics are on.
-        if (DevelopmentDiagnosticsFor(bound))
-        {
-            s_drainCounts = new Dictionary<object, Repetition>(ReferenceComparer.Instance);
-            s_drainRepetitions = [];
-        }
+        // bound owner's diagnostics are on. A producer flush under the
+        // publication hold that deferred this drain counted for it already.
+        OpenCounts(bound);
         ExceptionDispatchInfo? firstFailure = null;
         ReactiveOverflowException? overflow;
         try
@@ -922,9 +950,7 @@ internal static class ReactiveGraph
         finally
         {
             overflow = s_drainOverflow;
-            s_drainCounts = null;
-            s_drainRepetitions = null;
-            s_drainOverflow = null;
+            CloseCounts();
             // An abandoned rest of the queue (the development overflow) leaves no pending count behind.
             for (var i = s_head; i < s_queue.Count; i++)
             {
@@ -979,15 +1005,18 @@ internal static class ReactiveGraph
     /// </summary>
     /// <remarks>
     /// The deliveries run untracked (R5.8). Each counts toward the bound of the
-    /// active drain; at the bound the entry stays queued, and the drain throws
-    /// the overflow (R9.6). A failing delivery goes to the stream-fed route,
-    /// because the flush runs inside the send of its owner, which is no caller
-    /// of the delivery. Flushes nest at most 32 deep; past that depth the
+    /// active drain, or of the drain that a publication holds; at the bound
+    /// the entry stays queued, and the drain throws the overflow (R9.6). A
+    /// failing delivery goes to the stream-fed route, because the flush runs
+    /// inside the send of its owner, which is no caller of the delivery. Flushes nest at most 32 deep; past that depth the
     /// entries keep their queue order for the drain.
     /// </remarks>
     internal static void FlushProducer(INodeOwner owner)
     {
         if (!s_queuedAnnouncements.ContainsKey(owner) || s_flushDepth >= FlushDepthLimit) return;
+        // Outside a drain, the entries belong to the drain that a publication
+        // holds, so the flush counts them for that drain (R9.6, R9.8).
+        if (!s_draining && t_holdDepth > 0) OpenCounts(s_drainOwner);
         var savedTracker = t_tracker;
         t_tracker = null;
         s_flushDepth++;
@@ -1048,7 +1077,9 @@ internal static class ReactiveGraph
     internal static bool IsIdle
         => s_epoch is null && !s_settling && !s_draining && s_flushDepth == 0 && s_drainOwner is null &&
            !s_epochOwnerSet && s_queue.Count == 0 && s_queuedAnnouncements.Count == 0 &&
-           t_tracker is null && t_evaluationDepth == 0 && t_changeDepth == 0 && !t_inSettle;
+           t_tracker is null && t_evaluationDepth == 0 && t_changeDepth == 0 && !t_inSettle &&
+           !s_drainOwnerHeld && !s_drainCountsOpen && t_operationDepth == 0 && t_holdDepth == 0 &&
+           t_deferredNatives is not { Count: > 0 };
 
     // ── Types ────────────────────────────────────────────────────────────────
 

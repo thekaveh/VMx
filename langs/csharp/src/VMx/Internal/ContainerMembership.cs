@@ -3,6 +3,7 @@ using System.Runtime.ExceptionServices;
 using VMx.Components;
 using VMx.Lifecycle;
 using VMx.Messages;
+using VMx.Reactive;
 
 namespace VMx.Internal;
 
@@ -19,9 +20,29 @@ internal static class ContainerMembership
     /// publishes one equivalent <see cref="CollectionChangedMessage{T}"/> sent
     /// by <paramref name="container"/> through the hub's ordinary <c>Send</c>
     /// (spec/01 §1.4, ADR-0142). <paramref name="canPublish"/> runs after the
-    /// local handlers, so a container they dispose publishes nothing.
+    /// local handlers, so a container they dispose publishes nothing. While
+    /// native tracking is on, the delivery is a publication of the container:
+    /// its queued announcements go first (R9.8). The change committed the
+    /// membership node where it changed the children list (R15.2).
     /// </summary>
     internal static void DeliverCollectionChanged<TContainer, VM>(
+        TContainer container,
+        NotifyCollectionChangedEventHandler? handler,
+        NotifyCollectionChangedEventArgs args,
+        Func<TContainer, bool> canPublish)
+        where TContainer : ComponentVMBase
+        where VM : class, IComponentVM
+    {
+        if (!ReactiveGraph.NativeTracking)
+        {
+            Deliver<TContainer, VM>(container, handler, args, canPublish);
+            return;
+        }
+        container.PublishNative(null, (Container: container, Handler: handler, Args: args, CanPublish: canPublish),
+            static s => Deliver<TContainer, VM>(s.Container, s.Handler, s.Args, s.CanPublish));
+    }
+
+    private static void Deliver<TContainer, VM>(
         TContainer container,
         NotifyCollectionChangedEventHandler? handler,
         NotifyCollectionChangedEventArgs args,

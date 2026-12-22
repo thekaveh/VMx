@@ -63,7 +63,8 @@ public abstract partial class ComponentVMBase : IReactiveHost
         return false;
     }
 
-    void IReactiveHost.Announce(string name) => NotifyPropertyChanged(name);
+    // The graph's own announcement is no direct send: it neither flushes nor commits (R8.3, R9.8).
+    void IReactiveHost.Announce(string name) => DeliverNotification(name);
 
     void IReactiveHost.AddCascade(List<IReactiveHost> cascade)
     {
@@ -165,4 +166,94 @@ public abstract partial class ComponentVMBase : IReactiveHost
     /// </summary>
     internal void FollowReactive(IReactiveHost decorator)
         => ((IReactiveHost)this).EnsureRegistry().AddDecorator(this, decorator);
+
+    // ── Native nodes and producer order (phase 3a: R15.1, R15.2, R9.8) ─────
+    // Every caller checks ReactiveGraph.NativeTracking first, so with the
+    // switch off none of these runs.
+
+    /// <summary>
+    /// Records a read of the native node <paramref name="name"/> in the
+    /// running frame (R15.1, R5.1). Outside every frame, and once this
+    /// view-model published Disposed (R5.6), nothing is recorded and no node
+    /// is made.
+    /// </summary>
+    private protected void TrackNative(string name)
+    {
+        if (!ReactiveGraph.IsTracking || _status == ConstructionStatus.Disposed) return;
+        ReactiveGraph.TrackNative(NativeNodes.GetOrAdd(this, name));
+    }
+
+    /// <summary>
+    /// Commits the native node <paramref name="name"/> where the library
+    /// stores its new value (R15.2). It only marks, so it may run under a
+    /// library lock; the library operation around it settles. A property that
+    /// no frame read has no node, and the commit is one lookup.
+    /// </summary>
+    internal void CommitNative(string name)
+    {
+        if (NativeNodes.Find(this, name) is { } node) ReactiveGraph.CommitNative(node, publication: false);
+    }
+
+    /// <summary>Commits each native node of <paramref name="names"/>; see <see cref="CommitNative(string)"/>.</summary>
+    internal void CommitNatives(string[] names)
+    {
+        foreach (var name in names) CommitNative(name);
+    }
+
+    /// <summary>
+    /// Under the lifecycle gate, before the status is assigned (R15.2):
+    /// commits <c>Status</c>, and <c>IsConstructed</c> when it changes. A
+    /// status that is assigned already commits nothing more.
+    /// </summary>
+    private void CommitStatusLocked(ConstructionStatus next)
+    {
+        var previous = _status;
+        if (previous == next) return;
+        CommitNative(nameof(Status));
+        if ((previous == ConstructionStatus.Constructed) != (next == ConstructionStatus.Constructed))
+            CommitNative(nameof(IsConstructed));
+    }
+
+    /// <summary>
+    /// R9.8: delivers the queued announcements of this view-model, and of the
+    /// forwarding decorators that send through it (R3.8), before it sends
+    /// outside the graph. With nothing queued it costs one lookup.
+    /// </summary>
+    internal void FlushAnnouncements()
+    {
+        if (!ReactiveGraph.HasQueuedAnnouncements) return;
+        ReactiveGraph.FlushProducer(this);
+        Volatile.Read(ref _reactiveRegistry)?.FlushDecorators();
+    }
+
+    /// <summary>
+    /// A library send of this view-model outside the graph (R9.8, R15.2): the
+    /// commit of the native node <paramref name="commit"/>, whose value is
+    /// assigned already, then the producer flush, whose observers read it
+    /// fresh, then <paramref name="deliver"/> as a publication that holds the
+    /// drain and runs untracked (R5.8). Inside an evaluation frame the commit
+    /// marks nothing (R16.7).
+    /// </summary>
+    internal void PublishNative<TState>(string? commit, TState state, Action<TState> deliver)
+    {
+        if (commit is not null && NativeNodes.Find(this, commit) is { } node)
+            ReactiveGraph.CommitNative(node, publication: true);
+        FlushAnnouncements();
+        ReactiveGraph.RunOperation(null, LibraryOperationKind.Publication, state, deliver);
+    }
+
+    /// <summary>
+    /// A status delivery as a publication (R9.5, R9.8, R15.2): the queued
+    /// announcements of this view-model that came after the status was
+    /// assigned go first, then the delivery holds the drain. It runs inside
+    /// the queued lifecycle delivery, outside the gate. A failure of the drain
+    /// that settles the status goes to the stream-fed route: an observer of a
+    /// dependent neither fails nor rolls back the transition, and the
+    /// disposal cleanup after Disposed still runs.
+    /// </summary>
+    private Action StatusPublication(Action deliver) => () =>
+    {
+        FlushAnnouncements();
+        ReactiveGraph.RunOperation(null, LibraryOperationKind.Publication, deliver, static run => run(), streamFed: true);
+    };
 }

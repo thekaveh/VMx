@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
 using VMx.Messages;
+using VMx.Reactive;
 
 namespace VMx.Services;
 
@@ -245,6 +246,13 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable, ISenderR
 
     private void DrainQueue()
     {
+        // R5.8: while native tracking is on, a delivery runs untracked, so an
+        // observer never records into the frame of the code that sent.
+        if (ReactiveGraph.NativeTracking && ReactiveGraph.IsTracking)
+        {
+            ReactiveGraph.Untracked(this, static hub => hub.DrainQueue());
+            return;
+        }
         var caller = Environment.CurrentManagedThreadId;
         var delivered = 0;
         var messageTypes = _developmentDiagnostics ? new HashSet<string>(StringComparer.Ordinal) : null;
