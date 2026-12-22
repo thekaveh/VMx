@@ -150,17 +150,19 @@ extension ComponentVMBase {
         if let node { ReactiveLibrary.commitNative([node], publication: true) }
     }
 
-    /// Releases the announcement nodes when the VM-local surface completes,
-    /// at the disposal (R15.3, R17.1): they are never bumped again, and no
-    /// new one is made. With the switch off there is nothing to release.
+    /// Releases the announcement nodes at the graph release and when the
+    /// VM-local surface completes, at the disposal (R15.3, R17.1): their
+    /// edges are removed, they are never bumped again, and no new one is
+    /// made. With the switch off there is nothing to release.
     func _releaseAnnouncementNodes() {
         guard Reactive.nativeTracking else { return }
         // The nodes are released after the lock.
-        _ = _reactiveLock.withLock { () -> [ReactiveVersion] in
+        let nodes = _reactiveLock.withLock { () -> [ReactiveVersion] in
             guard let state = _reactiveStorage else { return [] }
             state.announcementsReleased = true
             return state.announcements.removeAll()
         }
+        for node in nodes { node.release() }
     }
 }
 

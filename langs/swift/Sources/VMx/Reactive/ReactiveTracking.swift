@@ -27,6 +27,9 @@ final class ReactiveThread {
     /// frame (a lazy children factory that a getter runs). They are marked
     /// when the outermost evaluation returns (`ReactiveLibrary`).
     var deferredNative: [ReactiveVersion] = []
+    /// The reactions whose start or run is in progress, innermost last: a
+    /// reaction registered during one of them belongs to that run (R12.10).
+    var reactionRuns: [ReactiveReaction] = []
 
     private static let key = "dev.vmx.reactive.thread"
 
@@ -49,6 +52,15 @@ enum ReactiveConsumer {
         switch self {
         case .derived(let node): return node.index
         case .frame(let frame): return frame.index
+        }
+    }
+
+    /// True once the consumer keeps no reads: the graph release removed it
+    /// (R17.1), or a reaction stopped during its run (R12.4).
+    var dropsReads: Bool {
+        switch self {
+        case .derived(let node): return node.isReleased
+        case .frame(let frame): return !frame.keepsReads
         }
     }
 }
@@ -111,6 +123,7 @@ final class ReactiveTracker {
     /// the edges that the run did not renew (R5.2). A derived node's height is
     /// one more than its deepest source, or 1 with none (R6.8).
     func commit() {
+        if consumer.dropsReads || recorded.contains(where: \.isReleased) { dropReleased() }
         let old: [ReactiveNode]
         switch consumer {
         case .derived(let node):
@@ -123,6 +136,26 @@ final class ReactiveTracker {
         for source in old where !seen.contains(source.index) {
             source.unlink(consumer.index)
         }
+    }
+
+    /// R17.1, R17.2: a node that the graph release removed while the run read
+    /// it is not kept, and a consumer that was released or stopped during its
+    /// run keeps nothing (R12.4). Their edges are removed.
+    private func dropReleased() {
+        let all = consumer.dropsReads
+        var kept: [ReactiveNode] = []
+        var keptVersions: [UInt64] = []
+        for (node, version) in zip(recorded, versions) {
+            if all || node.isReleased {
+                node.unlink(consumer.index)
+                seen.remove(node.index)
+            } else {
+                kept.append(node)
+                keptVersions.append(version)
+            }
+        }
+        recorded = kept
+        versions = keptVersions
     }
 }
 

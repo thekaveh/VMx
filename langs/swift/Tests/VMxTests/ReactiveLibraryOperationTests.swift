@@ -212,7 +212,7 @@ final class ReactiveLibraryOperationTests: ReactiveNativeTestCase {
             })
         let host = ReactiveTestVM("host", hub: hub)
         let runs = ReactiveLog<Int>()
-        let effect = host.effect {
+        let effect = host.effectFrame {
             runs.append(1)
             hub.send(
                 PropertyChangedMessage(sender: sender, senderName: "sender", propertyName: "ping"))
@@ -238,7 +238,7 @@ final class ReactiveLibraryOperationTests: ReactiveNativeTestCase {
         pending.add(ComponentVM(name: "p1", hub: hub, dispatcher: immediate))
         let host = ReactiveTestVM("host", hub: hub)
         let runs = ReactiveLog<Int>()
-        let effect = host.effect {
+        let effect = host.effectFrame {
             runs.append(1)
             try? list.selectComponent(a)
             Reactive.activate(pending)

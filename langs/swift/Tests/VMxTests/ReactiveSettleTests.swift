@@ -138,7 +138,7 @@ final class ReactiveSettleTests: ReactiveTestCase {
         low = vm.computed("low") { x.read() + y.read() }
         vm.activate()
         // The reaction has a lower index than the command, and still runs after the raise.
-        let reaction = vm.effect { events.append("reaction:\(top.read())") }
+        let reaction = vm.effectFrame { events.append("reaction:\(top.read())") }
         let command = vm.command { events.append("raise") }
         XCTAssertEqual(try command.evaluate { x.read() > 0 }.get(), true)
         reaction.start()
@@ -320,7 +320,7 @@ final class ReactiveSettleTests: ReactiveTestCase {
         let x = vm.state("x", 1)
         let doubled = vm.memoNode { (_: Int?) in x.read() * 2 }
         var seen: [Int] = []
-        let effect = vm.effect { seen.append(doubled.read()) }
+        let effect = vm.effectFrame { seen.append(doubled.read()) }
         effect.start()
 
         try x.write(2)

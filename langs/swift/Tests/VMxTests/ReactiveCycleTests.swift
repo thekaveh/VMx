@@ -227,11 +227,11 @@ final class ReactiveCycleTests: ReactiveTestCase {
         let celsius = vm.state("celsius", 0.0)
         let fahrenheit = vm.state("fahrenheit", 32.0)
         var runs = 0
-        let toFahrenheit = vm.effect {
+        let toFahrenheit = vm.effectFrame {
             runs += 1
             fahrenheit.set(celsius.read() * 9 / 5 + 32)
         }
-        let toCelsius = vm.effect {
+        let toCelsius = vm.effectFrame {
             runs += 1
             celsius.set((fahrenheit.read() - 32) * 5 / 9)
         }

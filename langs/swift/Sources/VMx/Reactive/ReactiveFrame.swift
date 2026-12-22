@@ -1,6 +1,7 @@
 //
 // ReactiveFrame — the frames of commands and reactions at graph level (R6.6,
-// R9.2, R10.3). #2140 builds the commands and #2150 the reactions on them.
+// R9.2, R10.3). #2140 builds the commands on them; the reactions of a
+// view-model are in Reactions.swift.
 //
 import Foundation
 
@@ -16,6 +17,9 @@ class ReactiveFrame: ReactiveEntrySource {
     private(set) var sources: [ReactiveNode] = []
     /// The version of each source when the run first read it (R9.2).
     private(set) var sourceVersions: [UInt64] = []
+    /// Set by `release()` (R17.1): the frame keeps no source again, also
+    /// from a run in progress.
+    private(set) var isReleased = false
 
     init(owner: any ReactiveOwner, kind: String) {
         self.index = ReactiveGraph.shared.withLock { $0.nextIndex() }
@@ -48,6 +52,31 @@ class ReactiveFrame: ReactiveEntrySource {
         return old
     }
 
+    /// Forgets the sources and removes their edges to the frame (R6.6 b,
+    /// R12.4: a raise or a stop forgets the dependencies).
+    func forgetSources() {
+        for source in replaceSources([], versions: []) { source.unlink(index) }
+    }
+
+    /// Removes `node` from the sources, with its version: the graph release
+    /// of `node` (R17.1).
+    func dropSource(_ node: ReactiveNode) {
+        guard let position = sources.firstIndex(where: { $0 === node }) else { return }
+        sources.remove(at: position)
+        sourceVersions.remove(at: position)
+    }
+
+    /// False once the frame keeps no reads: after its release (R17.1). A run
+    /// in progress then commits none.
+    var keepsReads: Bool { !isReleased }
+
+    /// The graph release of the frame (R17.1): it forgets its sources and
+    /// records none again.
+    func release() {
+        isReleased = true
+        forgetSources()
+    }
+
     /// An entry of this frame, held with its owner while it is queued; `nil`
     /// once the owner is gone.
     func entry(_ kind: ReactiveEntry.Kind, deliver: @escaping () -> Void) -> ReactiveEntry? {
@@ -76,13 +105,15 @@ final class ReactiveCommandFrame: ReactiveFrame {
     }
 
     override func affected() -> ReactiveEntry? {
-        for source in replaceSources([], versions: []) { source.unlink(index) }
+        forgetSources()
         return entry(.raise, deliver: onRaise)
     }
 }
 
-/// The frame of an effect or a reaction: a settle that changes a node it read
-/// marks it dirty and queues one run (R6.6 c, R9.2).
+/// A graph-level reaction frame with no view-model lifecycle, for the tests
+/// of the graph core: a settle that changes a node it read marks it dirty
+/// and queues one run (R6.6 c, R9.2). A view-model's reactions are
+/// `ReactiveReaction`s.
 final class ReactiveReactionFrame: ReactiveFrame {
     private let body: () -> Void
     /// Set by a settle that changed a node the frame read; cleared before each

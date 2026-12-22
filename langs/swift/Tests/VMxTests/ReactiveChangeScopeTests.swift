@@ -76,7 +76,7 @@ final class ReactiveChangeScopeTests: ReactiveTestCase {
         let vm = ReactiveTestVM("runaway")
         let go = vm.state("go", false)
         let count = vm.state("count", 0)
-        let effect = vm.effect {
+        let effect = vm.effectFrame {
             if go.read() { count.set(count.read() + 1) }
         }
         effect.start()

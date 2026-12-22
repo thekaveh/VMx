@@ -62,6 +62,29 @@ enum ReactiveDrain {
         if let repeats = ended.overflow { report(repeats) }
     }
 
+    /// Runs `body`, the start of a reaction of `owner`, as one drain entry
+    /// (R12.9): synchronously at its call site, never queued, and untracked.
+    /// While it runs the drain counts as active, so its writes settle at once
+    /// and only append their entries, and the reaction is never re-entered
+    /// by its own write. When no drain or library publication was active and
+    /// no change scope is open, the queue is drained after `body`, bound to
+    /// `owner` (R19.11); otherwise the outer drain, publication or scope
+    /// delivers the entries.
+    static func runAsEntry(of owner: (any ReactiveOwner)?, _ body: () -> Void) {
+        guard ReactiveGraph.shared.withLock({ $0.beginEntry() }) else {
+            ReactiveTracking.untracked(body)
+            return
+        }
+        ReactiveTracking.untracked(body)
+        let drains = ReactiveThread.current.changeDepth == 0
+        // The displaced owner is released after the lock.
+        _ = ReactiveGraph.shared.withLock { state -> (any ReactiveOwner)? in
+            state.endEntry()
+            return drains ? state.setDrainOwner(owner) : nil
+        }
+        if drains { drain() }
+    }
+
     /// Reports an overflow (R9.6, §4.5): the entry names of R9.6 with their
     /// counts, most repeated first, at most ten.
     private static func report(_ repeats: [ReactiveRepetition]) {

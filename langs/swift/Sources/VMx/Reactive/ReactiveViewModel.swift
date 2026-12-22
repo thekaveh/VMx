@@ -57,6 +57,29 @@ final class ReactiveVMState {
     /// Set when the VM-local surface completed: the announcement nodes are
     /// released, and no new one is made (R15.3, R17.1).
     var announcementsReleased = false
+    /// The reactions and the other state of the graph release, made with the
+    /// switch on at the first reaction, signal or memo (ReactiveSequences.swift).
+    var reactionState: ReactiveReactionState?
+}
+
+/// The reactions of one view-model and what its graph release frees beyond
+/// its registered nodes (R12, R17.1). Every field is read and written under
+/// the view-model's `_reactiveLock`.
+final class ReactiveReactionState {
+    /// The reactions, in index order (R3.5). A forwarding decorator's
+    /// reactions are on its identity (R3.8).
+    var reactions: [ReactiveReaction] = []
+    /// The reaction scope is open (R12.1). The first reaction takes it from
+    /// the lifecycle, and the sequences keep it while there are reactions.
+    var scopeOpen = false
+    /// From the destruct pause to the stop of the constructed-kind reactions
+    /// (R13.2 step 2).
+    var paused = false
+    /// The frames of the command helpers, which #2140 fills; the graph
+    /// release forgets them (R10, R17.1).
+    var commandFrames: [ReactiveFrame] = []
+    /// The nodes of the signals and memos, held weakly (R3.6).
+    var privateNodes: [ReactiveWeak<ReactiveNode>] = []
 }
 
 /// A bound computed: its name, its node and its invalidation node (R3.2,
@@ -134,14 +157,20 @@ extension ComponentVMBase {
     }
 
     /// Starts the disposal (R13.3 step 1). From here this view-model is not
-    /// activated, and a signal, memo or wrapper first created or bound is
-    /// released (R3.4, R4.3). Each `dispose()` of the library calls it before
-    /// it disposes anything, also when a membership transaction defers the
-    /// rest of a container's disposal. Inside an evaluation frame it traps
-    /// first, so `dispose()` changes nothing there (R5.7, R16.7).
-    func _startReactiveDisposal() {
+    /// activated, no reaction of it runs, starts or registers, and a signal,
+    /// memo or wrapper first created or bound is released (R3.4, R4.3,
+    /// R12.2). Each `dispose()` of the library calls it before it disposes
+    /// anything, also when a membership transaction defers the rest of a
+    /// container's disposal. Inside an evaluation frame it traps first, so
+    /// `dispose()` changes nothing there (R5.7, R16.7). Returns whether there
+    /// are reactions to tear down (R13.3 step 2).
+    @discardableResult
+    func _startReactiveDisposal() -> Bool {
         ReactiveLibrary.trap("dispose()")
-        _reactiveLock.withLock { _reactiveFlags.disposalStarted = true }
+        return _reactiveLock.withLock {
+            _reactiveFlags.disposalStarted = true
+            return _reactiveStorage?.reactionState?.reactions.isEmpty == false
+        }
     }
 
     /// The state, created now when there is none. Call under `_reactiveLock`.
@@ -150,6 +179,16 @@ extension ComponentVMBase {
         let state = ReactiveVMState()
         _reactiveStorage = state
         return state
+    }
+
+    /// The reaction state, created now when there is none. Call under
+    /// `_reactiveLock`.
+    func _reactionStateLocked() -> ReactiveReactionState {
+        let state = _reactiveStateLocked()
+        if let reactions = state.reactionState { return reactions }
+        let reactions = ReactiveReactionState()
+        state.reactionState = reactions
+        return reactions
     }
 
     // ── Binding (R3.1, R3.2, R3.5, §4.5) ────────────────────────────────
@@ -367,7 +406,9 @@ extension ComponentVMBase {
         let owner = registrationOwner("signal()")
         let node = ReactiveSource(
             .signal, owner: owner, name: "signal", initial: initial, equality: equality)
-        return Signal(node, releasedOwner: owner as? ReactiveReleasedOwner)
+        let released = owner as? ReactiveReleasedOwner
+        if released == nil { keepPrivateNodes([node]) }
+        return Signal(node, releasedOwner: released)
     }
 
     private func makeMemo<Value>(
@@ -380,7 +421,23 @@ extension ComponentVMBase {
             invalidation.read()
             return evaluate(previous)
         }
-        return Memo(
-            node, invalidation: invalidation, releasedOwner: owner as? ReactiveReleasedOwner)
+        let released = owner as? ReactiveReleasedOwner
+        if released == nil { keepPrivateNodes([node, invalidation]) }
+        return Memo(node, invalidation: invalidation, releasedOwner: released)
+    }
+
+    /// Keeps `nodes`, a signal's or a memo's, weakly for the graph release
+    /// (R3.6, R17.1). The released entries are dropped here. With the switch
+    /// off there is no graph release, so nothing is kept.
+    private func keepPrivateNodes(_ nodes: [ReactiveNode]) {
+        guard Reactive.nativeTracking else { return }
+        // The live nodes are returned, so their strong references are
+        // released after the lock.
+        _ = _reactiveLock.withLock { () -> [ReactiveNode] in
+            let state = _reactionStateLocked()
+            let live = state.privateNodes.compactMap(\.object)
+            state.privateNodes = (live + nodes).map { ReactiveWeak(object: $0) }
+            return live
+        }
     }
 }
