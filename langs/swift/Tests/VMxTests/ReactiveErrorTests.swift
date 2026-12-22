@@ -291,7 +291,7 @@ final class ReactiveErrorTests: ReactiveTestCase {
 
     // Left out (prototype: errors): a lifecycle call inside a computed needs the
     // library operations of phase 3 (#2130), `member()` the members of phase 5,
-    // a predicate that reads false the commands of phase 4 (#2140), a model
-    // assignment the library mutations of phase 3, and failing effect runs and
-    // handlers the reactions of phase 6 (#2150); Swift closures cannot throw.
+    // a model assignment the library mutations of phase 3, and failing effect
+    // runs and handlers the reactions of phase 6 (#2150); Swift closures cannot
+    // throw. A predicate that reads false is in ReactiveCommandTests (phase 4).
 }

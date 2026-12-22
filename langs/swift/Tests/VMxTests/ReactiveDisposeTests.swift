@@ -8,11 +8,9 @@
 // view-model alive (R17.1, R17.2), shown with `weak var` probes (§4.7).
 // Ports the cases of the prototype's `dispose.test.ts`,
 // `attack-r1-dispose.test.ts` and `attack-r2-dispose.test.ts`; each test
-// names the rules it checks and the case it ports.
-//
-// The command parts of `dispose.test.ts` cases 1 and 4 and of DD2 need the
-// tracked command predicates and the helper commands of phase 4 (#2140), so
-// they are left out until it lands.
+// names the rules it checks and the case it ports. The command parts of
+// `dispose.test.ts` cases 1 and 4 and of DD2 turn tracked predicates on too
+// (phase 4, #2140).
 //
 import Combine
 import XCTest
@@ -79,10 +77,15 @@ final class ReactiveDisposeTests: ReactiveNativeTestCase {
     // ── The dispose order (dispose.test.ts) ─────────────────────────────
 
     func testR13_3_theTeardownsComeFirstThenTheMembersDisposedTheHookAndTheResources() throws {
-        // R13.3 steps 2 to 9; ports dispose.test.ts case 1 (the command
-        // part waits for phase 4, #2140)
+        // R10.9, R13.3 steps 2 to 9; ports dispose.test.ts case 1
+        var switches = ReactiveSwitches()
+        switches.turnOn()
+        defer { switches.restore() }
         var log: [String] = []
         let owner = Host("owner", hub: hub)
+        let command = owner.relayCommand({})
+        let commandEnd = command.canExecuteChanged.sink(
+            receiveCompletion: { _ in log.append("command:disposed") }, receiveValue: {})
         let member = try owner.member(Host("member", hub: hub))
         member.onDispose = { log.append("member:dispose") }
         owner.whileConstructed { () -> (() -> Void)? in { log.append("teardown:a") } }
@@ -101,8 +104,9 @@ final class ReactiveDisposeTests: ReactiveNativeTestCase {
             log,
             [
                 "teardown:b", "teardown:a", "Disposed:member", "member:dispose", "Disposed:owner",
-                "onDispose", "own:last", "own:first", "streams",
+                "onDispose", "own:last", "own:first", "command:disposed", "streams",
             ])
+        commandEnd.cancel()
         streams.cancel()
         statuses.cancel()
     }
@@ -161,16 +165,21 @@ final class ReactiveDisposeTests: ReactiveNativeTestCase {
     }
 
     func testR17_2_aDisposedViewModelIsReleasedWhileItsFormerSourcesKeepChanging() throws {
-        // R17.1, R17.2; ports dispose.test.ts case 4 (the command part waits
-        // for phase 4, #2140)
+        // R10.9, R17.1, R17.2; ports dispose.test.ts case 4
+        var switches = ReactiveSwitches()
+        switches.turnOn()
+        defer { switches.restore() }
         final class Reader: ComponentVM {
             let settings: Settings
             @Computed(\Reader.labelValue) var label: String
             var shade: Memo<String>!
+            var command: RelayCommand!
 
             init(settings: Settings, hub: MessageHubProtocol) {
                 self.settings = settings
                 super.init(name: "reader", hub: hub, dispatcher: ImmediateDispatcher.shared)
+                command = relayCommand(
+                    {}, canExecute: { [unowned self] in self.settings.theme != "x" })
                 shade = memo { [unowned self] _ in "\(self.settings.theme)!" }
                 effect { [unowned self] in _ = self.settings.theme }
                 reaction({ [unowned self] in self.settings.theme }, { _, _ in }, alive: true)
@@ -182,8 +191,10 @@ final class ReactiveDisposeTests: ReactiveNativeTestCase {
         let released = try probe { () -> Reader in
             let reader = Reader(settings: settings, hub: hub)
             try reader.construct()
+            XCTAssertTrue(reader.command.canExecute())
             settings.theme = "dark"
             XCTAssertEqual(reader.label, "dark!dark")
+            XCTAssertTrue(reader.command.canExecute())
             reader.dispose()
             return reader
         }
@@ -318,36 +329,57 @@ final class ReactiveDisposeTests: ReactiveNativeTestCase {
     }
 
     func testR17_2_aDisposedViewModelThatReadLongLivedObjectsIsReleased() throws {
-        // R15.1, R15.3, R17.2; ports attack-r2-dispose.test.ts DD2 (the
-        // `canExecute()` part waits for phase 4, #2140)
+        // R10.7, R15.1, R15.3, R17.2; ports attack-r2-dispose.test.ts DD2
+        var switches = ReactiveSwitches()
+        switches.turnOn()
+        defer { switches.restore() }
+        final class Online: ComponentVM {
+            @Observed var online = true
+            private(set) var save: RelayCommand!
+
+            init(hub: MessageHubProtocol) {
+                super.init(name: "settings", hub: hub, dispatcher: ImmediateDispatcher.shared)
+                save = relayCommand({}, canExecute: { [unowned self] in online })
+            }
+        }
         final class Summary: ComponentVM {
             let common: ExpandableState
             let other: ExpandableState
+            let settings: Online
             @Computed(\Summary.summaryValue) var summary: String
 
-            init(common: ExpandableState, other: ExpandableState, hub: MessageHubProtocol) {
+            init(
+                common: ExpandableState, other: ExpandableState, settings: Online,
+                hub: MessageHubProtocol
+            ) {
                 self.common = common
                 self.other = other
+                self.settings = settings
                 super.init(name: "item", hub: hub, dispatcher: ImmediateDispatcher.shared)
                 effect { [unowned self] in _ = summary }
             }
 
             private var summaryValue: String {
-                "\(common.isExpanded)/\(Reactive.read(other, "isExpanded") { other.isExpanded })"
+                "\(common.isExpanded)/\(Reactive.read(other, "isExpanded") { other.isExpanded })/"
+                    + "\(settings.save.canExecute())"
             }
         }
         let common = ExpandableState()
         let other = ExpandableState()
+        let settings = Online(hub: hub)
+        try settings.construct()
         let released = try probe { () -> Summary in
-            let item = Summary(common: common, other: other, hub: hub)
+            let item = Summary(common: common, other: other, settings: settings, hub: hub)
             try item.construct()
-            XCTAssertEqual(item.summary, "false/false")
+            XCTAssertEqual(item.summary, "false/false/true")
             item.dispose()
             return item
         }
         for _ in 0..<3 {
             common.toggleExpansion()
             other.toggleExpansion()
+            settings.online.toggle()
+            _ = settings.save.canExecute()
         }
         XCTAssertNil(released())
     }

@@ -14,6 +14,11 @@ import Combine
 // - dispose() makes the composite inert and is idempotent (spec §8.4,
 //   ADR-0134): it releases the inner subscriptions, notifies once, and
 //   completes canExecuteChanged. The inner commands stay owned by their creator.
+// - Registered reactive state (phase 4, behind the internal switch): the
+//   composite has no predicate and no frame of its own; a canExecute() or
+//   blockedReason() call inside a frame records its raise node (R10.7,
+//   R10.8). execute() and dispose() trap inside an evaluation frame and run
+//   untracked (R5.7).
 //
 import Foundation
 
@@ -29,12 +34,18 @@ public final class CompositeCommand: Command, ReasonedCommand {
 
     // The disposal re-reads below follow a call-out that may dispose this wrapper.
     public func canExecute() -> Bool {
+        let tracked = Reactive.trackedPredicates
+        defer { if tracked { changes._recordRaise() } }
         guard !disposal.isDisposed else { return false }
         for c in inners where c.canExecute() { return !disposal.isDisposed }
         return false
     }
 
     public func execute() {
+        ReactiveLibrary.trapping("execute()", .call) { executeNow() }
+    }
+
+    private func executeNow() {
         // A child may dispose the composite; no later child runs once disposal
         // is observed (spec §8.4, ADR-0134).
         for c in inners {
@@ -46,6 +57,8 @@ public final class CompositeCommand: Command, ReasonedCommand {
     /// The first non-nil inner reason in child order, reported only while every child is blocked
     /// (spec §8.1, ADR-0331, CMDD-022). Nil once disposed, before any inner command is read.
     public func blockedReason() -> String? {
+        let tracked = Reactive.trackedPredicates
+        defer { if tracked { changes._recordRaise() } }
         guard !disposal.isDisposed, !canExecute() else { return nil }
         for c in inners {
             // A child's reason function may dispose the composite: stop reading the children then.
@@ -65,7 +78,9 @@ public final class CompositeCommand: Command, ReasonedCommand {
     /// the inner subscriptions, notifies once, and completes
     /// `canExecuteChanged`; the inner commands stay owned by their creator.
     public func dispose() {
-        _ = disposal.markDisposed()
-        changes.close()
+        ReactiveLibrary.trapping("dispose()", .call) {
+            _ = disposal.markDisposed()
+            changes.close()
+        }
     }
 }

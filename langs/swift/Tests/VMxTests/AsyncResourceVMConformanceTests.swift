@@ -141,7 +141,7 @@ private func makeAsyncResourceVM<Value>(
     )
 }
 
-final class AsyncResourceVMConformanceTests: XCTestCase {
+class AsyncResourceVMConformanceTests: XCTestCase {
     /// ARES-001 — construction hint.
     func testAres001ConstructionHint() {
         let plain = makeAsyncResourceVM(loader: { 1 })

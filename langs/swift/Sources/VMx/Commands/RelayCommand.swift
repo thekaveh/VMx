@@ -22,11 +22,14 @@ import Combine
 // - Triggers are additive across `.triggers(...)` calls.
 //
 // The state and its disposal rules live in `RelayCore`, which `RelayCommandOf` shares.
+// - Registered reactive state (phase 4, behind the internal switch): the predicate is tracked
+//   (R10.2, `RelayCore`). `execute()` and `dispose()` are library operations: inside an evaluation
+//   frame they trap, and they run untracked (R5.7).
 //
 import Foundation
 
 public final class RelayCommand: Command, ReasonedCommand {
-    private let core: RelayCore<Void>
+    let core: RelayCore<Void>
     private let errorsSubject = PassthroughSubject<Error, Never>()
 
     public convenience init(
@@ -39,13 +42,16 @@ public final class RelayCommand: Command, ReasonedCommand {
 
     /// With `concurrentDelivery`, `canExecuteChanged` goes through a
     /// `VMxConcurrentSubject` (see `RelayCore`). `FormVM` uses it for its
-    /// approve and deny commands (ADR-0174 §2.3).
+    /// approve and deny commands (ADR-0174 §2.3). With `untrackedPredicate`
+    /// the predicate runs untracked and keeps no dependency set: the library
+    /// commands of R10.10.
     init(
         task: (() -> Void)?,
         predicate: (() -> Bool)?,
         triggers: [AnyPublisher<Void, Never>],
         concurrentDelivery: Bool,
-        blockedReason: (() -> String?)? = nil
+        blockedReason: (() -> String?)? = nil,
+        untrackedPredicate: Bool = false
     ) {
         let coreTask: ((()) -> Void)?
         if let body = task {
@@ -70,7 +76,8 @@ public final class RelayCommand: Command, ReasonedCommand {
             predicate: corePredicate,
             triggers: triggers,
             concurrentDelivery: concurrentDelivery,
-            blockedReason: coreReason
+            blockedReason: coreReason,
+            slot: untrackedPredicate ? .untracked : .tracked
         )
     }
 
@@ -85,7 +92,7 @@ public final class RelayCommand: Command, ReasonedCommand {
     }
 
     public func execute() {
-        core.execute(())
+        ReactiveLibrary.trapping("execute()", .call) { core.execute(()) }
     }
 
     public var canExecuteChanged: AnyPublisher<Void, Never> {
@@ -113,9 +120,21 @@ public final class RelayCommand: Command, ReasonedCommand {
 
     /// Idempotent. Subsequent calls are a no-op.
     public func dispose() {
+        ReactiveLibrary.trapping("dispose()", .call) { disposeNow() }
+    }
+
+    /// The disposal, which a library getter calls on a command that it built after its owner's
+    /// disposal: the getter may run inside a computed, and the new command has no listener.
+    func disposeNow() {
         guard core.dispose() else { return }
         errorsSubject.send(completion: .finished)
     }
+
+    /// The number of nodes in the dependency set (R10.2), for tests.
+    var dependencyCount: Int { core._dependencyCount }
+
+    /// False for a library command (R10.10), for tests.
+    var tracksPredicate: Bool { core._tracksPredicate }
 
     /// Entrypoint for the immutable builder.
     public static func builder() -> RelayCommandBuilder {

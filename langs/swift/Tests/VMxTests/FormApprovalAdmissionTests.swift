@@ -199,7 +199,7 @@ private final class TryApprovalRun: @unchecked Sendable {
     }
 }
 
-final class FormApprovalAdmissionTests: XCTestCase {
+class FormApprovalAdmissionTests: XCTestCase {
     private var cancellables: Set<AnyCancellable> = []
 
     override func tearDown() {

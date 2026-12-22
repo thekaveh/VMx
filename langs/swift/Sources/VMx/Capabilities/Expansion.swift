@@ -181,14 +181,15 @@ public final class ExpandableState: Expandable, Collapsible, ExpansionTogglable 
         predicate: @escaping () -> Bool,
         task: @escaping () -> Void
     ) -> RelayCommand {
-        var builder = RelayCommand.builder().predicate(predicate).task(task)
+        var builder = RelayCommand.builder().predicate(predicate).task(task).untrackedPredicate()
         if !disposed {
             builder = builder.triggers(
                 isExpandedChanged.map { _ in () }.eraseToAnyPublisher()
             )
         }
         let command = builder.build()
-        if disposed { command.dispose() }
+        // The getter may run inside a computed, where `dispose()` traps (R5.7).
+        if disposed { command.disposeNow() }
         return command
     }
 }

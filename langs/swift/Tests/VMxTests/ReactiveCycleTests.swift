@@ -1,7 +1,8 @@
 //
 // Cycles of the reactive graph core (R16.8, §6 question 18): the prototype's
 // `attack-r1-cycles`, `attack-r2-cycles` and `errors` cycle cases at graph
-// level, and the Swift rule for plain reads (#2120).
+// level, and the Swift rule for plain reads (#2120); C1 and CC3 close their
+// cycles through a command predicate (phase 4, #2140).
 //
 // A plain read that closes a cycle traps when the node has no last value
 // (R16.8), and so does a plain read of a node in error state outside every
@@ -249,6 +250,84 @@ final class ReactiveCycleTests: ReactiveTestCase {
         XCTAssertEqual(overflows.all.count, 0)
     }
 
-    // Left out (prototype: attack-r1-cycles C1, attack-r2-cycles CC3): cycles
-    // through a command predicate need the commands of phase 4 (#2140).
+    // ── Cycles through a command predicate (phase 4, #2140) ─────────────
+
+    func testACycleBetweenAComputedAndACommandPredicateFailsBothWithTheCycleError() throws {
+        // R10.4, R16.8 (Swift); ports attack-r1-cycles.test.ts C1. A plain
+        // read needs a last value (R16.8), so the cycle closes after a first
+        // evaluation.
+        var switches = ReactiveSwitches()
+        switches.turnOn()
+        defer { switches.restore() }
+        final class Sharer: ComponentVM {
+            @Observed var enabled = false
+            @Computed(\Sharer.showsShareValue) var showsShare: Bool
+            private(set) var shareCommand: RelayCommand!
+
+            init(hub: MessageHubProtocol) {
+                super.init(name: "sharer", hub: hub, dispatcher: ImmediateDispatcher.shared)
+                shareCommand = relayCommand(
+                    {}, canExecute: { [unowned self] in enabled && showsShare })
+            }
+
+            private var showsShareValue: Bool { shareCommand.canExecute() }
+
+            func showsShareThrowing() throws -> Bool {
+                try Reactive.read(\Sharer._showsShare, on: self)
+            }
+        }
+        let vm = keep(Sharer(hub: MessageHub()))
+        Reactive.activate(vm)
+        XCTAssertFalse(vm.showsShare)
+
+        vm.enabled = true
+        assertCycle(try vm.showsShareThrowing())
+        XCTAssertFalse(vm.shareCommand.canExecute(), "the predicate frame failed too")
+        vm.enabled = false
+        XCTAssertFalse(try vm.showsShareThrowing(), "the cycle opened")
+    }
+
+    func testACycleClosedThroughAParameterizedPredicateSurfacesAndRecovers() throws {
+        // R10.2, R16.8 (Swift); ports attack-r2-cycles.test.ts CC3
+        var switches = ReactiveSwitches()
+        switches.turnOn()
+        defer { switches.restore() }
+        final class Row: ComponentVM {
+            @Observed var locked = false
+            @Observed var looped = false
+        }
+        final class Listing: ComponentVM {
+            let row: Row
+            @Computed(\Listing.canRemoveValue) var canRemove: Bool
+            private(set) var remove: RelayCommandOf<Row>!
+
+            init(row: Row, hub: MessageHubProtocol) {
+                self.row = row
+                super.init(name: "listing", hub: hub, dispatcher: ImmediateDispatcher.shared)
+                remove = relayCommandOf(
+                    { _ in },
+                    canExecute: { [unowned self] row in !row.locked && (!row.looped || canRemove) })
+            }
+
+            private var canRemoveValue: Bool { remove.canExecute(row) }
+
+            func canRemoveThrowing() throws -> Bool {
+                try Reactive.read(\Listing._canRemove, on: self)
+            }
+        }
+        let hub = MessageHub()
+        let row = keep(Row(name: "row", hub: hub, dispatcher: ImmediateDispatcher.shared))
+        let listing = keep(Listing(row: row, hub: hub))
+        Reactive.activate(listing)
+        XCTAssertTrue(listing.canRemove)
+
+        row.looped = true
+        assertCycle(try listing.canRemoveThrowing())
+        let names = reactiveHubLog(hub)
+        row.looped = false
+        XCTAssertTrue(try listing.canRemoveThrowing())
+        XCTAssertEqual(names.take().filter { $0.hasPrefix("listing.") }, ["listing.canRemove"])
+        row.locked = true
+        XCTAssertFalse(listing.canRemove)
+    }
 }

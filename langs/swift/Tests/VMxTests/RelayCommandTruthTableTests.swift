@@ -22,7 +22,7 @@ private struct TruthTableFixture: Decodable {
     let cases: [Case]
 }
 
-final class RelayCommandTruthTableTests: XCTestCase {
+class RelayCommandTruthTableTests: XCTestCase {
 
     /// CMD-007 — Command truth-table matches fixture.
     func testCmd007TruthTableMatchesFixture() throws {

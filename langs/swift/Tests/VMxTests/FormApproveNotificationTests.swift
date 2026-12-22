@@ -53,7 +53,7 @@ private let rejectsBad: [String: (String) -> String?] = [
     "model": { $0 == "bad" ? "bad model" : nil }
 ]
 
-final class FormApproveNotificationTests: XCTestCase {
+class FormApproveNotificationTests: XCTestCase {
     private var cancellables: Set<AnyCancellable> = []
 
     override func tearDown() {
