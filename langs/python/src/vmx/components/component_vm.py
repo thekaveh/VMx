@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING, Generic, TypeVar, overload
 
 from typing_extensions import deprecated
 
+from vmx._reactive import native as _native
 from vmx._renamed_keywords import UNSET, _Unset, resolve_required
-from vmx.components.base import _ComponentVMBase
+from vmx.components.base import _ComponentVMBase, _notify_committed
 from vmx.components.protocols import ViewModelType
 from vmx.messages.protocols import Message
 from vmx.services.dispatcher import Dispatcher
@@ -27,6 +29,23 @@ M = TypeVar("M")
 def _empty_hint(_model: object) -> str:
     """Default modeled hinter: an empty hint, as the builders default (spec/10 §4)."""
     return ""
+
+
+def _republish_model(vm: _ComponentVMBase) -> None:
+    """The explicit republish of the model (spec/05 §3.3).
+
+    While native tracking is on, it is one library mutation that commits
+    ``model`` and ``modeled_hint`` before the helper delivers (R5.7, R15.2).
+    """
+    if not _native.active:
+        vm._notify_property_changed("model")
+        return
+
+    def republish() -> None:
+        _native.commit(vm, "model", "modeled_hint")
+        _notify_committed(vm, "model")
+
+    _native.run("republish_model()", republish)
 
 
 # ---------------------------------------------------------------------------
@@ -206,24 +225,34 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
     def type(self) -> ViewModelType:
         return self._vm_type
 
+    # model and modeled_hint are native nodes of registered reactive state (R15.1).
+
     @property
     def model(self) -> M:
         """The current model value."""
+        if _native.active:
+            _native.track(self, "model")
         return self._model
 
     @model.setter
     def model(self, value: M) -> None:
         """Set the model, emitting PropertyChangedMessage only on actual change."""
+        # R5.7, R15.2: a library mutation while native tracking is on.
+        if _native.active:
+            _native.run("model assignment", partial(self._set_model, value))
+            return
         self._set_model(value)
 
     @property
     def modeled_hint(self) -> str:
         """Derived hint computed from the current model via modeled_hinter."""
+        if _native.active:
+            _native.track(self, "modeled_hint")
         return self._modeled_hint
 
     def republish_model(self) -> None:
         """Republish the retained model without running assignment work."""
-        self._notify_property_changed("model")
+        _republish_model(self)
 
     def _set_model(self, value: M) -> None:
         """Apply terminal- and equality-guarded update per spec/05-component-vm.md."""
@@ -239,6 +268,12 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
         new_hint = self._modeled_hinter(value)
         self._model_generation += 1
         generation = self._model_generation
+        # R15.2: both native nodes commit at their joint assignment (ADR-0282), before
+        # the model send; the helper calls below commit nothing more.
+        if _native.active:
+            _native.commit(
+                self, "model", *(("modeled_hint",) if new_hint != self._modeled_hint else ())
+            )
         self._model = value
         self._modeled_hint = new_hint
 
@@ -254,13 +289,13 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
                 if first_error is None:
                     first_error = error
 
-        hold(lambda: self._notify_property_changed("model"))
+        hold(lambda: _notify_committed(self, "model"))
         # A nested assignment already published the newer hint and callback, so this
         # outer call stops here (CVM-013).
         if generation == self._model_generation:
             if self._modeled_hint != self._published_hint:
                 self._published_hint = self._modeled_hint
-                hold(lambda: self._notify_property_changed("modeled_hint"))
+                hold(lambda: _notify_committed(self, "modeled_hint"))
             if self._on_model_changed_cb is not None:
                 callback = self._on_model_changed_cb
                 hold(lambda: callback(value))

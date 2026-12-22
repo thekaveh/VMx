@@ -10,15 +10,17 @@ import dataclasses
 import logging
 from collections.abc import Awaitable, Callable
 from enum import Enum
+from functools import partial
 from threading import RLock
 from typing import Final, Generic, Literal, TypeAlias, TypeVar
 
 from vmx._asyncio_runner import post_to_loop
 from vmx._disposal import _run_disposal_steps
+from vmx._reactive import native as _native
 from vmx._subscriber_failures import log_stream_fed_failure
 from vmx.commands.async_relay_command import AsyncRelayCommand
 from vmx.commands.relay_command import RelayCommand
-from vmx.components.base import _ComponentVMBase
+from vmx.components.base import _ComponentVMBase, _notify_committed
 from vmx.components.protocols import ViewModelType
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.messages.protocols import Message
@@ -230,8 +232,17 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
     def type(self) -> ViewModelType:
         return ViewModelType.COMPONENT
 
+    # state is a native node of registered reactive state (R15.1). It commits
+    # where it is stored, before any user callback runs (R15.2). The intents are
+    # coroutine functions: a call inside a frame only makes a coroutine, which
+    # changes nothing until it is awaited, so they get no refusal. Each state
+    # publication is its own library mutation, as cancel() and reset() are; its
+    # drain failure goes to the stream-fed route, as the intents' publications do.
+
     @property
     def state(self) -> AsyncResourceState[T]:
+        if _native.active:
+            _native.track(self, "state")
         return self._state
 
     @property
@@ -264,6 +275,12 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
         await self._start(_StartIntent.ENSURE_LOADED)
 
     def cancel(self) -> None:
+        if _native.active:
+            _native.run("cancel()", self._cancel, stream_fed=True)
+            return
+        self._cancel()
+
+    def _cancel(self) -> None:
         with self._resource_gate:
             operation = self._operation
             if not self._can_cancel() or operation is None:
@@ -272,6 +289,8 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
             identity = self._operation_identity
             self._operation = None
             self._state = operation.baseline
+            if _native.active:
+                _native.commit(self, "state")
         self._cancel_operation(operation)
         # Cancel the old wrappers before rollback observers can admit new work.
         for command in (self._load_command, self._reload_command):
@@ -290,6 +309,12 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
 
         Silent no-op from Idle and after dispose. Never calls the loader.
         """
+        if _native.active:
+            _native.run("reset()", self._reset, stream_fed=True)
+            return
+        self._reset()
+
+    def _reset(self) -> None:
         with self._resource_gate:
             if self._is_inert() or self._state.status is AsyncResourceStatus.IDLE:
                 return
@@ -301,6 +326,8 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
             idle: AsyncResourceIdle[T] = AsyncResourceIdle()
             self._stable_state = idle
             self._state = idle
+            if _native.active:
+                _native.commit(self, "state")
         if operation is not None:
             self._cancel_operation(operation)
         # Cancel the old wrappers before the Idle publication can admit new work.
@@ -395,6 +422,8 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
             if admitted:
                 self._operation = operation
                 self._state = loading
+                if _native.active:
+                    _native.commit(self, "state")
         if not admitted:
             self._cancel_operation(operation)
             return
@@ -435,6 +464,8 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
             identity = self._operation_identity
             self._operation = None
             self._state = operation.baseline
+            if _native.active:
+                _native.commit(self, "state")
         try:
             self._publish_state(identity, operation.baseline)
         except BaseException:
@@ -475,6 +506,8 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
                     failed = AsyncResourceError(error)
                 self._stable_state = failed
                 self._state = failed
+                if _native.active:
+                    _native.commit(self, "state")
             self._publish_state(operation.identity, failed)
             return
 
@@ -490,6 +523,9 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
                 previous = _value_of(self._stable_state)
                 self._stable_state = ready
                 self._state = ready
+                # R15.2: committed where it is stored, before the cleanup runs.
+                if _native.active:
+                    _native.commit(self, "state")
         if not admitted:
             self._cleanup(value)
             return
@@ -532,6 +568,12 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
         self._on_operation_loop(operation, lambda: self._register_on_owner(operation))
 
     def _publish_state(self, identity: int, state: AsyncResourceState[T]) -> None:
+        if _native.active:
+            _native.run(None, partial(self._publish_state_now, identity, state), stream_fed=True)
+            return
+        self._publish_state_now(identity, state)
+
+    def _publish_state_now(self, identity: int, state: AsyncResourceState[T]) -> None:
         def publish(action: Callable[[], None]) -> None:
             with self._resource_gate:
                 if (
@@ -545,7 +587,8 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
             action()
 
         _run_disposal_steps(
-            lambda: publish(lambda: self._notify_property_changed("state")),
+            # The state committed where it was stored (R15.2).
+            lambda: publish(lambda: _notify_committed(self, "state")),
             lambda: publish(self._load_command.raise_can_execute_changed),
             lambda: publish(self._reload_command.raise_can_execute_changed),
             lambda: publish(self._cancel_command.raise_can_execute_changed),
