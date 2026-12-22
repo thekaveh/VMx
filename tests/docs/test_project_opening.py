@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import re
 import shutil
+import struct
+import zlib
 from pathlib import Path
 from statistics import median
 
 import pytest
-from PIL import Image
 from scripts.docs import build_docs
 from scripts.docs.check_docs import check_project_opening
 from scripts.docs.manifest import load_manifest
@@ -292,34 +293,61 @@ def test_readme_centers_badge_groups_and_uses_unnumbered_contents() -> None:
     assert "## 0. Contents" not in readme
 
 
+def _read_png_rgb(path: Path) -> list[list[tuple[int, ...]]]:
+    """Decode an 8-bit RGB PNG without interlacing into rows of pixels, with stdlib only."""
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    header, compressed, pos = b"", bytearray(), 8
+    while pos < len(data):
+        length, kind = struct.unpack(">I4s", data[pos : pos + 8])
+        if kind == b"IHDR":
+            header = data[pos + 8 : pos + 8 + length]
+        elif kind == b"IDAT":
+            compressed += data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+    width, height, depth, color, _, _, interlace = struct.unpack(">IIBBBBB", header)
+    assert (depth, color, interlace) == (8, 2, 0), "only 8-bit RGB without interlacing is read"
+    stride, raw = width * 3, zlib.decompress(compressed)
+    rows: list[list[tuple[int, ...]]] = []
+    previous = bytes(stride)
+    for y in range(height):
+        start = y * (stride + 1)
+        kind, line = raw[start], bytearray(raw[start + 1 : start + 1 + stride])
+        assert kind <= 4, f"unknown PNG filter {kind}"
+        for i in range(stride):
+            left = line[i - 3] if i >= 3 else 0
+            up = previous[i]
+            upper_left = previous[i - 3] if i >= 3 else 0
+            if kind == 4:
+                estimate = left + up - upper_left
+                distances = [abs(estimate - left), abs(estimate - up), abs(estimate - upper_left)]
+                predictor = (left, up, upper_left)[distances.index(min(distances))]
+            else:
+                predictor = (0, left, up, (left + up) // 2)[kind]
+            line[i] = (line[i] + predictor) & 0xFF
+        rows.append([tuple(line[x : x + 3]) for x in range(0, stride, 3)])
+        previous = bytes(line)
+    return rows
+
+
 def test_project_poster_has_dark_edge_to_edge_canvas() -> None:
-    with Image.open(ROOT / "assets/vmx-poster.png") as poster:
-        poster = poster.convert("RGB")
-        assert poster.size == (1600, 900)
-        width, height = poster.size
-        pixels = poster.load()
-        edge_pixels = [
-            *(pixels[x, 0] for x in range(width)),
-            *(pixels[x, height - 1] for x in range(width)),
-            *(pixels[0, y] for y in range(height)),
-            *(pixels[width - 1, y] for y in range(height)),
-        ]
-        band_width = 16
-        border_band = [
-            pixels[x, y]
-            for y in range(height)
-            for x in range(width)
-            if x < band_width
-            or x >= width - band_width
-            or y < band_width
-            or y >= height - band_width
-        ]
-        corners = [
-            pixels[0, 0],
-            pixels[width - 1, 0],
-            pixels[0, height - 1],
-            pixels[width - 1, height - 1],
-        ]
+    rows = _read_png_rgb(ROOT / "assets/vmx-poster.png")
+    width, height = len(rows[0]), len(rows)
+    assert (width, height) == (1600, 900)
+    edge_pixels = [
+        *rows[0],
+        *rows[height - 1],
+        *(row[0] for row in rows),
+        *(row[width - 1] for row in rows),
+    ]
+    band_width = 16
+    border_band = [
+        pixel
+        for y, row in enumerate(rows)
+        for x, pixel in enumerate(row)
+        if x < band_width or x >= width - band_width or y < band_width or y >= height - band_width
+    ]
+    corners = [rows[0][0], rows[0][width - 1], rows[height - 1][0], rows[height - 1][width - 1]]
     median_edge = tuple(median(pixel[channel] for pixel in edge_pixels) for channel in range(3))
     olive_pixels = sum(
         green >= 60 and green - red >= 20 and green - blue >= 15 for red, green, blue in border_band
