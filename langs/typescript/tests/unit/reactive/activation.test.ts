@@ -239,7 +239,8 @@ describe("triggers (R4.2, R4.3, R4.6)", () => {
       }
       get value(): number {
         this.evaluations += 1;
-        activate(aggregate);
+        // Trigger (b): a subscription activates inside a frame; `activate()` would be refused there (R5.7).
+        aggregate.propertyChanged.subscribe().unsubscribe();
         return 1;
       }
     }

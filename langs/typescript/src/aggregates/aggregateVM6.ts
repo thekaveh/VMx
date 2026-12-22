@@ -13,6 +13,7 @@ import {
 } from "./ownership.js";
 import { disposeBestEffort } from "../components/disposal.js";
 import { markLibraryClass } from "../reactive/library.js";
+import { nativeTracking } from "../reactive/nativeSwitch.js";
 
 /** Set once the first instance has marked this library class for registered reactive state (R3.3). */
 let libraryClassMarked = false;
@@ -79,12 +80,13 @@ export class AggregateVM6<
   }
 
   get type(): ViewModelType { return ViewModelType.Aggregate; }
-  get component1(): VM1 | null { return this.#component1; }
-  get component2(): VM2 | null { return this.#component2; }
-  get component3(): VM3 | null { return this.#component3; }
-  get component4(): VM4 | null { return this.#component4; }
-  get component5(): VM5 | null { return this.#component5; }
-  get component6(): VM6 | null { return this.#component6; }
+  // Each slot is a native node of registered reactive state (R15.1).
+  get component1(): VM1 | null { nativeTracking?.track(this, "component1"); return this.#component1; }
+  get component2(): VM2 | null { nativeTracking?.track(this, "component2"); return this.#component2; }
+  get component3(): VM3 | null { nativeTracking?.track(this, "component3"); return this.#component3; }
+  get component4(): VM4 | null { nativeTracking?.track(this, "component4"); return this.#component4; }
+  get component5(): VM5 | null { nativeTracking?.track(this, "component5"); return this.#component5; }
+  get component6(): VM6 | null { nativeTracking?.track(this, "component6"); return this.#component6; }
 
   /**
    * Component slots in declaration order (null slots omitted). Tree
@@ -135,12 +137,6 @@ export class AggregateVM6<
         this._notifyPropertyChanged("component6");
       },
     )) return;
-    this._notifyPropertyChanged("component1");
-    this._notifyPropertyChanged("component2");
-    this._notifyPropertyChanged("component3");
-    this._notifyPropertyChanged("component4");
-    this._notifyPropertyChanged("component5");
-    this._notifyPropertyChanged("component6");
 
     this._transitionChildren([next1, next2, next3, next4, next5, next6], true);
   }
@@ -150,6 +146,8 @@ export class AggregateVM6<
   }
 
   override dispose(): void {
+    // R5.7: refused inside an evaluation frame before anything changes; the base call runs untracked.
+    nativeTracking?.refuse("dispose()");
     // Depth-first dispose (LIFE-013): each component slot first, then self.
     // Mirrors AggregateVM1..AggregateVM5 so subscribers observe child Disposed
     // transitions before the aggregate's own Disposed transition — a single

@@ -20,6 +20,7 @@ import {
   deliverCollectionChanged,
   destructWalk,
   maybeAutoConstruct,
+  MEMBERSHIP,
   requireChildOrder,
 } from "../components/vmContainer.js";
 import { ViewModelType } from "../components/types.js";
@@ -40,6 +41,10 @@ import type {
 import type { Subscription } from "rxjs";
 import { startDisposal } from "../reactive/activation.js";
 import { markLibraryClass } from "../reactive/library.js";
+import { nativeTracking } from "../reactive/nativeSwitch.js";
+
+const CURRENT: readonly string[] = ["current"];
+const IS_CURRENT: readonly string[] = ["isCurrent"];
 
 /**
  * A selection call can receive `null` or `undefined` from untyped code. It is
@@ -157,6 +162,8 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   // ── IParentVM implementation ──────────────────────────────────────────────
 
   get currentChild(): ComponentVMBase | null {
+    // The `current` native node, read through the parent interface (R15.1, R5.3).
+    nativeTracking?.track(this, "current");
     return this.#current;
   }
 
@@ -264,16 +271,30 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   // ── current property ──────────────────────────────────────────────────────
 
   get current(): VM | null {
+    // A native node of registered reactive state (R15.1).
+    nativeTracking?.track(this, "current");
     return this.#current;
   }
 
   set current(value: VM | null) {
-    this._setCurrent(value, this.#asyncSelection);
+    const native = nativeTracking;
+    if (native === null) this._setCurrent(value, this.#asyncSelection);
+    else native.run("current assignment", "call", () => {
+      this._setCurrent(value, this.#asyncSelection);
+    });
   }
 
   // ── Selection methods ─────────────────────────────────────────────────────
 
   selectComponent(vm: VM): void {
+    const native = nativeTracking;
+    if (native === null) this.#selectComponent(vm);
+    else native.run("selectComponent()", "call", () => {
+      this.#selectComponent(vm);
+    });
+  }
+
+  #selectComponent(vm: VM): void {
     // A call that only rule 8 (Destructing) refuses is silent in _setCurrent
     // (spec/06 §3.1, ADR-0188). A null `vm` is never a child, so it gets the
     // predicate error (#1467).
@@ -287,6 +308,14 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   deselectComponent(vm: VM): void {
+    const native = nativeTracking;
+    if (native === null) this.#deselectComponent(vm);
+    else native.run("deselectComponent()", "call", () => {
+      this.#deselectComponent(vm);
+    });
+  }
+
+  #deselectComponent(vm: VM): void {
     // Rule 4 comes first: inside the caller's own uncommitted transaction,
     // every selection call fails with the transaction error (spec/06 §4.3,
     // #1422).
@@ -324,15 +353,19 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
 
   // ── Collection API ────────────────────────────────────────────────────────
 
+  // `count`, iteration, `at()` and `snapshot()` read one native node, the membership (R15.1).
   get count(): number {
+    nativeTracking?.track(this, "count");
     return this._children.length;
   }
 
   [Symbol.iterator](): Iterator<VM> {
+    nativeTracking?.track(this, "count");
     return this._children[Symbol.iterator]();
   }
 
   snapshot(): readonly VM[] {
+    nativeTracking?.track(this, "count");
     return [...this._children];
   }
 
@@ -341,18 +374,37 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   at(index: number): VM {
+    nativeTracking?.track(this, "count");
     const item = this._children[index];
     if (item === undefined) throw indexOutOfRange(index);
     return item;
   }
 
+  // Each structural change is one library mutation (R5.7, R15.2) while native tracking is on.
+
   add(item: VM): void {
+    const native = nativeTracking;
+    if (native === null) this.#add(item);
+    else native.run("add()", this.#batch.mutationKind, () => {
+      this.#add(item);
+    });
+  }
+
+  #add(item: VM): void {
     requireChild(item);
     this.#membership.begin();
     this.#attachAt(item, this._children.length);
   }
 
   insert(index: number, item: VM): void {
+    const native = nativeTracking;
+    if (native === null) this.#insert(index, item);
+    else native.run("insert()", this.#batch.mutationKind, () => {
+      this.#insert(index, item);
+    });
+  }
+
+  #insert(index: number, item: VM): void {
     requireChild(item);
     this.#membership.begin();
     // splice would silently normalize/clamp while the emitted newIndex
@@ -365,6 +417,12 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   remove(item: VM): boolean {
+    const native = nativeTracking;
+    if (native === null) return this.#remove(item);
+    return native.run("remove()", this.#batch.mutationKind, () => this.#remove(item));
+  }
+
+  #remove(item: VM): boolean {
     this.#membership.requireAdmission();
     const idx = this._children.indexOf(item);
     if (idx < 0) return false;
@@ -373,6 +431,14 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   removeAt(index: number): void {
+    const native = nativeTracking;
+    if (native === null) this.#removeAt(index);
+    else native.run("removeAt()", this.#batch.mutationKind, () => {
+      this.#removeAt(index);
+    });
+  }
+
+  #removeAt(index: number): void {
     this.#membership.begin();
     let item: VM;
     try {
@@ -446,6 +512,14 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
 
   /** Replace the child at *index*. Emits a Remove followed by an Add (per spec). */
   setAt(index: number, value: VM): void {
+    const native = nativeTracking;
+    if (native === null) this.#setAt(index, value);
+    else native.run("setAt()", this.#batch.mutationKind, () => {
+      this.#setAt(index, value);
+    });
+  }
+
+  #setAt(index: number, value: VM): void {
     requireChild(value);
     this.#membership.begin();
     if (!Number.isInteger(index) || index < 0 || index >= this._children.length) {
@@ -497,6 +571,14 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   clear(): void {
+    const native = nativeTracking;
+    if (native === null) this.#clear();
+    else native.run("clear()", this.#batch.mutationKind, () => {
+      this.#clear();
+    });
+  }
+
+  #clear(): void {
     this.#membership.begin();
     const detached = this._children;
     for (const child of detached) {
@@ -515,6 +597,14 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   move(fromIndex: number, toIndex: number): void {
+    const native = nativeTracking;
+    if (native === null) this.#move(fromIndex, toIndex);
+    else native.run("move()", this.#batch.mutationKind, () => {
+      this.#move(fromIndex, toIndex);
+    });
+  }
+
+  #move(fromIndex: number, toIndex: number): void {
     this.#membership.begin();
     try {
       fromIndex = this._validateMoveIndex(fromIndex);
@@ -546,15 +636,22 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   // ── Batch updates (spec/06-composite-vm.md §4.1) ──
 
   batchUpdate(): BatchUpdateHandle {
+    nativeTracking?.refuse("batchUpdate()");
     return this.#batch.enter(this);
   }
 
   _exitBatch(): void {
-    this.#batch.exit();
+    const native = nativeTracking;
+    if (native === null) this.#batch.exit();
+    // R15.2: the outermost close settles the batch's commits once, after its reset.
+    else native.run(null, this.#batch.exitKind, () => {
+      this.#batch.exit();
+    });
   }
 
   protected _emitCollectionChanged(event: CollectionChangedEvent): void {
-    this.#batch.emit(event);
+    // R15.2: a change that an open batch holds back commits the membership, so a read inside the batch is fresh.
+    if (this.#batch.emit(event)) nativeTracking?.commit(this, MEMBERSHIP);
   }
 
   // Local subscribers first, then one hub message (see `deliverCollectionChanged`).
@@ -635,6 +732,8 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   override dispose(): void {
+    // R5.7: refused inside an evaluation frame before anything changes; the base call runs untracked.
+    nativeTracking?.refuse("dispose()");
     if (this.#membership.disposeRequested) return;
     // R13.3 step 1 of registered reactive state starts at this call, also when the rest is deferred.
     startDisposal(this);
@@ -718,6 +817,15 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
    * ADR-0224, ADR-0286); a refusal after a hook starts disposes nothing.
    */
   protected _attachPopulation(children: Iterable<VM>, disposeRefused = false): void {
+    const native = nativeTracking;
+    if (native === null) this.#attachPopulation(children, disposeRefused);
+    // R15.2: a population is one write.
+    else native.run(null, "mutation", () => {
+      this.#attachPopulation(children, disposeRefused);
+    });
+  }
+
+  #attachPopulation(children: Iterable<VM>, disposeRefused: boolean): void {
     const candidates = [...children];
     const refuse = (): void => {
       if (disposeRefused) disposeUnownedCandidates(this, candidates);
@@ -872,11 +980,27 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
    * last lease ends and no membership transaction is open.
    */
   #commitCurrent(value: VM | null): void {
+    if (this.#current === value) return;
+    const native = nativeTracking;
+    if (native === null) this.#commitCurrentNow(value);
+    // R15.2: one write. `current` and both flags commit before the first delivery, so an observer of any of them reads
+    // a computed over the others fresh, and a computed over the flags is announced once.
+    else native.run(null, "mutation", () => {
+      this.#commitCurrentNow(value);
+    });
+  }
+
+  #commitCurrentNow(value: VM | null): void {
     const previous = this.#current;
-    if (previous === value) return;
     this.#current = value;
     const previousChanged = previous?._commitIsCurrent(false) ?? false;
     const valueChanged = value?._commitIsCurrent(true) ?? false;
+    const native = nativeTracking;
+    if (native !== null) {
+      native.commitSent(this, CURRENT);
+      if (previousChanged && previous !== null) native.commitSent(previous, IS_CURRENT);
+      if (valueChanged && value !== null) native.commitSent(value, IS_CURRENT);
+    }
     this.#activeCurrentPublications += 1;
     try {
       if (previousChanged) previous?._publishIsCurrent();

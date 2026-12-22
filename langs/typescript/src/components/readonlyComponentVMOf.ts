@@ -8,6 +8,7 @@ import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
 import { NOT_SET, patchState } from "../builders/builderState.js";
 import { markLibraryClass } from "../reactive/library.js";
+import { nativeTracking } from "../reactive/nativeSwitch.js";
 
 /** Set once the first instance has marked this library class for registered reactive state (R3.3). */
 let libraryClassMarked = false;
@@ -46,16 +47,29 @@ export class ReadonlyComponentVMOf<M> extends ComponentVMBase {
   }
 
   get model(): M {
+    // A native node of registered reactive state, as is modeledHint (R15.1): a republish commits both.
+    nativeTracking?.track(this, "model");
     return this.#model;
   }
 
   get modeledHint(): string {
+    nativeTracking?.track(this, "modeledHint");
     return this.#modeledHint;
   }
 
   /** Republish the retained model without replacing it. */
   republishModel(): void {
-    this._notifyPropertyChanged("model");
+    const native = nativeTracking;
+    if (native === null) {
+      this._notifyPropertyChanged("model");
+      return;
+    }
+    // R15.1, R15.2: the explicit republish is a publication point of model and modeledHint; both commit before the
+    // helper delivers.
+    native.run("republishModel()", "mutation", () => {
+      native.commitSent(this, ["model", "modeledHint"]);
+      this._notifyPropertyChanged("model");
+    });
   }
 
   /**

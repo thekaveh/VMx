@@ -8,6 +8,7 @@ import { NOT_SET, patchState } from "../builders/builderState.js";
 import { AggregateParent, replaceAggregateSlots, type AggregateVMInit } from "./ownership.js";
 import { disposeBestEffort } from "../components/disposal.js";
 import { markLibraryClass } from "../reactive/library.js";
+import { nativeTracking } from "../reactive/nativeSwitch.js";
 
 /** Set once the first instance has marked this library class for registered reactive state (R3.3). */
 let libraryClassMarked = false;
@@ -48,6 +49,8 @@ export class AggregateVM1<VM1 extends ComponentVMBase> extends ComponentVMBase {
   }
 
   get component1(): VM1 | null {
+    // A native node of registered reactive state (R15.1).
+    nativeTracking?.track(this, "component1");
     return this.#component1;
   }
 
@@ -71,7 +74,6 @@ export class AggregateVM1<VM1 extends ComponentVMBase> extends ComponentVMBase {
     if (!replaceAggregateSlots(this.#aggregateParent, previous, [next1], () => {
       this.#component1 = next1;
     }, () => this._notifyPropertyChanged("component1"))) return;
-    this._notifyPropertyChanged("component1");
     this._transitionChildren([next1], true);
   }
 
@@ -80,6 +82,8 @@ export class AggregateVM1<VM1 extends ComponentVMBase> extends ComponentVMBase {
   }
 
   override dispose(): void {
+    // R5.7: refused inside an evaluation frame before anything changes; the base call runs untracked.
+    nativeTracking?.refuse("dispose()");
     // Depth-first dispose (LIFE-013): each component slot first, then self.
     // Matches the override pattern used by CompositeVMBase/GroupVM so that
     // subscribers observe child Disposed transitions before the aggregate's

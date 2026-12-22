@@ -2,6 +2,7 @@ import { Subject, Observable } from "rxjs";
 import { canonicalSender } from "../messages/canonicalSender.js";
 import type { IMessage } from "../messages/types.js";
 import { setHubDevelopmentDiagnostics } from "../reactive/diagnostics.js";
+import { nativeTracking } from "../reactive/nativeSwitch.js";
 
 export interface IMessageHub {
   readonly messages: Observable<IMessage>;
@@ -159,6 +160,15 @@ export class MessageHub implements ITransactionalMessageHub {
   }
 
   #drain(): void {
+    const native = nativeTracking;
+    if (native === null) this.#drainNow();
+    // R5.8: a delivery runs untracked, so an observer never records into the frame of the code that sent.
+    else native.untracked(() => {
+      this.#drainNow();
+    });
+  }
+
+  #drainNow(): void {
     this.#draining = true;
     let delivered = 0;
     const messageTypes = new Set<string>();
