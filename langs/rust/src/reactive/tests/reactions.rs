@@ -562,6 +562,9 @@ fn an_effects_first_run_that_panics_fails_the_construct() {
 #[test]
 fn a_panicking_cleanup_stops_neither_a_destruct_nor_a_dispose() {
     // R12.8, R16.12: isolated and swallowed
+    fn fail_teardown() {
+        panic!("teardown failed");
+    }
     let _serial = serial();
     let log = Log::new();
     let vm = ComponentVm::new("host");
@@ -571,7 +574,7 @@ fn a_panicking_cleanup_stops_neither_a_destruct_nor_a_dispose() {
                 let log = log.clone();
                 Some(Box::new(move || {
                     log.push(format!("teardown:{label}"));
-                    panic!("teardown failed");
+                    fail_teardown();
                 }) as Cleanup)
             }))
             .detach();
