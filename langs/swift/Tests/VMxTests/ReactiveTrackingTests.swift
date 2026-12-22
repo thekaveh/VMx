@@ -19,7 +19,7 @@ final class ReactiveTrackingTests: ReactiveTestCase {
         let a = vm.state("a", 1)
         let b = vm.state("b", 2)
         var seen: [Int] = []
-        let effect = vm.effect { seen.append(flag.read() ? a.read() : b.read()) }
+        let effect = vm.effectFrame { seen.append(flag.read() ? a.read() : b.read()) }
 
         effect.start()
         XCTAssertEqual(effect.sources.map(\.name), ["flag", "a"])
@@ -40,7 +40,7 @@ final class ReactiveTrackingTests: ReactiveTestCase {
         let value = sibling.state("value", 1)
         let option: () -> String = { label.read() }
         var seen: [String] = []
-        let effect = owner.effect { seen.append("\(option())/\(value.read())") }
+        let effect = owner.effectFrame { seen.append("\(option())/\(value.read())") }
 
         effect.start()
         XCTAssertEqual(effect.sources.map(\.name), ["label", "value"])
@@ -54,7 +54,7 @@ final class ReactiveTrackingTests: ReactiveTestCase {
         let double = vm.computed("double") { x.read() * 2 }
         vm.activate()
         var seen: [Int] = []
-        let effect = vm.effect { seen.append(double.read()) }
+        let effect = vm.effectFrame { seen.append(double.read()) }
 
         effect.start()
         XCTAssertEqual(effect.sources.map(\.name), ["double"])
@@ -76,7 +76,7 @@ final class ReactiveTrackingTests: ReactiveTestCase {
         XCTAssertEqual(c.observerCount, 0)
 
         var seen: [Int] = []
-        let effect = vm.effect {
+        let effect = vm.effectFrame {
             seen.append(Reactive.untracked { a.read() })
             seen.append(b.peek())
             seen.append(c.peek())
@@ -217,7 +217,7 @@ final class ReactiveTrackingTests: ReactiveTestCase {
 
         let reader = ReactiveTestVM("reader")
         var seen: [[Int]] = []
-        let effect = reader.effect { seen.append([doubled.read(), x.read(), never.read()]) }
+        let effect = reader.effectFrame { seen.append([doubled.read(), x.read(), never.read()]) }
         effect.start()
         XCTAssertEqual(seen, [[2, 1, 2]])
         XCTAssertEqual(effect.sources.map(\.name), [])

@@ -27,7 +27,7 @@ final class ReactiveErrorTests: ReactiveTestCase {
             _ = gate.read()
             return a == b
         }
-        let effect = vm.effect { target.set(2) }
+        let effect = vm.effectFrame { target.set(2) }
 
         effect.start()
         XCTAssertEqual(effect.sources.map(\.name), [])

@@ -106,7 +106,8 @@ final class ReactiveTestVM: ComponentVMBase {
     }
 
     /// A graph-level effect: a reaction frame whose run is `body` (R9.2).
-    func effect(_ body: @escaping () -> Void) -> ReactiveReactionFrame {
+    /// (`effect(_:)` is the view-model's reaction helper.)
+    func effectFrame(_ body: @escaping () -> Void) -> ReactiveReactionFrame {
         ReactiveReactionFrame(owner: self, kind: "effect", run: body)
     }
 

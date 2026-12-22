@@ -46,6 +46,19 @@ class ReactiveDerivedNode: ReactiveNode {
         preconditionFailure("ReactiveDerived overrides evaluate()")
     }
 
+    /// Removes `node` from the sources: the graph release of `node` (R17.1).
+    func dropSource(_ node: ReactiveNode) {
+        sources.removeAll { $0 === node }
+    }
+
+    /// R17.1: the edges to the sources are removed. A node of a disposed
+    /// owner is never evaluated again (R5.6).
+    override func releaseSources() {
+        for source in sources { source.unlink(index) }
+        sources = []
+        color = .clean
+    }
+
     /// Marks the transitive dependents "check" (R6.3).
     func propagateCheck() {
         let observers = liveDerivedObservers
@@ -117,8 +130,11 @@ final class ReactiveDerived<Value>: ReactiveDerivedNode {
     /// The last value; `nil` until the first evaluation that returns one.
     private(set) var value: Value?
     let equality: ReactiveEquality<Value>
-    /// The node's function. It receives the previous value (R3.11).
-    private let compute: (Value?) -> Value
+    /// The node's function. It receives the previous value (R3.11). The
+    /// graph release drops it once the node has an outcome (R17.1): a node of
+    /// a disposed owner then returns that outcome, and only one that was
+    /// never evaluated still calls its function (R5.6).
+    private var compute: ((Value?) -> Value)?
     private var snapshotValue: Value?
 
     init(
@@ -137,7 +153,15 @@ final class ReactiveDerived<Value>: ReactiveDerivedNode {
         self.init(kind, owner: owner, name: name, equality: .equatable, compute: compute)
     }
 
+    override func releaseSources() {
+        super.releaseSources()
+        if evaluated { compute = nil }
+    }
+
     override func evaluate() {
+        // A released node has no function; its owner is disposed, so it is
+        // never evaluated (R5.6).
+        guard let compute else { return }
         // A library change that the function made commits once the outermost
         // evaluation returned (R15.2, `ReactiveLibrary`).
         defer { ReactiveLibrary.commitDeferredNatives() }
@@ -266,6 +290,8 @@ final class ReactiveDerived<Value>: ReactiveDerivedNode {
     /// node during the call is a cycle (R16.8).
     private func callDirectly(tracked: Bool) -> Outcome {
         if evaluating { return .failure(.closingCycle(at: self)) }
+        // The graph release keeps the function of a node with no outcome.
+        guard let compute else { preconditionFailure("\(entryName) has no value") }
         evaluating = true
         let (result, failure) = ReactiveTracking.runDirectly(self, tracked: tracked) {
             compute(nil)

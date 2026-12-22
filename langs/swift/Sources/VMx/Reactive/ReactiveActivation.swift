@@ -88,12 +88,23 @@ enum ReactiveActivation {
         }
     }
 
+    /// What `begin` takes from a view-model that it activates.
+    private typealias Begun = (computeds: [ReactiveDerivedNode], alive: [ReactiveReaction])
+
     /// One view-model being activated: its computeds, which take their
-    /// baselines after its cascade, and the rest of that cascade.
+    /// baselines after its cascade, its alive reactions, which start after
+    /// the baselines, and the rest of that cascade.
     private struct Level {
         let computeds: [ReactiveDerivedNode]
+        let alive: [ReactiveReaction]
         let cascade: [ComponentVMBase]
         var next = 0
+
+        init(_ begun: Begun, of vm: ComponentVMBase) {
+            computeds = begun.computeds
+            alive = begun.alive
+            cascade = ReactiveActivation.cascade(of: vm)
+        }
     }
 
     /// Activates `root` and its cascade depth-first, each view-model after
@@ -101,20 +112,20 @@ enum ReactiveActivation {
     /// activated already, or whose disposal started, is skipped with its
     /// cascade.
     private static func activateTree(_ root: ComponentVMBase) {
-        guard let computeds = begin(root) else {
+        guard let begun = begin(root) else {
             // R3.8: the decorators that joined the activated identity since.
             for decorator in root._reactiveDecorators(pendingOnly: true) {
                 activateTree(decorator)
             }
             return
         }
-        var stack = [Level(computeds: computeds, cascade: cascade(of: root))]
+        var stack = [Level(begun, of: root)]
         while let top = stack.indices.last {
             if stack[top].next < stack[top].cascade.count {
                 let target = stack[top].cascade[stack[top].next]
                 stack[top].next += 1
                 if let nested = begin(target) {
-                    stack.append(Level(computeds: nested, cascade: cascade(of: target)))
+                    stack.append(Level(nested, of: target))
                 }
                 continue
             }
@@ -122,41 +133,50 @@ enum ReactiveActivation {
             // frame. A computed that an earlier baseline brought up to date is
             // not evaluated again; a failing baseline leaves an error node with
             // no report and no announcement (R16.3).
-            let computeds = stack.removeLast().computeds
+            let level = stack.removeLast()
             // R4.1: activation runs untracked and as one evaluation frame, and
             // announces nothing, raises no command and calls no handler. The
             // other steps read no node and run no user code, so only the
-            // baselines enter the frame; steps 4 and 5 will join them.
-            if !computeds.isEmpty {
-                ReactiveTracking.asActivation { for node in computeds { node.baseline() } }
+            // baselines enter the frame.
+            if !level.computeds.isEmpty {
+                ReactiveTracking.asActivation { for node in level.computeds { node.baseline() } }
             }
-            // Step 4 (#2150): the start of the alive reactions that have not
-            // started (R12.5) belongs here.
+            // Step 4: the alive reactions that have not started start, in
+            // index order (R12.5). An alive reaction has no immediate run, and
+            // its select runs in an evaluation frame of its own. A start is a
+            // drain entry that may drain the queue after it (R12.9), so it
+            // runs outside the activation's frame.
+            for reaction in level.alive { reaction.start() }
             // Step 5 (#2160): the development probe of the unpublished
             // getters is scheduled here (R19.2).
         }
     }
 
-    /// Marks `vm` activated and returns its computeds, or `nil` when it is
-    /// activated already or its disposal started (R4.3). Step 1, the
-    /// shadowing check, has no Swift case: the wrappers are bound first.
-    private static func begin(_ vm: ComponentVMBase) -> [ReactiveDerivedNode]? {
+    /// Marks `vm` activated and returns its computeds and its alive reactions
+    /// that have not started, or `nil` when it is activated already or its
+    /// disposal started (R4.3). Step 1, the shadowing check, has no Swift
+    /// case: the wrappers are bound first.
+    private static func begin(_ vm: ComponentVMBase) -> Begun? {
         vm._bindReactiveWrappers()
         // A forwarding decorator follows the disposal of its identity (R3.8).
         let identity = vm._ownershipIdentity
         if identity !== vm && identity._reactiveDisposalStarted { return nil }
-        let computeds = vm._reactiveLock.withLock { () -> [ReactiveDerivedNode]? in
+        let begun = vm._reactiveLock.withLock { () -> Begun? in
             guard !vm._reactiveFlags.isActivated, !vm._reactiveFlags.disposalStarted
             else { return nil }
             vm._reactiveFlags.isActivated = true
             // The cascade reaches every decorator that follows `vm` now.
             vm._reactiveStorage?.hasUnactivatedDecorators = false
-            return vm._reactiveStorage?.computeds.map(\.node) ?? []
+            return (
+                vm._reactiveStorage?.computeds.map(\.node) ?? [],
+                vm._reactiveStorage?.reactionState?.reactions.filter { $0.isAlive && !$0.isStarted }
+                    ?? []
+            )
         }
         // From here a read of these computeds is memoized, also from the
         // cascade or from an earlier baseline (R3.9).
-        for node in computeds ?? [] { node.isActivated = true }
-        return computeds
+        for node in begun?.computeds ?? [] { node.isActivated = true }
+        return begun
     }
 
     /// True when `vm` is not activated, or a decorator joined it since its

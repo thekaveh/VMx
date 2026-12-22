@@ -185,6 +185,21 @@ struct ReactiveGraphState {
         return (true, bound)
     }
 
+    /// Starts one drain entry outside the queue, a reaction's start (R12.9):
+    /// the drain counts as active, so a write only appends its entries.
+    /// Returns `false`, and changes nothing, while a drain is active or a
+    /// library publication holds it.
+    mutating func beginEntry() -> Bool {
+        guard !draining, holds == 0 else { return false }
+        draining = true
+        return true
+    }
+
+    /// Ends the entry that `beginEntry()` started.
+    mutating func endEntry() {
+        draining = false
+    }
+
     /// Turns the repetition count of the active drain on or off (R9.6).
     mutating func countRepetitions(_ counted: Bool) {
         repetitions = counted ? [:] : nil

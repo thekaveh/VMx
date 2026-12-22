@@ -535,16 +535,27 @@ open class ComponentVMBase {
     /// no `protected`; this is the cross-module analogue of C#'s
     /// `protected RaisePropertyChanged`).
     public func _raisePropertyChanged(_ propertyName: String) {
+        // R9.8: a send outside the graph comes after the queued announcements,
+        // which are delivered before the send is admitted, so a disposal
+        // during them drops it (spec/05 §2.3).
+        let tracking = Reactive.nativeTracking
+        if tracking { ReactiveDrain.flushProducer(self) }
         guard _beginPropertyPublication() else { return }
         defer { _endPropertyPublication() }
-        // R9.8: a send outside the graph comes after the queued announcements.
         // R15.3: the name's announcement node commits before the emission.
-        _libraryPublication(announcing: propertyName) { propertyChangedSubject.send(propertyName) }
+        _libraryPublication(tracking: tracking, flushing: false, announcing: propertyName) {
+            propertyChangedSubject.send(propertyName)
+        }
     }
 
     /// Publishes one hub message followed by one VM-local property change for
     /// state that a subclass has already equality-gated and assigned.
     public func _notifyPropertyChanged(_ propertyName: String) {
+        // R9.8: unless the graph makes this call, the queued announcements
+        // are delivered before the call is admitted, so a disposal during
+        // them drops it (spec/05 §2.3).
+        let tracking = Reactive.nativeTracking
+        if tracking, !_takeGraphEmission(propertyName) { ReactiveDrain.flushProducer(self) }
         lifecycleLock.lock()
         guard !disposalRequested,
             _status != .disposed,
@@ -556,21 +567,21 @@ open class ComponentVMBase {
         activePropertyNotifications += 1
         lifecycleLock.unlock()
 
-        _publishAdmittedPropertyChanged(propertyName)
+        _publishAdmittedPropertyChanged(propertyName, tracking: tracking, flushing: false)
     }
 
-    /// The helper's publication, and `isCurrent`'s. When the graph did not
-    /// make the call, the queued announcements come first (R9.8). The name's
-    /// announcement node commits before anything is delivered, also for the
-    /// graph's own announcement (R15.3, §6 question 1).
-    private func _publishAdmittedPropertyChanged(_ propertyName: String) {
+    /// The helper's publication, and `isCurrent`'s. With `flushing`, the
+    /// queued announcements come first (R9.8). The name's announcement node
+    /// commits before anything is delivered, also for the graph's own
+    /// announcement (R15.3, §6 question 1).
+    private func _publishAdmittedPropertyChanged(
+        _ propertyName: String, tracking: Bool? = nil, flushing: Bool = true
+    ) {
         defer {
             _endPropertyPublication()
         }
 
-        _libraryPublication(
-            flushing: !_takeGraphEmission(propertyName), announcing: propertyName
-        ) {
+        _libraryPublication(tracking: tracking, flushing: flushing, announcing: propertyName) {
             hub.send(
                 PropertyChangedMessage(
                     sender: self, senderName: name, propertyName: propertyName
@@ -724,6 +735,9 @@ open class ComponentVMBase {
             if transition.settled == .constructed { ReactiveActivation.activate(self) }
             return
         }
+        // R13.2 step 2: before Destructing is published, the reactions pause
+        // and the reaction scope closes.
+        let stopsReactions = transition.settled == .destructed && _pauseReactions()
         _publishLifecycle(admission.plan)
         let generation = admission.generation
         let current = admission.current
@@ -731,6 +745,13 @@ open class ComponentVMBase {
         // after Constructing is published and before `_onConstruct`, on the
         // inline and the background path. Activation is idempotent.
         if transition.settled == .constructed { ReactiveActivation.activate(self) }
+        // R13.2 step 3: the constructed-kind reactions stop, outside the hook
+        // lease and on this thread, also for a background hook. A cleanup that
+        // disposed this view-model ends the destruct here.
+        if stopsReactions {
+            _stopConstructedReactions()
+            guard _isTransition(generation) else { return }
+        }
 
         if background {
             dispatcher.scheduleBackground { [weak self] in
@@ -803,8 +824,14 @@ open class ComponentVMBase {
                 idempotent: nil
             )
         else { return }
+        // R13.2 steps 2 and 3, as in `_runTransition`.
+        let stopsReactions = _pauseReactions()
         _publishLifecycle(admission.plan)
         let generation = admission.generation
+        if stopsReactions {
+            _stopConstructedReactions()
+            guard _isTransition(generation) else { return }
+        }
 
         guard
             let destructLease = _claimHook(
@@ -853,6 +880,8 @@ open class ComponentVMBase {
     /// The Destructed → Constructing → Constructed half of `reconstruct()`.
     private func _reconstructConstructPhase(generation: UInt64) throws {
         guard _commitStatus(.destructed, generation: generation) else { return }
+        // R12.10: Destructed removes the reactions of the construct it ends.
+        _removeConstructScopedReactions()
         guard _commitStatus(.constructing, generation: generation) else { return }
 
         guard
@@ -1130,7 +1159,16 @@ open class ComponentVMBase {
         _ status: ConstructionStatus,
         generation: UInt64
     ) {
-        // Before the seal can flip the status (R9.8, R15.2).
+        // R13.1 step 5: a construct that completes opens the reaction scope
+        // and starts its reactions before Constructed is published, and
+        // before the container seal, which flips the status, so a first run
+        // sees Constructing (R12.1).
+        if status == .constructed, Reactive.nativeTracking, _isConstructing(generation) {
+            _startConstructedReactions()
+        }
+        // Before the seal can flip the status (R9.8, R15.2), also what the
+        // starts queued: no user code runs between that commit and its
+        // publication.
         _flushProducer()
         if status == .constructed, let walker = _sealWalker(generation) {
             // Commit or keep walking (spec/06 §5.1): the seal joins each late
@@ -1159,12 +1197,18 @@ open class ComponentVMBase {
             _clearSealWalker(walker)
         }
         lifecycleLock.lock()
+        // The status the transition leaves: a construct, or a destruct.
+        var from: ConstructionStatus?
         if transitionGeneration == generation {
             activeChildWalker = nil
             sealWalker = nil
+            from = _status
         }
         lifecycleLock.unlock()
-        _ = _commitStatus(status, generation: generation)
+        // R13.1 step 5: a construct that rolls back stops the reactions that
+        // it started, last in first out.
+        if status == .destructed, from == .constructing { _stopConstructedReactions() }
+        let committed = _commitStatus(status, generation: generation)
         lifecycleLock.lock()
         var waiters: [(id: UInt64, callback: () -> Void)] = []
         if transitionGeneration == generation {
@@ -1174,7 +1218,43 @@ open class ComponentVMBase {
             settleWaiters.removeAll()
         }
         lifecycleLock.unlock()
+        if committed {
+            // R13.2: after a destruct rolled back to Constructed, the stopped
+            // reactions, and those registered during it, start again.
+            if status == .constructed, from == .destructing { _startConstructedReactions() }
+            // R12.10, R13.2 step 6: Destructed removes the reactions of the
+            // construct it ends, also when a construct rolls back.
+            if status == .destructed { _removeConstructScopedReactions() }
+        }
         for waiter in waiters { waiter.callback() }
+    }
+
+    /// True while the transition `generation` is in flight (R13.2 step 3: a
+    /// cleanup may have disposed this view-model).
+    private func _isTransition(_ generation: UInt64) -> Bool {
+        lifecycleLock.withLock { transitionGeneration == generation }
+    }
+
+    /// True while the construct `generation` is in flight and Constructing:
+    /// not a destruct that rolls back (R13.1 step 5).
+    private func _isConstructing(_ generation: UInt64) -> Bool {
+        lifecycleLock.withLock { transitionGeneration == generation && _status == .constructing }
+    }
+
+    /// What a reaction registered now finds (R12.2, R12.10): whether the
+    /// reaction scope is open, and whether this view-model is Constructing.
+    /// The sequences keep the scope once the view-model has reactions; the
+    /// first reaction takes it from here. It is open while Constructed with
+    /// no transition in flight, and while a construct is past its member walk
+    /// (R13.1 step 5): during the starts, the seal and the Constructed
+    /// publication. It is closed once a destruct is admitted.
+    final func _reactionWindow() -> (scopeOpen: Bool, constructing: Bool) {
+        lifecycleLock.withLock {
+            let walkOver = inFlight && memberWalkGeneration == transitionGeneration
+            let settled = _status == .constructed && !inFlight
+            let starting = (_status == .constructing || _status == .constructed) && walkOver
+            return (!disposalRequested && (settled || starting), _status == .constructing)
+        }
     }
 
     // ── Child transitions (spec/02 §6) ──────────────────────────────────
@@ -1507,18 +1587,32 @@ open class ComponentVMBase {
     /// hook's lease is released, also on a wait cycle.
     private func _disposeAtHookBoundary(children: (() -> [ComponentVMBase])?) {
         // R13.3 step 1: the disposal starts before anything is disposed.
-        _startReactiveDisposal()
+        let reactions = _startReactiveDisposal()
         // R5.7: the disposal runs untracked.
-        ReactiveLibrary.run(.call) { _disposeUntracked(children: children) }
+        ReactiveLibrary.run(.call) { _disposeUntracked(children: children, reactions: reactions) }
     }
 
-    private func _disposeUntracked(children: (() -> [ComponentVMBase])?) {
+    private func _disposeUntracked(children: (() -> [ComponentVMBase])?, reactions: Bool) {
         lifecycleLock.lock()
         if baseDisposeStarted || disposalRequested || _status == .disposed {
             lifecycleLock.unlock()
             return
         }
         baseDisposeStarted = true
+        if reactions {
+            // R13.3 step 2: the reactions that started are torn down, last in
+            // first out, while the children and members that they used are
+            // still alive. A teardown that disposes this view-model returns at
+            // once, and one that starts a lifecycle call fails as during the
+            // inline cascade below (spec/02 §7.2).
+            if activeHookLease == nil || activeHookLease?.threadID == ThreadWaitGraph.currentThread
+            {
+                hookAdmissionClosed = true
+            }
+            lifecycleLock.unlock()
+            _tearDownReactions()
+            lifecycleLock.lock()
+        }
         // A container's children first, then the members (spec/02 §7.1).
         let members = ownedMembers
         ownedMembers.removeAll()
@@ -1601,6 +1695,9 @@ open class ComponentVMBase {
         // R11.5: a member that reaches Disposed leaves its owner's list,
         // whoever disposed it.
         _memberOwner?._memberDidDispose(self)
+        // R17.1: the native nodes are released last, after the dispose clear
+        // committed `isCurrent`.
+        releaseNativeNodes()
     }
 
     /// The producer flush of this view-model (R9.8): its queued
@@ -2408,6 +2505,8 @@ open class ComponentVMBase {
         // A cascade deferred behind an admitted foreign hook runs only now.
         for vm in cascade?() ?? [] { vm.dispose() }
         _onDispose()
+        // R13.3 step 7: the graph release (R17.1).
+        _releaseReactiveGraph()
         disposeOwnedResources()
 
         lifecycleLock.lock()

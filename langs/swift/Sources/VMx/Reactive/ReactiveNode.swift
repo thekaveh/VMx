@@ -49,6 +49,9 @@ class ReactiveNode: ReactiveEntrySource {
     /// The derived nodes and the frames that read this node, by index.
     private var derivedObservers: [UInt64: ReactiveWeak<ReactiveDerivedNode>] = [:]
     private var frameObservers: [UInt64: ReactiveWeak<ReactiveFrame>] = [:]
+    /// Set by the graph release of the owner (R17.1): no edge leads to or
+    /// from the node, and no frame keeps it again.
+    private(set) var isReleased = false
 
     // The outcome when the open epoch first touched the node (R6.5 "settled
     // value"). The value itself is kept by the subclass.
@@ -119,6 +122,23 @@ class ReactiveNode: ReactiveEntrySource {
     var observerCount: Int {
         liveDerivedObservers.count + liveFrameObservers.count
     }
+
+    /// The graph release of this node (R17.1): every edge to and from it is
+    /// removed, so no consumer keeps it and it keeps no source. Its readers
+    /// keep its last value (R5.6). Idempotent.
+    func release() {
+        guard !isReleased else { return }
+        isReleased = true
+        for observer in liveDerivedObservers { observer.dropSource(self) }
+        for observer in liveFrameObservers { observer.dropSource(self) }
+        derivedObservers = [:]
+        frameObservers = [:]
+        releaseSources()
+    }
+
+    /// Removes the edges from this node to its sources; a derived node has
+    /// some (R17.1).
+    func releaseSources() {}
 
     /// The node changed: its direct dependents become dirty and their
     /// transitive dependents "check" (R6.3).

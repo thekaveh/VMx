@@ -149,7 +149,7 @@ final class ReactiveObjectOperationTests: ReactiveNativeTestCase {
         subscriptions.append(changes.pending.sink { _ in reads.append(x.read()) })
         let host = ReactiveTestVM("host", hub: hub)
         let runs = ReactiveLog<Int>()
-        let effect = host.effect {
+        let effect = host.effectFrame {
             runs.append(1)
             _ = selection.toggle("a")
             list.append(1)

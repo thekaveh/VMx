@@ -27,7 +27,7 @@ final class ReactiveDrainTests: ReactiveTestCase {
         let y = vm.state("y", 0)
         var seen: [Int] = []
         var runs = 0
-        let writesThenReads = vm.effect {
+        let writesThenReads = vm.effectFrame {
             runs += 1
             let value = x.read()
             if value > 0 { y.set(value * 2) }
@@ -43,7 +43,7 @@ final class ReactiveDrainTests: ReactiveTestCase {
         let z = vm.state("z", 0)
         let w = vm.state("w", 0)
         var reads: [Int] = []
-        let readsThenWrites = vm.effect {
+        let readsThenWrites = vm.effectFrame {
             let before = w.read()
             reads.append(before)
             let trigger = z.read()
@@ -135,7 +135,7 @@ final class ReactiveDrainTests: ReactiveTestCase {
         let vm = ReactiveTestVM("runaway")
         let go = vm.state("go", false)
         let count = vm.state("count", 0)
-        let effect = vm.effect {
+        let effect = vm.effectFrame {
             if go.read() { count.set(count.read() + 1) }
         }
         effect.start()
@@ -247,7 +247,7 @@ final class ReactiveDrainTests: ReactiveTestCase {
         let vm = ReactiveTestVM("ownerless", developmentDiagnostics: false)
         let go = ReactiveSource(owner: nil, name: "go", initial: false)
         let n = ReactiveSource(owner: nil, name: "n", initial: 0)
-        let effect = vm.effect {
+        let effect = vm.effectFrame {
             if go.read() && n.read() < 12_000 { n.set(n.read() + 1) }
         }
         effect.start()
@@ -308,7 +308,7 @@ final class ReactiveDrainTests: ReactiveTestCase {
         p.activate()
         let command = q.command { events.append("raise") }
         XCTAssertEqual(try command.evaluate { q1.read() > 0 }.get(), true)
-        let effect = p.effect {
+        let effect = p.effectFrame {
             _ = p1.read()
             events.append("effect")
         }
@@ -366,7 +366,7 @@ final class ReactiveDrainTests: ReactiveTestCase {
         let p1 = p.state("p1", 0)
         let seen = p.state("seen", 0)
         let observer = p.onLocal { _ in _ = seen.read() }
-        let effect = q.effect {
+        let effect = q.effectFrame {
             guard trigger.read() > 0 else { return }
             p1.set(trigger.read())
             ReactiveDrain.flushProducer(p)

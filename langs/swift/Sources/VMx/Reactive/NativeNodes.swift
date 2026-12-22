@@ -118,12 +118,16 @@ extension ComponentVMBase {
         ReactiveLibrary.commitNative(nodes, publication: publication)
     }
 
-    /// Empties this view-model's native-node table (R15.1, R17.1). A later
-    /// read makes a new node, and the old nodes are never committed again.
-    /// #2150 calls it from the graph release.
+    /// Empties this view-model's native-node table and removes the nodes'
+    /// edges (R15.1, R17.1). The old nodes are never committed again. A
+    /// disposal calls it after the dispose clear of its container, which
+    /// still commits `isCurrent` (spec/06 §4.3 rule 9). With the switch off
+    /// there is no table.
     func releaseNativeNodes() {
+        guard Reactive.nativeTracking else { return }
         // The nodes are released after the lock.
-        _ = _reactiveLock.withLock { _reactiveStorage?.native.removeAll() }
+        let nodes = _reactiveLock.withLock { _reactiveStorage?.native.removeAll() ?? [] }
+        for node in nodes { node.release() }
     }
 
     /// Runs `deliver`, a library publication of this view-model: a send
@@ -133,12 +137,13 @@ extension ComponentVMBase {
     /// holds the drain and its deliveries run untracked (R15.2, R5.8). A
     /// publication that emits `announcing` on the VM-local surface first
     /// bumps that name's announcement node, when one exists (R15.3). With the
-    /// switch off it runs `deliver` directly.
+    /// switch off it runs `deliver` directly; `tracking` is the switch when
+    /// the caller has read it already.
     func _libraryPublication<T>(
-        flushing: @autoclosure () -> Bool = true, announcing name: String? = nil,
-        _ deliver: () throws -> T
+        tracking: Bool? = nil, flushing: @autoclosure () -> Bool = true,
+        announcing name: String? = nil, _ deliver: () throws -> T
     ) rethrows -> T {
-        guard Reactive.nativeTracking else { return try deliver() }
+        guard tracking ?? Reactive.nativeTracking else { return try deliver() }
         if flushing() { ReactiveDrain.flushProducer(self) }
         return try ReactiveLibrary.run(.publication) {
             if let name { _commitAnnouncement(name) }
