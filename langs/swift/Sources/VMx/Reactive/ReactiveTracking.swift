@@ -98,30 +98,38 @@ final class ReactiveFrameRecord {
 /// The reads of one run of a consumer (R5.1, R5.2).
 final class ReactiveTracker {
     let consumer: ReactiveConsumer
+    /// The tracker that this run's reads also count for: the enclosing frame
+    /// of a command predicate (R10.2), or `nil`.
+    private let enclosing: ReactiveTracker?
     private var recorded: [ReactiveNode] = []
     /// The version of each read node when the run first read it (R9.2).
     private var versions: [UInt64] = []
     private var seen: Set<UInt64> = []
 
-    init(_ consumer: ReactiveConsumer) {
+    init(_ consumer: ReactiveConsumer, enclosing: ReactiveTracker? = nil) {
         self.consumer = consumer
+        self.enclosing = enclosing
     }
 
-    /// Records a read of `node` and installs the edge (R5.1). The first read
-    /// decides the version. A node never depends on itself (R5.5).
+    /// Records a read of `node` and installs the edge (R5.1), here and in
+    /// the enclosing trackers that the read passes through (R10.2). The first
+    /// read decides the version. A node never depends on itself (R5.5).
     func record(_ node: ReactiveNode) {
-        guard consumer.index != node.index, seen.insert(node.index).inserted else { return }
-        recorded.append(node)
-        versions.append(node.version)
-        switch consumer {
-        case .derived(let observer): node.link(observer)
-        case .frame(let observer): node.link(observer)
+        if consumer.index != node.index, seen.insert(node.index).inserted {
+            recorded.append(node)
+            versions.append(node.version)
+            switch consumer {
+            case .derived(let observer): node.link(observer)
+            case .frame(let observer): node.link(observer)
+            }
         }
+        enclosing?.record(node)
     }
 
     /// Replaces the consumer's sources with the reads of the run, and drops
     /// the edges that the run did not renew (R5.2). A derived node's height is
-    /// one more than its deepest source, or 1 with none (R6.8).
+    /// one more than its deepest source, or 1 with none (R6.8). A frame may
+    /// keep its earlier sources (`ReactiveFrame.takeReads`).
     func commit() {
         if consumer.dropsReads || recorded.contains(where: \.isReleased) { dropReleased() }
         let old: [ReactiveNode]
@@ -131,7 +139,7 @@ final class ReactiveTracker {
             node.sources = recorded
             node.height = (recorded.map(\.height).max() ?? 0) + 1
         case .frame(let frame):
-            old = frame.replaceSources(recorded, versions: versions)
+            old = frame.takeReads(recorded, versions: versions)
         }
         for source in old where !seen.contains(source.index) {
             source.unlink(consumer.index)
@@ -176,14 +184,17 @@ enum ReactiveTracking {
     }
 
     /// Runs `body` in the frame of `consumer`; its reads become the consumer's
-    /// sources (R5.2). An evaluation frame refuses writes (R16.7). Returns the
-    /// result with the error that failed the frame, if any.
+    /// sources (R5.2). An evaluation frame refuses writes (R16.7). With
+    /// `passThrough`, the reads also count for the running frame (a command
+    /// predicate, R10.2). Returns the result with the error that failed the
+    /// frame, if any.
     static func run<T>(
-        _ consumer: ReactiveConsumer, evaluation: Bool, _ body: () -> T
+        _ consumer: ReactiveConsumer, evaluation: Bool, passThrough: Bool = false,
+        _ body: () -> T
     ) -> (T, ReactiveError?) {
         let thread = ReactiveThread.current
-        let tracker = ReactiveTracker(consumer)
         let saved = thread.tracker
+        let tracker = ReactiveTracker(consumer, enclosing: passThrough ? saved : nil)
         thread.tracker = tracker
         var record: ReactiveFrameRecord?
         if evaluation {

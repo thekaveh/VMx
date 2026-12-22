@@ -416,12 +416,16 @@ open class ComponentVMBase {
                 triggers.append(selectionTriggerSubject.eraseToAnyPublisher())
             }
         }
-        let command = RelayCommand(task: task, predicate: predicate, triggers: triggers)
+        // A built-in command is a library command: its predicate runs untracked (R10.10).
+        let command = RelayCommand(
+            task: task, predicate: predicate, triggers: triggers, concurrentDelivery: false,
+            untrackedPredicate: true)
         let builtAfterDisposal = triggersDisposed
         self[keyPath: slot] = command
         lifecycleLock.unlock()
         if builtAfterDisposal {
-            command.dispose()
+            // The getter may run inside a computed, where `dispose()` traps (R5.7).
+            command.disposeNow()
         }
         return command
     }

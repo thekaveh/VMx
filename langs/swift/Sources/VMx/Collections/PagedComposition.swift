@@ -26,7 +26,8 @@
 // getter of the page state is a native node (R15.1). Each mutation is one
 // library mutation that commits the nodes it announces, and `count` with
 // `items`, before its first `propertyChanged` send (R15.2); inside an
-// evaluation frame it traps (R5.7). The page commands are #2140's.
+// evaluation frame it traps (R5.7). The page commands are library commands,
+// whose predicates run untracked (R10.10).
 //
 
 import Combine
@@ -312,12 +313,13 @@ public final class PagedComposition<TVM>: Pageable {
         predicate: @escaping () -> Bool,
         task: @escaping () -> Void
     ) -> RelayCommand {
-        var builder = RelayCommand.builder().predicate(predicate).task(task)
+        var builder = RelayCommand.builder().predicate(predicate).task(task).untrackedPredicate()
         if !_disposed {
             builder = builder.triggers(pageStateChanged)
         }
         let command = builder.build()
-        if _disposed { command.dispose() }
+        // The getter may run inside a computed, where `dispose()` traps (R5.7).
+        if _disposed { command.disposeNow() }
         return command
     }
 

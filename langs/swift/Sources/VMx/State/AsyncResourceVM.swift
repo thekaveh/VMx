@@ -139,22 +139,29 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         self.cancelCommand = RelayCommand(task: nil, predicate: { false }, triggers: [])
         super.init(name: name, hint: hint, hub: hub, dispatcher: dispatcher)
 
+        // Library commands: their predicates run untracked (R10.10).
         loadCommand = AsyncRelayCommand(
             body: { [weak self] in await self?.load() },
             predicate: { [weak self] in self?.canLoad() ?? false },
             triggers: [],
-            throwOnCancel: false
+            throwOnCancel: false,
+            blockedReason: nil,
+            untrackedPredicate: true
         )
         reloadCommand = AsyncRelayCommand(
             body: { [weak self] in await self?.reload() },
             predicate: { [weak self] in self?.canReload() ?? false },
             triggers: [],
-            throwOnCancel: false
+            throwOnCancel: false,
+            blockedReason: nil,
+            untrackedPredicate: true
         )
         cancelCommand = RelayCommand(
             task: { [weak self] in self?.cancel() },
             predicate: { [weak self] in self?.canCancel() ?? false },
-            triggers: []
+            triggers: [],
+            concurrentDelivery: false,
+            untrackedPredicate: true
         )
     }
 

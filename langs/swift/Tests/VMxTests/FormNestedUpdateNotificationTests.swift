@@ -93,7 +93,7 @@ private func eventsOfPlainDisposal() -> [String] {
 /// A bounded wait that lets a scheduled persister task run.
 private let settleDelayNanoseconds: UInt64 = 100_000_000
 
-final class FormNestedUpdateNotificationTests: XCTestCase {
+class FormNestedUpdateNotificationTests: XCTestCase {
     private var cancellables = Set<AnyCancellable>()
 
     override func tearDown() {

@@ -1,7 +1,7 @@
 //
 // ReactiveFrame — the frames of commands and reactions at graph level (R6.6,
-// R9.2, R10.3). #2140 builds the commands on them; the reactions of a
-// view-model are in Reactions.swift.
+// R9.2, R10.2, R10.3). The commands keep theirs in CommandTracking.swift; the
+// reactions of a view-model are in Reactions.swift.
 //
 import Foundation
 
@@ -10,6 +10,9 @@ import Foundation
 class ReactiveFrame: ReactiveEntrySource {
     /// The creation-order index (R3.5).
     let index: UInt64
+    /// False for a frame made with no owner: a command that no view-model
+    /// owns (R10.2).
+    private let hasOwner: Bool
     private weak var owner: (any ReactiveOwner)?
     /// `command`, or the reaction kind of R9.6.
     let kind: String
@@ -21,16 +24,21 @@ class ReactiveFrame: ReactiveEntrySource {
     /// from a run in progress.
     private(set) var isReleased = false
 
-    init(owner: any ReactiveOwner, kind: String) {
+    init(owner: (any ReactiveOwner)?, kind: String) {
         self.index = ReactiveGraph.shared.withLock { $0.nextIndex() }
+        self.hasOwner = owner != nil
         self.owner = owner
         self.kind = kind
     }
 
-    /// `Class(name):command#index` or `Class(name):kind#index` (R9.6).
+    /// `Class(name):command#index` or `Class(name):kind#index` (R9.6); a
+    /// frame with no owner names itself by `ownerlessLabel`.
     var entryName: String {
-        "\(owner?.reactiveLabel ?? "?"):\(kind)#\(index)"
+        "\(hasOwner ? owner?.reactiveLabel ?? "?" : ownerlessLabel):\(kind)#\(index)"
     }
+
+    /// The label of a frame with no owner (R9.6).
+    var ownerlessLabel: String { "?" }
 
     /// True for a reaction: its runs follow the command raises (R6.6).
     var isReaction: Bool { false }
@@ -50,6 +58,19 @@ class ReactiveFrame: ReactiveEntrySource {
         sources = nodes
         sourceVersions = versions
         return old
+    }
+
+    /// Takes the reads of a run (R5.2) and returns the sources whose edges
+    /// the run may drop: the old ones. A parameterized command keeps them
+    /// (`ReactiveCommandFrame`).
+    func takeReads(_ nodes: [ReactiveNode], versions: [UInt64]) -> [ReactiveNode] {
+        replaceSources(nodes, versions: versions)
+    }
+
+    /// Adds `nodes`, which the frame does not have yet, to the sources.
+    func appendSources(_ nodes: [ReactiveNode], versions: [UInt64]) {
+        sources += nodes
+        sourceVersions += versions
     }
 
     /// Forgets the sources and removes their edges to the frame (R6.6 b,
@@ -78,9 +99,11 @@ class ReactiveFrame: ReactiveEntrySource {
     }
 
     /// An entry of this frame, held with its owner while it is queued; `nil`
-    /// once the owner is gone.
+    /// once the owner is gone. A frame with no owner is never dropped for
+    /// one (R9.2).
     func entry(_ kind: ReactiveEntry.Kind, deliver: @escaping () -> Void) -> ReactiveEntry? {
-        guard let owner else { return nil }
+        let owner = owner
+        if hasOwner && owner == nil { return nil }
         return ReactiveEntry(kind: kind, owner: owner, identity: self, deliver: deliver)
     }
 }
@@ -89,19 +112,60 @@ class ReactiveFrame: ReactiveEntrySource {
 /// queues one raise and clears its reads (R6.6 b, R10.3).
 final class ReactiveCommandFrame: ReactiveFrame {
     private let onRaise: () -> Void
+    private let label: String
+    /// A parameterized command keeps the union of the reads of every
+    /// evaluation since its last raise (R10.2).
+    let isUnion: Bool
+    /// The indices of a union's sources, so a read joins it in constant time
+    /// and the set grows linearly (R10.2).
+    private var unionIndices: Set<UInt64> = []
 
-    init(owner: any ReactiveOwner, onRaise: @escaping () -> Void) {
+    /// A frame of a command that `owner` owns (R9.2), or of one that no
+    /// view-model owns, which names itself `label` (R9.6).
+    init(
+        owner: (any ReactiveOwner)?, label: String = "?", union: Bool = false,
+        onRaise: @escaping () -> Void
+    ) {
         self.onRaise = onRaise
+        self.label = label
+        self.isUnion = union
         super.init(owner: owner, kind: "command")
     }
 
-    /// Runs `predicate` as an evaluation frame of this command (R10.2). A
-    /// write inside it fails the run, and the reads stay (R16.4, R16.7).
+    override var ownerlessLabel: String { label }
+
+    /// Runs `predicate` as an evaluation frame of this command (R10.2). Its
+    /// reads also count for the running frame, so a computed that calls
+    /// `canExecute()` depends on the same nodes. A write or a cycle inside it
+    /// fails the run, and the reads stay (R16.4, R16.7, R16.8).
     func evaluate<T>(_ predicate: () -> T) -> Result<T, ReactiveError> {
-        let (result, failure) = ReactiveTracking.run(.frame(self), evaluation: true, predicate)
+        let (result, failure) = ReactiveTracking.run(
+            .frame(self), evaluation: true, passThrough: true, predicate)
         ReactiveLibrary.commitDeferredNatives()
         if let failure { return .failure(failure) }
         return .success(result)
+    }
+
+    override func takeReads(_ nodes: [ReactiveNode], versions: [UInt64]) -> [ReactiveNode] {
+        guard isUnion else { return super.takeReads(nodes, versions: versions) }
+        var added: [ReactiveNode] = []
+        var addedVersions: [UInt64] = []
+        for (node, version) in zip(nodes, versions) where unionIndices.insert(node.index).inserted {
+            added.append(node)
+            addedVersions.append(version)
+        }
+        appendSources(added, versions: addedVersions)
+        return []
+    }
+
+    override func replaceSources(_ nodes: [ReactiveNode], versions: [UInt64]) -> [ReactiveNode] {
+        if isUnion { unionIndices = Set(nodes.map(\.index)) }
+        return super.replaceSources(nodes, versions: versions)
+    }
+
+    override func dropSource(_ node: ReactiveNode) {
+        unionIndices.remove(node.index)
+        super.dropSource(node)
     }
 
     override func affected() -> ReactiveEntry? {

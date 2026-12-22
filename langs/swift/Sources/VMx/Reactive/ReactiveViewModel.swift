@@ -75,9 +75,9 @@ final class ReactiveReactionState {
     /// From the destruct pause to the stop of the constructed-kind reactions
     /// (R13.2 step 2).
     var paused = false
-    /// The frames of the command helpers, which #2140 fills; the graph
-    /// release forgets them (R10, R17.1).
-    var commandFrames: [ReactiveFrame] = []
+    /// The frames of the helper commands, held weakly (CommandTracking.swift);
+    /// the graph release forgets them (R10.9, R17.1).
+    var commandFrames: [ReactiveWeak<ReactiveFrame>] = []
     /// The nodes of the signals and memos, held weakly (R3.6).
     var privateNodes: [ReactiveWeak<ReactiveNode>] = []
 }

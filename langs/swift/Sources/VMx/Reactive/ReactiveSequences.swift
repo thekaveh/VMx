@@ -271,7 +271,8 @@ extension ComponentVMBase {
             let reactions = state.reactionState
             state.reactionState = nil
             return ReactiveGraphRelease(
-                reactions: reactions?.reactions ?? [], frames: reactions?.commandFrames ?? [],
+                reactions: reactions?.reactions ?? [],
+                frames: reactions?.commandFrames.compactMap(\.object) ?? [],
                 nodes: Array(state.registered.values) + state.computeds.map(\.invalidation)
                     + (reactions?.privateNodes.compactMap(\.object) ?? []),
                 decorators: state.decorators.compactMap(\.object))

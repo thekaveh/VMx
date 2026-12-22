@@ -95,7 +95,9 @@ public func wrapWith(
 /// `command.execute(parameter())`, and `command.canExecuteChanged` triggers its
 /// re-evaluation. The source is read on each `canExecute()` and `execute()`; a
 /// change of its value is not observed, so raise on `command` instead. Disposing
-/// the result does not dispose `command` (spec/04 §9.5, ADR-0329).
+/// the result does not dispose `command` (spec/04 §9.5, ADR-0329). With tracked
+/// predicates on, the result's predicate runs untracked, as a library command's
+/// does (R10.10): a tracked one would raise it when the parameter's source changes.
 ///
 /// CMD-026 — `withParameter(_:_:)` composes a parameterized command with the wrappers
 public func withParameter<T>(
@@ -105,6 +107,8 @@ public func withParameter<T>(
     RelayCommand(
         task: { command.execute(parameter()) },
         predicate: { command.canExecute(parameter()) },
-        triggers: [command.canExecuteChanged]
+        triggers: [command.canExecuteChanged],
+        concurrentDelivery: false,
+        untrackedPredicate: true
     )
 }

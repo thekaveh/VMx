@@ -423,7 +423,8 @@ public final class FormVM<Model> {
             task: { [weak self] in self?.performDeny() },
             predicate: nil,
             triggers: [],
-            concurrentDelivery: true
+            concurrentDelivery: true,
+            untrackedPredicate: true
         )
         approveCommand = RelayCommand(
             task: { [weak self] in
@@ -435,7 +436,8 @@ public final class FormVM<Model> {
                 self?.canApprove() ?? false
             },
             triggers: [_approveCanExecSubject.eraseToAnyPublisher()],
-            concurrentDelivery: true
+            concurrentDelivery: true,
+            untrackedPredicate: true
         )
     }
 

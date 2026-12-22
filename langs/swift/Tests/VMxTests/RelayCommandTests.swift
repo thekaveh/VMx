@@ -11,7 +11,7 @@ import XCTest
 
 @testable import VMx
 
-final class RelayCommandTests: XCTestCase {
+class RelayCommandTests: XCTestCase {
 
     func testPredicateDisposalInvalidatesAdmission() {
         var invoked = false

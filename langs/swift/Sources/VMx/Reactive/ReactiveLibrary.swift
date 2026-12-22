@@ -99,7 +99,14 @@ enum ReactiveLibrary {
     /// Runs `body` in a scope of `kind`. Call it holding no library lock:
     /// the scope may settle and drain when it closes.
     static func run<T>(_ kind: Kind, _ body: () throws -> T) rethrows -> T {
-        let scope = begin(kind, tracking: Reactive.nativeTracking)
+        try run(kind, tracking: Reactive.nativeTracking, body)
+    }
+
+    /// Runs `body` in a scope of `kind` when `tracking`, else directly: for
+    /// a caller that decided by another switch (the command raises of
+    /// CommandTracking.swift).
+    static func run<T>(_ kind: Kind, tracking: Bool, _ body: () throws -> T) rethrows -> T {
+        let scope = begin(kind, tracking: tracking)
         defer { end(scope) }
         return try body()
     }

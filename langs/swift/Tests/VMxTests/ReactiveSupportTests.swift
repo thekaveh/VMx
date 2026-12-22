@@ -336,6 +336,71 @@ class ReactiveNativeTestCase: ReactiveTestCase {
     }
 }
 
+/// The two internal switches of phases 3 and 4 (proposal §7.1): `turnOn()`
+/// saves and sets both, `restore()` puts them back.
+struct ReactiveSwitches {
+    private var saved: (native: Bool, predicates: Bool)?
+
+    mutating func turnOn() {
+        saved = (Reactive.nativeTracking, Reactive.trackedPredicates)
+        Reactive.nativeTracking = true
+        Reactive.trackedPredicates = true
+    }
+
+    mutating func restore() {
+        guard let saved else { return }
+        Reactive.nativeTracking = saved.native
+        Reactive.trackedPredicates = saved.predicates
+        self.saved = nil
+    }
+}
+
+/// The base of the phase 4 tests (#2140): native tracking and tracked
+/// predicates are on during each test and restored afterwards.
+class ReactiveCommandTestCase: ReactiveTestCase {
+    private var switches = ReactiveSwitches()
+
+    override func setUp() {
+        super.setUp()
+        switches.turnOn()
+    }
+
+    override func tearDown() {
+        super.tearDown()
+        switches.restore()
+    }
+}
+
+/// The prototype's `Gate`: a view-model with one registered state.
+final class GateVM: ComponentVM {
+    @Observed var open = true
+
+    init(_ name: String = "gate", hub: MessageHubProtocol) {
+        super.init(name: name, hub: hub, dispatcher: ImmediateDispatcher.shared)
+    }
+
+    /// The node of `open`, for the white-box checks of R17.1.
+    var openNode: ReactiveNode { _open.source(on: self) }
+}
+
+/// Counts the notifications of a `canExecuteChanged` stream and runs
+/// `onRaise` after each one.
+final class RaiseCounter {
+    private(set) var count = 0
+    private var subscription: AnyCancellable?
+
+    init(_ stream: AnyPublisher<Void, Never>, onRaise: @escaping () -> Void = {}) {
+        subscription = stream.sink { [unowned self] in
+            count += 1
+            onRaise()
+        }
+    }
+
+    convenience init(_ command: Command, onRaise: @escaping () -> Void = {}) {
+        self.init(command.canExecuteChanged, onRaise: onRaise)
+    }
+}
+
 /// The base of the reactive tests: it captures the overflow reports, and
 /// afterwards resets the development override (R19.13), restores the overflow
 /// handler, checks that the graph is idle and releases the test view-models.

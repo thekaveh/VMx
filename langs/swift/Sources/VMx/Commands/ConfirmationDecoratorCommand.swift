@@ -32,6 +32,12 @@ import Combine
 //   notifies canExecuteChanged once and completes it, and completes the errors
 //   subject; idempotent. A confirmation resolving after dispose runs nothing and
 //   emits nothing (spec §8.4, ADR-0134).
+// - Registered reactive state (phase 4, behind the internal switch): the
+//   decorator has no predicate and no frame of its own; a canExecute() or
+//   blockedReason() call inside a frame records its raise node (R10.7,
+//   R10.8). execute() and dispose() trap inside an evaluation frame,
+//   executeAsync() throws ReactiveError.write there, and all three run
+//   untracked (R5.7).
 //
 // Note: Command.execute() is non-throwing in the Swift protocol surface, so a
 // synchronous inner has no failure to surface and a "throwing inner" in the TS
@@ -63,14 +69,18 @@ public final class ConfirmationDecoratorCommand: Command, ReasonedCommand {
     // MARK: - Command
 
     public func canExecute() -> Bool {
+        let tracked = Reactive.trackedPredicates
+        defer { if tracked { changes._recordRaise() } }
         // Re-check after the call-out: the inner predicate may dispose this
         // wrapper (spec/04 §8.4).
-        !disposal.isDisposed && inner.canExecute() && !disposal.isDisposed
+        return !disposal.isDisposed && inner.canExecute() && !disposal.isDisposed
     }
 
     /// The inner command's blocked reason (spec §8.3, ADR-0331, CMDD-021). Nil once disposed, before
     /// the inner command is read.
     public func blockedReason() -> String? {
+        let tracked = Reactive.trackedPredicates
+        defer { if tracked { changes._recordRaise() } }
         guard !disposal.isDisposed else { return nil }
         let reason = (inner as? ReasonedCommand)?.blockedReason()
         // The inner reason function may dispose the decorator, which then reports nothing.
@@ -86,6 +96,10 @@ public final class ConfirmationDecoratorCommand: Command, ReasonedCommand {
     /// reports its own failures on its own `errors` channel; this decorator
     /// neither awaits the inner operation nor re-emits its failures (CMDD-015).
     public func execute() {
+        ReactiveLibrary.trapping("execute()", .call) { executeNow() }
+    }
+
+    private func executeNow() {
         let command = UncheckedSendableBox(self)
         #if DEBUG
             let settled = onExecuteSettledForTesting
@@ -115,7 +129,9 @@ public final class ConfirmationDecoratorCommand: Command, ReasonedCommand {
     /// decorator adds none and never cancels or disposes the inner.
     public func executeAsync() async throws {
         // The inner predicate may dispose the decorator.
-        guard canExecute(), !disposal.isDisposed else { return }
+        guard try ReactiveLibrary.refusing("executeAsync()", .call, { canExecute() }),
+            !disposal.isDisposed
+        else { return }
         let ok = try await confirm()
         // A confirmation that resolves after disposal runs nothing (spec §8.4).
         guard ok, !disposal.isDisposed else { return }
@@ -154,9 +170,11 @@ public final class ConfirmationDecoratorCommand: Command, ReasonedCommand {
     /// is neither cancelled nor disposed, and an inner operation already
     /// running keeps running to completion.
     public func dispose() {
-        guard disposal.markDisposed() else { return }
-        changes.close()
-        errorsSubject.send(completion: .finished)
+        ReactiveLibrary.trapping("dispose()", .call) {
+            guard disposal.markDisposed() else { return }
+            changes.close()
+            errorsSubject.send(completion: .finished)
+        }
     }
 
     // MARK: - Private

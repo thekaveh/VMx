@@ -8,7 +8,7 @@ import XCTest
 
 @testable import VMx
 
-final class RelayCommandOfTests: XCTestCase {
+class RelayCommandOfTests: XCTestCase {
 
     func testPredicateDisposalInvalidatesAdmission() {
         var invoked = false

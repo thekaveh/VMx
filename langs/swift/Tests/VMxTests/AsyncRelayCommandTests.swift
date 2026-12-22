@@ -124,7 +124,7 @@ private final class ReentrantAdmissionState: @unchecked Sendable {
     }
 }
 
-final class AsyncRelayCommandTests: XCTestCase {
+class AsyncRelayCommandTests: XCTestCase {
 
     // MARK: - CMD-012
 

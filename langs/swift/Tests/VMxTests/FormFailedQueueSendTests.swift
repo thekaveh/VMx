@@ -35,7 +35,7 @@ private final class QueueSendLog: @unchecked Sendable {
     }
 }
 
-final class FormFailedQueueSendTests: XCTestCase {
+class FormFailedQueueSendTests: XCTestCase {
     private var cancellables = Set<AnyCancellable>()
 
     override func tearDown() {

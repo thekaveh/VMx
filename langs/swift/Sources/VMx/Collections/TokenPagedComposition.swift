@@ -59,15 +59,18 @@ public final class TokenPagedComposition<TVM, TToken> {
 
         // Phase 2: the real commands, assigned before `init` returns, so no
         // thread can read a command that `init` has not finished (#1922).
+        // Library commands: their predicates run untracked (R10.10).
         loadMoreCommand = AsyncRelayCommand.builder()
             .predicate { [weak self] in self?.hasMore == true && self?.isDisposed == false }
             .triggers(commandChangedSubject.eraseToAnyPublisher())
             .task { [weak self] in try await self?.loadMore() }
+            .untrackedPredicate()
             .build()
         refreshCommand = AsyncRelayCommand.builder()
             .predicate { [weak self] in self?.isDisposed == false }
             .triggers(commandChangedSubject.eraseToAnyPublisher())
             .task { [weak self] in try await self?.refresh() }
+            .untrackedPredicate()
             .build()
     }
 

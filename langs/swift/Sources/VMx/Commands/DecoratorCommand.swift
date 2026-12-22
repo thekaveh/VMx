@@ -18,6 +18,11 @@ import Combine
 // - dispose() makes the decorator inert and is idempotent (spec §8.4,
 //   ADR-0134): it releases the inner subscription, notifies once, and
 //   completes canExecuteChanged. The inner command stays owned by its creator.
+// - Registered reactive state (phase 4, behind the internal switch): the
+//   extra predicate runs in the decorator's frame, and a change of a node it
+//   read raises the decorator once; the inner command's evaluation is
+//   untracked, because its raises are forwarded (R10.8). execute() and
+//   dispose() trap inside an evaluation frame and run untracked (R5.7).
 //
 import Foundation
 
@@ -36,7 +41,8 @@ public final class DecoratorCommand: Command, ReasonedCommand {
         extraPredicate: (() -> Bool)? = nil
     ) {
         self.inner = inner
-        self.changes = WrapperChangeStream(forwarding: [inner.canExecuteChanged])
+        self.changes = WrapperChangeStream(
+            forwarding: [inner.canExecuteChanged], tracked: extraPredicate != nil)
         self.preExecute = preExecute
         self.postExecute = postExecute
         self.extraPredicate = extraPredicate
@@ -44,13 +50,25 @@ public final class DecoratorCommand: Command, ReasonedCommand {
 
     // The disposal re-reads below follow a call-out that may dispose this wrapper.
     public func canExecute() -> Bool {
-        guard !disposal.isDisposed, inner.canExecute() else { return false }
+        let tracked = Reactive.trackedPredicates
+        defer { if tracked { changes._recordRaise() } }
+        guard !disposal.isDisposed, untracked(tracked, { inner.canExecute() }) else { return false }
         // The extra predicate may dispose the decorator.
-        let allowed = extraPredicate?() ?? true
+        let allowed = extraPredicate.map { changes._predicate(tracked: tracked, $0) } ?? true
         return allowed && !disposal.isDisposed
     }
 
+    /// `read` of the inner command: untracked with the switch on, because the
+    /// decorator forwards the inner command's raises (R10.8).
+    private func untracked<T>(_ tracked: Bool, _ read: () -> T) -> T {
+        tracked ? Reactive.untracked(read) : read()
+    }
+
     public func execute() {
+        ReactiveLibrary.trapping("execute()", .call) { executeNow() }
+    }
+
+    private func executeNow() {
         guard canExecute() else { return }
         preExecute?()
         defer { postExecute?() }
@@ -63,8 +81,10 @@ public final class DecoratorCommand: Command, ReasonedCommand {
     /// The inner command's blocked reason (spec §8.2, ADR-0331, CMDD-021): a decorator is blocked
     /// whenever its inner command is. Nil once disposed, before the inner command is read.
     public func blockedReason() -> String? {
+        let tracked = Reactive.trackedPredicates
+        defer { if tracked { changes._recordRaise() } }
         guard !disposal.isDisposed else { return nil }
-        let reason = (inner as? ReasonedCommand)?.blockedReason()
+        let reason = untracked(tracked) { (inner as? ReasonedCommand)?.blockedReason() }
         // The inner reason function may dispose the decorator, which then reports nothing.
         return disposal.isDisposed ? nil : reason
     }
@@ -79,7 +99,13 @@ public final class DecoratorCommand: Command, ReasonedCommand {
     /// the inner subscription, notifies once, and completes
     /// `canExecuteChanged`; the inner command stays owned by its creator.
     public func dispose() {
-        _ = disposal.markDisposed()
-        changes.close()
+        ReactiveLibrary.trapping("dispose()", .call) {
+            _ = disposal.markDisposed()
+            changes.close()
+        }
     }
+
+    /// The number of nodes in the extra predicate's dependency set (R10.2),
+    /// for tests.
+    var dependencyCount: Int { changes._dependencyCount }
 }

@@ -2,8 +2,9 @@
 // Re-entrancy of reactions (phase 6, #2150): a start or a run is never
 // re-entered by its own write (R12.9), the skip rule (R9.2), writes that
 // observers and equalities make while the graph propagates (R6.10, R9.3),
-// level-triggered reactions (R12.11), and reactions registered from inside a
-// reaction (R12.10). Ports the cases of the prototype's
+// level-triggered reactions (R12.11), reactions registered from inside a
+// reaction (R12.10), and a command listener that writes its predicate's input
+// (R9.3, phase 4). Ports the cases of the prototype's
 // `attack-r1-reentrancy.test.ts` and `attack-r2-reentrancy.test.ts`; each
 // test names the rules it checks and the case it ports.
 //
@@ -234,9 +235,29 @@ final class ReactiveReentrancyTests: ReactiveNativeTestCase {
             try mirrorRun(), ["hub:source", "effect:m6", "hub:mirror", "hub:mirrorText"])
     }
 
-    // R10.2, R10.4: attack-r1-reentrancy.test.ts R7 (a canExecuteChanged
-    // listener that writes what the predicate reads) needs the tracked
-    // command predicates of phase 4 (#2140).
+    func testR9_3_aCanExecuteChangedListenerThatWritesWhatThePredicateReadsConverges() {
+        // R9.3, R10.2, R10.3 (phase 4, #2140); ports
+        // attack-r1-reentrancy.test.ts R7: each raise is a drain entry, so
+        // the listener's write appends the next raise and the raises run at
+        // one stack depth
+        var switches = ReactiveSwitches()
+        switches.turnOn()
+        defer { switches.restore() }
+        let vm = Host(hub: hub)
+        let step = vm.relayCommand({}, canExecute: { [unowned vm] in vm.n < 3 })
+        var depths: [Int] = []
+        let listener = step.canExecuteChanged.sink { [unowned vm] in
+            depths.append(Thread.callStackSymbols.count)
+            if step.canExecute() { vm.n += 1 }
+        }
+        XCTAssertTrue(step.canExecute())
+
+        vm.n = 1
+        XCTAssertEqual(vm.n, 3)
+        XCTAssertEqual(depths.count, 3)
+        XCTAssertEqual(Set(depths).count, 1, "stack depths \(depths)")
+        listener.cancel()
+    }
 
     // ── Custom equalities (attack-r2) ───────────────────────────────────
 
