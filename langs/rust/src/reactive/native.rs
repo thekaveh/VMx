@@ -184,6 +184,13 @@ pub(super) fn drain_held() -> bool {
         })
 }
 
+/// True while a publication of this thread holds the drain (R15.2), without
+/// deferring a drain: a reaction's start then only appends its entries
+/// (R12.9).
+pub(super) fn is_held() -> bool {
+    native_tracking_enabled() && with_library(|library| library.holds > 0)
+}
+
 /// A fallible library operation (R5.7, R16.7): inside an evaluation frame it
 /// is refused before it changes anything, with the write error, which marks
 /// the frame failed; otherwise `body` runs as a mutation.
@@ -264,16 +271,17 @@ fn owner_of<D: Dispatcher>(core: &ComponentCore<D>) -> Option<Arc<NodeOwner>> {
 }
 
 /// Records a read of the native node `name` of the view-model of `core` in
-/// the running frame (R15.1, R5.1). A read outside every frame costs no
-/// lookup; a read of a view-model that published Disposed records nothing
-/// (R5.6).
-pub(crate) fn track_native<D: Dispatcher>(core: &ComponentCore<D>, name: &'static str) {
+/// the running frame (R15.1, R5.1), and returns whether a frame records
+/// reads. A read outside every frame costs no lookup; a read of a view-model
+/// that published Disposed records nothing (R5.6).
+pub(crate) fn track_native<D: Dispatcher>(core: &ComponentCore<D>, name: &'static str) -> bool {
     if !native_tracking_enabled() || !is_tracking() {
-        return;
+        return false;
     }
     if let Some(node) = native_node(core, name) {
         let _ = super::read_source(&node);
     }
+    true
 }
 
 /// Commits the native nodes `names` of the view-model of `core` that exist
@@ -674,7 +682,8 @@ pub(crate) fn track_vm_read<D: Dispatcher>(
         return;
     }
     if let Some(native) = natives.iter().find(|native| **native == name) {
-        return track_native(core, native);
+        track_native(core, native);
+        return;
     }
     if let Some(node) = announcement_node(core, &state, name) {
         let _ = super::read_source(&node);
@@ -717,7 +726,7 @@ fn announcement_node<D: Dispatcher>(
 
 /// Releases the announcement nodes of a view-model whose VM-local stream
 /// completed (R15.3, R17.1).
-fn release_announcements(state: &super::VmState) {
+pub(super) fn release_announcements(state: &super::VmState) {
     let (nodes, release) = {
         let mut registry = lock(&state.registry);
         (

@@ -1051,6 +1051,12 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     }
 
     fn dispose_now(&self) -> VmxResult<()> {
+        // R13.3 steps 1 and 2: the disposal starts, and the reactions are
+        // torn down before anything is disposed. With native tracking off
+        // there is no reaction, and `dispose_then` sets the flag.
+        if crate::reactive::native_tracking_enabled() {
+            self.core.start_reactive_disposal();
+        }
         self.core.abandon_child_settle();
         let Some(members) = self.core.begin_member_disposal() else {
             return Ok(());

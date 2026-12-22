@@ -743,7 +743,7 @@ macro_rules! define_fixed_aggregate {
             }
 
             fn dispose_now(&self) -> VmxResult<()> {
-                self.core.start_disposal();
+                self.core.start_reactive_disposal();
                 let deferred = self.clone();
                 if !self.ownership.begin_dispose(move || deferred.dispose()) {
                     return Ok(());

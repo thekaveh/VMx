@@ -10,7 +10,10 @@
 //! the internal switch `native_tracking_enabled()`. Phase 3b does the same for
 //! the other library classes and every view-model's `is_expanded`, and adds
 //! `read()`, which follows a view-model that notifies by hand through
-//! announcement nodes.
+//! announcement nodes. Phase 6 (`reactions`) adds the reactions (`effect`,
+//! `reaction`, `while_constructed` and alive reactions) with their handles,
+//! the reactive steps of the construct, destruct and dispose sequences, and
+//! the graph release.
 //!
 //! Rules of `spec/proposals/2026-11-15-registered-reactive-state.md` §3:
 //! R3 (registration), R4.1 to R4.6 except trigger R4.2 (f) (activation),
@@ -19,7 +22,9 @@
 //! (errors), R18.7 (frames are per thread), R19.11 and R19.13 (the development
 //! switch and its override); with phase 3a also R5.7, R5.8, R9.5, R9.8, R15.1
 //! and R15.2 for the view-model classes; with phase 3b also R10.5, R15.3 and
-//! R15.4, and R5.7, R9.8, R15.1 and R15.2 for the other library classes.
+//! R15.4, and R5.7, R9.8, R15.1 and R15.2 for the other library classes;
+//! with phase 6 also R12, R13.1 step 5, R13.2 steps 2, 3 and 6, R13.3 steps 1,
+//! 2 and 7, and R17.
 //!
 //! The graph knows no view-model type. A node's owner supplies its label, its
 //! disposal and its announcement through `NodeOwner`; a command or a reaction
@@ -61,6 +66,7 @@ use crate::{
 };
 
 mod native;
+mod reactions;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -70,6 +76,11 @@ pub(crate) use native::{
     report_publication_in_frame, take_graph_emission, track_native, untracked_delivery, ListOwner,
     Natives, OperationKind, ReadSource, MEMBERSHIP,
 };
+pub(crate) use reactions::{
+    after_status_delivery, has_reactions, has_started_reactions, pause_reactions, release_graph,
+    start_constructed_reactions, tear_down_reactions, ReactionWindow, StartFailure,
+};
+use reactions::{Reaction, Reactions};
 
 /// The internal switch of native tracking (proposal §7.1): on in the library
 /// unit tests and off elsewhere, so the conformance tests and the doc tests
@@ -97,7 +108,7 @@ impl<T: Clone + PartialEq + Send + Sync + 'static> NodeValue for T {}
 
 type Value = Arc<dyn Any + Send + Sync>;
 type Payload = Box<dyn Any + Send>;
-type Compute = Box<dyn Fn(Option<Value>) -> Value + Send + Sync>;
+type Compute = Arc<dyn Fn(Option<Value>) -> Value + Send + Sync>;
 type Callback = Arc<dyn Fn() + Send + Sync>;
 type CustomEquality = Arc<dyn Fn(&dyn Any, &dyn Any) -> bool + Send + Sync>;
 
@@ -316,6 +327,7 @@ enum Color {
 
 /// A node's equality (R6.10): `PartialEq` runs directly, a custom one is user
 /// code with its own context.
+#[derive(Clone)]
 enum Equality {
     PartialEq(fn(&dyn Any, &dyn Any) -> bool),
     Custom(CustomEquality),
@@ -389,6 +401,10 @@ struct NodeData {
     /// A published computed of an activated view-model (R6.4 i). Phase 1
     /// marks it with this flag; #2126 sets it at activation.
     activated: bool,
+    /// The function of a computed or a memo. The graph release drops it once
+    /// the node has an outcome (R17.1); a node that was never evaluated keeps
+    /// it for its direct reads (R5.6).
+    compute: Option<Compute>,
 }
 
 /// A node of any kind, with its value type erased.
@@ -398,8 +414,9 @@ pub(crate) struct Node {
     owner: Option<Arc<NodeOwner>>,
     name: Cow<'static, str>,
     equality: Equality,
-    /// The function of a computed or a memo.
-    compute: Option<Compute>,
+    /// Set by the graph release (R17.1): no edge leads to or from the node,
+    /// and a frame that read it during its run does not keep it (R17.2).
+    released: AtomicBool,
     data: Mutex<NodeData>,
 }
 
@@ -418,7 +435,7 @@ impl Node {
             owner: owner.cloned(),
             name,
             equality,
-            compute,
+            released: AtomicBool::new(false),
             data: Mutex::new(NodeData {
                 value,
                 error: None,
@@ -434,12 +451,22 @@ impl Node {
                 error_settle: 0,
                 cycle: None,
                 activated: false,
+                compute,
             }),
         })
     }
 
     fn is_derived(&self) -> bool {
-        self.compute.is_some()
+        matches!(self.kind, NodeKind::Computed | NodeKind::Memo)
+    }
+
+    /// The node's function, while the graph release has not dropped it.
+    fn compute(&self) -> Option<Compute> {
+        lock(&self.data).compute.clone()
+    }
+
+    fn is_released(&self) -> bool {
+        self.released.load(Ordering::Acquire)
     }
 
     fn owner_disposed(&self) -> bool {
@@ -713,7 +740,7 @@ impl<T: NodeValue> Derived<T> {
             format!("{name}:invalidate").into(),
         );
         let first_read = invalidation.clone();
-        let compute: Compute = Box::new(move |previous: Option<Value>| {
+        let compute: Compute = Arc::new(move |previous: Option<Value>| {
             // Every evaluation reads the invalidation node first (R3.10, R6.1).
             first_read.get();
             let previous = previous
@@ -806,18 +833,75 @@ struct Tracker {
     /// The version of each read node when the frame first read it (R9.2).
     versions: Vec<u64>,
     seen: HashSet<u64>,
+    /// The frame's generation when the run began: a stop or a release during
+    /// the run moves it (R12.4, R17.1).
+    generation: u64,
 }
 
 impl Tracker {
+    fn new(consumer: Consumer) -> Self {
+        let generation = match &consumer {
+            Consumer::Frame(frame) => lock(&frame.data).generation,
+            Consumer::Derived(_) => 0,
+        };
+        Self {
+            consumer,
+            recorded: Vec::new(),
+            versions: Vec::new(),
+            seen: HashSet::new(),
+            generation,
+        }
+    }
+
+    /// Whether the consumer keeps the reads of this run: a frame that was
+    /// stopped or released during its run keeps none (R12.4, R17.1), nor does
+    /// a released node.
+    fn keeps_reads(&self) -> bool {
+        match &self.consumer {
+            Consumer::Frame(frame) => lock(&frame.data).generation == self.generation,
+            Consumer::Derived(node) => !node.is_released(),
+        }
+    }
+
     /// Replaces the consumer's sources with the reads of the run and drops the
-    /// edges that the run did not renew (R5.2).
+    /// edges that the run did not renew (R5.2). A node that the graph release
+    /// removed while the run read it is not kept (R17.2), and a consumer that
+    /// keeps no reads only removes the edges that the run made.
     fn commit(self) {
+        let keeps = self.keeps_reads();
         let Self {
             consumer,
-            recorded,
-            versions,
+            mut recorded,
+            mut versions,
             seen,
+            ..
         } = self;
+        if !keeps || recorded.iter().any(|node| node.is_released()) {
+            let mut kept = (Vec::new(), Vec::new());
+            let mut dropped = Vec::new();
+            for (node, version) in recorded.into_iter().zip(versions) {
+                if keeps && !node.is_released() {
+                    kept.0.push(node);
+                    kept.1.push(version);
+                } else {
+                    dropped.push(node);
+                }
+            }
+            (recorded, versions) = kept;
+            let current = match &consumer {
+                Consumer::Derived(node) => lock(&node.data).sources.clone(),
+                Consumer::Frame(frame) => lock(&frame.data).sources.clone(),
+            };
+            for node in dropped
+                .iter()
+                .filter(|node| !current.iter().any(|source| Arc::ptr_eq(source, node)))
+            {
+                unlink(node, consumer.index());
+            }
+            if !keeps {
+                return;
+            }
+        }
         let old = match &consumer {
             Consumer::Derived(node) => std::mem::replace(&mut lock(&node.data).sources, recorded),
             Consumer::Frame(frame) => {
@@ -883,6 +967,13 @@ struct Local {
     frames: Vec<FrameRecord>,
     /// The number of open change scopes (R7.1, R7.2).
     change_depth: usize,
+    /// The reactions whose start or run is in progress, innermost last: a
+    /// reaction registered during one of them belongs to that run (R12.10).
+    runs: Vec<Arc<Reaction>>,
+    /// The activations in progress, and the alive reactions that they start
+    /// once the outermost one returned (R4.1, R12.5).
+    activations: usize,
+    alive: Vec<Arc<Reaction>>,
 }
 
 thread_local! {
@@ -892,6 +983,9 @@ thread_local! {
             tracker: None,
             frames: Vec::new(),
             change_depth: 0,
+            runs: Vec::new(),
+            activations: 0,
+            alive: Vec::new(),
         })
     };
 }
@@ -934,11 +1028,31 @@ fn unlink(node: &Node, consumer: u64) {
     lock(&node.data).observers.remove(&consumer);
 }
 
-/// The graph release of one version node (R17.1): every edge to `node` goes.
+/// The graph release of one node (R17.1): every edge to and from `node` goes.
 /// Its dependents keep their values and no longer read it, so no frame keeps
-/// it, or its source, reachable (R17.2).
+/// it, or its source, reachable (R17.2). The node keeps its last value for
+/// its readers (R5.6), and a derived node that has an outcome drops its
+/// function. Idempotent.
 fn release_node(node: &Arc<Node>) {
-    let observers = std::mem::take(&mut lock(&node.data).observers);
+    node.released.store(true, Ordering::Release);
+    let (observers, sources, compute) = {
+        let mut data = lock(&node.data);
+        let compute = if data.evaluated {
+            data.compute.take()
+        } else {
+            None
+        };
+        (
+            std::mem::take(&mut data.observers),
+            std::mem::take(&mut data.sources),
+            compute,
+        )
+    };
+    for source in &sources {
+        unlink(source, node.index);
+    }
+    // The user's function drops after the node's lock is released.
+    drop((sources, compute));
     for observer in observers.into_values() {
         let removed = match observer {
             Observer::Derived(consumer) => consumer.upgrade().and_then(|consumer| {
@@ -998,12 +1112,7 @@ struct FrameRun<T> {
 /// Runs `f` in the frame of `consumer`; its reads become the consumer's
 /// sources, also when it panics (R5.2, R16.4 to R16.6).
 fn run_frame<T>(consumer: Consumer, evaluation: bool, f: impl FnOnce() -> T) -> FrameRun<T> {
-    let tracker = Tracker {
-        consumer,
-        recorded: Vec::new(),
-        versions: Vec::new(),
-        seen: HashSet::new(),
-    };
+    let tracker = Tracker::new(consumer);
     let saved = with_local(|local| local.tracker.replace(tracker));
     let run = || catch_unwind(AssertUnwindSafe(f));
     let (result, record) = if evaluation {
@@ -1047,12 +1156,19 @@ fn assert_writable(what: &str) -> Result<(), ReactiveError> {
 pub(crate) struct Frame {
     index: u64,
     owner: Arc<NodeOwner>,
-    /// `None` for a command; the reaction kind of R9.6 for a reaction.
-    reaction: Option<&'static str>,
-    /// A command's raise or a reaction's run (R6.6 b, c). #2141 and #2151
-    /// supply the command and reaction kinds.
-    callback: Callback,
+    role: Role,
     data: Mutex<FrameData>,
+}
+
+/// What a frame is, and what a settle that affects it queues (R6.6 b, c).
+enum Role {
+    /// A command: one raise of the callback. #2141 builds the commands.
+    Command(Callback),
+    /// A reaction at graph level, for the tests of the graph core: one run of
+    /// the callback, named `kind` in the overflow report (R9.6).
+    Run(&'static str, Callback),
+    /// A reaction of a view-model (R12), named `kind` (R9.6).
+    Reaction(&'static str, Weak<Reaction>),
 }
 
 #[derive(Default)]
@@ -1061,6 +1177,9 @@ struct FrameData {
     versions: Vec<u64>,
     /// Set by a settle that changed a node the reaction read (R9.2).
     dirty: bool,
+    /// Moves at each stop or release, so a run in progress keeps none of its
+    /// reads (R12.4, R17.1).
+    generation: u64,
 }
 
 impl Frame {
@@ -1070,7 +1189,7 @@ impl Frame {
         owner: &Arc<NodeOwner>,
         on_raise: impl Fn() + Send + Sync + 'static,
     ) -> Arc<Self> {
-        Self::new(owner, None, Arc::new(on_raise))
+        Self::new(owner, Role::Command(Arc::new(on_raise)))
     }
 
     /// A reaction frame of `kind`: a settle that changes a node it read marks
@@ -1080,26 +1199,28 @@ impl Frame {
         kind: &'static str,
         run: impl Fn() + Send + Sync + 'static,
     ) -> Arc<Self> {
-        Self::new(owner, Some(kind), Arc::new(run))
+        Self::new(owner, Role::Run(kind, Arc::new(run)))
     }
 
-    fn new(
-        owner: &Arc<NodeOwner>,
-        reaction: Option<&'static str>,
-        callback: Callback,
-    ) -> Arc<Self> {
+    fn new(owner: &Arc<NodeOwner>, role: Role) -> Arc<Self> {
         Arc::new(Self {
             index: next_index(),
             owner: Arc::clone(owner),
-            reaction,
-            callback,
+            role,
             data: Mutex::new(FrameData::default()),
         })
     }
 
+    fn is_command(&self) -> bool {
+        matches!(self.role, Role::Command(_))
+    }
+
     /// `Class(name):command#index` or `Class(name):kind#index` (R9.6).
     fn describe(&self) -> String {
-        let kind = self.reaction.unwrap_or("command");
+        let kind = match &self.role {
+            Role::Command(_) => "command",
+            Role::Run(kind, _) | Role::Reaction(kind, _) => kind,
+        };
         format!("{}:{kind}#{}", self.owner.label(), self.index)
     }
 
@@ -1124,21 +1245,34 @@ impl Frame {
         drain()
     }
 
-    /// A settle changed a node that the frame read: the entry to queue.
-    fn affected(self: &Arc<Self>) -> Entry {
-        if self.reaction.is_some() {
-            lock(&self.data).dirty = true;
-            return Entry::Run(Arc::clone(self));
+    /// A settle changed a node that the frame read: the entry to queue, if any.
+    fn affected(self: &Arc<Self>) -> Option<Entry> {
+        match &self.role {
+            Role::Command(_) => {
+                self.forget_sources();
+                Some(Entry::Raise(Arc::clone(self)))
+            }
+            Role::Run(..) => {
+                lock(&self.data).dirty = true;
+                Some(Entry::Run(Arc::clone(self)))
+            }
+            Role::Reaction(_, reaction) => reaction.upgrade()?.affected(),
         }
+    }
+
+    /// Forgets the sources and removes their edges to the frame: a command's
+    /// raise (R6.6 b), a reaction's stop (R12.4) or the graph release (R17.1).
+    /// A run in progress then keeps none of its reads.
+    fn forget_sources(&self) {
         let sources = {
             let mut data = lock(&self.data);
             data.versions.clear();
+            data.generation += 1;
             std::mem::take(&mut data.sources)
         };
         for source in &sources {
             unlink(source, self.index);
         }
-        Entry::Raise(Arc::clone(self))
     }
 
     /// True when a node the frame read changed after the frame read it (R9.2).
@@ -1153,24 +1287,43 @@ impl Frame {
             .any(|(source, version)| source.version() != version)
     }
 
-    /// One run entry (R9.2): skipped when the reaction is no longer dirty; the
-    /// run clears the flag first, and afterwards the reaction stays dirty only
-    /// when a node it read changed after it read it.
-    fn process(self: &Arc<Self>) {
-        let dirty = std::mem::replace(&mut lock(&self.data).dirty, false);
-        if !dirty {
-            return;
-        }
-        let run = run_frame(Consumer::Frame(Arc::clone(self)), false, || {
-            (self.callback)()
-        });
-        if let Err(payload) = run.result {
-            resume_unwind(payload);
-        }
+    /// The skip rule of R9.2 after a run: a reaction marked dirty by its own
+    /// writes stays dirty only when a node it read changed after it read it.
+    fn settle_dirty(&self) {
         let dirty = lock(&self.data).dirty;
         if dirty && !self.changed_since_read() {
             lock(&self.data).dirty = false;
         }
+    }
+
+    /// Takes the dirty flag: whether a run is due (R9.2).
+    fn take_dirty(&self) -> bool {
+        std::mem::replace(&mut lock(&self.data).dirty, false)
+    }
+
+    /// One run entry (R9.2): skipped when the reaction is no longer dirty; the
+    /// run clears the flag first, and afterwards the reaction stays dirty only
+    /// when a node it read changed after it read it. A view-model's reaction
+    /// decides its own run.
+    fn process(self: &Arc<Self>) {
+        let run = match &self.role {
+            Role::Run(_, run) => run,
+            Role::Reaction(_, reaction) => {
+                if let Some(reaction) = reaction.upgrade() {
+                    reaction.process();
+                }
+                return;
+            }
+            Role::Command(_) => return,
+        };
+        if !self.take_dirty() {
+            return;
+        }
+        let run = run_frame(Consumer::Frame(Arc::clone(self)), false, || run());
+        if let Err(payload) = run.result {
+            resume_unwind(payload);
+        }
+        self.settle_dirty();
     }
 }
 
@@ -1262,7 +1415,11 @@ impl Entry {
                     owner.core.announce(node.name.clone());
                 }
             }
-            Self::Raise(frame) => (frame.callback)(),
+            Self::Raise(frame) => {
+                if let Role::Command(raise) = &frame.role {
+                    raise();
+                }
+            }
             Self::Run(frame) => frame.process(),
         }
     }
@@ -1543,15 +1700,16 @@ impl Drop for DirtyOnUnwind<'_> {
 
 /// Evaluates a derived node and commits its outcome (R3.9, R6.4, R16.1).
 fn evaluate(node: &Arc<Node>, report: bool) {
+    // A released node has no function; its owner is disposed, so it is never
+    // evaluated again (R5.6, R17.1).
+    let Some(compute) = node.compute() else {
+        return;
+    };
     touch(node);
     let (had_value, had_error, previous) = {
         let data = lock(&node.data);
         (data.evaluated, data.error.is_some(), data.value.clone())
     };
-    let compute = node
-        .compute
-        .as_ref()
-        .expect("a derived node has a function");
     let argument = previous.clone();
     let (run, cycle) = while_evaluating(node, || {
         run_frame(Consumer::Derived(Arc::clone(node)), true, || {
@@ -1771,10 +1929,10 @@ fn call_directly(node: &Arc<Node>, track_read: bool) -> Result<Value, ReactiveEr
     if evaluating {
         return Err(cycle_error(node));
     }
+    // The graph release keeps the function of a node with no outcome.
     let compute = node
-        .compute
-        .as_ref()
-        .expect("a derived node has a function");
+        .compute()
+        .expect("a derived node with no outcome has a function");
     let call = || catch_unwind(AssertUnwindSafe(|| compute(None)));
     let ((result, record), cycle) = while_evaluating(node, || {
         with_record(RecordKind::Direct, || {
@@ -1977,12 +2135,12 @@ fn settle() {
         .flat_map(|node| node.frame_observers())
         .map(|frame| (frame.index, frame))
         .collect();
-    let commands = frames.values().filter(|frame| frame.reaction.is_none());
-    let reactions = frames.values().filter(|frame| frame.reaction.is_some());
+    let commands = frames.values().filter(|frame| frame.is_command());
+    let reactions = frames.values().filter(|frame| !frame.is_command());
     let entries: Vec<Entry> = announced
         .into_iter()
         .map(|node| Entry::Announce(Arc::clone(node)))
-        .chain(commands.chain(reactions).map(Frame::affected))
+        .chain(commands.chain(reactions).filter_map(Frame::affected))
         .collect();
     let mut graph = graph();
     for entry in entries {
@@ -2056,6 +2214,46 @@ fn deliver(entry: &Entry) {
     if let Err(payload) = catch_unwind(AssertUnwindSafe(|| entry.run())) {
         report_stream_fed(Failure::Payload(payload));
     }
+}
+
+/// Runs `start`, a reaction's start, as one drain entry (R12.9): at its call
+/// site and never queued, untracked, with the drain marked active, so its
+/// writes settle at once and only append their entries, and the reaction is
+/// never re-entered by its own write. When no drain and no library
+/// publication was active and no change scope is open, the queue is drained
+/// right after `start`, bound to `owner` (R19.11); otherwise the outer drain,
+/// publication or scope delivers those entries. A panic of `start` comes
+/// first; an overflow of that drain (R9.6) is returned when `start` succeeded.
+fn run_as_drain_entry(
+    owner: &Arc<NodeOwner>,
+    start: impl FnOnce() -> Result<(), Payload>,
+) -> Result<(), StartFailure> {
+    /// Ends the entry, also while unwinding.
+    struct Entered(bool);
+    impl Drop for Entered {
+        fn drop(&mut self) {
+            if self.0 {
+                graph().drainer = None;
+            }
+        }
+    }
+    let entered = {
+        let mut graph = graph();
+        let free = graph.drainer.is_none() && !native::is_held();
+        if free {
+            graph.drainer = Some(thread::current().id());
+        }
+        Entered(free)
+    };
+    let started = untracked(start).map_err(StartFailure::Panic);
+    let drains = entered.0 && with_local(|local| local.change_depth) == 0;
+    drop(entered);
+    if !drains {
+        return started;
+    }
+    graph().drain_owner = Some(Arc::clone(owner));
+    let drained = drain().map_err(StartFailure::Overflow);
+    started.and(drained)
 }
 
 /// Runs the queue in FIFO order until it is empty (R9.2). A write made while a
@@ -2235,6 +2433,11 @@ pub(crate) struct CoreReactive {
     /// cleared when a transition starts: a member registered from then on is
     /// constructed at once (R11.4, R13.1 step 4).
     member_walk_over: bool,
+    /// The reaction scope is open (R12.1): from the starts of a construct
+    /// (R13.1 step 5), or the restart after a destruct that rolled back
+    /// (R13.2), until the next transition or the disposal starts. Written
+    /// only with native tracking on.
+    reaction_scope: bool,
     /// The registrations, from the first one on.
     state: Option<Arc<VmState>>,
     /// A container's part: its part of the cascade, and a hierarchical
@@ -2250,14 +2453,42 @@ impl CoreReactive {
             activated: false,
             disposal_started: false,
             member_walk_over: false,
+            reaction_scope: false,
             state: None,
             part: None,
         }
     }
 
-    /// A transition starts: its construct member walk, if any, has not run.
+    /// A transition starts: its construct member walk, if any, has not run,
+    /// and the reaction scope closes (R13.1, R13.2 step 2).
     pub(crate) fn start_transition(&mut self) {
         self.member_walk_over = false;
+        if native_tracking_enabled() {
+            self.reaction_scope = false;
+        }
+    }
+
+    /// Opens the reaction scope (R13.1 step 5, R13.2).
+    pub(crate) fn open_reaction_scope(&mut self) {
+        if native_tracking_enabled() && !self.disposal_started {
+            self.reaction_scope = true;
+        }
+    }
+
+    /// Closes the reaction scope: a construct whose starts failed rolls back
+    /// (R13.1 step 5).
+    pub(crate) fn close_reaction_scope(&mut self) {
+        self.reaction_scope = false;
+    }
+
+    /// Whether the reaction scope is open (R12.2).
+    pub(crate) fn reaction_scope(&self) -> bool {
+        self.reaction_scope && !self.disposal_started
+    }
+
+    /// Whether the view-model is activated (R4).
+    pub(crate) fn activated(&self) -> bool {
+        self.activated
     }
 
     /// The construct in flight walks no member, or its member walk is over.
@@ -2265,9 +2496,11 @@ impl CoreReactive {
         self.member_walk_over = true;
     }
 
-    /// From here nothing is registered or activated (R3.4, R4.3).
+    /// From here nothing is registered or activated, and the reaction scope
+    /// is closed (R3.4, R4.3, R13.3 step 1).
     pub(crate) fn start_disposal(&mut self) {
         self.disposal_started = true;
+        self.reaction_scope = false;
     }
 
     /// Whether `dispose()` started (R13.3 step 1).
@@ -2286,10 +2519,15 @@ impl CoreReactive {
             let registry = lock(&state.registry);
             (registry.computeds.clone(), registry.members.clone())
         });
+        let alive = self
+            .state
+            .as_ref()
+            .map_or_else(Vec::new, |state| reactions::idle_alive(state));
         Some(Activation {
             cascade: self.part.clone(),
             computeds,
             members,
+            alive,
         })
     }
 
@@ -2371,11 +2609,13 @@ impl CoreReactive {
     }
 }
 
-/// What an activation runs (R4.1 steps 2 and 3).
+/// What an activation runs (R4.1 steps 2 to 4).
 struct Activation {
     cascade: Option<Part>,
     computeds: Vec<Arc<Node>>,
     members: Vec<MemberNode>,
+    /// The alive reactions that have not started (R4.1 step 4, R12.5).
+    alive: Vec<Arc<Reaction>>,
 }
 
 impl Drop for CoreReactive {
@@ -2536,15 +2776,19 @@ pub(crate) fn activate_subtree<N, D: Dispatcher>(
     core: impl Fn(&N) -> ComponentCore<D>,
     materialized: impl Fn(&N) -> Vec<N>,
 ) {
-    // Each entry: a node whose activation began, and the rest of its parent's
-    // children.
-    let mut stack: Vec<(Vec<Arc<Node>>, std::vec::IntoIter<N>)> = Vec::new();
+    // Each entry: a node whose activation began, its alive reactions, and the
+    // rest of its parent's children.
+    type Level<N> = (Vec<Arc<Node>>, Vec<Arc<Reaction>>, std::vec::IntoIter<N>);
+    let mut stack: Vec<Level<N>> = Vec::new();
     let mut pending = children.into_iter();
     loop {
         if let Some(child) = pending.next() {
             let begun = core(&child).with_reactive(CoreReactive::begin_activation);
             if let Some(Activation {
-                computeds, members, ..
+                computeds,
+                members,
+                alive,
+                ..
             }) = begun
             {
                 for node in &computeds {
@@ -2552,16 +2796,18 @@ pub(crate) fn activate_subtree<N, D: Dispatcher>(
                 }
                 members.iter().for_each(VmNode::activate_registered_state);
                 let rest = std::mem::replace(&mut pending, materialized(&child).into_iter());
-                stack.push((computeds, rest));
+                stack.push((computeds, alive, rest));
             }
             continue;
         }
-        let Some((computeds, rest)) = stack.pop() else {
+        let Some((computeds, alive, rest)) = stack.pop() else {
             break;
         };
         for node in &computeds {
             baseline(node);
         }
+        // R4.1 step 4: started once the outermost activation returned.
+        defer_alive(alive);
         pending = rest;
     }
 }
@@ -2571,13 +2817,17 @@ pub(crate) fn activate_subtree<N, D: Dispatcher>(
 /// registration order and then the container's children, depth-first, then
 /// the baseline of each registered computed in index order. A baseline is
 /// silent and unreported (R16.3), and a computed that an earlier baseline
-/// brought up to date is not evaluated again. Idempotent; nothing once the
-/// disposal started (R4.3).
+/// brought up to date is not evaluated again. Then, once the outermost
+/// activation of this thread returned, the alive reactions that have not
+/// started start, each view-model's in index order (R4.1 step 4, R12.5): a
+/// start is a drain entry, so it runs outside the activation's frame
+/// (R12.9). Idempotent; nothing once the disposal started (R4.3).
 pub(crate) fn activate_core<D: Dispatcher>(core: &ComponentCore<D>) {
     let Some(Activation {
         cascade,
         computeds,
         members,
+        alive,
     }) = core.with_reactive(CoreReactive::begin_activation)
     else {
         return;
@@ -2587,7 +2837,12 @@ pub(crate) fn activate_core<D: Dispatcher>(core: &ComponentCore<D>) {
     for node in &computeds {
         lock(&node.data).activated = true;
     }
-    let _untracked = Untracked::enter();
+    let untracked = Untracked::enter();
+    // With native tracking off there is no reaction to start.
+    let tracking = native_tracking_enabled();
+    if tracking {
+        with_local(|local| local.activations += 1);
+    }
     let (activation, _) = with_record(RecordKind::Evaluation, || {
         catch_unwind(AssertUnwindSafe(|| {
             members.iter().for_each(VmNode::activate_registered_state);
@@ -2600,8 +2855,31 @@ pub(crate) fn activate_core<D: Dispatcher>(core: &ComponentCore<D>) {
         }))
     });
     native::commit_deferred();
+    let pending = if tracking {
+        defer_alive(alive);
+        with_local(|local| {
+            local.activations -= 1;
+            if local.activations == 0 {
+                std::mem::take(&mut local.alive)
+            } else {
+                Vec::new()
+            }
+        })
+    } else {
+        Vec::new()
+    };
+    drop(untracked);
+    reactions::start_alive(pending);
     if let Err(payload) = activation {
         resume_unwind(payload);
+    }
+}
+
+/// Collects `alive`, the alive reactions of a view-model whose baselines were
+/// taken, for the outermost activation of this thread to start (R4.1 step 4).
+fn defer_alive(alive: Vec<Arc<Reaction>>) {
+    if !alive.is_empty() {
+        with_local(|local| local.alive.extend(alive));
     }
 }
 
@@ -2625,6 +2903,7 @@ fn vm_state<D: Dispatcher>(core: &ComponentCore<D>) -> Option<Arc<VmState>> {
                 id,
                 owner: NodeOwner::new(owner_core, class, development_diagnostics),
                 registry: Mutex::default(),
+                reactions: Reactions::default(),
             })
         });
         Some(Arc::clone(state))
@@ -2642,6 +2921,8 @@ pub(crate) struct VmState {
     id: usize,
     owner: Arc<NodeOwner>,
     registry: Mutex<Registry>,
+    /// The reactions and the flags of the sequences (R12, R13).
+    reactions: Reactions,
 }
 
 impl Drop for VmState {
@@ -2693,6 +2974,12 @@ struct Registry {
     announcements: BTreeMap<String, Version>,
     /// Releases the announcement nodes when the VM-local stream completes.
     announcement_release: Option<crate::PropertyChangedSubscription>,
+    /// The nodes of the signals and memos, held weakly, for the graph
+    /// release (R3.11, R17.1). Filled with native tracking on.
+    private_nodes: Vec<Weak<Node>>,
+    /// The frames of the helper commands, held weakly, for the graph release
+    /// (R10, R17.1). #2141 fills it.
+    command_frames: Vec<Weak<Frame>>,
 }
 
 impl VmState {
@@ -2813,11 +3100,12 @@ impl<D: Dispatcher> Reactive<D> {
     /// which it marks failed, and after the disposal started it is released
     /// (R16.7, R3.4).
     pub(crate) fn signal<T: NodeValue>(&self, initial: T) -> Signal<T> {
-        State(Source::signal(
-            Some(&self.private_owner("signal()")),
-            "signal",
-            initial,
-        ))
+        let (owner, state) = self.private_owner("signal()");
+        let signal = State(Source::signal(Some(&owner), "signal", initial));
+        if let Some(state) = state {
+            state.keep_private(&[&signal.0.node]);
+        }
+        signal
     }
 
     /// Registers computed `name` (R3.2). Until the view-model is activated a
@@ -2853,11 +3141,12 @@ impl<D: Dispatcher> Reactive<D> {
         &self,
         evaluate: impl Fn(Option<&T>) -> T + Send + Sync + 'static,
     ) -> Memo<T> {
-        Memo(Derived::memo(
-            Some(&self.private_owner("memo()")),
-            "memo",
-            evaluate,
-        ))
+        let (owner, state) = self.private_owner("memo()");
+        let memo = Derived::memo(Some(&owner), "memo", evaluate);
+        if let Some(state) = state {
+            state.keep_private(&[&memo.node, &memo.invalidation.node]);
+        }
+        Memo(memo)
     }
 
     /// One write that evaluates the computeds `names` again (R6.1). Each one
@@ -3110,14 +3399,15 @@ impl<D: Dispatcher> Reactive<D> {
         NodeOwner::new(Released(name), self.class, false)
     }
 
-    /// The owner of a signal or a memo: the view-model's, or a released one
+    /// The owner of a signal or a memo, with the registrations that keep its
+    /// nodes for the graph release: the view-model's, or a released one
     /// inside an evaluation frame (which `what` marks failed) and after the
     /// disposal started (R16.7, R3.4).
-    fn private_owner(&self, what: &str) -> Arc<NodeOwner> {
-        assert_writable(what)
-            .ok()
-            .and_then(|()| self.open())
-            .map_or_else(|| self.released_owner(), |state| Arc::clone(&state.owner))
+    fn private_owner(&self, what: &str) -> (Arc<NodeOwner>, Option<Arc<VmState>>) {
+        match assert_writable(what).ok().and_then(|()| self.open()) {
+            Some(state) => (Arc::clone(&state.owner), Some(state)),
+            None => (self.released_owner(), None),
+        }
     }
 
     /// The usage error for `name` (R3.3, §4.7): `Class(name): 'x' <reason>`.

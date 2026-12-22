@@ -11,6 +11,9 @@
 //! other library classes, and `read()` with its announcement nodes. The
 //! phase-5 files (`members`, `member_walks`) port `members` and test the
 //! members of an owner: their registration, lifecycle, activation and walks.
+//! The phase-6 files (`reactions`, `sequences`, `disposal`, `reentrancy`)
+//! port `reactions`, `dispose`, `fix-r2` and the `attack` files on lifecycle,
+//! dispose and re-entrancy: the reactions and the sequences around them.
 //! Each test names the rules it checks.
 
 /// Clones the named handles into a closure: `with!(a, b => move || ...)`.
@@ -25,6 +28,7 @@ mod activation;
 mod change;
 mod containers;
 mod cycles;
+mod disposal;
 mod drain;
 mod errors;
 mod interop;
@@ -37,8 +41,11 @@ mod native;
 mod notifications;
 mod operations;
 mod producer;
+mod reactions;
+mod reentrancy;
 mod refusals;
 mod registration;
+mod sequences;
 mod settle;
 pub(crate) mod support;
 mod tracking;
