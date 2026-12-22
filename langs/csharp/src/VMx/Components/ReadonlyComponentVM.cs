@@ -1,3 +1,5 @@
+using VMx.Reactive;
+
 namespace VMx.Components;
 
 /// <summary>
@@ -12,22 +14,51 @@ public sealed class ReadonlyComponentVM<M> : ComponentVMBase, IReadonlyComponent
     /// <inheritdoc/>
     public override ViewModelType Type => ViewModelType.ReadOnlyComponent;
 
-    /// <inheritdoc/>
-    public M Model { get; }
+    // The model and its hint are native nodes of registered reactive state
+    // (R15.1): their reference never changes, and the explicit republish is
+    // their publication point.
+    private static readonly string[] s_modelAndHint = [nameof(Model), nameof(ModeledHint)];
+    private readonly M _model;
+    private readonly string _modeledHint;
 
     /// <inheritdoc/>
-    public string ModeledHint { get; }
+    public M Model
+    {
+        get
+        {
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(Model));
+            return _model;
+        }
+    }
 
     /// <inheritdoc/>
-    public void RepublishModel() => NotifyPropertyChanged(nameof(Model));
+    public string ModeledHint
+    {
+        get
+        {
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(ModeledHint));
+            return _modeledHint;
+        }
+    }
+
+    // R5.7, R15.2: one library mutation that commits the model and its hint
+    // before the helper delivers.
+
+    /// <inheritdoc/>
+    public void RepublishModel() => ReactiveGraph.LibraryOperation("RepublishModel()", LibraryOperationKind.Mutation,
+        this, static vm =>
+        {
+            if (ReactiveGraph.NativeTracking) vm.CommitNatives(s_modelAndHint);
+            vm.NotifyCommitted(nameof(Model));
+        });
 
     internal ReadonlyComponentVM(ReadonlyComponentVMBuilder<M>.State state)
         : base(state.Name!, state.Hint, state.Hub!, state.Dispatcher!,
             state.OnConstruct, state.OnDestruct, state.Background)
     {
         var model = state.Model!;
-        Model = model;
-        ModeledHint = state.ModeledHinter(model);
+        _model = model;
+        _modeledHint = state.ModeledHinter(model);
     }
 
     // ── Builder factory ──────────────────────────────────────────────────────

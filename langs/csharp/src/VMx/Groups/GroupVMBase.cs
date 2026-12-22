@@ -5,6 +5,7 @@ using VMx.Components;
 using VMx.Internal;
 using VMx.Lifecycle;
 using VMx.Messages;
+using VMx.Reactive;
 using VMx.Services;
 
 namespace VMx.Groups;
@@ -61,9 +62,15 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     /// <inheritdoc/>
     public event NotifyCollectionChangedEventHandler? CollectionChanged;
 
+    // The membership is one native node of registered reactive state (R15.1):
+    // Count, enumeration, the indexer, Snapshot() and the IList queries read it.
+    // It commits where the children list changes (MembershipTransaction), and
+    // the local collection-change emission publishes it.
+
     /// <inheritdoc/>
     public IReadOnlyList<VM> Snapshot()
     {
+        if (ReactiveGraph.NativeTracking) TrackNative(nameof(Count));
         lock (_membershipGate) return _children.ToArray();
     }
 
@@ -212,7 +219,14 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     // ── IList<VM>: count / indexer ────────────────────────────────────────────
 
     /// <inheritdoc/>
-    public int Count { get { lock (_membershipGate) return _children.Count; } }
+    public int Count
+    {
+        get
+        {
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(Count));
+            lock (_membershipGate) return _children.Count;
+        }
+    }
 
     /// <inheritdoc/>
     public bool IsReadOnly => false;
@@ -220,8 +234,25 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     /// <inheritdoc/>
     public VM this[int index]
     {
-        get { lock (_membershipGate) return _children[index]; }
-        set => Replace(index, value);
+        get
+        {
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(Count));
+            lock (_membershipGate) return _children[index];
+        }
+        set => Mutate("Indexer assignment", (Self: this, Index: index, Value: value),
+            static s => s.Self.Replace(s.Index, s.Value));
+    }
+
+    /// <summary>
+    /// Runs a structural change. While native tracking is on, it is one
+    /// library mutation (R5.7, R15.2): refused inside an evaluation frame and
+    /// run untracked. Inside an open batch, its commits keep reads fresh and
+    /// settle when the batch closes.
+    /// </summary>
+    private void Mutate<TState>(string operation, TState state, Action<TState> change)
+    {
+        if (ReactiveGraph.NativeTracking) ReactiveGraph.RunOperation(operation, _batch.MutationKind, state, change);
+        else change(state);
     }
 
     // The attach body is shared with Add, Insert and CompositeVM (MembershipTransaction).
@@ -270,7 +301,9 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     // ── IList<VM>: mutation ───────────────────────────────────────────────────
 
     /// <inheritdoc/>
-    public void Add(VM item) => Attach(item, () =>
+    public void Add(VM item) => Mutate("Add()", (Self: this, Item: item), static s => s.Self.AddChild(s.Item));
+
+    private void AddChild(VM item) => Attach(item, () =>
     {
         _membership.IndexAdd(item);
         _children.Add(item);
@@ -289,6 +322,13 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
 
     /// <inheritdoc/>
     public bool Remove(VM item)
+    {
+        if (!ReactiveGraph.NativeTracking) return RemoveChild(item);
+        return ReactiveGraph.RunOperation("Remove()", _batch.MutationKind, (Self: this, Item: item),
+            static s => s.Self.RemoveChild(s.Item));
+    }
+
+    private bool RemoveChild(VM item)
     {
         // Holds the transaction through publication (spec/07 §1.1, ADR-0264).
         BeginMembershipTransaction();
@@ -319,7 +359,10 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     }
 
     /// <inheritdoc/>
-    public void Insert(int index, VM item) => Attach(item, () =>
+    public void Insert(int index, VM item)
+        => Mutate("Insert()", (Self: this, Index: index, Item: item), static s => s.Self.InsertChild(s.Index, s.Item));
+
+    private void InsertChild(int index, VM item) => Attach(item, () =>
     {
         if (index < 0 || index > _children.Count)
             throw new ArgumentOutOfRangeException(nameof(index));
@@ -331,6 +374,9 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
 
     /// <inheritdoc/>
     public void Move(int fromIndex, int toIndex)
+        => Mutate("Move()", (Self: this, From: fromIndex, To: toIndex), static s => s.Self.MoveChild(s.From, s.To));
+
+    private void MoveChild(int fromIndex, int toIndex)
     {
         // Holds the transaction through publication (spec/07 §1.1, ADR-0264).
         BeginMembershipTransaction();
@@ -346,6 +392,7 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
                     moved = _children[fromIndex];
                     _children.RemoveAt(fromIndex);
                     _children.Insert(toIndex, moved);
+                    _membership.CommitMembershipLocked();
                 }
             }
             if (moved is not null)
@@ -362,6 +409,9 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
 
     /// <inheritdoc/>
     public void RemoveAt(int index)
+        => Mutate("RemoveAt()", (Self: this, Index: index), static s => s.Self.RemoveChildAt(s.Index));
+
+    private void RemoveChildAt(int index)
     {
         // Holds the transaction through publication (spec/07 §1.1, ADR-0264).
         BeginMembershipTransaction();
@@ -381,7 +431,9 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     }
 
     /// <inheritdoc/>
-    public void Clear()
+    public void Clear() => Mutate("Clear()", this, static self => self.ClearChildren());
+
+    private void ClearChildren()
     {
         // Holds the transaction through publication (spec/07 §1.1, ADR-0264).
         var removedAny = false;
@@ -452,14 +504,23 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     // ── IList<VM>: query ──────────────────────────────────────────────────────
 
     /// <inheritdoc/>
-    public bool Contains(VM item) => IsMember(item);
+    public bool Contains(VM item)
+    {
+        if (ReactiveGraph.NativeTracking) TrackNative(nameof(Count));
+        return IsMember(item);
+    }
 
     /// <inheritdoc/>
-    public int IndexOf(VM item) => IndexOfIdentity(item);
+    public int IndexOf(VM item)
+    {
+        if (ReactiveGraph.NativeTracking) TrackNative(nameof(Count));
+        return IndexOfIdentity(item);
+    }
 
     /// <inheritdoc/>
     public void CopyTo(VM[] array, int arrayIndex)
     {
+        if (ReactiveGraph.NativeTracking) TrackNative(nameof(Count));
         lock (_membershipGate) _children.CopyTo(array, arrayIndex);
     }
 
@@ -537,6 +598,12 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
 
     /// <summary>Attaches one factory population as an all-or-nothing transaction.</summary>
     protected void AttachPopulation(IEnumerable<VM> children, Action? onCommitted = null)
+        // R15.2: a population is one write.
+        => ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Mutation,
+            (Self: this, Children: children, OnCommitted: onCommitted),
+            static s => s.Self.AttachPopulationNow(s.Children, s.OnCommitted));
+
+    private void AttachPopulationNow(IEnumerable<VM> children, Action? onCommitted)
     {
         var candidates = children.ToArray();
         // One identity set keeps the duplicate check linear (#2743).
@@ -592,6 +659,7 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     public override void Dispose()
 #pragma warning restore CA2215
     {
+        ReactiveGraph.RefuseInFrame("Dispose()");
         // The disposal starts here, also when a membership transaction
         // defers the rest of it (R3.4, R4.3, R13.3 step 1).
         StartReactiveDisposal();

@@ -160,6 +160,25 @@ internal sealed class ReactiveRegistry
         }
     }
 
+    /// <summary>
+    /// R9.8, R3.8: delivers the queued announcements of the live decorators,
+    /// which send through this view-model. The flushes run outside the lock.
+    /// </summary>
+    internal void FlushDecorators()
+    {
+        List<IReactiveHost> live;
+        lock (_gate)
+        {
+            if (_decorators is not { Count: > 0 }) return;
+            live = new List<IReactiveHost>(_decorators.Count);
+            foreach (var entry in _decorators)
+            {
+                if (entry.TryGetTarget(out var decorator)) live.Add(decorator);
+            }
+        }
+        foreach (var decorator in live) ReactiveGraph.FlushProducer(decorator);
+    }
+
     /// <summary>Test seam: the number of entries in the decorator list, live or released.</summary>
     internal int DecoratorEntryCount
     {

@@ -1,5 +1,6 @@
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
+using VMx.Reactive;
 using VMx.Services;
 
 namespace VMx.Components;
@@ -24,19 +25,43 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
     // Counts accepted assignments; a nested assignment makes an outer one stale (CVM-013).
     private int _modelGeneration;
 
+    // The model and its hint are native nodes of registered reactive state (R15.1).
+    private static readonly string[] s_modelAndHint = ["Model", nameof(ModeledHint)];
+
     /// <summary>Derived hint string computed from the current model.</summary>
-    public string ModeledHint => _modeledHint;
+    public string ModeledHint
+    {
+        get
+        {
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(ModeledHint));
+            return _modeledHint;
+        }
+    }
+
+    // R5.7, R15.1, R15.2: one library mutation; the explicit republish commits
+    // the model and its hint before the helper delivers.
 
     /// <summary>Republishes the retained model without running assignment work.</summary>
-    public void RepublishModel() => NotifyPropertyChanged(nameof(ComponentVM<M>.Model));
+    public void RepublishModel() => ReactiveGraph.LibraryOperation("RepublishModel()", LibraryOperationKind.Mutation,
+        this, static vm =>
+        {
+            if (ReactiveGraph.NativeTracking) vm.CommitNatives(s_modelAndHint);
+            vm.NotifyCommitted(nameof(ComponentVM<M>.Model));
+        });
 
     /// <summary>
     /// Protected model getter/setter used by concrete subclasses.
     /// </summary>
     protected M ModelValue
     {
-        get => _model;
-        set => SetModel(value);
+        get
+        {
+            if (ReactiveGraph.NativeTracking) TrackNative("Model");
+            return _model;
+        }
+        // R5.7, R15.2: a model assignment is one library mutation.
+        set => ReactiveGraph.LibraryOperation("Model assignment", LibraryOperationKind.Mutation, (Vm: this, Value: value),
+            static s => s.Vm.SetModel(s.Value));
     }
 
     /// <summary>
@@ -137,13 +162,21 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
         // consistent pair (spec/05 §3, CVM-013).
         var newHint = _modeledHinter(value);
         var generation = ++_modelGeneration;
+        var previousHint = _modeledHint;
         _model = value;
         _modeledHint = newHint;
+        // R15.2: both native nodes commit at their joint assignment, before the
+        // Model send (ADR-0282); the helper calls below commit nothing more.
+        if (ReactiveGraph.NativeTracking)
+        {
+            CommitNative("Model");
+            if (!string.Equals(newHint, previousHint, StringComparison.Ordinal)) CommitNative(nameof(ModeledHint));
+        }
 
         // A local-handler failure is held until the remaining steps have run, then the
         // first failure is rethrown (the call-fed route, spec/03 §3.6).
         ExceptionDispatchInfo? firstError = null;
-        FirstFailure.Capture(ref firstError, () => NotifyPropertyChanged("Model"));
+        FirstFailure.Capture(ref firstError, () => NotifyCommitted("Model"));
         // A nested assignment already published the newer hint and callback, so this
         // outer call stops here (CVM-013).
         if (generation == _modelGeneration)
@@ -151,7 +184,7 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
             if (!string.Equals(_modeledHint, _publishedHint, StringComparison.Ordinal))
             {
                 _publishedHint = _modeledHint;
-                FirstFailure.Capture(ref firstError, () => NotifyPropertyChanged(nameof(ModeledHint)));
+                FirstFailure.Capture(ref firstError, () => NotifyCommitted(nameof(ModeledHint)));
             }
             FirstFailure.Capture(ref firstError, () => _onModelChanged?.Invoke(value));
         }

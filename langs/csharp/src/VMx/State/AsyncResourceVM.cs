@@ -3,6 +3,7 @@ using VMx.Commands;
 using VMx.Components;
 using VMx.Internal;
 using VMx.Lifecycle;
+using VMx.Reactive;
 using VMx.Services;
 
 namespace VMx.State;
@@ -148,6 +149,8 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
     {
         get
         {
+            // A native node of registered reactive state (R15.1).
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(State));
             lock (_resourceGate) return _state;
         }
     }
@@ -161,11 +164,11 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
 
     /// <summary>Starts the initial load when state is idle.</summary>
     public Task LoadAsync(CancellationToken cancellationToken = default) =>
-        StartAsync(StartIntent.Load, cancellationToken);
+        Intent("LoadAsync()", StartIntent.Load, cancellationToken);
 
     /// <summary>Starts or supersedes a reload when state is non-idle.</summary>
     public Task ReloadAsync(CancellationToken cancellationToken = default) =>
-        StartAsync(StartIntent.Reload, cancellationToken);
+        Intent("ReloadAsync()", StartIntent.Reload, cancellationToken);
 
     /// <summary>
     /// Loads from <c>Idle</c> and reloads from <c>Loading</c>, <c>Ready</c> or <c>Error</c>,
@@ -173,7 +176,7 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
     /// step under the resource gate. A disposed resource is a silent no-op.
     /// </summary>
     public Task RefreshAsync(CancellationToken cancellationToken = default) =>
-        StartAsync(StartIntent.Refresh, cancellationToken);
+        Intent("RefreshAsync()", StartIntent.Refresh, cancellationToken);
 
     /// <summary>
     /// Loads from <c>Idle</c> and retries from <c>Error</c>. In <c>Loading</c> or <c>Ready</c>
@@ -181,10 +184,28 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
     /// (spec/23 §4, ARES-015). A disposed resource is a silent no-op.
     /// </summary>
     public Task EnsureLoadedAsync(CancellationToken cancellationToken = default) =>
-        StartAsync(StartIntent.EnsureLoaded, cancellationToken);
+        Intent("EnsureLoadedAsync()", StartIntent.EnsureLoaded, cancellationToken);
+
+    /// <summary>
+    /// Starts an intent. While native tracking is on, each intent is one
+    /// library mutation (R5.7, R15.2): inside an evaluation frame it throws
+    /// before it changes anything, and its synchronous part is one write. Its
+    /// publications are stream-fed (ADR-0276), and so is the failure of the
+    /// drain that settles them: the intent still returns its task.
+    /// </summary>
+    private Task Intent(string operation, StartIntent intent, CancellationToken cancellationToken)
+        => ReactiveGraph.LibraryOperation(operation, LibraryOperationKind.Mutation,
+            (Vm: this, Intent: intent, Token: cancellationToken),
+            static s => s.Vm.StartAsync(s.Intent, s.Token), streamFed: true);
+
+    // Cancel and Reset are each one library mutation (R5.7, R15.2), which stay
+    // nonthrowing outside evaluation frames.
 
     /// <summary>Cancels the current operation and restores its stable baseline.</summary>
-    public void Cancel()
+    public void Cancel() => ReactiveGraph.LibraryOperation("Cancel()", LibraryOperationKind.Mutation, this,
+        static vm => vm.CancelOperation(), streamFed: true);
+
+    private void CancelOperation()
     {
         ResourceOperation? operation;
         lock (_resourceGate)
@@ -209,7 +230,10 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
     /// starts an operation or disposes the resource, the reset publishes nothing further
     /// (ADR-0410, ARES-021).
     /// </summary>
-    public void Reset()
+    public void Reset() => ReactiveGraph.LibraryOperation("Reset()", LibraryOperationKind.Mutation, this,
+        static vm => vm.ResetState(), streamFed: true);
+
+    private void ResetState()
     {
         ResourceOperation? operation;
         bool hasAccepted;
@@ -227,6 +251,8 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
             _stableState = AsyncResourceState<T>.Idle();
             _state = _stableState;
         }
+        // R15.2: committed where it is stored, before the cancellation and cleanup callbacks run.
+        if (ReactiveGraph.NativeTracking) CommitNative(nameof(State));
 
         try { operation?.Cancel(); }
         catch { /* Reset remains nonthrowing. */ }
@@ -241,7 +267,7 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
         lock (_resourceGate)
             publish = !_resourceDisposed && _operationIdentity == identity;
         if (!publish) return;
-        try { NotifyStateChanged(); }
+        try { NotifyStateChanged(committed: true); }
         catch { /* Reset remains nonthrowing. */ }
     }
 
@@ -338,6 +364,8 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
                 ? AsyncResourceState<T>.Loading(retained!)
                 : AsyncResourceState<T>.Loading();
         }
+        // R15.2: committed where it is stored, before the cancellation and cleanup callbacks run.
+        if (ReactiveGraph.NativeTracking) CommitNative(nameof(State));
 
         try
         {
@@ -361,7 +389,7 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
         // the loader still runs (spec/03 §3.6, ADR-0276).
         try
         {
-            NotifyStateChanged();
+            NotifyStateChanged(committed: true);
         }
         catch (Exception)
         {
@@ -473,7 +501,16 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
         }
     }
 
+    /// <summary>
+    /// Accepts a completed load. While native tracking is on, it is one
+    /// library mutation, and the state commits where it is stored, before
+    /// the cleanup of the previous value runs (R15.2).
+    /// </summary>
     private bool CompleteSuccess(ResourceOperation operation, T value)
+        => ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Mutation, (Vm: this, Operation: operation, Value: value),
+            static s => s.Vm.AcceptValue(s.Operation, s.Value));
+
+    private bool AcceptValue(ResourceOperation operation, T value)
     {
         bool hasPrevious;
         T? previous;
@@ -489,6 +526,7 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
             _state = committedState;
             committedIdentity = _operationIdentity;
         }
+        if (ReactiveGraph.NativeTracking) CommitNative(nameof(State));
         if (hasPrevious) Cleanup(previous!);
         bool notify;
         lock (_resourceGate)
@@ -497,7 +535,7 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
                      _operationIdentity == committedIdentity &&
                      ReferenceEquals(_state, committedState);
         }
-        if (notify) NotifyStateChanged();
+        if (notify) NotifyStateChanged(committed: true);
         return true;
     }
 
@@ -543,10 +581,24 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
 
-    private void NotifyStateChanged()
+    /// <summary>
+    /// Publishes <see cref="State"/> and raises the three commands. While
+    /// native tracking is on, they are one library mutation, also when a load
+    /// completes (R15.2). The helper commits the State node unless the caller
+    /// <paramref name="committed"/> it where it stored the state.
+    /// </summary>
+    private void NotifyStateChanged(bool committed = false)
+        => ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Mutation, (Vm: this, Committed: committed),
+            static s => s.Vm.PublishState(s.Committed));
+
+    private void PublishState(bool committed)
     {
         ExceptionDispatchInfo? firstError = null;
-        FirstFailure.Capture(ref firstError, () => NotifyPropertyChanged(nameof(State)));
+        FirstFailure.Capture(ref firstError, () =>
+        {
+            if (committed) NotifyCommitted(nameof(State));
+            else NotifyPropertyChanged(nameof(State));
+        });
         FirstFailure.Capture(ref firstError, LoadCommand.RaiseCanExecuteChanged);
         FirstFailure.Capture(ref firstError, ReloadCommand.RaiseCanExecuteChanged);
         FirstFailure.Capture(ref firstError, CancelCommand.RaiseCanExecuteChanged);
@@ -567,10 +619,12 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
                 _state = operation.Baseline;
             }
         }
+        // R15.2: committed where it is stored, before the cancellation callbacks run.
+        if (rollback && ReactiveGraph.NativeTracking) CommitNative(nameof(State));
         FirstFailure.Capture(ref firstError, operation.Cancel);
         FirstFailure.Capture(ref firstError, operation.Dispose);
         if (rollback)
-            FirstFailure.Capture(ref firstError, NotifyStateChanged);
+            FirstFailure.Capture(ref firstError, () => NotifyStateChanged(committed: true));
         return firstError!;
     }
 

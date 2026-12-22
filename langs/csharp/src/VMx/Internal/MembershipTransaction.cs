@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using System.Runtime.ExceptionServices;
 using VMx.Components;
 using VMx.Lifecycle;
+using VMx.Reactive;
 
 namespace VMx.Internal;
 
@@ -277,9 +278,14 @@ internal sealed class MembershipTransaction<TOwner, VM>
     // ── Member index (#2503) ──────────────────────────────────────────────────
     // Every write to the children list calls one of these under the gate, in the
     // same locked section. An add indexes the child before the list changes, so
-    // a refused duplicate key leaves the list unchanged.
+    // a refused duplicate key leaves the list unchanged. Each also commits the
+    // membership node there (R15.2).
 
-    internal void IndexAdd(VM child) => _memberIndex.Add(child.GetOwnershipIdentity(), child);
+    internal void IndexAdd(VM child)
+    {
+        _memberIndex.Add(child.GetOwnershipIdentity(), child);
+        CommitMembershipLocked();
+    }
 
     // Removes only this child's own entry, never another member's.
     internal void IndexRemove(VM child)
@@ -287,9 +293,25 @@ internal sealed class MembershipTransaction<TOwner, VM>
         var identity = child.GetOwnershipIdentity();
         if (_memberIndex.TryGetValue(identity, out var stored) && ReferenceEquals(stored, child))
             _memberIndex.Remove(identity);
+        CommitMembershipLocked();
     }
 
-    internal void IndexClear() => _memberIndex.Clear();
+    internal void IndexClear()
+    {
+        _memberIndex.Clear();
+        CommitMembershipLocked();
+    }
+
+    /// <summary>
+    /// R15.1, R15.2: commits the membership node (Count, enumeration, the
+    /// indexer and Snapshot()) where the children list changes, under the
+    /// gate, as a mark only. The mutation around it settles; every message it
+    /// delivers, the selection and status messages included, reads it fresh.
+    /// </summary>
+    internal void CommitMembershipLocked()
+    {
+        if (ReactiveGraph.NativeTracking) _owner.CommitNative(nameof(ICollection<VM>.Count));
+    }
 
     // Whether a member has this ownership identity.
     internal bool HasIdentityLocked(IComponentVM? identity)

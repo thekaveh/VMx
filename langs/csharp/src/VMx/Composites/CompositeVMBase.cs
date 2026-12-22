@@ -6,6 +6,7 @@ using VMx.Components;
 using VMx.Internal;
 using VMx.Lifecycle;
 using VMx.Messages;
+using VMx.Reactive;
 using VMx.Services;
 
 namespace VMx.Composites;
@@ -88,9 +89,15 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     /// <inheritdoc/>
     public event NotifyCollectionChangedEventHandler? CollectionChanged;
 
+    // The membership is one native node of registered reactive state (R15.1):
+    // Count, enumeration, the indexer, Snapshot() and the IList queries read it.
+    // It commits where the children list changes (MembershipTransaction), and
+    // the local collection-change emission publishes it.
+
     /// <inheritdoc/>
     public IReadOnlyList<VM> Snapshot()
     {
+        if (ReactiveGraph.NativeTracking) TrackNative(nameof(Count));
         lock (_membershipGate) return _children.ToArray();
     }
 
@@ -103,8 +110,14 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     /// <inheritdoc/>
     public VM? Current
     {
-        get { lock (_membershipGate) return _current; }
-        set => SetCurrent(value, async: _asyncSelection);
+        get
+        {
+            // A native node of registered reactive state (R15.1).
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(Current));
+            lock (_membershipGate) return _current;
+        }
+        set => ReactiveGraph.LibraryOperation("Current assignment", LibraryOperationKind.Call, (Self: this, Value: value),
+            static s => s.Self.SetCurrent(s.Value, async: s.Self._asyncSelection));
     }
 
     bool IParentCompositeVM.SupportsChildSelection => true;
@@ -114,7 +127,14 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     // ── IList<VM> ─────────────────────────────────────────────────────────────
 
     /// <inheritdoc/>
-    public int Count { get { lock (_membershipGate) return _children.Count; } }
+    public int Count
+    {
+        get
+        {
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(Count));
+            lock (_membershipGate) return _children.Count;
+        }
+    }
 
     /// <inheritdoc/>
     public bool IsReadOnly => false;
@@ -122,9 +142,27 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     /// <inheritdoc/>
     public VM this[int index]
     {
-        get { lock (_membershipGate) return _children[index]; }
-        set => Replace(index, value);
+        get
+        {
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(Count));
+            lock (_membershipGate) return _children[index];
+        }
+        set => Mutate("Indexer assignment", (Self: this, Index: index, Value: value),
+            static s => s.Self.Replace(s.Index, s.Value));
     }
+
+    /// <summary>
+    /// Runs a structural change. While native tracking is on, it is one
+    /// library mutation (R5.7, R15.2): refused inside an evaluation frame and
+    /// run untracked. Inside an open batch, its commits keep reads fresh and
+    /// settle when the batch closes.
+    /// </summary>
+    private void Mutate<TState>(string operation, TState state, Action<TState> change)
+    {
+        if (ReactiveGraph.NativeTracking) ReactiveGraph.RunOperation(operation, _batch.MutationKind, state, change);
+        else change(state);
+    }
+
 
     // The attach body is shared with Add, Insert and GroupVM (MembershipTransaction).
     private void Replace(int index, VM value)
@@ -269,7 +307,12 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
 
     IComponentVM? IParentCompositeVM.CurrentChild
     {
-        get { lock (_membershipGate) return _current; }
+        get
+        {
+            // The Current native node, read through the parent interface (R15.1, R5.3).
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(Current));
+            lock (_membershipGate) return _current;
+        }
     }
 
     // The child Select() and Deselect() paths run the checks of
@@ -380,15 +423,16 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     // ── ICompositeVM: selection ───────────────────────────────────────────────
 
     /// <inheritdoc/>
-    public void SelectComponent(VM vm)
+    public void SelectComponent(VM vm) => ReactiveGraph.LibraryOperation("SelectComponent()", LibraryOperationKind.Call,
+        (Self: this, Vm: vm), static s =>
     {
         // A call that only the Destructing rule refuses changes nothing and
         // raises nothing; the commit drops it (spec/06 §3.1, ADR-0188).
-        if (!CanSelectComponentIgnoringDestructing(vm)) throw CannotSelect(vm);
+        if (!s.Self.CanSelectComponentIgnoringDestructing(s.Vm)) throw CannotSelect(s.Vm);
         // The commit checks Constructed again under its locks, so a destruct
         // on another thread after this check cannot pass it (#1220).
-        SetCurrent(vm, _asyncSelection, requireConstructed: true);
-    }
+        s.Self.SetCurrent(s.Vm, s.Self._asyncSelection, requireConstructed: true);
+    });
 
     // A null vm reaches here from code that suppresses the nullable warning
     // (#1467): it is never a child, so it gets the documented error.
@@ -396,19 +440,20 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
         => new($"Cannot select '{vm?.Name ?? "null"}': can_select_component returned false.");
 
     /// <inheritdoc/>
-    public void DeselectComponent(VM vm)
+    public void DeselectComponent(VM vm) => ReactiveGraph.LibraryOperation("DeselectComponent()", LibraryOperationKind.Call,
+        (Self: this, Vm: vm), static s =>
     {
-        lock (_membershipGate)
+        lock (s.Self._membershipGate)
         {
             // Every selection call fails inside the caller's own uncommitted
             // transaction (spec/06 §4.3 rule 4).
-            if (CallerOwnsUncommittedTransactionLocked()) throw TransactionInProgress();
-            if (!ReferenceEquals(_current, vm))
+            if (s.Self.CallerOwnsUncommittedTransactionLocked()) throw TransactionInProgress();
+            if (!ReferenceEquals(s.Self._current, s.Vm))
                 throw new InvalidOperationException(
-                    $"Cannot deselect '{vm?.Name ?? "null"}': it is not the current selection.");
+                    $"Cannot deselect '{s.Vm?.Name ?? "null"}': it is not the current selection.");
         }
-        Current = null;
-    }
+        s.Self.Current = null;
+    });
 
     /// <summary>
     /// Returns whether <see cref="SelectComponent"/> would succeed now:
@@ -419,6 +464,8 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     /// </summary>
     public bool CanSelectComponent(VM vm)
     {
+        // A query over the membership is transparent (R5.3): it reads the membership node.
+        if (ReactiveGraph.NativeTracking) TrackNative(nameof(Count));
         if (!CanSelectComponentIgnoringDestructing(vm)) return false;
         lock (_membershipGate) return !DestructingLocked();
     }
@@ -437,7 +484,9 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     // ── IList<VM>: mutation ───────────────────────────────────────────────────
 
     /// <inheritdoc/>
-    public void Add(VM item) => Attach(item, () =>
+    public void Add(VM item) => Mutate("Add()", (Self: this, Item: item), static s => s.Self.AddChild(s.Item));
+
+    private void AddChild(VM item) => Attach(item, () =>
     {
         _membership.IndexAdd(item);
         _children.Add(item);
@@ -457,6 +506,13 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
 
     /// <inheritdoc/>
     public bool Remove(VM item)
+    {
+        if (!ReactiveGraph.NativeTracking) return RemoveChild(item);
+        return ReactiveGraph.RunOperation("Remove()", _batch.MutationKind, (Self: this, Item: item),
+            static s => s.Self.RemoveChild(s.Item));
+    }
+
+    private bool RemoveChild(VM item)
     {
         BeginMembershipTransaction();
         bool found;
@@ -499,7 +555,10 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     }
 
     /// <inheritdoc/>
-    public void Insert(int index, VM item) => Attach(item, () =>
+    public void Insert(int index, VM item)
+        => Mutate("Insert()", (Self: this, Index: index, Item: item), static s => s.Self.InsertChild(s.Index, s.Item));
+
+    private void InsertChild(int index, VM item) => Attach(item, () =>
     {
         if (index < 0 || index > _children.Count)
             throw new ArgumentOutOfRangeException(nameof(index));
@@ -511,6 +570,9 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
 
     /// <inheritdoc/>
     public void Move(int fromIndex, int toIndex)
+        => Mutate("Move()", (Self: this, From: fromIndex, To: toIndex), static s => s.Self.MoveChild(s.From, s.To));
+
+    private void MoveChild(int fromIndex, int toIndex)
     {
         // Holds the transaction through publication (spec/06 §4.2, ADR-0264).
         BeginMembershipTransaction();
@@ -526,6 +588,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                     moved = _children[fromIndex];
                     _children.RemoveAt(fromIndex);
                     _children.Insert(toIndex, moved);
+                    _membership.CommitMembershipLocked();
                 }
             }
             if (moved is not null)
@@ -555,6 +618,9 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
 
     /// <inheritdoc/>
     public void RemoveAt(int index)
+        => Mutate("RemoveAt()", (Self: this, Index: index), static s => s.Self.RemoveChildAt(s.Index));
+
+    private void RemoveChildAt(int index)
     {
         BeginMembershipTransaction();
         try
@@ -586,7 +652,9 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     }
 
     /// <inheritdoc/>
-    public void Clear()
+    public void Clear() => Mutate("Clear()", this, static self => self.ClearChildren());
+
+    private void ClearChildren()
     {
         BeginMembershipTransaction();
         try
@@ -671,14 +739,23 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     // ── IList<VM>: query ──────────────────────────────────────────────────────
 
     /// <inheritdoc/>
-    public bool Contains(VM item) => IsMember(item);
+    public bool Contains(VM item)
+    {
+        if (ReactiveGraph.NativeTracking) TrackNative(nameof(Count));
+        return IsMember(item);
+    }
 
     /// <inheritdoc/>
-    public int IndexOf(VM item) => IndexOfIdentity(item);
+    public int IndexOf(VM item)
+    {
+        if (ReactiveGraph.NativeTracking) TrackNative(nameof(Count));
+        return IndexOfIdentity(item);
+    }
 
     /// <inheritdoc/>
     public void CopyTo(VM[] array, int arrayIndex)
     {
+        if (ReactiveGraph.NativeTracking) TrackNative(nameof(Count));
         lock (_membershipGate) _children.CopyTo(array, arrayIndex);
     }
 
@@ -778,7 +855,13 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     // disposes the candidates nobody owns. A failure after a construct starts rolls
     // back and disposes nothing, so the population stays retryable (spec/06 §6,
     // ADR-0224, COMP-040).
+    // R15.2: a population is one write.
     internal void AttachPopulation(IEnumerable<VM> children, Action? onCommitted, bool disposeRefused)
+        => ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Mutation,
+            (Self: this, Children: children, OnCommitted: onCommitted, DisposeRefused: disposeRefused),
+            static s => s.Self.AttachPopulationNow(s.Children, s.OnCommitted, s.DisposeRefused));
+
+    private void AttachPopulationNow(IEnumerable<VM> children, Action? onCommitted, bool disposeRefused)
     {
         var candidates = children.ToArray();
         try
@@ -856,6 +939,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     public override void Dispose()
 #pragma warning restore CA2215
     {
+        ReactiveGraph.RefuseInFrame("Dispose()");
         // The disposal starts here, also when a membership transaction
         // defers the rest of it (R3.4, R4.3, R13.3 step 1).
         StartReactiveDisposal();
@@ -1197,15 +1281,43 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
         bool previousFlagChanged,
         bool valueFlagChanged)
     {
+        // R15.2: a selection move is one write. Current and both IsCurrent
+        // flags, stored under the locks, commit before the first delivery.
+        ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Mutation,
+            (Self: this, Previous: previous, Value: value, PreviousChanged: previousFlagChanged, ValueChanged: valueFlagChanged),
+            static s =>
+            {
+                if (ReactiveGraph.NativeTracking)
+                {
+                    s.Self.CommitNative(nameof(Current));
+                    if (s.PreviousChanged) CommitIsCurrentNode(s.Previous);
+                    if (s.ValueChanged) CommitIsCurrentNode(s.Value);
+                }
+                s.Self.PublishCurrentChange(s.Previous, s.Value, s.PreviousChanged, s.ValueChanged);
+            });
+    }
 
+    /// <summary>Commits the <c>IsCurrent</c> node of <paramref name="child"/>, on its ownership identity (R15.2).</summary>
+    private static void CommitIsCurrentNode(VM? child)
+    {
+        if (child?.GetOwnershipIdentity() is ComponentVMBase identity) identity.CommitNative(nameof(IsCurrent));
+    }
+
+    private void PublishCurrentChange(
+        VM? previous,
+        VM? value,
+        bool previousFlagChanged,
+        bool valueFlagChanged)
+    {
         // Update IsCurrent on affected children.
         if (previous is not null && previousFlagChanged)
             previous.PublishIsCurrent();
         if (value is not null && valueFlagChanged)
             value.PublishIsCurrent();
 
-        // Emit PropertyChangedMessage for "Current" on the hub.
-        NotifyPropertyChanged(nameof(Current));
+        // Emit PropertyChangedMessage for "Current" on the hub; the change
+        // committed its native node (R15.2).
+        NotifyCommitted(nameof(Current));
 
         // Invoke the optional builder-registered OnCurrentChanged callback
         // AFTER state update + hub publish + PropertyChanged so all observers
