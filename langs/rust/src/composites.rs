@@ -1508,7 +1508,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     }
 
     fn dispose_now(&self) -> VmxResult<()> {
-        self.core.start_disposal();
+        self.core.start_reactive_disposal();
         self.core.abandon_child_settle();
         let snapshot = loop {
             let _gate = membership_section(&self.membership_gate);

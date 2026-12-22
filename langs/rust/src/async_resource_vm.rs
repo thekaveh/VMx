@@ -752,6 +752,12 @@ where
     }
 
     fn dispose_now(&self) -> VmxResult<()> {
+        // R13.3 steps 1 and 2: the reactions are torn down before the
+        // machine and the component. With native tracking off there is no
+        // reaction, and the component's disposal sets the flag.
+        if crate::reactive::native_tracking_enabled() {
+            self.node_core().start_reactive_disposal();
+        }
         {
             let mut machine = lock(&self.inner.machine);
             if !machine.disposed {

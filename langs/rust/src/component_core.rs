@@ -31,6 +31,7 @@ use crate::messages::{
 };
 use crate::reactive::{
     activate_core, library_operation, native_tracking_enabled, CoreReactive, OperationKind,
+    ReactionWindow, StartFailure,
 };
 use crate::services::{Dispatcher, LifecycleErrorStream, NullDispatcher};
 use crate::sync_support::{lock, next_id, wait_for_owner};
@@ -42,6 +43,9 @@ use crate::wait_for_graph::{waits, Resource};
 use std::sync::atomic::AtomicU8;
 
 type Hook = Arc<Mutex<dyn FnMut() -> VmxResult<()> + Send + 'static>>;
+/// The status that a publication left, the one that it published, and the
+/// transition generation that published it.
+type StatusChange = (ConstructionStatus, ConstructionStatus, u64);
 
 /// Work a construct or destruct runs after the hook succeeds, inside the
 /// transition: a component's member walk (spec/02 §6.1, ADR-0203). For a
@@ -361,9 +365,14 @@ impl<D: Dispatcher> ComponentCore<D> {
         lock(&self.inner).background = background;
     }
 
-    /// The status, a native node (R15.1): a read inside a frame is tracked.
+    /// The status, a native node (R15.1): a read inside a frame is tracked,
+    /// and reads the status that the node published, so a sealed construct
+    /// that flipped the status is still Constructing there (R12.1; spec/06
+    /// §5.1 keeps the plain read at Constructed).
     pub(crate) fn status(&self) -> ConstructionStatus {
-        crate::reactive::track_native(self, "status");
+        if crate::reactive::track_native(self, "status") {
+            return observed_status(&lock(&self.inner));
+        }
         self.peek_status()
     }
 
@@ -376,7 +385,9 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// (R15.1): a read inside a frame records it, not `status`, so a change
     /// that keeps it changes nothing for its readers.
     pub(crate) fn is_constructed(&self) -> bool {
-        crate::reactive::track_native(self, "is_constructed");
+        if crate::reactive::track_native(self, "is_constructed") {
+            return observed_status(&lock(&self.inner)) == ConstructionStatus::Constructed;
+        }
         self.peek_status() == ConstructionStatus::Constructed
     }
 
@@ -524,24 +535,44 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// when it changes, `is_constructed` commit right after the assignment
     /// under the same hub lock, and the transition settles when the
     /// publication returns.
+    ///
+    /// The reactive steps of the sequences hang on it too (R13.2): before a
+    /// Destructing delivery the reactions pause, and after the delivery and
+    /// its drain `after_status_delivery` stops, restarts or removes them.
     fn send_status<R, F>(&self, hub: &MessageHub, prepare: F) -> R
     where
         F: FnOnce() -> (R, Option<Message>),
     {
         if !native_tracking_enabled() {
-            return self.send_status_now(hub, prepare, false);
+            return self.send_status_now(hub, prepare, false).0;
         }
         crate::reactive::flush(self);
-        library_operation(OperationKind::Publication, || {
+        let (result, transition) = library_operation(OperationKind::Publication, || {
             self.send_status_now(hub, prepare, true)
-        })
+        });
+        // A newer transition that an observer started during the delivery
+        // runs its own steps.
+        if let Some((before, after, generation)) = transition {
+            if lock(&self.inner).transition_generation == generation {
+                crate::reactive::after_status_delivery(self, before, after);
+            }
+        }
+        result
     }
 
-    fn send_status_now<R, F>(&self, hub: &MessageHub, prepare: F, commit: bool) -> R
+    /// The publication of [`Self::send_status`]. With `commit` it also
+    /// returns the status change that it published.
+    fn send_status_now<R, F>(
+        &self,
+        hub: &MessageHub,
+        prepare: F,
+        commit: bool,
+    ) -> (R, Option<StatusChange>)
     where
         F: FnOnce() -> (R, Option<Message>),
     {
         let mut published = false;
+        let mut transition = None;
         let result = hub.send_prepared(|| {
             // A sealed construct that flipped the status is still
             // Constructing to its readers, so `is_constructed` commits when
@@ -559,6 +590,12 @@ impl<D: Dispatcher> ComponentCore<D> {
                     &["status", "is_constructed"]
                 };
                 crate::reactive::commit_native(self, names);
+                // R13.2 step 2: the publication itself runs no effect.
+                if changed.status == ConstructionStatus::Destructing {
+                    crate::reactive::pause_reactions(self);
+                }
+                let generation = lock(&self.inner).transition_generation;
+                transition = Some((before, changed.status, generation));
             }
             (result, message)
         });
@@ -566,7 +603,7 @@ impl<D: Dispatcher> ComponentCore<D> {
             self.raise_status_properties();
             self.status_trigger().notify("status");
         }
-        result
+        (result, transition)
     }
 
     fn raise_status_properties(&self) {
@@ -662,6 +699,9 @@ impl<D: Dispatcher> ComponentCore<D> {
                 )
             })?;
 
+        // R13.2 step 3: a cleanup that disposed this view-model ends the
+        // destruct; the admission still finishes that disposal.
+        let destruct_hook = destruct_hook.filter(|_| !self.ended_by_teardown(generation));
         match self.run_sync_hook(destruct_hook) {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
@@ -729,16 +769,28 @@ impl<D: Dispatcher> ComponentCore<D> {
 
         match self.run_sync_hook(construct_hook) {
             Ok(Ok(())) => {
+                // R13.1 step 5: the reactions start before Constructed is
+                // published; a failing start rolls the construct back.
+                let started = self.start_reactions(generation);
+                let settled = if started.is_ok() {
+                    ConstructionStatus::Constructed
+                } else {
+                    ConstructionStatus::Destructed
+                };
                 self.publish_reconstruct_status(
                     &hub,
                     sender_id,
                     &sender_name,
                     generation,
-                    ConstructionStatus::Constructed,
+                    settled,
                     false,
                     false,
                 );
-                Ok(())
+                match started {
+                    Ok(()) => Ok(()),
+                    Err(StartFailure::Panic(payload)) => resume_unwind(payload),
+                    Err(StartFailure::Overflow(error)) => Err(crate::reactive::vmx_error(error)),
+                }
             }
             Ok(Err(error)) => {
                 self.publish_reconstruct_status(
@@ -960,7 +1012,6 @@ impl<D: Dispatcher> ComponentCore<D> {
                 Err(error) => Err(error),
             };
             let error = result.err();
-            let settled = if error.is_none() { target } else { rollback };
             let publication_core = core.clone();
             let errors = core.background_errors();
             let fallback_error = error.clone().unwrap_or_else(|| {
@@ -970,6 +1021,16 @@ impl<D: Dispatcher> ComponentCore<D> {
             let fallback_hub = hub.clone();
             let fallback_name = sender_name.clone();
             let foreground_action = Box::new(move || {
+                // R13.1 step 5: a construct starts its reactions on the
+                // foreground, before Constructed is published; a failing
+                // start rolls it back.
+                let error = match error {
+                    None if operation == LifecycleOperation::Construct => {
+                        publication_core.start_reactions_or_fail(generation)
+                    }
+                    error => error,
+                };
+                let settled = if error.is_none() { target } else { rollback };
                 let emission = error.as_ref().and_then(|_| errors.begin_emission());
                 // A failed walk can leave a settle with queued steps; they
                 // drop after `send_status` releases the hub and core locks.
@@ -1283,7 +1344,14 @@ impl<D: Dispatcher> ComponentCore<D> {
             cascade_failure = cascade.and_then(run_disposal_cascade);
         }
 
+        // R13.2 step 3: a cleanup that the stop of the reactions ran may have
+        // disposed this view-model; the destruct then ends here, and runs
+        // neither its members nor its hook.
+        let ended = operation == LifecycleOperation::Destruct && self.ended_by_teardown(generation);
         let execution = catch_unwind(AssertUnwindSafe(|| {
+            if ended {
+                return Ok(());
+            }
             if operation == LifecycleOperation::Construct {
                 // R4.2 (a): Constructing is published, the hook has not run.
                 activate_core(self);
@@ -1356,6 +1424,9 @@ impl<D: Dispatcher> ComponentCore<D> {
             }
         }
         if operation == LifecycleOperation::Dispose {
+            // R13.3 step 7: the graph release, after the dispose hook and
+            // before the owned resources (R17.1).
+            crate::reactive::release_graph(self);
             self.dispose_owned();
             self.property_changed_stream().dispose();
             self.status_trigger().dispose();
@@ -1391,38 +1462,7 @@ impl<D: Dispatcher> ComponentCore<D> {
             return operation_result;
         }
         if operation_result.is_err() || panic_payload.is_some() {
-            let rollback = match operation {
-                LifecycleOperation::Construct => ConstructionStatus::Destructed,
-                LifecycleOperation::Destruct => ConstructionStatus::Constructed,
-                LifecycleOperation::Dispose => ConstructionStatus::Disposed,
-            };
-            // The rollback commits and publishes under one guard, so an
-            // inline dispose cascade that starts in between drops it
-            // (spec/02 §7.2).
-            let mut cleared = None;
-            self.send_status(&hub, || {
-                let mut inner = lock(&self.inner);
-                if inner.transition_generation != generation {
-                    return ((), None);
-                }
-                inner.transitioning = false;
-                if inner.status == ConstructionStatus::Disposed || inner.hook_admission_closed {
-                    return ((), None);
-                }
-                inner.status = rollback;
-                cleared = inner.child_settle.take();
-                (
-                    (),
-                    Some(Message::ConstructionStatusChanged(
-                        ConstructionStatusChangedMessage {
-                            sender_id,
-                            sender_name: sender_name.clone(),
-                            status: rollback,
-                        },
-                    )),
-                )
-            });
-            drop(cleared);
+            self.publish_rollback(&hub, generation, sender_id, &sender_name, operation);
             if let Some(payload) = panic_payload {
                 resume_unwind(payload);
             }
@@ -1431,6 +1471,19 @@ impl<D: Dispatcher> ComponentCore<D> {
 
         if self.defer_until_children_settle(generation) {
             return Ok(());
+        }
+        // R13.1 step 5: the reactions start before Constructed is published.
+        // A start that fails, or whose drain overflows, rolls the construct
+        // back (LIFE-014): a panic resumes after the rollback, as a panicking
+        // hook's does.
+        if operation == LifecycleOperation::Construct {
+            if let Err(failure) = self.start_reactions(generation) {
+                self.publish_rollback(&hub, generation, sender_id, &sender_name, operation);
+                return match failure {
+                    StartFailure::Panic(payload) => resume_unwind(payload),
+                    StartFailure::Overflow(error) => Err(crate::reactive::vmx_error(error)),
+                };
+            }
         }
         // Dispose returned above, so `target` is Constructed or Destructed.
         // The commit and its publication run under one guard: an inline
@@ -1457,6 +1510,103 @@ impl<D: Dispatcher> ComponentCore<D> {
             )
         });
         Ok(())
+    }
+
+    /// Publishes the rollback of the construct or destruct `generation`:
+    /// Destructed or Constructed. The rollback commits and publishes under
+    /// one guard, so an inline dispose cascade that starts in between drops
+    /// it (spec/02 §7.2).
+    fn publish_rollback(
+        &self,
+        hub: &MessageHub,
+        generation: u64,
+        sender_id: usize,
+        sender_name: &Arc<str>,
+        operation: LifecycleOperation,
+    ) {
+        let rollback = match operation {
+            LifecycleOperation::Construct => ConstructionStatus::Destructed,
+            LifecycleOperation::Destruct => ConstructionStatus::Constructed,
+            LifecycleOperation::Dispose => ConstructionStatus::Disposed,
+        };
+        let mut cleared = None;
+        self.send_status(hub, || {
+            let mut inner = lock(&self.inner);
+            if inner.transition_generation != generation {
+                return ((), None);
+            }
+            inner.transitioning = false;
+            if inner.status == ConstructionStatus::Disposed || inner.hook_admission_closed {
+                return ((), None);
+            }
+            inner.status = rollback;
+            cleared = inner.child_settle.take();
+            (
+                (),
+                Some(Message::ConstructionStatusChanged(
+                    ConstructionStatusChangedMessage {
+                        sender_id,
+                        sender_name: Arc::clone(sender_name),
+                        status: rollback,
+                    },
+                )),
+            )
+        });
+        drop(cleared);
+    }
+
+    /// R13.1 step 5 for the construct `generation`, outside every lock and
+    /// before Constructed is published: the reaction scope opens, and the
+    /// constructed-kind reactions that have not started start, in index
+    /// order. Nothing starts once the construct is superseded or the disposal
+    /// started. With native tracking off it does nothing.
+    fn start_reactions(&self, generation: u64) -> Result<(), StartFailure> {
+        if !native_tracking_enabled() {
+            return Ok(());
+        }
+        {
+            let mut inner = lock(&self.inner);
+            if inner.transition_generation != generation
+                || !inner.transitioning
+                || inner.hook_admission_closed
+                || inner.reactive.disposal_started()
+                || observed_status(&inner) != ConstructionStatus::Constructing
+            {
+                return Ok(());
+            }
+            inner.reactive.open_reaction_scope();
+        }
+        crate::reactive::start_constructed_reactions(self)
+    }
+
+    /// R13.1 step 5 on a background or deferred path, which has no caller to
+    /// fail: a start that fails turns into the error that rolls the construct
+    /// back and reaches `background_errors` (inference: a panic becomes a
+    /// fixed message, as a panicking background hook does).
+    fn start_reactions_or_fail(&self, generation: u64) -> Option<VmxError> {
+        self.start_reactions(generation)
+            .err()
+            .map(StartFailure::into_error)
+    }
+
+    /// Whether the destruct `generation` ended while its reactions stopped
+    /// (R13.2 step 3): a cleanup disposed this view-model.
+    fn ended_by_teardown(&self, generation: u64) -> bool {
+        native_tracking_enabled() && crate::reactive::has_reactions(self) && {
+            let inner = lock(&self.inner);
+            inner.transition_generation != generation
+                || inner.status == ConstructionStatus::Disposed
+        }
+    }
+
+    /// What a reaction registered now finds (R12.2, R12.10).
+    pub(crate) fn reaction_window(&self) -> ReactionWindow {
+        let inner = lock(&self.inner);
+        ReactionWindow {
+            scope_open: inner.reactive.reaction_scope(),
+            activated: inner.reactive.activated(),
+            constructing: observed_status(&inner) == ConstructionStatus::Constructing,
+        }
     }
 
     /// R9.5: before Disposed is published, the view-model's queued
@@ -1495,6 +1645,8 @@ impl<D: Dispatcher> ComponentCore<D> {
         let result = catch_unwind(AssertUnwindSafe(|| {
             hook.map(|hook| (lock(&hook))()).unwrap_or(Ok(()))
         }));
+        // R13.3 step 7: the graph release, after the dispose hook (R17.1).
+        crate::reactive::release_graph(self);
         self.dispose_owned();
         property_changed.dispose();
         status_trigger.dispose();
@@ -2956,11 +3108,20 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// target on success, the rollback status after a child failure. The
     /// failure reaches `background_errors`, as for a failing background
     /// hook. Disposal or a newer transition suppresses both.
-    fn settle_children(&self, generation: u64, error: Option<VmxError>) {
-        let (hub, errors) = {
+    fn settle_children(&self, generation: u64, mut error: Option<VmxError>) {
+        let (hub, errors, current) = {
             let inner = lock(&self.inner);
-            (inner.hub.clone(), inner.background_errors.clone())
+            (
+                inner.hub.clone(),
+                inner.background_errors.clone(),
+                self.settle_is_current(&inner, generation),
+            )
         };
+        // R13.1 step 5: a construct that settles starts its reactions before
+        // Constructed is published; a failing start rolls it back.
+        if error.is_none() && current {
+            error = self.start_reactions_or_fail(generation);
+        }
         let emission = error.as_ref().and_then(|_| errors.begin_emission());
         // A queued step can own the last handle to a view-model, whose drop
         // locks the hub; drop the cleared settle only after `send_status`
@@ -3040,11 +3201,45 @@ impl<D: Dispatcher> ComponentCore<D> {
 
     /// Disposal starts at the `dispose()` call, before anything is disposed,
     /// also when a membership transaction defers the rest of the disposal
-    /// (R13.3 step 1): from here nothing is registered or activated (R3.4,
-    /// R4.3). A container calls it first in its `dispose()`; the disposal
-    /// entries below call it too.
-    pub(crate) fn start_disposal(&self) {
-        lock(&self.inner).reactive.start_disposal();
+    /// (R13.3 step 1): from here nothing is registered or activated, and no
+    /// reaction runs, starts or registers (R3.4, R4.3, R12.2). Each
+    /// `dispose()` entry calls it first; the disposal entries below set the
+    /// flag too.
+    ///
+    /// The first call then tears the reactions that started down, last in
+    /// first out, while the children and members that they used are still
+    /// alive (R13.3 step 2). With no hook admitted on another thread, hook
+    /// admission is closed while they are torn down, so a lifecycle call from
+    /// a cleanup fails as during the inline cascade (spec/02 §7.2).
+    pub(crate) fn start_reactive_disposal(&self) {
+        let first = {
+            let mut inner = lock(&self.inner);
+            let first = !inner.reactive.disposal_started();
+            inner.reactive.start_disposal();
+            first
+        };
+        if !first || !native_tracking_enabled() {
+            return;
+        }
+        let closed_here = crate::reactive::has_started_reactions(self) && {
+            let mut inner = lock(&self.inner);
+            let current = thread::current().id();
+            let close = !inner.hook_admission_closed
+                && inner.status != ConstructionStatus::Disposed
+                && inner.active_hook_owner.is_none_or(|owner| owner == current);
+            inner.hook_admission_closed |= close;
+            close
+        };
+        crate::reactive::tear_down_reactions(self);
+        // Only the teardown runs with admission closed: the disposal closes it
+        // where spec/02 §7.2 says, also a container disposal that a
+        // membership transaction defers.
+        if closed_here {
+            let mut inner = lock(&self.inner);
+            if inner.status != ConstructionStatus::Disposed {
+                inner.hook_admission_closed = false;
+            }
+        }
     }
 
     /// Disposes the component and then runs `terminal`, the wrapper's own
