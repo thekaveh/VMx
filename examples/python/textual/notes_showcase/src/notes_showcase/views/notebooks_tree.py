@@ -8,7 +8,7 @@ The tree walks :attr:`NotebookVM.children`, the ``HierarchicalVM`` child list of
 each node, so it shows the real notebook hierarchy.
 
 Widget-class discipline (spec §6.1): the class exposes only ``compose()``,
-``on_mount()`` / ``on_unmount()``, ``on_tree_node_selected()``, and a single
+``on_mount()``, ``on_tree_node_selected()``, and a single
 ``action_*`` / helper-free body. All non-trivial logic lives in module-level
 functions so the Phase 6 CI grep stays happy.
 
@@ -27,7 +27,7 @@ from textual.widgets.tree import TreeNode
 
 from notes_showcase.viewmodels.notebook_vm import NotebookVM
 from notes_showcase.viewmodels.notebooks_root_vm import NotebooksRootVM
-from notes_showcase.views.adapter import on_tree_structure_changed
+from notes_showcase.views.adapter import BindingOwner, on_tree_structure_changed
 
 
 def _populate_tree(tree: Tree[NotebookVM], vm: NotebooksRootVM) -> None:
@@ -52,23 +52,19 @@ def _wire_bindings(view: NotebooksTreeView) -> CompositeDisposable:
     )
 
 
-class NotebooksTreeView(Vertical):
+class NotebooksTreeView(BindingOwner, Vertical):
     """Vertical pane: title row + the notebooks ``Tree``."""
 
     def __init__(self, vm: NotebooksRootVM) -> None:
         super().__init__(id="notebooks_pane")
         self._vm = vm
-        self._disposables: CompositeDisposable = CompositeDisposable()
 
     def compose(self) -> ComposeResult:
         yield Static("Notebooks", classes="pane_title")
         yield Tree("Notebooks", id="notebooks_tree")
 
     def on_mount(self) -> None:
-        self._disposables = _wire_bindings(self)
-
-    def on_unmount(self) -> None:
-        self._disposables.dispose()
+        self.hold(_wire_bindings(self))
 
     def on_tree_node_selected(self, event: Tree.NodeSelected[NotebookVM]) -> None:
         if event.node.data is not None:

@@ -9,6 +9,7 @@ from textual.widgets import Button, Input, Static
 
 from notes_showcase.viewmodels.global_search_vm import GlobalSearchVM
 from notes_showcase.views.adapter import (
+    BindingOwner,
     bind_command,
     bind_property_two_way,
     on_vm_property_change,
@@ -42,13 +43,12 @@ def _wire_bindings(view: GlobalSearchView) -> CompositeDisposable:
     )
 
 
-class GlobalSearchView(Vertical):
+class GlobalSearchView(BindingOwner, Vertical):
     """Compact search band with accumulated token-paged results."""
 
     def __init__(self, vm: GlobalSearchVM) -> None:
         super().__init__(id="global_search")
         self._vm = vm
-        self._disposables: CompositeDisposable = CompositeDisposable()
 
     def compose(self) -> ComposeResult:
         yield Static("Global search", classes="pane_title")
@@ -61,11 +61,8 @@ class GlobalSearchView(Vertical):
         yield Static("", id="global_search_results")
 
     def on_mount(self) -> None:
-        self._disposables = _wire_bindings(self)
+        self.hold(_wire_bindings(self))
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id == "global_search_input":
             self._vm.search()
-
-    def on_unmount(self) -> None:
-        self._disposables.dispose()
