@@ -64,7 +64,7 @@ export class ComponentVMOf<M> extends ComponentVMBase {
   constructor(opts: ComponentVMOfInit<M> & { model: M });
   constructor(opts: ComponentVMOfInit<M> & ({ model: M } | { initialModel: M })) {
     super(opts);
-    libraryClassMarked ||= markLibraryClass(ComponentVMOf.prototype);
+    libraryClassMarked ||= markLibraryClass(Self.prototype);
     const model = "model" in opts ? opts.model : opts.initialModel;
     this.#model = model;
     this.#modeledHinter = opts.modeledHinter ?? (() => "");
@@ -111,10 +111,10 @@ export class ComponentVMOf<M> extends ComponentVMBase {
 
   protected _setModel(value: M): void {
     const native = nativeTracking;
-    if (native === null) ComponentVMOf.#assignModel(this, value);
+    if (native === null) Self.#assignModel(this, value);
     // R5.7, R15.2: a model assignment is one library mutation.
     else native.run("model assignment", "mutation", () => {
-      ComponentVMOf.#assignModel(this, value);
+      Self.#assignModel(this, value);
     });
   }
 
@@ -184,6 +184,9 @@ export class ComponentVMOf<M> extends ComponentVMBase {
     return b.build();
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof ComponentVMOf = ComponentVMOf;
 
 /**
  * Options for the additive {@link ComponentVMOf.create} construction form

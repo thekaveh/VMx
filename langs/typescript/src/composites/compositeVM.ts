@@ -68,7 +68,7 @@ export class CompositeVM<VM extends ComponentVMBase> extends CompositeVMBase<VM>
     currentSelector?: ((xs: Iterable<VM>) => VM | null) | null;
   }) {
     super({ ...opts, currentSelector: opts.current ?? opts.currentSelector ?? null });
-    libraryClassMarked ||= markLibraryClass(CompositeVM.prototype);
+    libraryClassMarked ||= markLibraryClass(Self.prototype);
     this.#childrenFactory = opts.children ?? opts.childrenFactory ?? null;
   }
 
@@ -117,6 +117,9 @@ export class CompositeVM<VM extends ComponentVMBase> extends CompositeVMBase<VM>
     return b.build();
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof CompositeVM = CompositeVM;
 
 /**
  * Options for the additive {@link CompositeVM.create} construction form

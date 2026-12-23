@@ -5,6 +5,7 @@
  */
 import type { SchedulerLike } from "rxjs";
 import { RelayCommand } from "../commands/relayCommand.js";
+import { nativeTracking } from "../reactive/nativeSwitch.js";
 import type { Notification } from "./notification.js";
 import { NotificationReaction } from "./notification.js";
 import type { INotificationHub } from "./notificationHub.js";
@@ -82,6 +83,8 @@ export class ConfirmationVM extends NotificationVM {
    * from the start of this call (spec/16 §6.2, ADR-0196).
    */
   override dispose(): void {
+    // R5.7: refused inside an evaluation frame, before anything changes.
+    nativeTracking?.refuse("dispose()");
     this.#disposing = true;
     super.dispose();
     this.approveCommand.dispose();

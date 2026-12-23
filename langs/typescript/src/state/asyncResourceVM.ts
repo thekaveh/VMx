@@ -127,7 +127,7 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
       hub: options.hub,
       dispatcher: options.dispatcher,
     });
-    libraryClassMarked ||= markLibraryClass(AsyncResourceVM.prototype);
+    libraryClassMarked ||= markLibraryClass(Self.prototype);
     this.#loader = options.loader;
     this.#retention = options.retention ?? AsyncResourceRetention.DiscardPrevious;
     this.#cleanupValue = options.cleanupValue ?? null;
@@ -173,8 +173,8 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
 
   load(signal?: AbortSignal): Promise<void> {
     const native = nativeTracking;
-    if (native === null) return AsyncResourceVM.#load(this, signal);
-    return native.run("load()", "mutation", () => AsyncResourceVM.#load(this, signal));
+    if (native === null) return Self.#load(this, signal);
+    return native.run("load()", "mutation", () => Self.#load(this, signal));
   }
 
   static async #load<V>(vm: AsyncResourceVM<V>, signal?: AbortSignal): Promise<void> {
@@ -184,8 +184,8 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
 
   reload(signal?: AbortSignal): Promise<void> {
     const native = nativeTracking;
-    if (native === null) return AsyncResourceVM.#reload(this, signal);
-    return native.run("reload()", "mutation", () => AsyncResourceVM.#reload(this, signal));
+    if (native === null) return Self.#reload(this, signal);
+    return native.run("reload()", "mutation", () => Self.#reload(this, signal));
   }
 
   static async #reload<V>(vm: AsyncResourceVM<V>, signal?: AbortSignal): Promise<void> {
@@ -201,8 +201,8 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
    */
   refresh(signal?: AbortSignal): Promise<void> {
     const native = nativeTracking;
-    if (native === null) return AsyncResourceVM.#refresh(this, signal);
-    return native.run("refresh()", "mutation", () => AsyncResourceVM.#refresh(this, signal));
+    if (native === null) return Self.#refresh(this, signal);
+    return native.run("refresh()", "mutation", () => Self.#refresh(this, signal));
   }
 
   static async #refresh<V>(vm: AsyncResourceVM<V>, signal?: AbortSignal): Promise<void> {
@@ -217,8 +217,8 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
    */
   ensureLoaded(signal?: AbortSignal): Promise<void> {
     const native = nativeTracking;
-    if (native === null) return AsyncResourceVM.#ensureLoaded(this, signal);
-    return native.run("ensureLoaded()", "mutation", () => AsyncResourceVM.#ensureLoaded(this, signal));
+    if (native === null) return Self.#ensureLoaded(this, signal);
+    return native.run("ensureLoaded()", "mutation", () => Self.#ensureLoaded(this, signal));
   }
 
   static async #ensureLoaded<V>(vm: AsyncResourceVM<V>, signal?: AbortSignal): Promise<void> {
@@ -528,3 +528,6 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
     }
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof AsyncResourceVM = AsyncResourceVM;

@@ -33,7 +33,7 @@ export class AggregateVM1<VM1 extends ComponentVMBase> extends ComponentVMBase {
   constructor(opts: AggregateVMInit & ({ factory1: () => VM1 } | { component1: () => VM1 })) {
     super(opts);
     libraryClassMarked ||= markLibraryClass(
-      AggregateVM1.prototype,
+      Self.prototype,
       (vm: AggregateVM1<ComponentVMBase>) => vm.components(),
     );
     this.#aggregateParent = new AggregateParent(this, () => this.components());
@@ -107,6 +107,9 @@ export class AggregateVM1<VM1 extends ComponentVMBase> extends ComponentVMBase {
     return arguments.length === 0 ? b : b.component1(component1 as () => VM1);
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof AggregateVM1 = AggregateVM1;
 
 interface AggregateVM1BuilderState<VM1 extends ComponentVMBase> {
   name: string | null;

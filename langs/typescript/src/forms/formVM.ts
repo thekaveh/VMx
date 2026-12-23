@@ -11,10 +11,18 @@ import { patchState } from "../builders/builderState.js";
 import { RelayCommand } from "../commands/relayCommand.js";
 import { FormRevertedMessage } from "../messages/formReverted.js";
 import { PropertyChangedMessage } from "../messages/propertyChanged.js";
+import type { IMessage } from "../messages/types.js";
+import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
 import type { IMessageHub } from "../services/messageHub.js";
 import { NullMessageHub } from "../services/nullMessageHub.js";
 import { defaultSnapshotError, type SnapshotPhase } from "./cloneDiagnostics.js";
 import { deepEquals } from "./structuralEquality.js";
+
+// The native nodes of registered reactive state (R15.1). `isDirty` reads the model and the snapshot, `isValid` the errors.
+const MODEL: readonly string[] = ["model"];
+const SNAPSHOT: readonly string[] = ["snapshot"];
+const ERRORS: readonly string[] = ["errors"];
+const IS_APPROVING: readonly string[] = ["isApproving"];
 
 /** Consumer-supplied async persister delegate. Throw on failure. */
 export type Persister<TM> = (model: TM) => Promise<void>;
@@ -295,11 +303,13 @@ export class FormVM<TM> {
 
   /** Live, editable model. Set via {@link setModel} to mutate. */
   get model(): TM {
+    nativeTracking?.track(this, "model");
     return this.#model;
   }
 
   /** Read-only snapshot captured at construction (until next approve). */
   get snapshot(): TM {
+    nativeTracking?.track(this, "snapshot");
     return this.#snapshot;
   }
 
@@ -308,16 +318,21 @@ export class FormVM<TM> {
    * Uses the injectable `equals` predicate (default {@link deepEquals}).
    */
   get isDirty(): boolean {
+    const native = nativeTracking;
+    native?.track(this, "model");
+    native?.track(this, "snapshot");
     return !this.#equals(this.#model, this.#snapshot);
   }
 
   /** Current validation errors keyed by field/property name. */
   get errors(): Record<string, string> {
+    nativeTracking?.track(this, "errors");
     return { ...this.#errors };
   }
 
   /** True when the current model has no validation errors. */
   get isValid(): boolean {
+    nativeTracking?.track(this, "errors");
     return Object.keys(this.#errors).length === 0;
   }
 
@@ -328,6 +343,7 @@ export class FormVM<TM> {
    * at settlement.
    */
   get isApproving(): boolean {
+    nativeTracking?.track(this, "isApproving");
     return !this.#disposed && this.#approvalInFlight;
   }
 
@@ -355,6 +371,7 @@ export class FormVM<TM> {
 
   /** Return the current validation error for a field, if any. */
   fieldError(field: string): string | undefined {
+    nativeTracking?.track(this, "errors");
     return ownValue(this.#errors, field);
   }
 
@@ -383,13 +400,19 @@ export class FormVM<TM> {
    * returns, and drops them once the form is disposed (§5.4, ADR-0180).
    */
   setModel(model: TM): void {
-    if (this.#disposed) return;
+    // R5.7, R15.2: an update is one publication. Its callbacks run untracked, and the announcements of their own writes
+    // follow the update's notifications.
+    operate("setModel()", this, Self.#setModel, model);
+  }
+
+  static #setModel<T>(this: void, form: FormVM<T>, model: T): void {
+    if (form.#disposed) return;
     // Reject a missing model before any deferral (spec/20 §5.2), so a null
     // queued during approval settlement cannot fail that approval later.
     if (model === null || model === undefined) {
       throw new Error("model must not be null or undefined");
     }
-    this.#runUpdate((own) => this.#applySetModel(model, own));
+    form.#runUpdate((own) => form.#applySetModel(model, own));
   }
 
   #applySetModel(model: TM, own: Notices): void {
@@ -411,7 +434,7 @@ export class FormVM<TM> {
 
     // Commit in one step, then queue the notifications; no consumer callback
     // runs between.
-    const errorsChanged = this.#commit(update);
+    const errorsChanged = this.#commit(update.model, update.errors);
     if (errorsChanged) {
       const errors = { ...update.errors };
       own.errors.push(() => this.#errorsChanged.next(errors));
@@ -420,7 +443,7 @@ export class FormVM<TM> {
       own.afterScope.push(() => this.#canExecuteTrigger.next());
     }
     const message = PropertyChangedMessage.create(this, "FormVM", "model");
-    own.afterScope.push(() => this.#hub.send(message));
+    own.afterScope.push(() => this.#send(message));
   }
 
   /**
@@ -439,11 +462,15 @@ export class FormVM<TM> {
    * (§5.1, §5.6).
    */
   reset(initial: TM): void {
-    if (this.#disposed) return;
+    operate("reset()", this, Self.#reset, initial);
+  }
+
+  static #reset<T>(this: void, form: FormVM<T>, initial: T): void {
+    if (form.#disposed) return;
     if (initial === null || initial === undefined) {
       throw new Error("initial must not be null or undefined");
     }
-    this.#runUpdate((own) => this.#applyReset(initial, own));
+    form.#runUpdate((own) => form.#applyReset(initial, own));
   }
 
   #applyReset(initial: TM, own: Notices): void {
@@ -469,7 +496,7 @@ export class FormVM<TM> {
       own.afterScope.push(() => this.#canExecuteTrigger.next());
     }
     const message = PropertyChangedMessage.create(this, "FormVM", "model");
-    own.afterScope.push(() => this.#hub.send(message));
+    own.afterScope.push(() => this.#send(message));
   }
 
   // ── Async core ─────────────────────────────────────────────────────────────
@@ -494,8 +521,13 @@ export class FormVM<TM> {
    * update's notifications fails, the approval is released without calling
    * the persister, and the returned promise resolves (§5.4, ADR-0216).
    */
-  async approveAsync(): Promise<void> {
-    await this.#approve();
+  approveAsync(): Promise<void> {
+    return operate("approveAsync()", this, Self.#approveAsync, undefined, "call");
+  }
+
+  // The asynchronous bodies are static and take the receiver, so a call without one still rejects instead of throwing.
+  static async #approveAsync<T>(this: void, form: FormVM<T>): Promise<void> {
+    await form.#approve();
   }
 
   /**
@@ -506,8 +538,12 @@ export class FormVM<TM> {
    * committed since admission superseded its commit, or when disposal
    * suppressed the commit. Failures reject exactly as `approveAsync` does.
    */
-  async tryApproveAsync(): Promise<boolean> {
-    return this.#approve();
+  tryApproveAsync(): Promise<boolean> {
+    return operate("tryApproveAsync()", this, Self.#tryApproveAsync, undefined, "call");
+  }
+
+  static async #tryApproveAsync<T>(this: void, form: FormVM<T>): Promise<boolean> {
+    return form.#approve();
   }
 
   /**
@@ -529,6 +565,7 @@ export class FormVM<TM> {
     const current = this.#model;
     const admittedResets = this.#resetCount;
     if (this.#isNested()) {
+      nativeTracking?.commit(this, IS_APPROVING);
       // §5.4: the outermost update sends the admission notification, then
       // calls the persister after the rest of its queue.
       return new Promise<boolean>((resolve, reject) => {
@@ -552,7 +589,13 @@ export class FormVM<TM> {
         });
       });
     }
-    this.#raiseApproveCanExecuteChanged();
+    try {
+      operate(null, this, Self.#publishApproving);
+    } catch (error: unknown) {
+      // The publication failed (R9.6), so no approval follows that would settle.
+      this.#settleFailedApproval();
+      throw error;
+    }
     return this.#runAdmitted(current, admittedResets);
   }
 
@@ -564,6 +607,7 @@ export class FormVM<TM> {
    */
   #releaseNestedApproval(start: ApprovalStart): void {
     this.#approvalInFlight = false;
+    nativeTracking?.commit(this, IS_APPROVING);
     if (!start.announced || this.#disposed) return;
     try {
       this.#canExecuteTrigger.next();
@@ -607,7 +651,11 @@ export class FormVM<TM> {
     let committed = false;
     let failure: { readonly error: unknown } | undefined;
     try {
-      committed = this.#commitAndPublishApproval(current, admittedResets);
+      const native = nativeTracking;
+      committed = native === null
+        ? this.#commitAndPublishApproval(current, admittedResets)
+        // R15.2: the commit and its deliveries are one publication of their own, in this later job.
+        : native.run(null, "publication", () => this.#commitAndPublishApproval(current, admittedResets));
     } catch (error: unknown) {
       failure = { error };
     } finally {
@@ -651,17 +699,13 @@ export class FormVM<TM> {
           const nextSnapshot = this.#takeSnapshot(reset, "approve reset snapshot");
           const nextErrors = this.#validate(nextModel);
 
-          this.#model = nextModel;
           this.#snapshot = nextSnapshot;
-          this.#generation += 1;
-          if (!sameErrors(nextErrors, this.#errors)) {
-            this.#errors = nextErrors;
-            errorsChanged = true;
-          }
+          errorsChanged = this.#commit(nextModel, nextErrors);
         } else {
           this.#snapshot = this.#takeSnapshot(current, "approve snapshot advance");
           this.#generation += 1;
         }
+        nativeTracking?.commit(this, SNAPSHOT);
         applied = true;
       }
     } catch (error: unknown) {
@@ -676,6 +720,7 @@ export class FormVM<TM> {
     // Settlement: clear the mark first, so every notification below reaches
     // an idle form and an approval started by an observer is admitted.
     this.#approvalInFlight = false;
+    nativeTracking?.commit(this, IS_APPROVING);
     if (errorsChanged) {
       this.#errorsChanged.next({ ...this.#errors });
       // A synchronous observer may dispose the form reentrantly.
@@ -733,13 +778,19 @@ export class FormVM<TM> {
 
   /** Complete the `onApproved` observable and dispose resources. Idempotent. */
   dispose(): void {
-    if (this.#disposed) return;
-    this.#disposed = true;
-    if (this.#activeSyncOperations > 0) {
-      this.#teardownPending = true;
+    operate("dispose()", this, Self.#dispose);
+  }
+
+  static #dispose<T>(this: void, form: FormVM<T>): void {
+    if (form.#disposed) return;
+    form.#disposed = true;
+    // A disposed form is not approving.
+    nativeTracking?.release(form, form.#approvalInFlight ? IS_APPROVING : undefined);
+    if (form.#activeSyncOperations > 0) {
+      form.#teardownPending = true;
       return;
     }
-    this.#teardown();
+    form.#teardown();
   }
 
   #teardown(): void {
@@ -755,7 +806,11 @@ export class FormVM<TM> {
 
   #deny(): void {
     if (this.#disposed) return;
-    this.#runUpdate((own) => this.#applyDeny(own));
+    operate(null, this, Self.#runDeny);
+  }
+
+  static #runDeny<T>(this: void, form: FormVM<T>): void {
+    form.#runUpdate((own) => form.#applyDeny(own));
   }
 
   #applyDeny(own: Notices): void {
@@ -771,15 +826,15 @@ export class FormVM<TM> {
     }
     if (this.#isStale(generation)) return;
 
-    const errorsChanged = this.#commit(update);
+    const errorsChanged = this.#commit(update.model, update.errors);
     if (errorsChanged) {
       const errors = { ...update.errors };
       own.errors.push(() => this.#errorsChanged.next(errors));
     }
     const revertedMessage = new FormRevertedMessage(this, "FormVM");
     const modelMessage = PropertyChangedMessage.create(this, "FormVM", "model");
-    own.afterScope.push(() => this.#hub.send(revertedMessage));
-    own.afterScope.push(() => this.#hub.send(modelMessage));
+    own.afterScope.push(() => this.#send(revertedMessage));
+    own.afterScope.push(() => this.#send(modelMessage));
     if (this.#approveStateChanged(update)) {
       own.afterScope.push(() => this.#canExecuteTrigger.next());
     }
@@ -851,6 +906,12 @@ export class FormVM<TM> {
     return () => {
       if (!this.#disposed) send();
     };
+  }
+
+  /** One hub send of the form, after its producer flush (R9.8). */
+  #send(message: IMessage): void {
+    nativeTracking?.flush(this);
+    this.#hub.send(message);
   }
 
   /**
@@ -939,7 +1000,8 @@ export class FormVM<TM> {
   #commitReset(update: PreparedReset<TM>): boolean {
     this.#snapshot = update.snapshot;
     this.#resetCount += 1;
-    return this.#commit(update);
+    nativeTracking?.commit(this, SNAPSHOT);
+    return this.#commit(update.model, update.errors);
   }
 
   /**
@@ -953,13 +1015,15 @@ export class FormVM<TM> {
   /**
    * Installs a prepared model and error map in one step and advances the
    * commit generation. Runs no consumer callback. Returns true when the
-   * effective error map changed.
+   * effective error map changed. Their native nodes commit here (R15.2).
    */
-  #commit(update: PreparedUpdate<TM>): boolean {
-    this.#model = update.model;
+  #commit(model: TM, errors: Record<string, string>): boolean {
+    this.#model = model;
     this.#generation += 1;
-    if (sameErrors(update.errors, this.#errors)) return false;
-    this.#errors = update.errors;
+    nativeTracking?.commit(this, MODEL);
+    if (sameErrors(errors, this.#errors)) return false;
+    this.#errors = errors;
+    nativeTracking?.commit(this, ERRORS);
     return true;
   }
 
@@ -978,16 +1042,20 @@ export class FormVM<TM> {
   #settleFailedApproval(): void {
     if (this.#disposed) return;
     this.#approvalInFlight = false;
-    this.#raiseApproveCanExecuteChanged();
+    operate(null, this, Self.#publishApproving);
   }
 
-  /** Raises one approve re-evaluation; a reentrant dispose waits for it. */
-  #raiseApproveCanExecuteChanged(): void {
-    this.#beginSyncOperation();
+  /**
+   * Publishes a changed `isApproving`: its native node commits (R15.2), then one approve re-evaluation is raised. A
+   * reentrant dispose waits for it.
+   */
+  static #publishApproving<T>(this: void, form: FormVM<T>): void {
+    nativeTracking?.commit(form, IS_APPROVING);
+    form.#beginSyncOperation();
     try {
-      this.#canExecuteTrigger.next();
+      form.#canExecuteTrigger.next();
     } finally {
-      this.#endSyncOperation();
+      form.#endSyncOperation();
     }
   }
 
@@ -1030,6 +1098,9 @@ export class FormVM<TM> {
     }
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof FormVM = FormVM;
 
 function sameErrors(a: Record<string, string>, b: Record<string, string>): boolean {
   const aKeys = Object.keys(a);

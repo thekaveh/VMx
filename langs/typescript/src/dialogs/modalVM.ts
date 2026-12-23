@@ -1,4 +1,5 @@
 import { AsyncSubject, type Observable } from "rxjs";
+import { operate } from "../reactive/nativeSwitch.js";
 
 /**
  * VM-backed modal result primitive.
@@ -50,12 +51,17 @@ export class ModalVM<T> {
 
   /** Complete the modal with `result`. Idempotent. */
   dismiss(result: T): void {
-    if (this.#isDismissed) return;
-    this.#result = result;
-    this.#isDismissed = true;
-    this.#dismissed.next(result);
-    this.#dismissed.complete();
-    this.#resolve(result);
+    // R5.7: untracked, and refused inside an evaluation frame, while native tracking is on.
+    operate("dismiss()", this, Self.#dismiss, result);
+  }
+
+  static #dismiss<V>(this: void, modal: ModalVM<V>, result: V): void {
+    if (modal.#isDismissed) return;
+    modal.#result = result;
+    modal.#isDismissed = true;
+    modal.#dismissed.next(result);
+    modal.#dismissed.complete();
+    modal.#resolve(result);
   }
 
   /** Cancel the modal with `cancellationResult`. Idempotent. */
@@ -63,3 +69,6 @@ export class ModalVM<T> {
     this.dismiss(this.#cancellationResult);
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof ModalVM = ModalVM;

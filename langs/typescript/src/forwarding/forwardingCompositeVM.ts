@@ -37,7 +37,7 @@ export class ForwardingCompositeVM<VM extends ComponentVMBase> extends Forwardin
       hub: wrapped.hub,
       dispatcher: NullDispatcher.INSTANCE,
     });
-    libraryClassMarked ||= markLibraryClass(ForwardingCompositeVM.prototype);
+    libraryClassMarked ||= markLibraryClass(Self.prototype);
     this._wrapped = wrapped;
   }
 
@@ -114,3 +114,6 @@ export class ForwardingCompositeVM<VM extends ComponentVMBase> extends Forwardin
   move(fromIndex: number, toIndex: number): void { this._wrapped.move(fromIndex, toIndex); }
   batchUpdate(): BatchUpdateHandle { return this._wrapped.batchUpdate(); }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof ForwardingCompositeVM = ForwardingCompositeVM;

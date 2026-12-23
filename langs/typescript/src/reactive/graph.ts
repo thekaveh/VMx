@@ -891,7 +891,7 @@ let holdDepth = 0;
 /** A drain that a publication held keeps the bound owner of the write that asked for it first (R19.11). */
 let drainOwnerHeld = false;
 /** Queued announcement entries per owner, so that a direct send with nothing queued costs one lookup (R9.8). */
-const queuedAnnouncements = new Map<NodeOwner, number>();
+const queuedAnnouncements = new Map<object, number>();
 /** Producer flushes deliver synchronously; this bounds their nesting (R9.8). */
 const FLUSH_DEPTH_LIMIT = 32;
 let flushDepth = 0;
@@ -1039,7 +1039,7 @@ export function drain(): void {
  * runs keep their places. The deliveries run untracked. Outside a drain the entries belong to the drain that a
  * publication holds, so the flush counts them for that drain (R9.6).
  */
-export function flushProducer(owner: NodeOwner): void {
+export function flushProducer(owner: object): void {
   // A flush delivers synchronously. Past a fixed depth the entries stay in the queue, where the drain delivers them in
   // order and its development bound (R9.6) names the cycle.
   if (!queuedAnnouncements.has(owner) || flushDepth >= FLUSH_DEPTH_LIMIT) return;

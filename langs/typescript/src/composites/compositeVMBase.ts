@@ -145,7 +145,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }) {
     super(opts);
     libraryClassMarked ||= markLibraryClass(
-      CompositeVMBase.prototype,
+      Self.prototype,
       (vm: CompositeVMBase<ComponentVMBase>) => vm._children,
     );
     this.#asyncSelection = opts.asyncSelection ?? false;
@@ -1017,3 +1017,6 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     this.#endCurrentPublication(true);
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof CompositeVMBase = CompositeVMBase;

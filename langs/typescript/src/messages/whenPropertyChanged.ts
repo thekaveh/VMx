@@ -19,7 +19,7 @@ import type { IMessageHub } from "../services/messageHub.js";
 import { canonicalSender } from "./canonicalSender.js";
 import { isPropertyChanged } from "./predicates.js";
 import type { PropertyChangedMessage } from "./propertyChanged.js";
-import { senderMessages } from "./senderMessages.js";
+import { activatingSenderMessages } from "./senderMessages.js";
 
 /**
  * Returns the stream of {@link PropertyChangedMessage} events published to `hub`
@@ -62,7 +62,7 @@ export function whenPropertyChanged(
 ): Observable<PropertyChangedMessage<unknown>> {
   const identity = canonicalSender(sender);
   if (typeof propertyName === "string") {
-    return senderMessages(hub, sender).pipe(
+    return activatingSenderMessages(hub, sender).pipe(
       filter(
         (m): m is PropertyChangedMessage<unknown> =>
           isPropertyChanged(m, { sender: identity, propertyName }),
@@ -73,7 +73,7 @@ export function whenPropertyChanged(
     throw new RangeError("whenPropertyChanged requires at least one property name.");
   }
   const names: ReadonlySet<string> = new Set(propertyName);
-  return senderMessages(hub, sender).pipe(
+  return activatingSenderMessages(hub, sender).pipe(
     filter(
       (m): m is PropertyChangedMessage<unknown> =>
         isPropertyChanged(m, { sender: identity }) && names.has(m.propertyName),

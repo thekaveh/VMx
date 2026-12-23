@@ -12,8 +12,11 @@ import {
   skip,
   Subscription,
 } from "rxjs";
+import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
 import { declareCapabilities } from "./registry.js";
 import type { ISearchable } from "./search.js";
+
+const SEARCH_TERM: readonly string[] = ["searchTerm"];
 
 export interface SearchableStateOptions<T> {
   items: () => Iterable<T>;
@@ -69,9 +72,7 @@ export class SearchableState<T> implements ISearchable {
       debouncedTerm,
       forceFilter,
       sourceFilter,
-    ).subscribe((term) => {
-      this.#filteredSubject.next(this.#applyFilter(term));
-    });
+    ).subscribe((term) => operate(null, this, Self.#recompute, term));
 
     // Close the initial snapshot/attach gap. Callers cannot observe the
     // constructor-only first value; later source pulses flow through the
@@ -87,12 +88,16 @@ export class SearchableState<T> implements ISearchable {
         } catch {
           // Keep the original failure (ADR-0224 rule 3).
         }
+        // Inside an evaluation frame dispose() is refused (R5.7), and the subscription must still end.
+        this.#subscription.unsubscribe();
         throw error;
       }
     }
   }
 
   get searchTerm(): string {
+    // A native node of registered reactive state (R15.1).
+    nativeTracking?.track(this, "searchTerm");
     // Inert after dispose: return "" like C#/Python (rxjs BehaviorSubject keeps
     // its last value post-complete, so an explicit guard is required for parity).
     if (this.#disposed) return "";
@@ -100,14 +105,20 @@ export class SearchableState<T> implements ISearchable {
   }
 
   set searchTerm(value: string) {
+    operate("searchTerm assignment", this, Self.#setSearchTerm, value);
+  }
+
+  static #setSearchTerm<V>(this: void, state: SearchableState<V>, value: string): void {
     // Inert after dispose (parity with C#/Python + this module's own dispose
     // discipline): a post-dispose set would otherwise mutate the BehaviorSubject's
     // retained value even though nothing recomputes.
-    if (this.#disposed) return;
+    if (state.#disposed) return;
     // Spec wording is "emission on a new value" — guard against no-op
     // re-sets so debounce + recompute don't fire when nothing changed.
-    if (value === this.#termSubject.value) return;
-    this.#termSubject.next(value);
+    if (value === state.#termSubject.value) return;
+    // R15.2: committed here, as the subject stores the term before it delivers it.
+    nativeTracking?.commit(state, SEARCH_TERM);
+    state.#termSubject.next(value);
   }
 
   /**
@@ -126,8 +137,16 @@ export class SearchableState<T> implements ISearchable {
   }
 
   search(): void {
-    if (this.#disposed) return;
-    this.#forceSearchSubject.next();
+    operate("search()", this, Self.#search);
+  }
+
+  static #search<V>(this: void, state: SearchableState<V>): void {
+    if (state.#disposed) return;
+    state.#forceSearchSubject.next();
+  }
+
+  static #recompute<V>(this: void, state: SearchableState<V>, term: string): void {
+    state.#filteredSubject.next(state.#applyFilter(term));
   }
 
   #applyFilter(term: string): T[] {
@@ -140,11 +159,20 @@ export class SearchableState<T> implements ISearchable {
 
   /** Idempotent: subsequent calls are a no-op. */
   dispose(): void {
-    if (this.#disposed) return;
-    this.#disposed = true;
-    this.#subscription.unsubscribe();
-    this.#termSubject.complete();
-    this.#filteredSubject.complete();
-    this.#forceSearchSubject.complete();
+    operate("dispose()", this, Self.#dispose);
+  }
+
+  static #dispose<V>(this: void, state: SearchableState<V>): void {
+    if (state.#disposed) return;
+    state.#disposed = true;
+    // The term reads empty from here.
+    nativeTracking?.release(state, state.#termSubject.value === "" ? undefined : SEARCH_TERM);
+    state.#subscription.unsubscribe();
+    state.#termSubject.complete();
+    state.#filteredSubject.complete();
+    state.#forceSearchSubject.complete();
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof SearchableState = SearchableState;

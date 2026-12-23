@@ -26,6 +26,7 @@ import {
   writeSources,
 } from "./graph.js";
 import { libraryNames } from "./library.js";
+import { announcements } from "./nativeSwitch.js";
 import { labelOf, stateOf, type VMState } from "./vmState.js";
 
 /** Writes several registered state keys as one write (R3.1). */
@@ -130,6 +131,7 @@ export function observable<V extends ComponentVMBase, K extends keyof V & string
     state.entries.set(key, { kind: "state", node, get });
     nodes.set(key, node);
   }
+  announcements?.registered(vm, keys);
   if (keys.length > 0 && state.activated && state.computeds.length > 0) {
     try {
       bumpVersions(state.computeds.map((entry) => entry.invalidation));
@@ -182,11 +184,13 @@ export function computed(vm: ComponentVMBase, ...args: unknown[]): void {
   const added = specs.map(([name, equality], index) =>
     state.addComputed(name, accessors[index] as PropertyDescriptor, equality),
   );
-  if (!state.activated) return;
-  for (const entry of added) {
-    entry.node.eagerPublished = true;
-    baseline(entry.node);
+  if (state.activated) {
+    for (const entry of added) {
+      entry.node.eagerPublished = true;
+      baseline(entry.node);
+    }
   }
+  announcements?.registered(vm, [...seen]);
 }
 
 // ── Signals and memos (R3.11, R3.4) ──────────────────────────────────────────────────────────────────────────

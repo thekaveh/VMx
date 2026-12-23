@@ -9,6 +9,7 @@ import {
   peek,
   read,
   stateNode,
+  StubEffect,
   TestVM,
   write,
 } from "./support.js";
@@ -36,6 +37,22 @@ describe("change scopes (R7)", () => {
     });
     expect(names.splice(0)).toEqual([]);
     expect(peek(twice.node)).toBe(6);
+  });
+
+  it("R7.2 a reaction that starts inside a scope runs at once, and the scope's writes still settle at its exit", () => {
+    const vm = new TestVM("starting");
+    const a = stateNode(vm, "a", 1);
+    const names = hubNames(vm);
+    const seen: unknown[] = [];
+
+    change(() => {
+      write(a, 2);
+      new StubEffect(vm.owner, () => seen.push(read(a))).start();
+      expect([seen, names]).toEqual([[2], []]);
+      write(a, 3);
+    });
+    expect(names).toEqual(["starting.a"]);
+    expect(seen).toEqual([2, 3]);
   });
 
   it("R7.2 nested scopes flatten: the outermost exit settles once for every write of the scope", () => {

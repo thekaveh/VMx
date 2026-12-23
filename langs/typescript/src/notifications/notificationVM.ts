@@ -14,6 +14,7 @@ import {
   type SchedulerLike,
 } from "rxjs";
 import { RelayCommand } from "../commands/relayCommand.js";
+import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
 import { reportUnhandled } from "../services/reportUnhandled.js";
 import type { Notification } from "./notification.js";
 import { NotificationReaction } from "./notification.js";
@@ -21,6 +22,10 @@ import type { INotificationHub } from "./notificationHub.js";
 
 /** Default lifespan for NotificationVM: 60 seconds (in milliseconds). */
 const DEFAULT_LIFESPAN_MS = 60_000;
+
+/** The native nodes (R15.1) that a resolution and a decay tick commit. `opacity` reads `remainingMs`. */
+const RESOLUTION: readonly string[] = ["isResolved", "remainingMs"];
+const DECAY: readonly string[] = ["remainingMs"];
 
 /**
  * Render-side ViewModel for a {@link Notification}.
@@ -87,7 +92,7 @@ export class NotificationVM {
     // From the start of dispose() the command reports canExecute false, also
     // inside disposal notifications (spec/16 §6.2, ADR-0196).
     this.dismissCommand = RelayCommand.builder()
-      .task(() => this.#dismiss())
+      .task(() => operate(null, this, Self.#dismiss))
       .predicate(() => !this.#disposed)
       .build();
 
@@ -113,7 +118,7 @@ export class NotificationVM {
         filter((list) => !list.includes(notification)),
         take(1),
       )
-      .subscribe(() => this.#notifyExternalResolve());
+      .subscribe(() => operate(null, this, Self.#notifyExternalResolve));
 
     // VMX-135: when a tick cadence is requested, periodically raise
     // propertyChanged for the decaying state so a bound view repaints the fade.
@@ -169,6 +174,7 @@ export class NotificationVM {
    * resolution or disposal, then keeps that value (ADR-0197).
    */
   get remainingMs(): number {
+    nativeTracking?.track(this, "remainingMs");
     return this.#keptRemainingMs ?? this.#computeRemainingMs();
   }
 
@@ -183,6 +189,7 @@ export class NotificationVM {
 
   /** `true` once the notification has been resolved (manually or by timer). */
   get isResolved(): boolean {
+    nativeTracking?.track(this, "isResolved");
     return this.#isResolved;
   }
 
@@ -190,17 +197,19 @@ export class NotificationVM {
 
   /** Disposes resources: cancels the timer, pending subscription, and command. */
   dispose(): void {
-    if (this.#disposed) return;
-    this.#disposed = true;
-    this.#keepRemainingMs();
-    this.#timerHandle?.unsubscribe();
-    this.#timerHandle = null;
-    this.#pendingSub?.unsubscribe();
-    this.#pendingSub = null;
-    this.#tickHandle?.unsubscribe();
-    this.#tickHandle = null;
-    this.dismissCommand.dispose();
-    this.#propertyChangedSubject.complete();
+    operate("dispose()", this, Self.#dispose);
+  }
+
+  static #dispose(this: void, vm: NotificationVM): void {
+    if (vm.#disposed) return;
+    vm.#disposed = true;
+    vm.#keepRemainingMs();
+    nativeTracking?.release(vm);
+    vm.#cancelTimers();
+    vm.#pendingSub?.unsubscribe();
+    vm.#pendingSub = null;
+    vm.dismissCommand.dispose();
+    vm.#propertyChangedSubject.complete();
   }
 
   // ── Internal ────────────────────────────────────────────────────────────────
@@ -213,8 +222,7 @@ export class NotificationVM {
   #scheduleDecayTick(): void {
     this.#tickHandle = this.#scheduler.schedule(() => {
       if (this.#disposed || this.#isResolved) return;
-      this.#raisePropertyChanged("remainingMs");
-      this.#raisePropertyChanged("opacity");
+      operate(null, this, Self.#publishDecay);
       if (this.remainingMs > 0) this.#scheduleDecayTick();
     }, this.#tickIntervalMs);
   }
@@ -227,8 +235,18 @@ export class NotificationVM {
   /** Raises propertyChanged for the resolved + decay state (spec/16-notifications.md §6). */
   #raiseResolvedChanges(): void {
     this.#raisePropertyChanged("isResolved");
+    this.#raiseDecayChanges();
+  }
+
+  #raiseDecayChanges(): void {
     this.#raisePropertyChanged("remainingMs");
     this.#raisePropertyChanged("opacity");
+  }
+
+  /** One decay tick is one publication (R15.2). */
+  static #publishDecay(this: void, vm: NotificationVM): void {
+    nativeTracking?.commit(vm, DECAY);
+    vm.#raiseDecayChanges();
   }
 
   /**
@@ -251,7 +269,7 @@ export class NotificationVM {
    */
   protected onExpire(): void {
     try {
-      this.#dismiss();
+      operate(null, this, Self.#dismiss);
     } catch (error) {
       reportUnhandled(error);
     }
@@ -259,12 +277,12 @@ export class NotificationVM {
 
   /** Resolves with Approve and cancels the timer. Idempotent. */
   protected dismiss(): void {
-    this.#dismiss();
+    operate("dismiss()", this, Self.#dismiss);
   }
 
   /** Resolves with the given reaction and cancels the timer. Idempotent. */
   protected resolveWith(reaction: NotificationReaction): void {
-    this.#resolveWith(reaction);
+    operate("resolveWith()", this, Self.#resolveWith, reaction);
   }
 
   // ── Private ─────────────────────────────────────────────────────────────────
@@ -291,47 +309,53 @@ export class NotificationVM {
     this.onExpire();
   }
 
-  #dismiss(): void {
+  // Each resolve path is one publication (R15.2): the native nodes commit where the state is stored, before the hub
+  // resolves.
+
+  static #dismiss(this: void, vm: NotificationVM): void {
     // A disposed VM's later resolution paths are inert (DISP-004).
-    if (this.#disposed || this.#isResolved) return;
-    this.#isResolved = true;
-    this.#keepRemainingMs();
-    this.#timerHandle?.unsubscribe();
-    this.#timerHandle = null;
-    this.#tickHandle?.unsubscribe();
-    this.#tickHandle = null;
+    if (vm.#disposed || vm.#isResolved) return;
+    vm.#markResolved();
     // The changes are raised even when the hub refuses (ADR-0257 §2.2). The
     // error still propagates, so a DismissCommand keeps its command route.
     try {
-      this.#hub.resolve(this.#notification, NotificationReaction.Approve);
+      vm.#hub.resolve(vm.#notification, NotificationReaction.Approve);
     } finally {
-      this.#raiseResolvedChanges();
+      vm.#raiseResolvedChanges();
     }
   }
 
-  #resolveWith(reaction: NotificationReaction): void {
-    if (this.#disposed || this.#isResolved) return;
-    this.#isResolved = true;
-    this.#keepRemainingMs();
-    this.#timerHandle?.unsubscribe();
-    this.#timerHandle = null;
-    this.#tickHandle?.unsubscribe();
-    this.#tickHandle = null;
-    this.#hub.resolve(this.#notification, reaction);
-    this.#raiseResolvedChanges();
+  static #resolveWith(this: void, vm: NotificationVM, reaction: NotificationReaction): void {
+    if (vm.#disposed || vm.#isResolved) return;
+    vm.#markResolved();
+    vm.#hub.resolve(vm.#notification, reaction);
+    vm.#raiseResolvedChanges();
   }
 
-  #notifyExternalResolve(): void {
-    if (this.#isResolved) return;
+  static #notifyExternalResolve(this: void, vm: NotificationVM): void {
+    if (vm.#isResolved) return;
+    vm.#markResolved();
+    vm.#raiseResolvedChanges();
+  }
+
+  /** Stores the resolution, keeps the remaining time and cancels the timers. */
+  #markResolved(): void {
     this.#isResolved = true;
     this.#keepRemainingMs();
+    nativeTracking?.commit(this, RESOLUTION);
+    this.#cancelTimers();
+  }
+
+  #cancelTimers(): void {
     this.#timerHandle?.unsubscribe();
     this.#timerHandle = null;
     this.#tickHandle?.unsubscribe();
     this.#tickHandle = null;
-    this.#raiseResolvedChanges();
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof NotificationVM = NotificationVM;
 
 /** The VM built by {@link NotificationVM.withoutExpiry}; not exported. */
 class NoExpiryNotificationVM extends NotificationVM {

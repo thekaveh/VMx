@@ -188,7 +188,7 @@ export abstract class HierarchicalVM<
       dispatcher,
     });
     libraryClassMarked ||= markLibraryClass(
-      HierarchicalVM.prototype,
+      Self.prototype,
       (vm: HierarchicalVM<unknown, never>) => vm.#children,
     );
     this.#model = opts.model;
@@ -1131,6 +1131,9 @@ export abstract class HierarchicalVM<
     }
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof HierarchicalVM = HierarchicalVM;
 
 // ---------------------------------------------------------------------------
 // Builder (colocated per the canonical TS builder pattern; see

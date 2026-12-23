@@ -6,7 +6,8 @@
  * `messagesFrom` keeps the full `messages` stream, and the helper filters it by
  * sender as before.
  */
-import type { Observable } from "rxjs";
+import { defer, type Observable } from "rxjs";
+import { activateSender } from "../reactive/senderActivation.js";
 import type { IMessageHub } from "../services/messageHub.js";
 import type { IMessage } from "./types.js";
 
@@ -17,4 +18,19 @@ export function senderMessages(
   sender: object,
 ): Observable<IMessage> {
   return hub.messagesFrom ? hub.messagesFrom(sender) : hub.messages;
+}
+
+/**
+ * The same stream, for a helper that names `sender` to its subscriber. Each subscription first activates the
+ * view-model that `sender` stands for: trigger (f) of registered reactive state (R4.2).
+ */
+export function activatingSenderMessages(
+  hub: Pick<IMessageHub, "messages">,
+  sender: object,
+): Observable<IMessage> {
+  const messages = senderMessages(hub, sender);
+  return defer(() => {
+    activateSender(sender);
+    return messages;
+  });
 }

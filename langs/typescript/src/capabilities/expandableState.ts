@@ -1,6 +1,7 @@
 import { Subject, type Observable } from "rxjs";
 import { RelayCommand } from "../commands/relayCommand.js";
 import { disposeBestEffort } from "../components/disposal.js";
+import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
 import {
   declareCapabilities,
   type CapabilityName,
@@ -16,6 +17,8 @@ const CAPS: CapabilityName[] = [
   "ICollapsible",
   "IExpansionTogglable",
 ];
+
+const IS_EXPANDED: readonly string[] = ["isExpanded"];
 
 /**
  * ExpandableState — composition-friendly helper for expand/collapse.
@@ -41,6 +44,12 @@ export class ExpandableState
   }
 
   get isExpanded(): boolean {
+    return this.#trackedExpansion();
+  }
+
+  /** The state behind a native node of registered reactive state (R15.1): each query reads it here. */
+  #trackedExpansion(): boolean {
+    nativeTracking?.track(this, "isExpanded");
     return this.#expanded;
   }
 
@@ -85,25 +94,26 @@ export class ExpandableState
   }
 
   canExpand(): boolean {
-    return !this.#expanded;
+    return !this.#trackedExpansion();
   }
 
   expand(): void {
-    if (this.#disposed) return;
-    if (this.#expanded) return;
-    this.#expanded = true;
-    this.#changes.next(true);
+    operate("expand()", this, Self.#setExpansion, true);
   }
 
   canCollapse(): boolean {
-    return this.#expanded;
+    return this.#trackedExpansion();
   }
 
   collapse(): void {
-    if (this.#disposed) return;
-    if (!this.#expanded) return;
-    this.#expanded = false;
-    this.#changes.next(false);
+    operate("collapse()", this, Self.#setExpansion, false);
+  }
+
+  static #setExpansion(this: void, state: ExpandableState, expanded: boolean): void {
+    if (state.#disposed || state.#expanded === expanded) return;
+    state.#expanded = expanded;
+    nativeTracking?.commit(state, IS_EXPANDED);
+    state.#changes.next(expanded);
   }
 
   canToggleExpansion(): boolean {
@@ -132,16 +142,21 @@ export class ExpandableState
    * calls are a no-op.
    */
   dispose(): void {
-    if (this.#disposed) return;
-    this.#disposed = true;
+    operate("dispose()", this, Self.#dispose);
+  }
+
+  static #dispose(this: void, state: ExpandableState): void {
+    if (state.#disposed) return;
+    state.#disposed = true;
+    nativeTracking?.release(state);
     const commands = [
-      this.#expandCommand,
-      this.#collapseCommand,
-      this.#toggleExpansionCommand,
+      state.#expandCommand,
+      state.#collapseCommand,
+      state.#toggleExpansionCommand,
     ].filter((command) => command !== null);
     disposeBestEffort([
       ...commands.map((command) => () => command.dispose()),
-      () => this.#changes.complete(),
+      () => state.#changes.complete(),
     ]);
   }
 
@@ -157,3 +172,6 @@ export class ExpandableState
     return command;
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof ExpandableState = ExpandableState;
