@@ -1364,3 +1364,5 @@ v3.30.0 also records that VMx ships no project-inspection command; the installat
 v3.30.0 also records that the Rust streams get no time operators; a Rust view samples a stream with one `DelayedTask`, as a checked recipe for high-rate series shows (ADR-0440, #1711). No conformance ID is added.
 
 v3.30.0 also records that VMx adds no active-path helper beside `TreeSelection`; checked TypeScript recipes show a branching conversation and an out-of-order tool-call trace on `HierarchicalVM` (ADR-0441, #1712). No conformance ID is added.
+
+v3.30.0 also records that the flagship scenario format stays separate from the consumer-conformance schema, and that the in-repository flagships are not independent consumers for ADR-0102 §2.4 (ADR-0442, #1717). No conformance ID is added.
