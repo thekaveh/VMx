@@ -17,7 +17,8 @@
 //! (`reactions`) adds the reactions (`effect`, `reaction`,
 //! `while_constructed` and alive reactions) with their handles, the reactive
 //! steps of the construct, destruct and dispose sequences, and the graph
-//! release.
+//! release. Phase 7 (`keyed`) adds the keyed driver of an `AsyncResourceVm`,
+//! `keyed_resource` and `follow_key`.
 //!
 //! Rules of `spec/proposals/2026-11-15-registered-reactive-state.md` §3:
 //! R3 (registration), R4.1 to R4.6 except trigger R4.2 (f) (activation),
@@ -29,7 +30,7 @@
 //! R15.4, and R5.7, R9.8, R15.1 and R15.2 for the other library classes;
 //! with phase 4 also R10, R5.7 for the command executions and R15.1 for the
 //! raise node of every command; with phase 6 also R12, R13.1 step 5, R13.2
-//! steps 2, 3 and 6, R13.3 steps 1, 2 and 7, and R17.
+//! steps 2, 3 and 6, R13.3 steps 1, 2 and 7, and R17; with phase 7 also R14.
 //!
 //! The graph knows no view-model type. A node's owner supplies its label, its
 //! disposal and its announcement through `NodeOwner`; a command or a reaction
@@ -71,6 +72,9 @@ use crate::{
 };
 
 mod commands;
+mod keyed;
+#[cfg(test)]
+mod keyed_tests;
 mod native;
 mod reactions;
 #[cfg(test)]

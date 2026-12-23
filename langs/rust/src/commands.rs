@@ -1434,7 +1434,7 @@ impl CommandErrorStream {
 
 /// Describes a caught panic as a [`VmxError`]. A panic payload is not a
 /// clonable error, so only its message travels (ADR-0137).
-fn panic_error(payload: &(dyn std::any::Any + Send)) -> VmxError {
+pub(crate) fn panic_error(payload: &(dyn std::any::Any + Send)) -> VmxError {
     let message = payload
         .downcast_ref::<&str>()
         .map(|message| (*message).to_string())
@@ -1443,6 +1443,26 @@ fn panic_error(payload: &(dyn std::any::Any + Send)) -> VmxError {
         Some(message) => format!("command panicked: {message}"),
         None => "command panicked".to_string(),
     })
+}
+
+/// The fire-and-forget route (spec/04 §10.4): a failure other than a
+/// cancellation, of a command that is not disposed, reaches `error_stream` as
+/// the original error and `errors` as the `"error"` marker.
+fn publish_failure(
+    error: VmxError,
+    disposed: &AtomicBool,
+    error_stream: &CommandErrorStream,
+    errors: &MessageHub,
+) {
+    if matches!(error, VmxError::Cancelled) || disposed.load(Ordering::SeqCst) {
+        return;
+    }
+    error_stream.publish(error);
+    errors.send(Message::Custom {
+        sender_id: 0,
+        sender_name: "AsyncRelayCommand".into(),
+        name: "error".to_string(),
+    });
 }
 
 type AsyncCommandAction = Arc<dyn Fn(CancellationToken) -> VmxResult<()> + Send + Sync + 'static>;
@@ -1871,15 +1891,8 @@ impl AsyncRelayCommand {
             drop(guard);
 
             if route_fire_and_forget_errors {
-                if let Err(error) = &result {
-                    if !matches!(error, VmxError::Cancelled) && !disposed.load(Ordering::SeqCst) {
-                        error_stream.publish(error.clone());
-                        errors.send(Message::Custom {
-                            sender_id: 0,
-                            sender_name: "AsyncRelayCommand".into(),
-                            name: "error".to_string(),
-                        });
-                    }
+                if let Err(error) = result {
+                    publish_failure(error, &disposed, &error_stream, &errors);
                 }
                 Ok(())
             } else {
@@ -1898,6 +1911,13 @@ impl AsyncRelayCommand {
                 Ok(())
             }
         }))
+    }
+
+    /// Sends `error` to the error channels as a fire-and-forget failure of
+    /// this command (spec/04 §10.4): a keyed driver's failed start (proposal
+    /// R14.7). A cancellation, or a disposed command, sends nothing.
+    pub(crate) fn route_failure(&self, error: VmxError) {
+        publish_failure(error, &self.disposed, &self.error_stream, &self.errors);
     }
 
     /// Requests cancellation of the admitted execution, if any.
