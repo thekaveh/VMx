@@ -15,6 +15,7 @@ from threading import RLock
 
 import reactivex as rx
 
+from vmx._reactive import native as _native
 from vmx.commands.relay_command import RelayCommand
 from vmx.components._ownership import _ParentCompositeVM, _ParentTransfer
 from vmx.components.base import _ComponentVMBase
@@ -171,14 +172,22 @@ class _ForwardingMembership(_ComponentVMBase):
         """Raise *property_name* on the wrapped VM's local channel only.
 
         The decorator's ``property_changed`` is the wrapped VM's stream, so the
-        helper acts on the wrapped VM (#1352).
+        helper acts on the wrapped VM (#1352). The decorator is the source of the
+        emission (R15.3).
         """
+        if _native.sends_tracked:
+            _native.forward(self, property_name, self._wrapped_component._raise_property_changed)
+            return
         self._wrapped_component._raise_property_changed(property_name)
 
     def _notify_property_changed(self, property_name: str) -> None:
         """Publish through the wrapped VM: its hub message names the wrapped VM
-        as sender, and its ``property_changed`` emits once (#1352).
+        as sender, and its ``property_changed`` emits once (#1352). The decorator
+        is the source of the emission (R15.3).
         """
+        if _native.sends_tracked:
+            _native.forward(self, property_name, self._wrapped_component._notify_property_changed)
+            return
         self._wrapped_component._notify_property_changed(property_name)
 
     def _commit_is_current(self, value: bool) -> bool:

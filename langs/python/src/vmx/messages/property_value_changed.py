@@ -16,6 +16,7 @@ from typing import Any
 from reactivex import Observable
 from reactivex import operators as ops
 
+from vmx._reactive.activation import ActivatingObservable
 from vmx.messages._sender import canonical_sender, sender_messages
 from vmx.messages.property_changed import PropertyChangedMessage
 
@@ -58,8 +59,10 @@ def property_value_changed_messages_for(
             and msg.property_name == property_name
         )
 
-    result: Observable[Any] = sender_messages(hub, source).pipe(
+    values: Observable[Any] = sender_messages(hub, source).pipe(
         ops.filter(_is_matching),
         ops.map(lambda _: getattr(source, property_name)),
     )
-    return result
+    # Each subscription first activates the registered reactive state of a view-model
+    # source (vmx._reactive, trigger f of proposal R4.2).
+    return ActivatingObservable(identity, values)

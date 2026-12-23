@@ -6,9 +6,11 @@ See spec/21-collections.md sections 2.8-2.14 and ADR-0097.
 from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Iterable
+from functools import partial
 from typing import Generic, TypeVar, overload
 
 from vmx._indexes import _reject_bool_index
+from vmx._reactive import native as _native
 from vmx._subscriber_failures import FanOutSubject
 from vmx.collections._serviced_base import _ServicedCollectionBase
 from vmx.messages.collection_changed import CollectionChangedMessage
@@ -25,6 +27,10 @@ class KeyedServicedObservableCollection(_ServicedCollectionBase[T], Generic[TKey
     explicitly replaced. Its result is captured for that membership, so later
     lookup, movement, and removal never reproject stored items.
     """
+
+    # Each mutation runs user code before its change (the projector, or the
+    # ``==`` and ``hash`` of keys and items), so while native tracking is on it
+    # runs whole as a library operation (R5.7, R15.2).
 
     def __init__(
         self,
@@ -45,6 +51,12 @@ class KeyedServicedObservableCollection(_ServicedCollectionBase[T], Generic[TKey
     def __setitem__(self, index: slice, value: Iterable[T]) -> None: ...
 
     def __setitem__(self, index: int | slice, value: T | Iterable[T]) -> None:
+        if _native.active:
+            _native.mutate("item assignment", partial(self.__set, index, value))
+            return
+        self.__set(index, value)
+
+    def __set(self, index: int | slice, value: T | Iterable[T]) -> None:
         _reject_bool_index(index)
         if not isinstance(index, slice):
             new_item: T = value  # type: ignore[assignment]
@@ -69,6 +81,12 @@ class KeyedServicedObservableCollection(_ServicedCollectionBase[T], Generic[TKey
         self._emit(CollectionChangedMessage.for_reset(self))
 
     def __delitem__(self, index: int | slice) -> None:
+        if _native.active:
+            _native.mutate("item deletion", partial(self.__delete_index, index))
+            return
+        self.__delete_index(index)
+
+    def __delete_index(self, index: int | slice) -> None:
         if not isinstance(index, slice):
             self.remove_at(index)
             return
@@ -86,15 +104,25 @@ class KeyedServicedObservableCollection(_ServicedCollectionBase[T], Generic[TKey
 
     def get(self, key: TKey) -> T | None:
         """Return the item captured under ``key``, or ``None`` on a miss."""
+        if _native.active:
+            _native.track_object(self, "items")
         index = self._index_by_key.get(key)
         return None if index is None else self._items[index]
 
     def contains_key(self, key: TKey) -> bool:
         """Return whether a membership captured ``key``."""
+        if _native.active:
+            _native.track_object(self, "items")
         return key in self._index_by_key
 
     def insert(self, index: int, value: T) -> None:
         """Insert using native ``list.insert`` index normalization."""
+        if _native.active:
+            _native.mutate("insert()", partial(self.__insert, index, value))
+            return
+        self.__insert(index, value)
+
+    def __insert(self, index: int, value: T) -> None:
         _reject_bool_index(index)
         resolved_index = self._normalize_insert_index(index)
         key = self._key_of(value)
@@ -109,6 +137,12 @@ class KeyedServicedObservableCollection(_ServicedCollectionBase[T], Generic[TKey
 
     def append(self, value: T) -> None:
         """Append one uniquely keyed membership."""
+        if _native.active:
+            _native.mutate("append()", partial(self.__append, value))
+            return
+        self.__append(value)
+
+    def __append(self, value: T) -> None:
         key = self._key_of(value)
         self._append_projected(value, key)
 
@@ -129,6 +163,8 @@ class KeyedServicedObservableCollection(_ServicedCollectionBase[T], Generic[TKey
 
     def clear(self) -> None:
         """Remove every membership without managing any item lifecycle."""
+        if _native.active:
+            _native.refuse("clear()")
         if not self._items:
             return
         self._commit([], [], {})
@@ -136,10 +172,21 @@ class KeyedServicedObservableCollection(_ServicedCollectionBase[T], Generic[TKey
 
     def remove(self, value: T) -> None:
         """Remove the first equal item, using its captured key."""
+        if _native.active:
+            _native.mutate("remove()", partial(self.__remove, value))
+            return
+        self.__remove(value)
+
+    def __remove(self, value: T) -> None:
         self.remove_at(self._items.index(value))
 
     def remove_at(self, index: int) -> T:
         """Remove and return one item using Python integer-index semantics."""
+        if _native.active:
+            return _native.mutate("remove_at()", partial(self.__remove_at, index))
+        return self.__remove_at(index)
+
+    def __remove_at(self, index: int) -> T:
         resolved_index = self._resolve_index(index)
         item = self._items[resolved_index]
         candidate_items = self._items.copy()
@@ -154,6 +201,11 @@ class KeyedServicedObservableCollection(_ServicedCollectionBase[T], Generic[TKey
 
     def replace(self, index: int, new_item: T) -> T:
         """Replace one membership, explicitly recapturing its projected key."""
+        if _native.active:
+            return _native.mutate("replace()", partial(self.__replace, index, new_item))
+        return self.__replace(index, new_item)
+
+    def __replace(self, index: int, new_item: T) -> T:
         resolved_index = self._resolve_index(index)
         old_item = self._items[resolved_index]
         new_key = self._key_of(new_item)
@@ -169,6 +221,12 @@ class KeyedServicedObservableCollection(_ServicedCollectionBase[T], Generic[TKey
 
     def replace_all(self, values: Iterable[T]) -> None:
         """Atomically install a fully materialized, uniquely keyed snapshot."""
+        if _native.active:
+            _native.mutate("replace_all()", partial(self.__replace_all, values))
+            return
+        self.__replace_all(values)
+
+    def __replace_all(self, values: Iterable[T]) -> None:
         replacement = list(values)
         replacement_keys = [self._key_of(item) for item in replacement]
         replacement_index = self._build_index(replacement_keys)
@@ -180,6 +238,12 @@ class KeyedServicedObservableCollection(_ServicedCollectionBase[T], Generic[TKey
 
     def move(self, from_index: int, to_index: int) -> None:
         """Move one item between strict, non-negative pre-move indices."""
+        if _native.active:
+            _native.mutate("move()", partial(self.__move, from_index, to_index))
+            return
+        self.__move(from_index, to_index)
+
+    def __move(self, from_index: int, to_index: int) -> None:
         _reject_bool_index(from_index, to_index)
         count = len(self._items)
         if from_index < 0 or from_index >= count or to_index < 0 or to_index >= count:
@@ -200,6 +264,12 @@ class KeyedServicedObservableCollection(_ServicedCollectionBase[T], Generic[TKey
 
     def reverse(self) -> None:
         """Reverse memberships atomically without reprojecting captured keys."""
+        if _native.active:
+            _native.mutate("reverse()", self.__reverse)
+            return
+        self.__reverse()
+
+    def __reverse(self) -> None:
         if len(self._items) < 2:
             return
         candidate_items = list(reversed(self._items))
@@ -213,6 +283,11 @@ class KeyedServicedObservableCollection(_ServicedCollectionBase[T], Generic[TKey
 
         Returns ``True`` for Add and ``False`` for Replace.
         """
+        if _native.active:
+            return _native.mutate("upsert()", partial(self.__upsert, item))
+        return self.__upsert(item)
+
+    def __upsert(self, item: T) -> bool:
         key = self._key_of(item)
         index = self._index_by_key.get(key)
         if index is None:
@@ -233,6 +308,11 @@ class KeyedServicedObservableCollection(_ServicedCollectionBase[T], Generic[TKey
 
     def delete(self, key: TKey) -> bool:
         """Delete a captured key, returning whether it existed."""
+        if _native.active:
+            return _native.mutate("delete()", partial(self.__delete_key, key))
+        return self.__delete_key(key)
+
+    def __delete_key(self, key: TKey) -> bool:
         index = self._index_by_key.get(key)
         if index is None:
             return False

@@ -30,6 +30,7 @@ import dataclasses
 import logging
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Future
+from functools import partial
 from threading import RLock
 from types import TracebackType
 from typing import Literal, TypeVar
@@ -40,6 +41,8 @@ from reactivex.subject import Subject
 from vmx._asyncio_runner import ScheduledRun, post_to_loop, submit_background
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import ReactiveNode, in_frame
 from vmx._subscriber_failures import FanOutSubject, log_stream_fed_failure
 from vmx.commands.relay_command import _log_trigger_failure
 
@@ -98,6 +101,9 @@ class AsyncRelayCommand:
     Use ``AsyncRelayCommand.builder()`` to start a build.
     """
 
+    # The native nodes that frames read, made on demand (vmx._reactive.native).
+    _native_nodes: dict[str, ReactiveNode] | None = None
+
     def __init__(
         self,
         task: Callable[[], Awaitable[None]] | None,
@@ -133,8 +139,31 @@ class AsyncRelayCommand:
     @property
     def is_executing(self) -> bool:
         """True while an execution is in flight; False when idle."""
+        # A native node of registered reactive state (R10.5, R15.1).
+        if _native.active:
+            _native.track_object(self, "is_executing")
         with self._gate:
             return self._is_executing
+
+    def __publish_is_executing(self, notify: Callable[[], None]) -> None:
+        """Send the notification of a change of ``is_executing``, stored just before (R10.5).
+
+        It commits the native node with no lock held and before the listeners run
+        (R15.2). The execution reports through its task, so a failure of the
+        drain does not fail it. A command that is disposed while it runs keeps
+        its node until this call of the completion.
+        """
+        if not _native.active:
+            notify()
+            return
+        try:
+            with _native.publication(self, "is_executing", stream_fed=True):
+                notify()
+        finally:
+            with self._gate:
+                ended = self._disposed and not self._is_executing
+            if ended:
+                _native.release_object(self)
 
     def can_execute(self, parameter: object = None) -> bool:
         """Return False while in flight; otherwise the predicate result (or True).
@@ -264,7 +293,7 @@ class AsyncRelayCommand:
         first_error: tuple[BaseException, TracebackType | None] | None = None
         try:
             if not start_notified:
-                self._raise_start_notification()
+                self.__publish_is_executing(self._raise_start_notification)
             inner: asyncio.Task[None] | None = None
             try:
                 inner = asyncio.ensure_future(task_factory())
@@ -296,7 +325,7 @@ class AsyncRelayCommand:
                 self._current_loop = None
                 self._cancellation_origin = None
             try:
-                self.raise_can_execute_changed()
+                self.__publish_is_executing(self.raise_can_execute_changed)
             except BaseException as error:
                 if first_error is None:
                     first_error = (error, error.__traceback__)
@@ -318,6 +347,10 @@ class AsyncRelayCommand:
         swallowed; a cancellation is already swallowed by the non-throwing default.
         ``parameter`` is ignored; the task takes no argument (spec 04 §10.1).
         """
+        # Refused inside an evaluation frame, else untracked (R5.7).
+        if _native.active and in_frame():
+            _native.call("execute()", partial(AsyncRelayCommand.execute, self, parameter))
+            return
         # Admit before returning, so is_executing is already True and a second
         # execute() or a cancel() acts on this run (spec/04 §10.2).
         task_factory = self._admit()
@@ -326,7 +359,7 @@ class AsyncRelayCommand:
         # The start notification goes out with the flag flip, before the task
         # is scheduled, so observers see is_executing and the event together.
         try:
-            self._raise_start_notification()
+            self.__publish_is_executing(self._raise_start_notification)
         except BaseException:
             # No run was scheduled: release the admission so the command is
             # not left executing with nothing to clear it, and tell the
@@ -336,7 +369,7 @@ class AsyncRelayCommand:
                 self._is_executing = False
                 self._cancellation_origin = None
             with contextlib.suppress(BaseException):
-                self.raise_can_execute_changed()
+                self.__publish_is_executing(self.raise_can_execute_changed)
             raise
         scheduled = ScheduledRun()
         run = self._run_admitted(task_factory, start_notified=True, scheduled=scheduled)
@@ -361,6 +394,13 @@ class AsyncRelayCommand:
 
     def cancel(self) -> None:
         """Request cancellation of the in-flight task; a no-op when idle."""
+        # Refused inside an evaluation frame (R5.7). The teardown cancels a disposed command.
+        if _native.active and not self._disposed:
+            _native.mutate("cancel()", self.__cancel)
+            return
+        self.__cancel()
+
+    def __cancel(self) -> None:
         with self._gate:
             if not self._is_executing:
                 return
@@ -427,7 +467,7 @@ class AsyncRelayCommand:
             self._current_task = None
             self._current_loop = None
             self._cancellation_origin = None
-        self.raise_can_execute_changed()
+        self.__publish_is_executing(self.raise_can_execute_changed)
 
     def _emit_error(self, exc: BaseException) -> None:
         self._emit_subject(self._errors, exc, self._errors_delivery_gate)
@@ -471,6 +511,14 @@ class AsyncRelayCommand:
         Valid while idle or in flight; repeated calls are additive. Calls after
         :meth:`dispose` are no-ops.
         """
+        if _native.active:
+            # A delivery: it runs untracked and holds the drain (R5.8, R15.2).
+            with _native.publication(self):
+                self.__raise()
+            return
+        self.__raise()
+
+    def __raise(self) -> None:
         self._emit_subject(
             self._can_execute_changed_subject,
             None,
@@ -512,10 +560,15 @@ class AsyncRelayCommand:
             if self._disposed:
                 return
             self._disposed = True
-            if self._active_emissions:
+            executing = self._is_executing
+            deferred = self._active_emissions > 0
+            if deferred:
                 self._terminal_pending = True
-                return
-        self._tear_down()
+        # A command disposed while it runs keeps its node: is_executing changes later.
+        if _native.active and not executing:
+            _native.release_object(self)
+        if not deferred:
+            self._tear_down()
 
     def _send_final_can_execute_changed(self) -> None:
         """Send the one disposal notification (spec/04 §10.2, ADR-0311).
@@ -523,6 +576,13 @@ class AsyncRelayCommand:
         Bypasses :meth:`_emit_subject`, which returns early once ``_disposed`` is
         set. Runs after the command is inert and before the subjects complete.
         """
+        if _native.active:
+            with _native.publication(self):
+                self.__send_final()
+            return
+        self.__send_final()
+
+    def __send_final(self) -> None:
         with self._can_execute_changed_delivery_gate:
             self._can_execute_changed_subject.on_next(None)
 

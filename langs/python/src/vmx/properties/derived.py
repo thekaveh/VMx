@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from functools import partial
 from typing import Generic, TypeVar, cast
 
 import reactivex as rx
@@ -15,6 +16,8 @@ from typing_extensions import deprecated
 
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import ReactiveNode, untracked
 from vmx._subscriber_failures import FanOutSubject, isolated, log_stream_fed_failure
 
 _logger = logging.getLogger(__name__)
@@ -38,7 +41,11 @@ def _guarded_map(
         ) -> abc.DisposableBase:
             def on_next(value: object) -> None:
                 try:
-                    result = project(value)
+                    # R5.8: a frame whose code makes the source emit does not
+                    # record what the transform reads.
+                    result = (
+                        untracked(partial(project, value)) if _native.active else project(value)
+                    )
                 except Exception:
                     log_stream_fed_failure(
                         _logger,
@@ -69,6 +76,9 @@ def _on_source_error(error: Exception) -> None:
 class DerivedProperty(Generic[TValue]):
     """A read-only-or-read-write value computed from source observables."""
 
+    # The native nodes that frames read, made on demand (vmx._reactive.native).
+    _native_nodes: dict[str, ReactiveNode] | None = None
+
     def __init__(
         self,
         derived_stream: Observable[TValue],
@@ -82,20 +92,39 @@ class DerivedProperty(Generic[TValue]):
         self._set_action = set_action
         self._disposed = False
 
-        def _on_next(v: TValue) -> None:
+        def _store(v: TValue) -> None:
             if not self._has_value:
                 self._value = v
                 self._has_value = True
+                # It emits nothing, but a reader of ``value`` that failed recovers.
+                if _native.active:
+                    _native.commit_object(self, "value")
                 return
             if v == self._value:
                 return
             self._value = v
+            if _native.active:
+                with _native.publication(self, "value"):
+                    self._changes.on_next(v)
+                return
             self._changes.on_next(v)
+
+        def _on_next(v: TValue) -> None:
+            # value is a native node of registered reactive state (R15.1). The
+            # source causes a new value, so a failure of the drain that follows
+            # it does not reach that source.
+            if _native.active:
+                _native.mutate(None, partial(_store, v), stream_fed=True)
+                return
+            _store(v)
 
         self._subscription = derived_stream.subscribe(on_next=_on_next, on_error=_on_source_error)
 
     @property
     def value(self) -> TValue:
+        # Also while there is no value: the first one then evaluates the reader again.
+        if _native.active:
+            _native.track_object(self, "value")
         if not self._has_value:
             raise RuntimeError("Derived property has no value yet — no source has emitted.")
         return self._value
@@ -115,15 +144,30 @@ class DerivedProperty(Generic[TValue]):
         return self._can_set(value) if self._can_set is not None else False
 
     def set_value(self, value: TValue) -> None:
+        if _native.active:
+            # The set action is user code, so its writes are announced as they happen.
+            _native.run("set_value()", partial(self.__set_value, value))
+            return
+        self.__set_value(value)
+
+    def __set_value(self, value: TValue) -> None:
         if not self.can_set(value):
             raise ValueError("can_set returned False for the given value")
         if self._set_action is not None:
             self._set_action(value)
 
     def dispose(self) -> None:
+        if _native.active:
+            _native.mutate("dispose()", self.__dispose)
+            return
+        self.__dispose()
+
+    def __dispose(self) -> None:
         if self._disposed:
             return
         self._disposed = True
+        if _native.active:
+            _native.release_object(self)
         _run_disposal_steps(
             self._subscription.dispose,
             self._changes.on_completed,

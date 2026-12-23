@@ -14,11 +14,14 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass
+from functools import partial
 from typing import Generic, Literal, TypeVar
 
 from reactivex import Observable
 
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import ReactiveNode
 from vmx._subscriber_failures import FanOutSubject
 
 K = TypeVar("K")
@@ -54,6 +57,14 @@ class ChangeSet(Generic[K]):
     a subscriber may call :meth:`take` or mark again without deadlocking.
     """
 
+    # The number of keys is one native node of registered reactive state,
+    # ``count`` (R15.1): count and is_empty read it. A change is refused inside
+    # an evaluation frame (R5.7), and commits the node after the lock is
+    # released and before ``pending`` emits (R15.2).
+
+    # The native nodes that frames read, made on demand (vmx._reactive.native).
+    _native_nodes: dict[str, ReactiveNode] | None = None
+
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._entries: dict[K, _Kind] = {}
@@ -63,12 +74,16 @@ class ChangeSet(Generic[K]):
     @property
     def count(self) -> int:
         """The number of keys with a pending change."""
+        if _native.active:
+            _native.track_object(self, "count")
         with self._lock:
             return len(self._entries)
 
     @property
     def is_empty(self) -> bool:
         """True when no key has a pending change."""
+        if _native.active:
+            _native.track_object(self, "count")
         with self._lock:
             return not self._entries
 
@@ -82,14 +97,20 @@ class ChangeSet(Generic[K]):
 
     def mark_added(self, key: K) -> None:
         """Mark ``key`` as added since the last take."""
+        if _native.active:
+            _native.refuse("mark_added()")
         self._mark(key, "added")
 
     def mark_changed(self, key: K) -> None:
         """Mark ``key`` as changed since the last take."""
+        if _native.active:
+            _native.refuse("mark_changed()")
         self._mark(key, "changed")
 
     def mark_removed(self, key: K) -> None:
         """Mark ``key`` as removed since the last take."""
+        if _native.active:
+            _native.refuse("mark_removed()")
         self._mark(key, "removed")
 
     def take(self) -> ChangeSetDiff[K]:
@@ -97,9 +118,13 @@ class ChangeSet(Generic[K]):
 
         A mark made after this call belongs to the next take.
         """
+        if _native.active:
+            _native.refuse("take()")
         with self._lock:
             entries = self._entries
             self._entries = {}
+        if _native.active and entries:
+            _native.commit_object(self, "count")
         return ChangeSetDiff(
             added=tuple(key for key, kind in entries.items() if kind == "added"),
             changed=tuple(key for key, kind in entries.items() if kind == "changed"),
@@ -108,23 +133,43 @@ class ChangeSet(Generic[K]):
 
     def dispose(self) -> None:
         """Clear the pending changes and complete :attr:`pending`. Idempotent."""
+        if _native.active:
+            _native.mutate("dispose()", self.__dispose)
+            return
+        self.__dispose()
+
+    def __dispose(self) -> None:
         with self._lock:
             if self._disposed:
                 return
             self._disposed = True
+            emptied = bool(self._entries)
             self._entries = {}
+        if _native.active:
+            _native.release_object(self, *(("count",) if emptied else ()))
         self._pending.on_completed()
 
     def _mark(self, key: K, mark: _Kind) -> None:
+        if _native.active:
+            _native.mutate(None, partial(self.__store_mark, key, mark))
+            return
+        self.__store_mark(key, mark)
+
+    def __store_mark(self, key: K, mark: _Kind) -> None:
+        was_empty = False
         with self._lock:
             if self._disposed:
                 return
+            count = len(self._entries)
             next_kind = _coalesce(self._entries.get(key), mark)
             if next_kind is None:
                 self._entries.pop(key, None)
-                return
-            # Assigning a known key keeps its position in the order.
-            was_empty = not self._entries
-            self._entries[key] = next_kind
+            else:
+                # Assigning a known key keeps its position in the order.
+                was_empty = not self._entries
+                self._entries[key] = next_kind
+            count_changed = len(self._entries) != count
+        if count_changed and _native.active:
+            _native.commit_object(self, "count")
         if was_empty:
             self._pending.on_next(None)

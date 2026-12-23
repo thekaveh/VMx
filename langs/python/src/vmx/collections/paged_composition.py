@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Iterator
+from functools import partial
 from typing import Generic, TypeVar
 
 import reactivex as rx
@@ -19,6 +20,8 @@ from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import ReactiveNode
 from vmx.capabilities.pageable import Pageable
 from vmx.commands.relay_command import RelayCommand
 
@@ -55,6 +58,9 @@ class PagedComposition(Pageable, Generic[TVM]):
         page_size: Initial page size (default 0 = paging disabled).
             Negative values are clamped to 0.
     """
+
+    # The native nodes that frames read, made on demand (vmx._reactive.native).
+    _native_nodes: dict[str, ReactiveNode] | None = None
 
     def __init__(
         self,
@@ -93,20 +99,35 @@ class PagedComposition(Pageable, Generic[TVM]):
         self._try_subscribe_source(source)
 
     # ── Pageable ABC ──────────────────────────────────────────────────────────
+    # Each announced property is a native node of registered reactive state
+    # (R15.1); ``count`` reads ``items``. A paging call is one
+    # library operation: it is refused inside an evaluation frame (R5.7), and
+    # commits the nodes that it changes where the state is stored, before it
+    # publishes and before a clamp that reads the source (R15.2).
 
     @property
     def page_size(self) -> int:
+        if _native.active:
+            _native.track_object(self, "page_size")
         return self._page_size
 
     @page_size.setter
     def page_size(self, value: int) -> None:
+        if _native.active:
+            _native.mutate("page_size assignment", partial(self.__set_page_size, value))
+            return
+        self.__set_page_size(value)
+
+    def __set_page_size(self, value: int) -> None:
         if self._disposed:
             return
         clamped = max(0, value)
         if self._page_size == clamped:
             return
         self._page_size = clamped
-        self._current_page_index = self._clamp_index(self._current_page_index)
+        if _native.active:
+            _native.commit_object(self, "page_size", "is_paging_enabled", "page_count", "items")
+        self.__clamp_current_page()
         self._prop_changed.on_next("page_size")
         self._prop_changed.on_next("is_paging_enabled")
         self._prop_changed.on_next("page_count")
@@ -115,21 +136,33 @@ class PagedComposition(Pageable, Generic[TVM]):
 
     @property
     def current_page_index(self) -> int:
+        if _native.active:
+            _native.track_object(self, "current_page_index")
         return self._current_page_index
 
     @current_page_index.setter
     def current_page_index(self, value: int) -> None:
+        if _native.active:
+            _native.mutate("current_page_index assignment", partial(self.__set_page_index, value))
+            return
+        self.__set_page_index(value)
+
+    def __set_page_index(self, value: int) -> None:
         if self._disposed:
             return
         clamped = self._clamp_index(value)
         if self._current_page_index == clamped:
             return
         self._current_page_index = clamped
+        if _native.active:
+            _native.commit_object(self, "current_page_index", "items")
         self._prop_changed.on_next("current_page_index")
         self._prop_changed.on_next("items")
 
     @property
     def page_count(self) -> int:
+        if _native.active:
+            _native.track_object(self, "page_count")
         if self._page_size == 0:
             return 1
         n = self._source_count()
@@ -140,14 +173,28 @@ class PagedComposition(Pageable, Generic[TVM]):
 
     @property
     def is_paging_enabled(self) -> bool:
+        if _native.active:
+            _native.track_object(self, "is_paging_enabled")
         return self._page_size > 0
 
     def move_to_first_page(self) -> None:
+        if _native.active:
+            _native.mutate("move_to_first_page()", self.__move_to_first_page)
+            return
+        self.__move_to_first_page()
+
+    def __move_to_first_page(self) -> None:
         if self._disposed:
             return
         self._move_to(0)
 
     def move_to_previous_page(self) -> None:
+        if _native.active:
+            _native.mutate("move_to_previous_page()", self.__move_to_previous_page)
+            return
+        self.__move_to_previous_page()
+
+    def __move_to_previous_page(self) -> None:
         if self._disposed:
             return
         # Clamp a stale index first (ADR-0251), so the target is on a page in range.
@@ -156,6 +203,12 @@ class PagedComposition(Pageable, Generic[TVM]):
         self._move_to(max(0, current - 1))
 
     def move_to_next_page(self) -> None:
+        if _native.active:
+            _native.mutate("move_to_next_page()", self.__move_to_next_page)
+            return
+        self.__move_to_next_page()
+
+    def __move_to_next_page(self) -> None:
         if self._disposed:
             return
         # Clamp a stale index first (ADR-0251), so the target is on a page in range.
@@ -164,6 +217,12 @@ class PagedComposition(Pageable, Generic[TVM]):
         self._move_to(min(current + 1, last))
 
     def move_to_last_page(self) -> None:
+        if _native.active:
+            _native.mutate("move_to_last_page()", self.__move_to_last_page)
+            return
+        self.__move_to_last_page()
+
+    def __move_to_last_page(self) -> None:
         if self._disposed:
             return
         self._move_to(max(0, self.page_count - 1))
@@ -234,6 +293,8 @@ class PagedComposition(Pageable, Generic[TVM]):
         Returns all source items when paging is disabled (``page_size == 0``).
         Returns an empty list when the source is empty.
         """
+        if _native.active:
+            _native.track_object(self, "items")
         src = list(self._source_factory())
         if self._page_size == 0:
             return src
@@ -266,6 +327,12 @@ class PagedComposition(Pageable, Generic[TVM]):
         and ``items``. It changes nothing and publishes nothing after
         :meth:`dispose` (spec/21 §5.2, ADR-0308).
         """
+        if _native.active:
+            _native.mutate("refresh()", self.__refresh)
+            return
+        self.__refresh()
+
+    def __refresh(self) -> None:
         if self._disposed:
             return
         self._on_source_mutated()
@@ -274,9 +341,17 @@ class PagedComposition(Pageable, Generic[TVM]):
 
     def dispose(self) -> None:
         """Dispose the built page commands, then detach from source observables.  Idempotent."""
+        if _native.active:
+            _native.mutate("dispose()", self.__dispose)
+            return
+        self.__dispose()
+
+    def __dispose(self) -> None:
         if self._disposed:
             return
         self._disposed = True
+        if _native.active:
+            _native.release_object(self)
         subscriptions = list(self._subscriptions)
         self._subscriptions.clear()
         commands = (
@@ -332,8 +407,20 @@ class PagedComposition(Pageable, Generic[TVM]):
         if self._current_page_index == target:
             return
         self._current_page_index = target
+        if _native.active:
+            _native.commit_object(self, "current_page_index", "items")
         self._prop_changed.on_next("current_page_index")
         self._prop_changed.on_next("items")
+
+    def __clamp_current_page(self) -> bool:
+        """Clamp the stored index to the pages of the source. True when it moved."""
+        clamped = self._clamp_index(self._current_page_index)
+        if clamped == self._current_page_index:
+            return False
+        self._current_page_index = clamped
+        if _native.active:
+            _native.commit_object(self, "current_page_index", "items")
+        return True
 
     def _clamp_index(self, index: int) -> int:
         # When page_count == 0 (empty source + paging enabled), index stays at 0
@@ -346,14 +433,20 @@ class PagedComposition(Pageable, Generic[TVM]):
 
     def _on_source_mutated(self) -> None:
         """Called when the source signals a mutation."""
-        clamped = self._clamp_index(self._current_page_index)
-        index_changed = clamped != self._current_page_index
-        if index_changed:
-            self._current_page_index = clamped
+        if _native.active:
+            _native.commit_object(self, "page_count", "items")
+        index_changed = self.__clamp_current_page()
         self._prop_changed.on_next("page_count")
         if index_changed:
             self._prop_changed.on_next("current_page_index")
         self._prop_changed.on_next("items")
+
+    def __source_changed(self) -> None:
+        # The source causes this, so a failure of the drain does not reach it.
+        if _native.active:
+            _native.mutate(None, self._on_source_mutated, stream_fed=True)
+            return
+        self._on_source_mutated()
 
     def _try_subscribe_source(self, source: Iterable[TVM] | Callable[[], Iterable[TVM]]) -> None:
         """Subscribe to source mutation events if the source supports them."""
@@ -361,12 +454,12 @@ class PagedComposition(Pageable, Generic[TVM]):
         # A source that has it is subscribed once, so one mutation re-clamps once.
         observable = getattr(source, "on_collection_changed", None)
         if observable is not None:
-            sub = observable.subscribe(on_next=lambda _: self._on_source_mutated())
+            sub = observable.subscribe(on_next=lambda _: self.__source_changed())
             self._subscriptions.append(sub)
             return
         # Otherwise fall back to the granular streams; replace mutates page contents too.
         for attr in ("on_item_added", "on_item_removed", "on_item_replaced", "on_reset"):
             observable = getattr(source, attr, None)
             if observable is not None:
-                sub = observable.subscribe(on_next=lambda _: self._on_source_mutated())
+                sub = observable.subscribe(on_next=lambda _: self.__source_changed())
                 self._subscriptions.append(sub)

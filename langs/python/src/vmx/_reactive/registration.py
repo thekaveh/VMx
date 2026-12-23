@@ -32,6 +32,7 @@ from contextlib import AbstractContextManager
 from functools import partial
 from typing import TYPE_CHECKING, Any, Generic, Protocol, TypeVar, cast
 
+from vmx._reactive import native
 from vmx._reactive.activation import baseline_late
 from vmx._reactive.errors import ReactiveCycleError
 from vmx._reactive.graph import (
@@ -69,6 +70,14 @@ def label_of(vm: ComponentVMBase) -> str:
     return f"{type(vm).__name__}({name})"
 
 
+def hub_diagnostics(identity: ComponentVMBase) -> bool:
+    """The development switch of *identity*'s hub, else ``sys.flags.dev_mode`` (R19.11)."""
+    hub = identity._hub
+    if isinstance(hub, MessageHub):
+        return hub._development_diagnostics
+    return bool(sys.flags.dev_mode)
+
+
 class _StateEntry:
     __slots__ = ("node",)
 
@@ -104,6 +113,7 @@ class VMState:
     __slots__ = (
         "__weakref__",
         "_label",
+        "announcements",
         "computeds",
         "decorators",
         "entries",
@@ -131,6 +141,10 @@ class VMState:
         #: The native nodes of the view-model by property name, made at the first read of
         #: each inside a frame; None until then and after Disposed (R15.1, vmx._reactive.native).
         self.natives: dict[str, ReactiveNode] | None = None
+        #: The announcement nodes that frames made of the names this identity, or a
+        #: decorator of it, announces by hand; None until then and once ``property_changed``
+        #: completed (R15.3, vmx._reactive.native).
+        self.announcements: native.Announcements | None = None
 
     @property
     def label(self) -> str:
@@ -151,10 +165,7 @@ class VMState:
         R19.11, option 1 of the owner decision of 2026-12-13 (follow the hub);
         ``set_development_diagnostics`` overrides it (R19.13).
         """
-        hub = self.identity._hub
-        if isinstance(hub, MessageHub):
-            return hub._development_diagnostics
-        return bool(sys.flags.dev_mode)
+        return hub_diagnostics(self.identity)
 
     def add_decorator(self, decorator: ComponentVMBase) -> None:
         """R3.8: a decorator registered on this identity; the released entries are dropped."""
@@ -518,6 +529,8 @@ def observable(
             bump_versions([entry.invalidation for entry in state.computeds])
         except Exception as error:
             _report_stream_fed(error, "The late state registration of %s failed", state.label)
+    if state.identity is not vm:
+        native.registered(vm, nodes)
     return _Writer(state, nodes)
 
 
@@ -552,6 +565,8 @@ def computed(vm: ComponentVMBase, names: tuple[str, ...], equals: Mapping[str, E
         _install(cls, entry.name)
     if vm._reactive_activated:
         baseline_late([entry.node for entry in entries])
+    if state.identity is not vm:
+        native.registered(vm, [entry.name for entry in entries])
 
 
 def signal(vm: ComponentVMBase, initial: T, equals: Equality | None) -> Signal[T]:

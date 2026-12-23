@@ -489,6 +489,12 @@ def is_tracking() -> bool:
     return _local.tracker is not None
 
 
+def is_recorded(node: ReactiveNode) -> bool:
+    """True when the running frame recorded a read of *node*."""
+    tracker = _local.tracker
+    return tracker is not None and node in tracker.seen
+
+
 def in_evaluation() -> bool:
     """True inside an evaluation frame: a write raises ``ReactiveWriteError`` there (R6.2)."""
     return _local.evaluation_depth > 0
@@ -1519,14 +1525,15 @@ def enqueue_and_drain(entries: Iterable[QueueEntry]) -> None:
         drain()
 
 
-def flush_producer(owner: NodeOwner) -> None:
+def flush_producer(owner: object) -> None:
     """Producer order (R9.8): deliver the queued announcements up to *owner*'s last one.
 
     Before *owner* sends a message outside the graph, the announcements queued
     before its last one are delivered in queue order. The end is found again after
     each delivery, so an announcement of *owner* that an observer queues during the
     flush also precedes the send. Command raises and reaction runs keep their
-    places. With nothing of *owner* queued it costs one lookup.
+    places. With nothing of *owner* queued it costs one lookup. A form or a collection
+    announces nothing through the graph, so it never has an entry.
 
     The deliveries run untracked (R5.8). Each counts toward the bound of the
     active drain, or of the drain that a publication on this thread holds; at the

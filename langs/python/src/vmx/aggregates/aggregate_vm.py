@@ -112,8 +112,21 @@ class _AggregateVMBase(_ComponentVMBase):
         raise NotImplementedError
 
     def _reactive_children(self) -> list[_ComponentVMBase]:
-        """The activation cascade visits the slots in order (R4.1 step 2)."""
-        return [child for child in self.components() if isinstance(child, _ComponentVMBase)]
+        """The activation cascade visits the slots in order (R4.1 step 2).
+
+        It reads the slot fields and calls neither ``components()`` nor
+        ``__getattr__``, which a subclass may define: a hub helper activates its
+        sender (R4.2 f), and it needs no member of it.
+        """
+        fields = vars(self)
+        children: list[_ComponentVMBase] = []
+        slot = 1
+        while (name := f"_component{slot}") in fields:
+            child = fields[name]
+            if isinstance(child, _ComponentVMBase):
+                children.append(child)
+            slot += 1
+        return children
 
     def _build_candidate(self, built: list[ComponentVMProto], factory: Callable[[], C]) -> C:
         """Run one slot factory.
