@@ -426,6 +426,9 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `AsyncRelayCommand` documents that it ignores a passed parameter (ADR-0416, #1595).
 
+- Document that an empty `FileFilter` extension list means no restriction
+  (ADR-0444).
+
 ### Deprecated
 
 - `DerivedProperty.FromMany`: use `FromSources` (ADR-0327, #1586).

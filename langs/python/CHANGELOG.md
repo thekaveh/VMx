@@ -393,6 +393,9 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - `AsyncRelayCommand` documents that it ignores a passed parameter (ADR-0416, #1595).
 
+- Document that an empty `FileFilter` extension list means no restriction
+  (ADR-0444).
+
 ### Deprecated
 
 - `from_many` is deprecated; use `from_sources` (ADR-0327, #1586). It warns with `DeprecationWarning` and is removed in the major release after the one that ships this marker.

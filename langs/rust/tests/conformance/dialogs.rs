@@ -16,7 +16,7 @@ fn pick_file_to_open_contract_allows_optional_arguments() {
             .pick_file_to_open(
                 Some(FileFilter {
                     description: "Rust".to_string(),
-                    extensions: vec!["rs".to_string()],
+                    extensions: vec!["*.rs".to_string()],
                 }),
                 Some("Open"),
             )

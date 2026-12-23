@@ -33,7 +33,8 @@ class FileFilter:
 
     Args:
         description: Human-readable label, e.g. ``"Image files"``.
-        extensions: File extension patterns, e.g. ``["*.png", "*.jpg"]``.
+        extensions: Wildcard patterns, ``"*."`` plus an extension, e.g.
+            ``["*.png", "*.tar.gz"]``. An empty sequence means no restriction.
     """
 
     description: str
