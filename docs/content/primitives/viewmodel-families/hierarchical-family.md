@@ -47,6 +47,26 @@ The structural root also owns a small pending set for `attachMany` batch
 hydration. Pending nodes are not part of `Children` until their selected parent
 is materialized.
 
+**Values inherited from ancestors.** A value that a node inherits, such as
+"shown when the node and every ancestor are visible", is a read through `path`.
+VMx ships no cached helper for it (ADR-0435):
+
+<!-- checked-snippet: langs/typescript/tests/unit/hierarchicalInheritedValueRecipe.test.ts#inherited-value -->
+
+```typescript
+/** A layer is shown only when it and every ancestor are visible. */
+function isShown(layer: LayerVM): boolean {
+  // `path` runs from the root to `layer`, inclusive: one step per ancestor.
+  return layer.path.every((node) => node.visible);
+}
+```
+
+The read costs one step per ancestor and always uses the current parents, so a
+move needs no rewiring. A view reads the value again when any node on the path
+changes `visible` or its `parent`. When an ancestor moves, only that ancestor
+announces it, so follow the messages of every node on the path, not only those
+of the node that the view shows.
+
 ## 6.2.7.3. Lifecycle And Messaging
 
 The important differences from manual recursive composites are:
