@@ -1344,3 +1344,5 @@ v3.30.0 also makes the Python shared background loop public as `vmx.submit_backg
 v3.30.0 also records that VMx ships no agent or script tool surface over the view-model tree; the TypeScript devtools bridge stays read-only (ADR-0430, #1650). No conformance ID is added.
 
 v3.30.0 also points awaited, confirmed Save and Delete commands on each item from chapter 06 §7 to an `AsyncRelayCommand` per item; `ModeledCrudCommands` stays synchronous (ADR-0431, #1652). No conformance ID is added.
+
+v3.30.0 also records that `HierarchicalVM` gains no insert or move member; a checked TypeScript recipe reorders siblings and keeps the selection (ADR-0432, #1655). No conformance ID is added.
