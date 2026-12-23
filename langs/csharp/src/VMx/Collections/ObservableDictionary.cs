@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
 using VMx.Messages;
+using VMx.Reactive;
 using VMx.Services;
 
 #pragma warning disable CA1711 // 'Dictionary' suffix: spec-mandated type name per spec/21-collections.md §4
@@ -107,7 +108,7 @@ public sealed class DictionaryItemReplacedEventArgs<TKey1, TKey2, TValue> : Even
 /// <typeparam name="TKey2">Second-dimension key type.</typeparam>
 /// <typeparam name="TValue">Value type.</typeparam>
 public sealed class ObservableDictionary<TKey1, TKey2, TValue> :
-    IEnumerable<KeyValuePair<(TKey1, TKey2), TValue>>
+    IEnumerable<KeyValuePair<(TKey1, TKey2), TValue>>, INativeNodeSource
     where TKey1 : notnull
     where TKey2 : notnull
 {
@@ -181,8 +182,42 @@ public sealed class ObservableDictionary<TKey1, TKey2, TValue> :
 
     // ── Count / indexer ────────────────────────────────────────────────────────
 
+    // The entries are one native node of registered reactive state (R15.1):
+    // Count, the indexer, the lookups and enumeration read it. A key view reads
+    // the node of its own list.
+
+    private Dictionary<(TKey1, TKey2), TValue> TrackedData
+    {
+        get
+        {
+            if (ReactiveGraph.NativeTracking) NativeNodes.Track(this, nameof(Count));
+            return _data;
+        }
+    }
+
+    private void CommitEntries()
+    {
+        if (ReactiveGraph.NativeTracking) NativeNodes.Commit(this, nameof(Count));
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        switch (name)
+        {
+            case nameof(Count):
+                _ = TrackedData;
+                return true;
+            case nameof(Keys1):
+                return ((INativeNodeSource)_keys1).TrackNativeNode(nameof(Count));
+            case nameof(Keys2):
+                return ((INativeNodeSource)_keys2).TrackNativeNode(nameof(Count));
+            default:
+                return false;
+        }
+    }
+
     /// <summary>Total number of entries.</summary>
-    public int Count => _data.Count;
+    public int Count => TrackedData.Count;
 
     /// <summary>
     /// Gets or sets the value at the given key pair.
@@ -195,30 +230,47 @@ public sealed class ObservableDictionary<TKey1, TKey2, TValue> :
         {
             _ = key1 ?? throw new ArgumentNullException(nameof(key1));
             _ = key2 ?? throw new ArgumentNullException(nameof(key2));
-            return _data[(key1, key2)];
+            return TrackedData[(key1, key2)];
         }
-        set
+        set => Mutate("Indexer assignment", (Key1: key1, Key2: key2, Value: value),
+            static (self, s) => self.SetEntry(s.Key1, s.Key2, s.Value));
+    }
+
+    private void SetEntry(TKey1 key1, TKey2 key2, TValue value)
+    {
+        _ = key1 ?? throw new ArgumentNullException(nameof(key1));
+        _ = key2 ?? throw new ArgumentNullException(nameof(key2));
+        if (_data.TryGetValue((key1, key2), out TValue? old))
         {
-            _ = key1 ?? throw new ArgumentNullException(nameof(key1));
-            _ = key2 ?? throw new ArgumentNullException(nameof(key2));
-            if (_data.TryGetValue((key1, key2), out TValue? old))
-            {
-                _data[(key1, key2)] = value;
-                OnReplaced(key1, key2, value, old);
-            }
-            else
-            {
-                InternalAdd(key1, key2, value);
-            }
+            _data[(key1, key2)] = value;
+            CommitEntries();
+            OnReplaced(key1, key2, value, old);
+        }
+        else
+        {
+            InternalAdd(key1, key2, value);
         }
     }
 
     // ── Mutations ──────────────────────────────────────────────────────────────
 
+    // Each mutation is one library operation with the changes of its key views:
+    // it is refused inside an evaluation frame (R5.7). The entries commit where
+    // they are stored, before a key view notifies, and the operation settles
+    // once, after its events and its hub message (R15.2).
+    private void Mutate<TState>(
+        string operation, TState state, Action<ObservableDictionary<TKey1, TKey2, TValue>, TState> body)
+        => ReactiveGraph.LibraryOperation(operation, LibraryOperationKind.Publication,
+            (Self: this, State: state, Body: body), static s => s.Body(s.Self, s.State));
+
     /// <summary>
     /// Add an entry. Throws <see cref="ArgumentException"/> if the key pair already exists.
     /// </summary>
     public void Add(TKey1 key1, TKey2 key2, TValue value)
+        => Mutate("Add()", (Key1: key1, Key2: key2, Value: value),
+            static (self, s) => self.AddEntry(s.Key1, s.Key2, s.Value));
+
+    private void AddEntry(TKey1 key1, TKey2 key2, TValue value)
     {
         _ = key1 ?? throw new ArgumentNullException(nameof(key1));
         _ = key2 ?? throw new ArgumentNullException(nameof(key2));
@@ -232,6 +284,10 @@ public sealed class ObservableDictionary<TKey1, TKey2, TValue> :
     /// Returns <see langword="true"/> if found and removed.
     /// </summary>
     public bool Remove(TKey1 key1, TKey2 key2)
+        => ReactiveGraph.LibraryOperation("Remove()", LibraryOperationKind.Publication,
+            (Self: this, Key1: key1, Key2: key2), static s => s.Self.RemoveEntry(s.Key1, s.Key2));
+
+    private bool RemoveEntry(TKey1 key1, TKey2 key2)
     {
         _ = key1 ?? throw new ArgumentNullException(nameof(key1));
         _ = key2 ?? throw new ArgumentNullException(nameof(key2));
@@ -248,6 +304,7 @@ public sealed class ObservableDictionary<TKey1, TKey2, TValue> :
         // when its last entry is gone (O(1) via refcounts, no scan over _data).
         var dropKey1 = Release(_key1Counts, key1);
         var dropKey2 = Release(_key2Counts, key2);
+        CommitEntries();
 
         // Keys2 first, so a Keys1 subscriber sees the updated Keys2, as on add (#1075).
         // A throwing key-view subscriber skips neither the other key view nor
@@ -268,7 +325,7 @@ public sealed class ObservableDictionary<TKey1, TKey2, TValue> :
     {
         _ = key1 ?? throw new ArgumentNullException(nameof(key1));
         _ = key2 ?? throw new ArgumentNullException(nameof(key2));
-        return _data.ContainsKey((key1, key2));
+        return TrackedData.ContainsKey((key1, key2));
     }
 
     /// <summary>
@@ -279,14 +336,16 @@ public sealed class ObservableDictionary<TKey1, TKey2, TValue> :
     {
         _ = key1 ?? throw new ArgumentNullException(nameof(key1));
         _ = key2 ?? throw new ArgumentNullException(nameof(key2));
-        return _data.TryGetValue((key1, key2), out value);
+        return TrackedData.TryGetValue((key1, key2), out value);
     }
 
     /// <summary>
     /// Remove all entries and emit <see cref="Reset"/>. Does NOT fire per-item events.
     /// An empty clear emits nothing.
     /// </summary>
-    public void Clear()
+    public void Clear() => Mutate("Clear()", 0, static (self, _) => self.ClearEntries());
+
+    private void ClearEntries()
     {
         if (_data.Count == 0) return;
         _data.Clear();
@@ -295,6 +354,7 @@ public sealed class ObservableDictionary<TKey1, TKey2, TValue> :
         // Clear the counts before a key view notifies, so a subscriber's add is counted.
         _key1Counts.Clear();
         _key2Counts.Clear();
+        CommitEntries();
 
         // Keys2 first, so a Keys1 subscriber sees the cleared Keys2, as on add (#1075).
         // A throwing key-view subscriber skips neither the other key view nor
@@ -309,6 +369,13 @@ public sealed class ObservableDictionary<TKey1, TKey2, TValue> :
 
     /// <summary>Enumerates entries in insertion order.</summary>
     public IEnumerator<KeyValuePair<(TKey1, TKey2), TValue>> GetEnumerator()
+    {
+        // Recorded at this call: the iterator below runs at its first MoveNext.
+        _ = TrackedData;
+        return Enumerate();
+    }
+
+    private IEnumerator<KeyValuePair<(TKey1, TKey2), TValue>> Enumerate()
     {
         foreach (var key in _keyOrder)
             yield return new KeyValuePair<(TKey1, TKey2), TValue>(key, _data[key]);
@@ -331,6 +398,7 @@ public sealed class ObservableDictionary<TKey1, TKey2, TValue> :
         _key1Counts[key1] = c1 + 1;
         _key2Counts.TryGetValue(key2, out int c2);
         _key2Counts[key2] = c2 + 1;
+        CommitEntries();
 
         // Keys2 first, so a Keys1 subscriber sees the new Key2 and cannot put
         // Keys2 out of first-appearance order (#772). A throwing key-view
@@ -542,6 +610,8 @@ public sealed class ObservableDictionary<TKey1, TKey2, TValue> :
         firstFailure ??= collectionFailure;
         if (_hub is not null)
         {
+            // R9.8: the dictionary is the producer.
+            if (ReactiveGraph.NativeTracking) ReactiveGraph.FlushProducer(this);
             FirstFailure.Capture(
                 ref firstFailure,
                 (Hub: _hub, Message: message),

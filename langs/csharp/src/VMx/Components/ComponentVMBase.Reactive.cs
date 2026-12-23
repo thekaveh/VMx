@@ -8,7 +8,7 @@ namespace VMx.Components;
 // the owner of its nodes (R3, R19.11), the registration helpers (§4.3), the
 // activation triggers (R4.2) and the start of the disposal (R13.3 step 1). A
 // view-model that registers nothing allocates nothing here.
-public abstract partial class ComponentVMBase : IReactiveHost
+public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
 {
     private const int ReactiveActivatedFlag = 1;
     private const int ReactiveDisposalStartedFlag = 2;
@@ -63,8 +63,7 @@ public abstract partial class ComponentVMBase : IReactiveHost
         return false;
     }
 
-    // The graph's own announcement is no direct send: it neither flushes nor commits (R8.3, R9.8).
-    void IReactiveHost.Announce(string name) => DeliverNotification(name);
+    void IReactiveHost.Announce(string name) => Announce(this, name);
 
     void IReactiveHost.AddCascade(List<IReactiveHost> cascade)
     {
@@ -73,6 +72,8 @@ public abstract partial class ComponentVMBase : IReactiveHost
     }
 
     IReactiveHost? IComponentVMInternals.DecoratorHost => null;
+
+    IComponentVM? IComponentVMInternals.Wrapped => null;
 
     private bool HasReactiveFlag(int flag) => (Volatile.Read(ref _reactiveFlags) & flag) != 0;
 
@@ -167,9 +168,10 @@ public abstract partial class ComponentVMBase : IReactiveHost
     internal void FollowReactive(IReactiveHost decorator)
         => ((IReactiveHost)this).EnsureRegistry().AddDecorator(this, decorator);
 
-    // ── Native nodes and producer order (phase 3a: R15.1, R15.2, R9.8) ─────
+    // ── Native nodes, announcements and producer order (R15.1 to R15.3, R9.8) ──
     // Every caller checks ReactiveGraph.NativeTracking first, so with the
-    // switch off none of these runs.
+    // switch off none of these runs. PublishSend and Announce also serve the
+    // announcement nodes, which need no switch.
 
     /// <summary>
     /// Records a read of the native node <paramref name="name"/> in the
@@ -179,8 +181,26 @@ public abstract partial class ComponentVMBase : IReactiveHost
     /// </summary>
     private protected void TrackNative(string name)
     {
-        if (!ReactiveGraph.IsTracking || _status == ConstructionStatus.Disposed) return;
-        ReactiveGraph.TrackNative(NativeNodes.GetOrAdd(this, name));
+        if (_status != ConstructionStatus.Disposed) NativeNodes.Track(this, name);
+    }
+
+    /// <summary>
+    /// The native node that a read of property <paramref name="name"/> records
+    /// (R15.1), or null when the class has no native node of that name. A class
+    /// with more native properties adds them.
+    /// </summary>
+    private protected virtual string? NativeNodeOf(string name)
+        => name is nameof(Status) or nameof(IsConstructed) or nameof(IsCurrent) ? name : null;
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        if (NativeNodeOf(name) is not { } node) return false;
+        if (!ReactiveGraph.NativeTracking) return true;
+        TrackNative(node);
+        // A subclass can send a name that shares another property's node by hand:
+        // that commits the node of the name itself.
+        if (node != name) TrackNative(name);
+        return true;
     }
 
     /// <summary>
@@ -189,16 +209,10 @@ public abstract partial class ComponentVMBase : IReactiveHost
     /// library lock; the library operation around it settles. A property that
     /// no frame read has no node, and the commit is one lookup.
     /// </summary>
-    internal void CommitNative(string name)
-    {
-        if (NativeNodes.Find(this, name) is { } node) ReactiveGraph.CommitNative(node, publication: false);
-    }
+    internal void CommitNative(string name) => NativeNodes.Commit(this, name);
 
     /// <summary>Commits each native node of <paramref name="names"/>; see <see cref="CommitNative(string)"/>.</summary>
-    internal void CommitNatives(string[] names)
-    {
-        foreach (var name in names) CommitNative(name);
-    }
+    internal void CommitNatives(string[] names) => NativeNodes.Commit(this, names);
 
     /// <summary>
     /// Under the lifecycle gate, before the status is assigned (R15.2):
@@ -240,6 +254,56 @@ public abstract partial class ComponentVMBase : IReactiveHost
             ReactiveGraph.CommitNative(node, publication: true);
         FlushAnnouncements();
         ReactiveGraph.RunOperation(null, LibraryOperationKind.Publication, state, deliver);
+    }
+
+    /// <summary>
+    /// A helper call or a local-only raise of <paramref name="propertyName"/>
+    /// that the graph did not make (R9.8, R15.2, R15.3), by this view-model or
+    /// by <paramref name="source"/>, a forwarding decorator of it. The
+    /// announcement node of the source that makes the emission is bumped. With
+    /// native tracking on, it is also a library publication that commits the
+    /// native node of the name; a decorator's own send commits it too. Unless
+    /// <paramref name="commit"/> is set, the library committed the name where
+    /// it stored the value. Inside an evaluation frame the send still delivers,
+    /// commits nothing and is reported (R16.7).
+    /// </summary>
+    private void PublishSend(
+        IComponentVM source, string propertyName, bool commit, Action<(ComponentVMBase Vm, string Name)> deliver)
+    {
+        var announcement = commit ? AnnouncementNodes.Find(this, source, propertyName) : null;
+        var native = ReactiveGraph.NativeTracking;
+        if (!native && announcement is null)
+        {
+            deliver((this, propertyName));
+            return;
+        }
+        ReportPublicationInFrame(propertyName);
+        if (announcement is not null) ReactiveGraph.CommitNative(announcement, publication: true);
+        if (native) PublishNative(commit ? propertyName : null, (this, propertyName), deliver);
+        else ReactiveGraph.RunOperation(null, LibraryOperationKind.Publication, (this, propertyName), deliver);
+    }
+
+    /// <summary>
+    /// The graph's own announcement (R8.3) of a name that <paramref name="source"/>,
+    /// this view-model or a forwarding decorator of it, registered. It is no
+    /// direct send, so it neither flushes nor commits a native node (R9.8). A
+    /// frame that followed the name before the source registered it follows
+    /// this emission too (R15.3, proposal §6 question 1). A decorator's
+    /// announcement bumps no node of this view-model, whose property did not
+    /// change: a computed of the decorator over the wrapped property of the
+    /// same name would otherwise mark itself again without end.
+    /// </summary>
+    private void Announce(IComponentVM source, string propertyName)
+    {
+        if (AnnouncementNodes.Find(this, source, propertyName) is not { } node)
+        {
+            DeliverNotification(propertyName);
+            return;
+        }
+        // Inside an evaluation frame the commit waits: the graph did change the value.
+        ReactiveGraph.CommitNative(node, publication: false);
+        ReactiveGraph.RunOperation(null, LibraryOperationKind.Publication, (Vm: this, Name: propertyName),
+            static s => s.Vm.DeliverNotification(s.Name));
     }
 
     /// <summary>

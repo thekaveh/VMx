@@ -6,6 +6,7 @@ using System.Runtime.ExceptionServices;
 using VMx.Capabilities;
 using VMx.Commands;
 using VMx.Internal;
+using VMx.Reactive;
 
 namespace VMx.Collections;
 
@@ -39,7 +40,7 @@ namespace VMx.Collections;
 /// See spec/21-collections.md §5, ADR-0023 and ADR-0308.
 /// </summary>
 /// <typeparam name="TVM">Element type.</typeparam>
-public sealed class PagedComposition<TVM> : IPageable, INotifyPropertyChanged, IDisposable
+public sealed class PagedComposition<TVM> : IPageable, INotifyPropertyChanged, IDisposable, INativeNodeSource
 {
     private readonly IEnumerable<TVM> _source;
     private int _pageSize;
@@ -80,42 +81,90 @@ public sealed class PagedComposition<TVM> : IPageable, INotifyPropertyChanged, I
             ncc.CollectionChanged += OnSourceCollectionChanged;
     }
 
+    // ── Native nodes (R15.1) ──────────────────────────────────────────────────
+    // Each announced property is a native node of registered reactive state.
+    // Count, which is not announced, reads the node of Items: both change
+    // together. Each paging call is one library operation: it is refused inside
+    // an evaluation frame (R5.7), and commits the nodes of the state that it
+    // changes before it publishes (R15.2).
+
+    private static readonly string[] s_pageSizeNodes =
+        [nameof(PageSize), nameof(IsPagingEnabled), nameof(PageCount), nameof(Items)];
+    private static readonly string[] s_pageIndexNodes = [nameof(CurrentPageIndex), nameof(Items)];
+    private static readonly string[] s_sourceNodes = [nameof(PageCount), nameof(Items)];
+
+    private void TrackNative(string name)
+    {
+        if (ReactiveGraph.NativeTracking && !_disposed) NativeNodes.Track(this, name);
+    }
+
+    private void CommitNative(string[] names)
+    {
+        if (ReactiveGraph.NativeTracking) NativeNodes.Commit(this, names);
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        if (name is nameof(Count)) name = nameof(Items);
+        if (name is not nameof(CurrentPageIndex) && Array.IndexOf(s_pageSizeNodes, name) < 0) return false;
+        TrackNative(name);
+        return true;
+    }
+
+    // Runs body as one library operation unless this pager is disposed: after
+    // Dispose, paging calls change no state and emit nothing (ADR-0214).
+    private void Run(string operation, Action<PagedComposition<TVM>> body)
+        => ReactiveGraph.LibraryOperation(operation, LibraryOperationKind.Publication, (Self: this, Body: body),
+            static s =>
+            {
+                if (!s.Self._disposed) s.Body(s.Self);
+            });
+
     // ── IPageable ─────────────────────────────────────────────────────────────
 
     /// <inheritdoc/>
     public int PageSize
     {
-        get => _pageSize;
-        set
+        get
         {
-            // After Dispose, paging calls change no state and emit nothing (ADR-0214).
-            if (_disposed) return;
-            var clamped = value < 0 ? 0 : value;
-            if (_pageSize == clamped) return;
-            _pageSize = clamped;
-            // Re-clamp CurrentPageIndex after page-size change
-            _currentPageIndex = ClampIndex(_currentPageIndex);
-            OnPropertyChanged(nameof(PageSize));
-            OnPropertyChanged(nameof(IsPagingEnabled));
-            OnPropertyChanged(nameof(PageCount));
-            OnPropertyChanged(nameof(CurrentPageIndex));
-            OnPropertyChanged(nameof(Items));
+            TrackNative(nameof(PageSize));
+            return _pageSize;
         }
+        set => ReactiveGraph.LibraryOperation("PageSize assignment", LibraryOperationKind.Publication,
+            (Self: this, Value: value), static s => s.Self.SetPageSize(s.Value));
+    }
+
+    private void SetPageSize(int value)
+    {
+        // After Dispose, paging calls change no state and emit nothing (ADR-0214).
+        if (_disposed) return;
+        var clamped = value < 0 ? 0 : value;
+        if (_pageSize == clamped) return;
+        _pageSize = clamped;
+        // Before the clamp, which reads the source and can fail.
+        CommitNative(s_pageSizeNodes);
+        // Re-clamp CurrentPageIndex after page-size change
+        ClampCurrentPage();
+        OnPropertyChanged(nameof(PageSize));
+        OnPropertyChanged(nameof(IsPagingEnabled));
+        OnPropertyChanged(nameof(PageCount));
+        OnPropertyChanged(nameof(CurrentPageIndex));
+        OnPropertyChanged(nameof(Items));
     }
 
     /// <inheritdoc/>
     public int CurrentPageIndex
     {
-        get => _currentPageIndex;
-        set
+        get
         {
-            if (_disposed) return;
-            var clamped = ClampIndex(value);
-            if (_currentPageIndex == clamped) return;
-            _currentPageIndex = clamped;
-            OnPropertyChanged(nameof(CurrentPageIndex));
-            OnPropertyChanged(nameof(Items));
+            TrackNative(nameof(CurrentPageIndex));
+            return _currentPageIndex;
         }
+        set => ReactiveGraph.LibraryOperation("CurrentPageIndex assignment", LibraryOperationKind.Publication,
+            (Self: this, Value: value), static s =>
+            {
+                if (!s.Self._disposed) s.Self.MoveTo(s.Self.ClampIndex(s.Value));
+            });
     }
 
     /// <inheritdoc/>
@@ -123,6 +172,7 @@ public sealed class PagedComposition<TVM> : IPageable, INotifyPropertyChanged, I
     {
         get
         {
+            TrackNative(nameof(PageCount));
             if (_pageSize == 0) return 1;
             var count = SourceCount();
             // Spec §5.4: empty source → PageCount == 0 (not max(1, …))
@@ -131,41 +181,38 @@ public sealed class PagedComposition<TVM> : IPageable, INotifyPropertyChanged, I
     }
 
     /// <inheritdoc/>
-    public bool IsPagingEnabled => _pageSize > 0;
-
-    /// <inheritdoc/>
-    public void MoveToFirstPage()
+    public bool IsPagingEnabled
     {
-        if (_disposed) return;
-        MoveTo(0);
+        get
+        {
+            TrackNative(nameof(IsPagingEnabled));
+            return _pageSize > 0;
+        }
     }
 
     /// <inheritdoc/>
-    public void MoveToPreviousPage()
+    public void MoveToFirstPage() => Run("MoveToFirstPage()", static self => self.MoveTo(0));
+
+    /// <inheritdoc/>
+    public void MoveToPreviousPage() => Run("MoveToPreviousPage()", static self =>
     {
-        if (_disposed) return;
         // Clamp a stale index first (ADR-0251), so the target is on a page in range.
-        var last = Math.Max(0, PageCount - 1);
-        var current = Math.Min(Math.Max(_currentPageIndex, 0), last);
-        MoveTo(Math.Max(0, current - 1));
-    }
+        var last = Math.Max(0, self.PageCount - 1);
+        var current = Math.Min(Math.Max(self._currentPageIndex, 0), last);
+        self.MoveTo(Math.Max(0, current - 1));
+    });
 
     /// <inheritdoc/>
-    public void MoveToNextPage()
+    public void MoveToNextPage() => Run("MoveToNextPage()", static self =>
     {
-        if (_disposed) return;
         // Clamp a stale index first (ADR-0251), so the target is on a page in range.
-        var last = Math.Max(0, PageCount - 1);
-        var current = Math.Min(Math.Max(_currentPageIndex, 0), last);
-        MoveTo(Math.Min(current + 1, last));
-    }
+        var last = Math.Max(0, self.PageCount - 1);
+        var current = Math.Min(Math.Max(self._currentPageIndex, 0), last);
+        self.MoveTo(Math.Min(current + 1, last));
+    });
 
     /// <inheritdoc/>
-    public void MoveToLastPage()
-    {
-        if (_disposed) return;
-        MoveTo(Math.Max(0, PageCount - 1));
-    }
+    public void MoveToLastPage() => Run("MoveToLastPage()", static self => self.MoveTo(Math.Max(0, self.PageCount - 1)));
 
     // ── Page commands (spec/21 §5.1, ADR-0308) ───────────────────────────────
 
@@ -203,11 +250,7 @@ public sealed class PagedComposition<TVM> : IPageable, INotifyPropertyChanged, I
     /// <see cref="CurrentPageIndex"/> when the clamp moved it, and <see cref="Items"/>. After
     /// <see cref="Dispose"/> it changes nothing and publishes nothing (ADR-0308).
     /// </summary>
-    public void Refresh()
-    {
-        if (_disposed) return;
-        RefreshFromSource();
-    }
+    public void Refresh() => Run("Refresh()", static self => self.RefreshFromSource());
 
     // ── PagedComposition-specific surface ─────────────────────────────────────
 
@@ -223,6 +266,7 @@ public sealed class PagedComposition<TVM> : IPageable, INotifyPropertyChanged, I
     {
         get
         {
+            TrackNative(nameof(Items));
             if (_pageSize == 0) return _source;
 
             var count = SourceCount();
@@ -245,16 +289,19 @@ public sealed class PagedComposition<TVM> : IPageable, INotifyPropertyChanged, I
 
     // ── Internal ──────────────────────────────────────────────────────────────
 
-    private void OnSourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
-        RefreshFromSource();
+    // The source causes this, so a failure of an observer of a dependent does
+    // not reach it or skip its later handlers.
+    private void OnSourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        => ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Publication, this,
+            static self => self.RefreshFromSource(), streamFed: true);
 
     // Re-clamps and publishes; shared by the observed handler and Refresh().
     private void RefreshFromSource()
     {
+        // The source changed already, and the clamp reads it and can fail.
+        CommitNative(s_sourceNodes);
         // Re-clamp: if CurrentPageIndex is now beyond the (possibly shrunken) PageCount
-        var clamped = ClampIndex(_currentPageIndex);
-        var indexChanged = clamped != _currentPageIndex;
-        if (indexChanged) _currentPageIndex = clamped;
+        var indexChanged = ClampCurrentPage();
 
         OnPropertyChanged(nameof(PageCount));
         if (indexChanged) OnPropertyChanged(nameof(CurrentPageIndex));
@@ -273,8 +320,19 @@ public sealed class PagedComposition<TVM> : IPageable, INotifyPropertyChanged, I
     {
         if (_currentPageIndex == target) return;
         _currentPageIndex = target;
+        CommitNative(s_pageIndexNodes);
         OnPropertyChanged(nameof(CurrentPageIndex));
         OnPropertyChanged(nameof(Items));
+    }
+
+    // Clamps the stored index to the pages of the source. Returns whether it changed.
+    private bool ClampCurrentPage()
+    {
+        var clamped = ClampIndex(_currentPageIndex);
+        if (clamped == _currentPageIndex) return false;
+        _currentPageIndex = clamped;
+        CommitNative(s_pageIndexNodes);
+        return true;
     }
 
     private int ClampIndex(int index)
@@ -314,10 +372,12 @@ public sealed class PagedComposition<TVM> : IPageable, INotifyPropertyChanged, I
     /// <see cref="Refresh"/> change no state and raise no <see cref="PropertyChanged"/> event, and
     /// every page command is inert. Reads keep the last page size and page index (ADR-0214).
     /// </summary>
-    public void Dispose()
+    public void Dispose() => Run("Dispose()", static self => self.DisposeCore());
+
+    private void DisposeCore()
     {
-        if (_disposed) return;
         _disposed = true;
+        if (ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
         if (_source is INotifyCollectionChanged ncc)
             ncc.CollectionChanged -= OnSourceCollectionChanged;
 

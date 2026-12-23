@@ -255,6 +255,9 @@ internal abstract class DerivedNode : ReactiveNode, IReactiveConsumer
 
     /// <summary>Releases the next value.</summary>
     internal abstract void DropNext();
+
+    /// <summary>Calls the function directly, in the caller's frame, for the reads that it records (R3.10, R15.3).</summary>
+    internal abstract void TrackDirectCall();
 }
 
 /// <summary>A computed or a memo with its value (R3.2, R3.11).</summary>
@@ -359,6 +362,8 @@ internal sealed class DerivedNode<T> : DerivedNode
     }
 
     internal override void DropNext() => _next = default!;
+
+    internal override void TrackDirectCall() => CallDirectly(track: true);
 
     internal override void KeepSnapshotValue() => _snapshot = _value;
 

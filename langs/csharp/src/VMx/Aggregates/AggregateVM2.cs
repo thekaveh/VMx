@@ -61,6 +61,10 @@ public sealed class AggregateVM2<VM1, VM2> : ComponentVMBase, IAggregateVM2<VM1,
     /// <inheritdoc/>
     public override ViewModelType Type => ViewModelType.Aggregate;
 
+    /// <summary>The native nodes of this class (R15.1).</summary>
+    private protected override string? NativeNodeOf(string name)
+        => AggregateParent.IsSlot(name, 2) ? name : base.NativeNodeOf(name);
+
     // ── Constructor ─────────────────────────────────────────────────────────
 
     private AggregateVM2(

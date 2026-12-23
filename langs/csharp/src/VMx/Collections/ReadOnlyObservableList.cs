@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using VMx.Internal;
+using VMx.Reactive;
 
 namespace VMx.Collections;
 
@@ -28,7 +29,8 @@ namespace VMx.Collections;
 public sealed class ReadOnlyObservableList<T> :
     IReadOnlyList<T>,
     INotifyCollectionChanged,
-    INotifyPropertyChanged
+    INotifyPropertyChanged,
+    INativeNodeSource
 {
     private readonly ObservableList<T> _source;
 
@@ -75,6 +77,9 @@ public sealed class ReadOnlyObservableList<T> :
     public event PropertyChangedEventHandler? PropertyChanged;
 
     // ── IReadOnlyList<T> ──────────────────────────────────────────────────────
+    // Each read records the native node of the source list (R15.1).
+
+    bool INativeNodeSource.TrackNativeNode(string name) => ((INativeNodeSource)_source).TrackNativeNode(name);
 
     /// <inheritdoc/>
     public int Count => _source.Count;

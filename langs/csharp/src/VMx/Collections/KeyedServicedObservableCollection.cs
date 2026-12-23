@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using VMx.Internal;
+using VMx.Reactive;
 using VMx.Services;
 
 namespace VMx.Collections;
@@ -37,12 +38,33 @@ public sealed class KeyedServicedObservableCollection<TKey, TItem>
         _indexByKey = new Dictionary<TKey, int>(comparer);
     }
 
+    private protected override bool CanChangeItemsItself => false;
+
+    // The key queries read the native node of the contents (R15.1). Each mutation
+    // that calls the key selector or changes the key index is one library
+    // operation around the base mutation, so it is refused inside an evaluation
+    // frame before it changes anything (R5.7).
+    private TResult Operate<TState, TResult>(
+        string operation, TState state, Func<KeyedServicedObservableCollection<TKey, TItem>, TState, TResult> body)
+        => ReactiveGraph.LibraryOperation(operation, LibraryOperationKind.Publication,
+            (Self: this, State: state, Body: body), static s => s.Body(s.Self, s.State));
+
+    private void Operate<TState>(
+        string operation, TState state, Action<KeyedServicedObservableCollection<TKey, TItem>, TState> body)
+        => ReactiveGraph.LibraryOperation(operation, LibraryOperationKind.Publication,
+            (Self: this, State: state, Body: body), static s => s.Body(s.Self, s.State));
+
     /// <summary>Returns whether a captured membership has <paramref name="key"/>.</summary>
-    public bool ContainsKey(TKey key) => _indexByKey.ContainsKey(key);
+    public bool ContainsKey(TKey key)
+    {
+        TrackContents();
+        return _indexByKey.ContainsKey(key);
+    }
 
     /// <summary>Attempts to obtain the item whose captured key is <paramref name="key"/>.</summary>
     public bool TryGetValue(TKey key, [MaybeNullWhen(false)] out TItem item)
     {
+        TrackContents();
         if (_indexByKey.TryGetValue(key, out int index))
         {
             item = Items[index];
@@ -57,7 +79,9 @@ public sealed class KeyedServicedObservableCollection<TKey, TItem>
     /// Appends a missing key or replaces the membership at a present key.
     /// </summary>
     /// <returns><c>true</c> for Add; <c>false</c> for Replace.</returns>
-    public bool Upsert(TItem item)
+    public bool Upsert(TItem item) => Operate("Upsert()", item, static (self, upserted) => self.UpsertItem(upserted));
+
+    private bool UpsertItem(TItem item)
     {
         TKey key = _keySelector(item);
         if (_indexByKey.TryGetValue(key, out int index))
@@ -71,19 +95,23 @@ public sealed class KeyedServicedObservableCollection<TKey, TItem>
     }
 
     /// <summary>Removes the membership with <paramref name="key"/>, if present.</summary>
-    public bool RemoveKey(TKey key)
+    public bool RemoveKey(TKey key) => Operate("RemoveKey()", key, static (self, removed) =>
     {
-        if (!_indexByKey.TryGetValue(key, out int index)) return false;
+        if (!self._indexByKey.TryGetValue(removed, out int index)) return false;
 
-        RemoveAt(index);
+        self.RemoveAt(index);
         return true;
-    }
+    });
 
     /// <inheritdoc/>
     public override void ReplaceAll(IEnumerable<TItem> items)
     {
         ThrowHelper.ThrowIfNull(items, nameof(items));
+        Operate("ReplaceAll()", items, static (self, replacement) => self.ReplaceKeyedContents(replacement));
+    }
 
+    private void ReplaceKeyedContents(IEnumerable<TItem> items)
+    {
         TItem[] snapshot = items.ToArray();
         var candidateKeys = new TKey[snapshot.Length];
         var candidateIndex = new Dictionary<TKey, int>(_indexByKey.Comparer);
@@ -112,6 +140,9 @@ public sealed class KeyedServicedObservableCollection<TKey, TItem>
 
     /// <inheritdoc/>
     protected override void InsertItem(int index, TItem item)
+        => Operate("InsertItem()", (Index: index, Item: item), static (self, s) => self.InsertKeyedItem(s.Index, s.Item));
+
+    private void InsertKeyedItem(int index, TItem item)
     {
         ValidateInsertIndex(index);
         TKey key = _keySelector(item);
@@ -122,6 +153,9 @@ public sealed class KeyedServicedObservableCollection<TKey, TItem>
 
     /// <inheritdoc/>
     protected override void SetItem(int index, TItem item)
+        => Operate("SetItem()", (Index: index, Item: item), static (self, s) => self.SetKeyedItem(s.Index, s.Item));
+
+    private void SetKeyedItem(int index, TItem item)
     {
         ValidateExistingIndex(index);
         TKey key = _keySelector(item);
@@ -133,6 +167,9 @@ public sealed class KeyedServicedObservableCollection<TKey, TItem>
 
     /// <inheritdoc/>
     protected override void RemoveItem(int index)
+        => Operate("RemoveItem()", index, static (self, removed) => self.RemoveKeyedItem(removed));
+
+    private void RemoveKeyedItem(int index)
     {
         ValidateExistingIndex(index);
 
@@ -146,6 +183,10 @@ public sealed class KeyedServicedObservableCollection<TKey, TItem>
 
     /// <inheritdoc/>
     protected override void MoveItem(int oldIndex, int newIndex)
+        => Operate("MoveItem()", (OldIndex: oldIndex, NewIndex: newIndex),
+            static (self, s) => self.MoveKeyedItem(s.OldIndex, s.NewIndex));
+
+    private void MoveKeyedItem(int oldIndex, int newIndex)
     {
         ValidateExistingIndex(oldIndex, nameof(oldIndex));
         ValidateExistingIndex(newIndex, nameof(newIndex));
@@ -160,7 +201,9 @@ public sealed class KeyedServicedObservableCollection<TKey, TItem>
     }
 
     /// <inheritdoc/>
-    protected override void ClearItems()
+    protected override void ClearItems() => Operate("ClearItems()", 0, static (self, _) => self.ClearKeyedItems());
+
+    private void ClearKeyedItems()
     {
         if (Count == 0) return;
 

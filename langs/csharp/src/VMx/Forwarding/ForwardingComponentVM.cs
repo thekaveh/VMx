@@ -232,5 +232,7 @@ public abstract class ForwardingComponentVM<M> : IComponentVM<M>, IComponentVMIn
     bool IComponentVMInternals.ConstructInFlightOrConstructed() => _membership.ConstructInFlightOrConstructed();
 
     IReactiveHost? IComponentVMInternals.DecoratorHost => _membership.ReactiveHost;
+
+    IComponentVM? IComponentVMInternals.Wrapped => _membership.Wrapped;
 }
 #pragma warning restore CA1051

@@ -1,3 +1,4 @@
+using VMx.Forwarding;
 using VMx.Internal;
 
 namespace VMx.Reactive;
@@ -31,7 +32,7 @@ internal static class ReactiveRegistration
         {
             Publish = () => host.Announce(name),
         };
-        if (host.EnsureRegistry().Add(host, name, computed: null, invalidation: null))
+        if (host.EnsureRegistry().Add(host, name, node, invalidation: null))
         {
             var invalidations = host.Registry!.Invalidations();
             try
@@ -43,6 +44,7 @@ internal static class ReactiveRegistration
                 ReactiveGraph.DiscardStreamFed(error);
             }
         }
+        NotifyFollowers(host, name);
         return new State<T>(node);
     }
 
@@ -79,6 +81,7 @@ internal static class ReactiveRegistration
             node.Publish = () => host.Announce(name);
             if (host.EnsureRegistry().Add(host, name, node, invalidation))
                 ReactiveActivation.ActivateLate(node);
+            NotifyFollowers(host, name);
         }
         return new Computed<T>(node);
     }
@@ -128,11 +131,37 @@ internal static class ReactiveRegistration
         => new($"{host.Label}: '{name}' {reason}");
 
     /// <summary><c>Class(name)</c> (R9.6): the class of <paramref name="target"/>, without a generic arity, and its name.</summary>
-    internal static string LabelOf(object target, string name)
+    internal static string LabelOf(object target, string name) => $"{ClassNameOf(target)}({name})";
+
+    /// <summary>The class name of <paramref name="target"/>, without a generic arity.</summary>
+    internal static string ClassNameOf(object target)
     {
         var type = target.GetType().Name;
         var arity = type.IndexOf('`');
-        return $"{(arity < 0 ? type : type.Substring(0, arity))}({name})";
+        return arity < 0 ? type : type.Substring(0, arity);
+    }
+
+    /// <summary>
+    /// The frames that read <paramref name="name"/> through a forwarding
+    /// decorator before it registered the name follow what is below it. One
+    /// write evaluates them again, and they then follow the registered node,
+    /// also a computed that is not activated yet and so announces nothing
+    /// (R3.10, R15.3, proposal §6 question 1). The registration stands whatever
+    /// the drain of that write does, as for a late state (R3.13). A frame that
+    /// read the name on the view-model itself follows the graph's first
+    /// announcement of it, so it follows a computed from its activation on.
+    /// </summary>
+    private static void NotifyFollowers(IReactiveHost host, string name)
+    {
+        if ((host as DecoratorReactiveHost)?.AnnouncementOf(name) is not { } node) return;
+        try
+        {
+            ReactiveGraph.Bump(node);
+        }
+        catch (Exception error)
+        {
+            ReactiveGraph.DiscardStreamFed(error);
+        }
     }
 
     /// <summary>The owner of a signal or a memo: the host, or a released owner once its disposal started (R3.4).</summary>

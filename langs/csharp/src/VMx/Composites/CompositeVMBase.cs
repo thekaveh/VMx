@@ -978,6 +978,10 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     /// <summary>The children that the activation of this container cascades to, in container order (R4.1 step 2).</summary>
     private protected override IEnumerable<IComponentVM> ReactiveChildren() => Snapshot();
 
+    /// <summary>The native nodes of this class (R15.1).</summary>
+    private protected override string? NativeNodeOf(string name)
+        => name is nameof(Current) or nameof(Count) ? name : base.NativeNodeOf(name);
+
     private void EndMembershipTransaction(bool propagateDisposeFailure = true) =>
         _membership.EndMembershipTransaction(propagateDisposeFailure);
 

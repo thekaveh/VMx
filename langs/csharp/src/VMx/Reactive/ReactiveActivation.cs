@@ -1,4 +1,6 @@
 using VMx.Components;
+using VMx.Internal;
+using VMx.Messages;
 
 namespace VMx.Reactive;
 
@@ -27,6 +29,17 @@ internal static class ReactiveActivation
     {
         if (vm.GetOwnershipIdentity() is IReactiveHost identity) ActivateHost(identity);
         if (DecoratorHost(vm) is { } decorator) ActivateHost(decorator);
+    }
+
+    /// <summary>
+    /// Trigger (f) (R4.2): activates the view-model that a hub helper names as
+    /// the <paramref name="sender"/>, the canonical ownership identity of a
+    /// forwarding decorator (spec/03 §7). A sender that is no VMx view-model
+    /// activates nothing. As trigger (b), it is not refused inside a frame.
+    /// </summary>
+    internal static void ActivateSender(object sender)
+    {
+        if (SenderIdentity.Of(sender) is IComponentVM vm) Activate(vm);
     }
 
     /// <summary>Activates <paramref name="host"/> and its cascade, unless there is nothing to activate.</summary>
@@ -122,5 +135,21 @@ internal static class ReactiveActivation
         internal List<IReactiveHost> Cascade { get; } = cascade;
 
         internal int Next { get; set; }
+    }
+}
+
+/// <summary>
+/// The stream of a hub helper that names <paramref name="sender"/>: each
+/// subscription first activates that sender (R4.2 f). The activation runs
+/// before the subscription enters Rx, whose current-thread scheduler would
+/// otherwise queue the work of a baseline that uses Rx itself.
+/// </summary>
+internal sealed class ActivatingObservable<T>(object sender, IObservable<T> source) : IObservable<T>
+{
+    public IDisposable Subscribe(IObserver<T> observer)
+    {
+        ThrowHelper.ThrowIfNull(observer, nameof(observer));
+        ReactiveActivation.ActivateSender(sender);
+        return source.Subscribe(observer);
     }
 }

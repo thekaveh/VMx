@@ -1626,8 +1626,9 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
                 if (notifyTrigger)
                     FirstFailure.Capture(ref firstError, () =>
                         _statusTrigger.OnNext(Unit.Default));
-                // Later reads return the field values and record nothing (R5.6).
+                // Later reads return the field values and record nothing (R5.6, R15.3).
                 if (native) NativeNodes.Drop(this);
+                AnnouncementNodes.Drop(this);
             };
             var statusDelivery = QueueLifecycleDeliveryLocked(
                 native ? StatusPublication(deliver) : deliver, out drain);
@@ -2352,7 +2353,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     /// </summary>
     protected void NotifyPropertyChanged(string propertyName)
     {
-        if (ReactiveGraph.NativeTracking) NotifyNative(propertyName, commit: true);
+        if (ReactiveGraph.TracksSends) NotifyTracked(this, propertyName, commit: true);
         else DeliverNotification(propertyName);
     }
 
@@ -2362,24 +2363,20 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     /// </summary>
     internal void NotifyCommitted(string propertyName)
     {
-        if (ReactiveGraph.NativeTracking) NotifyNative(propertyName, commit: false);
+        if (ReactiveGraph.NativeTracking) NotifyTracked(this, propertyName, commit: false);
         else DeliverNotification(propertyName);
     }
 
     /// <summary>
     /// A helper call that the graph did not make (R9.8, R15.2): this VM's
     /// queued announcements go first, and the pair is delivered as a library
-    /// publication that commits the native node <paramref name="propertyName"/>
-    /// unless <paramref name="commit"/> is false. Inside an evaluation frame it
-    /// still delivers, commits nothing and is reported (R16.7).
+    /// publication; see <see cref="PublishSend"/>.
     /// </summary>
-    private void NotifyNative(string propertyName, bool commit)
+    private void NotifyTracked(IComponentVM source, string propertyName, bool commit)
     {
         if (IsDisposed()) return;
-        ReportPublicationInFrame(propertyName);
         // The flush can dispose this VM, so the pair checks again.
-        PublishNative(commit ? propertyName : null, (Vm: this, Name: propertyName),
-            static s => s.Vm.DeliverNotification(s.Name));
+        PublishSend(source, propertyName, commit, static s => s.Vm.DeliverNotification(s.Name));
     }
 
     /// <summary>R16.7: a library publication inside an evaluation frame goes to the stream-fed route.</summary>
@@ -2424,25 +2421,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     /// begins after disposal is a no-op, as for <see cref="NotifyPropertyChanged"/>
     /// (spec 05 §2.3, ADR-0223).
     /// </summary>
-    protected void RaisePropertyChanged(string propertyName)
-    {
-        lock (_gate)
-        {
-            if (_status == ConstructionStatus.Disposed) return;
-        }
-
-        if (!ReactiveGraph.NativeTracking)
-        {
-            RaiseLocalPropertyChanged(propertyName);
-            return;
-        }
-        // R9.8, R15.2, R16.7: as for the helper. The flush can dispose this VM.
-        ReportPublicationInFrame(propertyName);
-        PublishNative(propertyName, (Vm: this, Name: propertyName), static s =>
-        {
-            if (!s.Vm.IsDisposed()) s.Vm.RaiseLocalPropertyChanged(s.Name);
-        });
-    }
+    protected void RaisePropertyChanged(string propertyName) => RaisePropertyChangedForAlias(this, propertyName);
 
     /// <summary>
     /// Raises the local event without the disposal check. Lifecycle publication
@@ -2546,14 +2525,38 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     /// <summary>Registers a resource for a forwarding decorator of this VM (ADR-0151).</summary>
     internal T OwnForAlias<T>(T resource) where T : IDisposable => Own(resource);
 
-    /// <summary>Runs <see cref="NotifyPropertyChanged"/> for a forwarding decorator of this VM (#1352).</summary>
-    internal void NotifyPropertyChangedForAlias(string propertyName) => NotifyPropertyChanged(propertyName);
+    /// <summary>Runs <see cref="NotifyPropertyChanged"/> for <paramref name="decorator"/>, a forwarding decorator of this VM (#1352).</summary>
+    internal void NotifyPropertyChangedForAlias(IComponentVM decorator, string propertyName)
+    {
+        if (ReactiveGraph.TracksSends) NotifyTracked(decorator, propertyName, commit: true);
+        else DeliverNotification(propertyName);
+    }
 
-    /// <summary>The graph's announcement of a forwarding decorator's computed (R3.8, R8.3): no direct send (R9.8).</summary>
-    internal void AnnounceForAlias(string propertyName) => DeliverNotification(propertyName);
+    /// <summary>The graph's announcement of a name that <paramref name="decorator"/> registered (R3.8, R8.3): no direct send (R9.8).</summary>
+    internal void AnnounceForAlias(IComponentVM decorator, string propertyName) => Announce(decorator, propertyName);
 
-    /// <summary>Runs <see cref="RaisePropertyChanged"/> for a forwarding decorator of this VM (#1352).</summary>
-    internal void RaisePropertyChangedForAlias(string propertyName) => RaisePropertyChanged(propertyName);
+    /// <summary>
+    /// Runs <see cref="RaisePropertyChanged"/> for <paramref name="source"/>:
+    /// this VM, or a forwarding decorator of it (#1352).
+    /// </summary>
+    internal void RaisePropertyChangedForAlias(IComponentVM source, string propertyName)
+    {
+        lock (_gate)
+        {
+            if (_status == ConstructionStatus.Disposed) return;
+        }
+
+        if (!ReactiveGraph.TracksSends)
+        {
+            RaiseLocalPropertyChanged(propertyName);
+            return;
+        }
+        // R9.8, R15.2, R16.7: as for the helper. The flush can dispose this VM.
+        PublishSend(source, propertyName, commit: true, static s =>
+        {
+            if (!s.Vm.IsDisposed()) s.Vm.RaiseLocalPropertyChanged(s.Name);
+        });
+    }
 
     private void DisposeOwnedResources()
     {

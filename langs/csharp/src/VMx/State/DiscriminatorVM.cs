@@ -1,6 +1,7 @@
 using System.Reactive.Subjects;
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
+using VMx.Reactive;
 
 namespace VMx.State;
 
@@ -8,67 +9,117 @@ namespace VMx.State;
 /// Owns one active discriminator key with modal precedence helpers.
 /// </summary>
 /// <typeparam name="TKey">Discriminator key type.</typeparam>
-public sealed class DiscriminatorVM<TKey> : IDisposable
+public sealed class DiscriminatorVM<TKey> : IDisposable, INativeNodeSource
     where TKey : notnull
 {
     private readonly Subject<TKey> _activeChanged = new();
     private readonly Stack<TKey> _modalStack = new();
+    private TKey _activeKey;
     private bool _disposed;
 
     /// <summary>Creates a discriminator with the initial active key.</summary>
     public DiscriminatorVM(TKey initial)
     {
-        ActiveKey = initial;
+        _activeKey = initial;
+    }
+
+    // ActiveKey and ModalDepth are native nodes of registered reactive state
+    // (R15.1). Each mutation is one library operation: it is refused inside an
+    // evaluation frame (R5.7), and commits each node where its value changes,
+    // before ActiveChanged delivers (R15.2).
+
+    private void TrackNative(string name)
+    {
+        if (ReactiveGraph.NativeTracking && !_disposed) NativeNodes.Track(this, name);
+    }
+
+    private void CommitNative(string name)
+    {
+        if (ReactiveGraph.NativeTracking) NativeNodes.Commit(this, name);
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        if (name is not (nameof(ActiveKey) or nameof(ModalDepth))) return false;
+        TrackNative(name);
+        return true;
     }
 
     /// <summary>Currently active key.</summary>
-    public TKey ActiveKey { get; private set; }
+    public TKey ActiveKey
+    {
+        get
+        {
+            TrackNative(nameof(ActiveKey));
+            return _activeKey;
+        }
+    }
 
     /// <summary>Observable of active-key changes.</summary>
     public IObservable<TKey> ActiveChanged => _activeChanged.CompletesAfterDispose();
 
     /// <summary>Number of saved modal frames.</summary>
-    public int ModalDepth => _modalStack.Count;
+    public int ModalDepth
+    {
+        get
+        {
+            TrackNative(nameof(ModalDepth));
+            return _modalStack.Count;
+        }
+    }
 
     /// <summary>Returns <see langword="true"/> when <paramref name="key"/> is active.</summary>
     public bool IsActive(TKey key) => EqualityComparer<TKey>.Default.Equals(ActiveKey, key);
 
     /// <summary>Set the active key and abandon any saved modal history.</summary>
     public void SetActiveKey(TKey key)
-    {
-        if (_disposed) return;
-        _modalStack.Clear();
-        SetActiveKeyPreservingModals(key);
-    }
+        => ReactiveGraph.LibraryOperation("SetActiveKey()", LibraryOperationKind.Publication, (Self: this, Key: key),
+            static s =>
+            {
+                if (s.Self._disposed) return;
+                s.Self.EmptyModalStack();
+                s.Self.SetActiveKeyPreservingModals(s.Key);
+            });
 
     /// <summary>Activate <paramref name="modalKey"/> and remember the previous key.</summary>
     public void ModalOpen(TKey modalKey)
-    {
-        if (_disposed) return;
-        _modalStack.Push(ActiveKey);
-        SetActiveKeyPreservingModals(modalKey);
-    }
+        => ReactiveGraph.LibraryOperation("ModalOpen()", LibraryOperationKind.Publication, (Self: this, Key: modalKey),
+            static s =>
+            {
+                if (s.Self._disposed) return;
+                s.Self._modalStack.Push(s.Self._activeKey);
+                s.Self.CommitNative(nameof(ModalDepth));
+                s.Self.SetActiveKeyPreservingModals(s.Key);
+            });
 
     /// <summary>Restore the active key that preceded the most recent modal.</summary>
     public void ModalClose()
-    {
-        if (_disposed || _modalStack.Count == 0) return;
-        SetActiveKeyPreservingModals(_modalStack.Pop());
-    }
+        => ReactiveGraph.LibraryOperation("ModalClose()", LibraryOperationKind.Publication, this, static self =>
+        {
+            if (self._disposed || self._modalStack.Count == 0) return;
+            var previous = self._modalStack.Pop();
+            self.CommitNative(nameof(ModalDepth));
+            self.SetActiveKeyPreservingModals(previous);
+        });
 
     /// <summary>Release all saved modal frames without changing the active key.</summary>
     public void ClearModals()
-    {
-        if (_disposed) return;
-        _modalStack.Clear();
-    }
+        => ReactiveGraph.LibraryOperation("ClearModals()", LibraryOperationKind.Publication, this, static self =>
+        {
+            if (!self._disposed) self.EmptyModalStack();
+        });
 
     /// <summary>Complete the active-changed stream. Idempotent.</summary>
     public void Dispose()
+        => ReactiveGraph.LibraryOperation("Dispose()", LibraryOperationKind.Publication, this,
+            static self => self.DisposeCore());
+
+    private void DisposeCore()
     {
         if (_disposed) return;
         _disposed = true;
-        _modalStack.Clear();
+        EmptyModalStack();
+        if (ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
         // A throwing completion observer must not skip disposing the subject.
         // Run every step, then rethrow the first failure (#768).
         ExceptionDispatchInfo? firstError = null;
@@ -77,10 +128,18 @@ public sealed class DiscriminatorVM<TKey> : IDisposable
         firstError?.Throw();
     }
 
+    private void EmptyModalStack()
+    {
+        if (_modalStack.Count == 0) return;
+        _modalStack.Clear();
+        CommitNative(nameof(ModalDepth));
+    }
+
     private void SetActiveKeyPreservingModals(TKey key)
     {
         if (IsActive(key)) return;
-        ActiveKey = key;
+        _activeKey = key;
+        CommitNative(nameof(ActiveKey));
         _activeChanged.OnNext(key);
     }
 }

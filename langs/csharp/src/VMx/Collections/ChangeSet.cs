@@ -2,6 +2,7 @@ using System.Reactive;
 using System.Reactive.Subjects;
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
+using VMx.Reactive;
 
 namespace VMx.Collections;
 
@@ -30,7 +31,7 @@ namespace VMx.Collections;
 /// </para>
 /// </remarks>
 /// <typeparam name="TKey">The key type. Keys use the default equality comparer of <typeparamref name="TKey"/>.</typeparam>
-public sealed class ChangeSet<TKey> : IDisposable where TKey : notnull
+public sealed class ChangeSet<TKey> : IDisposable, INativeNodeSource where TKey : notnull
 {
     private readonly object _gate = new();
 
@@ -54,11 +55,38 @@ public sealed class ChangeSet<TKey> : IDisposable where TKey : notnull
             _pending, captureCompletionFailures: true, captureNextFailures: true);
     }
 
+    // The number of keys is one native node of registered reactive state (R15.1):
+    // Count and IsEmpty read it. A mark, Take() and Dispose() are library
+    // operations: each is refused inside an evaluation frame (R5.7), and
+    // commits the node when the number changed, outside the lock and before
+    // Pending emits (R15.2).
+
+    private void TrackCount()
+    {
+        if (!ReactiveGraph.NativeTracking) return;
+        bool disposed;
+        lock (_gate) disposed = _disposed;
+        if (!disposed) NativeNodes.Track(this, nameof(Count));
+    }
+
+    private void CommitCount()
+    {
+        if (ReactiveGraph.NativeTracking) NativeNodes.Commit(this, nameof(Count));
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        if (name is not (nameof(Count) or nameof(IsEmpty))) return false;
+        TrackCount();
+        return true;
+    }
+
     /// <summary>The number of keys with a pending change.</summary>
     public int Count
     {
         get
         {
+            TrackCount();
             lock (_gate) return _entries.Count;
         }
     }
@@ -68,6 +96,7 @@ public sealed class ChangeSet<TKey> : IDisposable where TKey : notnull
     {
         get
         {
+            TrackCount();
             lock (_gate) return _entries.Count == 0;
         }
     }
@@ -85,15 +114,15 @@ public sealed class ChangeSet<TKey> : IDisposable where TKey : notnull
 
     /// <summary>Marks <paramref name="key"/> as added since the last take.</summary>
     /// <param name="key">The key that was added.</param>
-    public void MarkAdded(TKey key) => Mark(key, Kind.Added);
+    public void MarkAdded(TKey key) => Mark("MarkAdded()", key, Kind.Added);
 
     /// <summary>Marks <paramref name="key"/> as changed since the last take.</summary>
     /// <param name="key">The key that changed.</param>
-    public void MarkChanged(TKey key) => Mark(key, Kind.Changed);
+    public void MarkChanged(TKey key) => Mark("MarkChanged()", key, Kind.Changed);
 
     /// <summary>Marks <paramref name="key"/> as removed since the last take.</summary>
     /// <param name="key">The key that was removed.</param>
-    public void MarkRemoved(TKey key) => Mark(key, Kind.Removed);
+    public void MarkRemoved(TKey key) => Mark("MarkRemoved()", key, Kind.Removed);
 
     /// <summary>
     /// Returns the pending changes as three lists in the set's order and empties the set. A mark
@@ -102,6 +131,9 @@ public sealed class ChangeSet<TKey> : IDisposable where TKey : notnull
     /// </summary>
     /// <returns>The added, changed and removed keys.</returns>
     public ChangeSetDiff<TKey> Take()
+        => ReactiveGraph.LibraryOperation("Take()", LibraryOperationKind.Publication, this, static self => self.TakeEntries());
+
+    private ChangeSetDiff<TKey> TakeEntries()
     {
         var taken = new List<(TKey Key, Kind Kind, long Seq)>();
         lock (_gate)
@@ -110,6 +142,7 @@ public sealed class ChangeSet<TKey> : IDisposable where TKey : notnull
                 taken.Add((pair.Key, pair.Value.Kind, pair.Value.Seq));
             _entries.Clear();
         }
+        if (taken.Count > 0) CommitCount();
 
         taken.Sort((first, second) => first.Seq.CompareTo(second.Seq));
         var added = new List<TKey>();
@@ -138,13 +171,21 @@ public sealed class ChangeSet<TKey> : IDisposable where TKey : notnull
     /// Clears the pending changes and completes <see cref="Pending"/>. Later calls do nothing.
     /// </summary>
     public void Dispose()
+        => ReactiveGraph.LibraryOperation("Dispose()", LibraryOperationKind.Publication, this,
+            static self => self.DisposeCore());
+
+    private void DisposeCore()
     {
+        bool emptied;
         lock (_gate)
         {
             if (_disposed) return;
             _disposed = true;
+            emptied = _entries.Count > 0;
             _entries.Clear();
         }
+        if (emptied) CommitCount();
+        if (ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
 
         // Every subscriber completes; then the first failure is rethrown (call-fed, ADR-0398).
         ExceptionDispatchInfo? first = null;
@@ -153,26 +194,35 @@ public sealed class ChangeSet<TKey> : IDisposable where TKey : notnull
         first?.Throw();
     }
 
-    private void Mark(TKey key, Kind mark)
+    private void Mark(string operation, TKey key, Kind mark)
+        => ReactiveGraph.LibraryOperation(operation, LibraryOperationKind.Publication,
+            (Self: this, Key: key, Mark: mark), static s => s.Self.MarkEntry(s.Key, s.Mark));
+
+    private void MarkEntry(TKey key, Kind mark)
     {
-        bool wasEmpty;
+        var wasEmpty = false;
         lock (_gate)
         {
             if (_disposed) return;
             if (_entries.TryGetValue(key, out var entry))
             {
                 var next = Coalesce(entry.Kind, mark);
-                if (next is null)
-                    _entries.Remove(key);
-                else if (next.Value != entry.Kind)
-                    _entries[key] = (next.Value, entry.Seq);
-                return;
+                if (next is not null)
+                {
+                    // The number of keys stays.
+                    if (next.Value != entry.Kind) _entries[key] = (next.Value, entry.Seq);
+                    return;
+                }
+                _entries.Remove(key);
             }
-
-            wasEmpty = _entries.Count == 0;
-            _entries.Add(key, (mark, ++_nextSeq));
+            else
+            {
+                wasEmpty = _entries.Count == 0;
+                _entries.Add(key, (mark, ++_nextSeq));
+            }
         }
 
+        CommitCount();
         if (!wasEmpty) return;
         // Every subscriber runs; then the first failure is rethrown (call-fed, ADR-0398). Known
         // limit: the view has one capture slot, so two threads whose marks fail at once can

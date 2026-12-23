@@ -100,6 +100,8 @@ internal sealed class ForwardingMembership(IComponentVM wrapper, IComponentVM wr
         }
     }
 
+    internal IComponentVM Wrapped => _wrapped;
+
     internal IComponentVM OwnershipIdentity => _wrapped.GetOwnershipIdentity();
 
     /// <summary>Registers a resource on the canonical ownership identity (ADR-0151).</summary>
@@ -111,11 +113,11 @@ internal sealed class ForwardingMembership(IComponentVM wrapper, IComponentVM wr
     /// whose <c>PropertyChanged</c> event the decorator exposes (#1352).
     /// </summary>
     internal void NotifyPropertyChanged(string propertyName)
-        => OwnerBase("report a property change").NotifyPropertyChangedForAlias(propertyName);
+        => OwnerBase("report a property change").NotifyPropertyChangedForAlias(_wrapper, propertyName);
 
     /// <summary>Raises only the local event of the canonical ownership identity (#1352).</summary>
     internal void RaisePropertyChanged(string propertyName)
-        => OwnerBase("report a property change").RaisePropertyChangedForAlias(propertyName);
+        => OwnerBase("report a property change").RaisePropertyChangedForAlias(_wrapper, propertyName);
 
     /// <summary>The decorator's reactive host, or null before its first registration (R3.8).</summary>
     internal IReactiveHost? ReactiveHost => Volatile.Read(ref _reactiveHost);
@@ -204,7 +206,10 @@ internal sealed class DecoratorReactiveHost(IComponentVM decorator, ComponentVMB
     public bool TryMarkActivated()
         => !DisposalStarted && Interlocked.CompareExchange(ref _activated, 1, 0) == 0;
 
-    public void Announce(string name) => identity.AnnounceForAlias(name);
+    public void Announce(string name) => identity.AnnounceForAlias(decorator, name);
+
+    /// <summary>The announcement node that follows <paramref name="name"/> of the decorator, or null (R15.3).</summary>
+    internal VersionNode? AnnouncementOf(string name) => AnnouncementNodes.Find(identity, decorator, name);
 
     // A decorator's container children are its identity's.
     public void AddCascade(List<IReactiveHost> cascade)

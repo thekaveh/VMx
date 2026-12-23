@@ -1,6 +1,7 @@
 using System.Reactive.Linq;
 using VMx.Internal;
 using VMx.Messages;
+using VMx.Reactive;
 
 namespace VMx.Services;
 
@@ -36,9 +37,10 @@ public static class MessageHubExtensions
         ThrowHelper.ThrowIfNull(sender, nameof(sender));
         ThrowHelper.ThrowIfNull(propertyName, nameof(propertyName));
 
-        return new IsolatedObservable<IPropertyChangedMessage<object>>(hub.MessagesFrom(sender)
-            .OfType<IPropertyChangedMessage<object>>()
-            .Where(m => string.Equals(m.PropertyName, propertyName, StringComparison.Ordinal)));
+        return new ActivatingObservable<IPropertyChangedMessage<object>>(sender,
+            new IsolatedObservable<IPropertyChangedMessage<object>>(hub.MessagesFrom(sender)
+                .OfType<IPropertyChangedMessage<object>>()
+                .Where(m => string.Equals(m.PropertyName, propertyName, StringComparison.Ordinal))));
     }
 
     /// <summary>
@@ -87,9 +89,10 @@ public static class MessageHubExtensions
             names.Add(name);
         }
 
-        return new IsolatedObservable<IPropertyChangedMessage<object>>(hub.MessagesFrom(sender)
-            .OfType<IPropertyChangedMessage<object>>()
-            .Where(m => names.Contains(m.PropertyName)));
+        return new ActivatingObservable<IPropertyChangedMessage<object>>(sender,
+            new IsolatedObservable<IPropertyChangedMessage<object>>(hub.MessagesFrom(sender)
+                .OfType<IPropertyChangedMessage<object>>()
+                .Where(m => names.Contains(m.PropertyName))));
     }
 
     /// <summary>

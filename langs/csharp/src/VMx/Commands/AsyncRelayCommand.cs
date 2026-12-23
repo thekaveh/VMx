@@ -3,6 +3,7 @@ using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
+using VMx.Reactive;
 
 namespace VMx.Commands;
 
@@ -28,7 +29,7 @@ namespace VMx.Commands;
 ///   instead of being swallowed (mirrors ConfirmationDecoratorCommand, ADR-0049).
 /// - Builder is IMMUTABLE (BLD-001): every setter returns a NEW builder instance.
 /// </summary>
-public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDisposable
+public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDisposable, INativeNodeSource
 {
     private readonly Func<CancellationToken, Task>? _task;
     private readonly Func<bool>? _predicate;
@@ -72,12 +73,42 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     {
         get
         {
+            TrackIsExecuting();
             lock (_gate)
             {
                 return _isExecuting;
             }
         }
     }
+
+    // IsExecuting is a native node of registered reactive state (R10.5, R15.1).
+    // A command that is disposed while it runs keeps the node until the run
+    // completes, because IsExecuting changes then.
+    private void TrackIsExecuting()
+    {
+        if (!ReactiveGraph.NativeTracking) return;
+        bool released;
+        lock (_gate) released = _disposed && !_isExecuting;
+        if (!released) NativeNodes.Track(this, nameof(IsExecuting));
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        if (name is not nameof(IsExecuting)) return false;
+        TrackIsExecuting();
+        return true;
+    }
+
+    // One change of IsExecuting: its commit, outside the gate, then the raise
+    // that follows it (R10.5, R15.2). The execution reports through its task,
+    // so a failure of an observer of a dependent does not fail it.
+    private void PublishIsExecuting(Action<AsyncRelayCommand> raise)
+        => ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Publication, (Self: this, Raise: raise),
+            static s =>
+            {
+                if (ReactiveGraph.NativeTracking) NativeNodes.Commit(s.Self, nameof(IsExecuting));
+                s.Raise(s.Self);
+            }, streamFed: true);
 
     /// <summary>
     /// Surfaces a fault from the fire-and-forget <see cref="Execute"/> path (a throwing
@@ -188,7 +219,7 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
         ExceptionDispatchInfo? firstError = null;
         try
         {
-            RaiseStartNotification();
+            PublishIsExecuting(static self => self.RaiseStartNotification());
             try
             {
                 await _task(cts.Token).ConfigureAwait(false);
@@ -211,14 +242,18 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
 
         FirstFailure.Capture(ref firstError, externalRegistration.Dispose);
         FirstFailure.Capture(ref firstError, cts.Dispose);
+        bool disposed;
         lock (_gate)
         {
             if (ReferenceEquals(_cts, cts))
                 _cts = null;
             _isExecuting = false;
             _cancellationOrigin = NoCancellation;
+            disposed = _disposed;
         }
-        FirstFailure.Capture(ref firstError, RaiseCanExecuteChanged);
+        FirstFailure.Capture(ref firstError, this,
+            static self => self.PublishIsExecuting(static command => command.RaiseCanExecuteChanged()));
+        if (disposed && ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
         firstError?.Throw();
     }
 
@@ -267,10 +302,12 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     public void Dispose()
     {
         CancellationTokenSource? cts;
+        bool executing;
         lock (_gate)
         {
             if (_disposed) return;
             _disposed = true;
+            executing = _isExecuting;
             cts = _cts;
             if (cts is not null)
                 Interlocked.CompareExchange(
@@ -278,6 +315,7 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
                     CommandCancellation,
                     NoCancellation);
         }
+        if (!executing && ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
         ExceptionDispatchInfo? firstError = null;
         if (cts is not null)
             FirstFailure.Capture(ref firstError, () => CancelIgnoringDisposed(cts));

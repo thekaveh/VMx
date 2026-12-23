@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using System.Reactive.Linq;
 using VMx.Internal;
+using VMx.Reactive;
 using VMx.Services;
 
 namespace VMx.Messages;
@@ -52,10 +53,10 @@ public static class PropertyValueChangedExtensions
         // ADR-0233), not the message's generic sender type: real VMs publish
         // PropertyChangedMessage<IComponentVM>, which is not an
         // IPropertyChangedMessage<TSource> for a concrete TSource.
-        return new IsolatedObservable<TProperty>(hub.MessagesFrom(source)
+        return new ActivatingObservable<TProperty>(source, new IsolatedObservable<TProperty>(hub.MessagesFrom(source)
             .Where(m => m is IPropertyChangedMessage<object> propertyChanged
                 && propertyChanged.PropertyName == propertyName)
-            .Select(_ => getter(source)));
+            .Select(_ => getter(source))));
     }
 
     internal static string ExtractPropertyName<TSource, TProperty>(

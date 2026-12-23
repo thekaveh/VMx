@@ -90,8 +90,12 @@ internal static partial class ReactiveGraph
     private static int s_head;
     private static bool s_draining;
 
-    /// <summary>Queued announcement entries per owner, so that a send with nothing queued costs one lookup (R9.8).</summary>
-    private static readonly Dictionary<INodeOwner, int> s_queuedAnnouncements = new(ReferenceComparer.Instance);
+    /// <summary>
+    /// Queued announcement entries per owner, so that a send with nothing queued
+    /// costs one lookup (R9.8). The key is an object, because a sender can be a
+    /// form or a collection, which is no node owner and never has an entry.
+    /// </summary>
+    private static readonly Dictionary<object, int> s_queuedAnnouncements = new(ReferenceComparer.Instance);
     private static int s_flushDepth;
 
     /// <summary>The repetitions of the active drain by entry identity; null while no drain runs or its bound is off (R9.6).</summary>
@@ -1001,7 +1005,8 @@ internal static partial class ReactiveGraph
     /// to and including the owner's last one. The end is found again after each
     /// delivery, so an announcement of the owner that an observer queues during
     /// the flush also precedes the send. Command raises and reaction runs keep
-    /// their places. With nothing of the owner queued it costs one lookup.
+    /// their places. With nothing of the owner queued it costs one lookup, as
+    /// for a sender that is no node owner (a form or a collection).
     /// </summary>
     /// <remarks>
     /// The deliveries run untracked (R5.8). Each counts toward the bound of the
@@ -1011,8 +1016,9 @@ internal static partial class ReactiveGraph
     /// inside the send of its owner, which is no caller of the delivery. Flushes nest at most 32 deep; past that depth the
     /// entries keep their queue order for the drain.
     /// </remarks>
-    internal static void FlushProducer(INodeOwner owner)
+    internal static void FlushProducer(object owner)
     {
+        FlushObserver?.Invoke(owner);
         if (!s_queuedAnnouncements.ContainsKey(owner) || s_flushDepth >= FlushDepthLimit) return;
         // Outside a drain, the entries belong to the drain that a publication
         // holds, so the flush counts them for that drain (R9.6, R9.8).
@@ -1050,6 +1056,9 @@ internal static partial class ReactiveGraph
     }
 
     // ── Test seams ───────────────────────────────────────────────────────────
+
+    /// <summary>Test seam: sees the sending object of each producer flush (R9.8). Null outside tests.</summary>
+    internal static Action<object>? FlushObserver { get; set; }
 
     /// <summary>The number of queued announcement entries of <paramref name="owner"/> (R9.8).</summary>
     internal static int QueuedAnnouncements(INodeOwner owner)
