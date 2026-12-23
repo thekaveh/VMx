@@ -229,6 +229,18 @@ them. Cycles, already-attached nodes, and selector/attachment failures are
 terminal structured results rather than batch-stopping exceptions. Disposing
 the root clears its parked set.
 
+**Bulk loads.** Each node that `addChild` or `attachMany` attaches publishes a
+tree message and the child's `parent` message. A hub transaction
+(`hub.batch(...)`) defers these messages but delivers every one. To load many
+nodes with one message, put the new data where the children factory reads it and
+call `invalidateChildren()` once. The node publishes one `children` property
+change, and the next read of `children` builds the new list silently. A node
+whose `children` were never read publishes nothing, because it has no list to
+drop. The dropped nodes are detached, not disposed, so dispose them yourself
+(§6.2.7.4). There is no structural batch scope and no tree membership source for
+`AggregateChangeStream` (ADR-0433). A React view follows a node's children with
+`useVmChildren`.
+
 Consumers still adapt domain facts that the generic tree must not own, such as
 forest roots, alias parent IDs, and creation of registered domain nodes.
 
