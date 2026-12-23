@@ -348,6 +348,7 @@ impl NotificationState {
         let (action, predicate) = (self.clone(), self.clone());
         RelayCommand::new_shared(move || action.resolve(reaction))
             .with_can_execute(move || !lock(&predicate.shared.flags).disposed)
+            .untracked_predicate()
     }
 
     /// Claims disposal once. The first claim keeps the current resolved

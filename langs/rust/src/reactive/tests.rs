@@ -9,8 +9,12 @@
 //! view-model classes, with native tracking on. The phase-3b files
 //! (`library`, `notifications`, `refusals`, `interop`) test them for the
 //! other library classes, and `read()` with its announcement nodes. The
-//! phase-5 files (`members`, `member_walks`) port `members` and test the
-//! members of an owner: their registration, lifecycle, activation and walks.
+//! phase-4 files (`commands`, `command_wrappers`) port `commands` and the
+//! command cases of the `fix` and `attack` files, with tracked predicates on:
+//! the frames, the raise nodes, the executions, the helpers, the combinators
+//! and the library commands. The phase-5 files (`members`, `member_walks`)
+//! port `members` and test the members of an owner: their registration,
+//! lifecycle, activation and walks.
 //! The phase-6 files (`reactions`, `sequences`, `disposal`, `reentrancy`)
 //! port `reactions`, `dispose`, `fix-r2` and the `attack` files on lifecycle,
 //! dispose and re-entrancy: the reactions and the sequences around them.
@@ -26,6 +30,8 @@ macro_rules! with {
 
 mod activation;
 mod change;
+mod command_wrappers;
+mod commands;
 mod containers;
 mod cycles;
 mod disposal;

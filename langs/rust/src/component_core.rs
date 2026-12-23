@@ -3199,6 +3199,12 @@ impl<D: Dispatcher> ComponentCore<D> {
         }
     }
 
+    /// The number of `own()` cleanups that disposal will run (tests only).
+    #[cfg(test)]
+    pub(crate) fn owned_cleanup_count(&self) -> usize {
+        lock(&self.inner).owned_cleanups.len()
+    }
+
     /// Disposal starts at the `dispose()` call, before anything is disposed,
     /// also when a membership transaction defers the rest of the disposal
     /// (R13.3 step 1): from here nothing is registered or activated, and no

@@ -564,15 +564,18 @@ impl ExpandableState {
         let disposed = self.core.disposed.load(Ordering::Acquire);
         let predicate_core = self.core.clone();
         let task_core = self.core.clone();
+        // A library command: its predicate runs untracked (R10.10).
         let mut builder = RelayCommand::builder()
             .shared_action(move || task(&task_core))
-            .can_execute(move || predicate(&predicate_core));
+            .can_execute(move || predicate(&predicate_core))
+            .untracked_predicate();
         if !disposed {
             builder = builder.trigger(self.core.expanded_changed.clone());
         }
         let command = builder.build();
         if disposed {
-            command.dispose();
+            // The getter may run inside an evaluation frame (R5.7).
+            command.dispose_now();
         }
         *slot = Some(command.clone());
         command

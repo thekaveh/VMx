@@ -124,20 +124,27 @@ impl ComponentCommands {
             let predicate_core = core.clone();
             RelayCommand::new_shared(move || action_core.select_via_parent())
                 .with_can_execute(move || predicate_core.can_select())
+                .untracked_predicate()
         };
         let deselect = {
             let action_core = core.clone();
             let predicate_core = core.clone();
             RelayCommand::new_shared(move || action_core.deselect_via_parent())
                 .with_can_execute(move || predicate_core.can_deselect())
+                .untracked_predicate()
         };
         let reconstruct = {
             let predicate_core = core.clone();
             RelayCommand::new_reporting(reconstruct_action)
                 .with_can_execute(move || alive() && predicate_core.can_reconstruct())
+                .untracked_predicate()
         };
-        let select_next = RelayCommand::noop().with_can_execute(|| false);
-        let select_previous = RelayCommand::noop().with_can_execute(|| false);
+        let select_next = RelayCommand::noop()
+            .with_can_execute(|| false)
+            .untracked_predicate();
+        let select_previous = RelayCommand::noop()
+            .with_can_execute(|| false)
+            .untracked_predicate();
         // The commands refresh from the core's VM-local status trigger, which
         // fires after each published status (#1608). A shared hub therefore
         // gains no subscriber per command set, and a null hub still refreshes.
@@ -196,14 +203,17 @@ impl ComponentCommands {
         self.reconstruct.clone()
     }
 
+    /// Disposes the set. A getter that builds the set after its view-model's
+    /// disposal calls it, perhaps inside an evaluation frame, so the
+    /// commands' disposal is not refused there (R5.7).
     pub(crate) fn dispose(&self) {
         self.status_subscription.dispose();
         self.selection_subscription.dispose();
-        self.select.dispose();
-        self.deselect.dispose();
-        self.select_next.dispose();
-        self.select_previous.dispose();
-        self.reconstruct.dispose();
+        self.select.dispose_now();
+        self.deselect.dispose_now();
+        self.select_next.dispose_now();
+        self.select_previous.dispose_now();
+        self.reconstruct.dispose_now();
     }
 }
 

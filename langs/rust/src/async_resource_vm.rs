@@ -397,7 +397,8 @@ where
             load_predicate
                 .upgrade()
                 .is_some_and(|inner| can_load(&inner))
-        });
+        })
+        .untracked_predicate();
 
         let reload_inner = Arc::downgrade(&inner);
         let reload_predicate = Arc::downgrade(&inner);
@@ -410,7 +411,8 @@ where
             reload_predicate
                 .upgrade()
                 .is_some_and(|inner| can_reload(&inner))
-        });
+        })
+        .untracked_predicate();
 
         let cancel_inner = Arc::downgrade(&inner);
         let cancel_predicate = Arc::downgrade(&inner);
@@ -423,7 +425,8 @@ where
             cancel_predicate
                 .upgrade()
                 .is_some_and(|inner| can_cancel(&inner))
-        });
+        })
+        .untracked_predicate();
 
         *lock(&inner.commands) = Some(Commands {
             load: load_command.clone(),

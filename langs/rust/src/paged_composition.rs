@@ -559,15 +559,18 @@ impl<T: Clone + Send + 'static> PagedComposition<T> {
         let disposed = self.core.disposed.load(Ordering::Acquire);
         let predicate_core = Arc::clone(&self.core);
         let task_core = Arc::clone(&self.core);
+        // A library command: its predicate runs untracked (R10.10).
         let mut builder = RelayCommand::builder()
             .shared_action(move || task(&task_core))
-            .can_execute(move || predicate(&lock(&predicate_core.state)));
+            .can_execute(move || predicate(&lock(&predicate_core.state)))
+            .untracked_predicate();
         if !disposed {
             builder = builder.trigger(self.core.page_changes.clone());
         }
         let command = builder.build();
         if disposed {
-            command.dispose();
+            // The getter may run inside an evaluation frame (R5.7).
+            command.dispose_now();
         }
         *slot = Some(command.clone());
         command

@@ -2,7 +2,7 @@
 //! `attack-r1-reentrancy` and `attack-r2-reentrancy`. A reaction is never
 //! re-entered by its own write, a run completes before the next run of the
 //! same reaction starts, and every cleanup that a run returned runs once.
-//! R7 of `attack-r1-reentrancy` (a command predicate) belongs to #2141, and
+//! R7 of `attack-r1-reentrancy` (a command predicate) is in `commands`, and
 //! RR5 is in `reactions`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};

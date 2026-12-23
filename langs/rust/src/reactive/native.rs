@@ -77,7 +77,7 @@ fn with_library<R>(f: impl FnOnce(&mut Library) -> R) -> R {
 }
 
 /// Whether an evaluation frame or an equality runs on this thread.
-fn in_evaluation() -> bool {
+pub(super) fn in_evaluation() -> bool {
     with_local(|local| {
         local
             .frames
@@ -549,6 +549,41 @@ impl Natives {
             self.commit(names);
             deliver()
         })
+    }
+
+    /// Whether the table holds the node `name`: a frame read it.
+    pub(crate) fn has(&self, name: &'static str) -> bool {
+        native_tracking_enabled()
+            && self
+                .table()
+                .is_some_and(|table| lock(table).nodes.contains_key(name))
+    }
+
+    /// Drops the nodes `names` from the table without releasing their edges:
+    /// a consumer that read one keeps it until its next run, so a commit made
+    /// just before still reaches it when it settles later, inside a change
+    /// scope or after an evaluation (R10.9, R15.2).
+    pub(crate) fn forget(&self, names: &[&'static str]) {
+        if !native_tracking_enabled() {
+            return;
+        }
+        let Some(table) = self.table() else {
+            return;
+        };
+        let forgotten: Vec<Version> = {
+            let mut table = lock(table);
+            names
+                .iter()
+                .filter_map(|name| table.nodes.remove(name))
+                .collect()
+        };
+        drop(forgotten);
+    }
+
+    /// Whether the object's disposal released the table (tests only).
+    #[cfg(test)]
+    pub(crate) fn is_released(&self) -> bool {
+        lock(&self.table).released
     }
 
     /// The release at the object's disposal (R15.1, R17.1): the nodes lose

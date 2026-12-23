@@ -8,7 +8,10 @@ use super::{
     Mutex, NullMessageHub, OnceLock, Ordering, Pin, Poll, Subscription, ThreadId, ValueStream,
     ValueSubscription, VmxError, VmxResult, Weak,
 };
-use crate::reactive::{Natives, ReadSource};
+use crate::reactive::{
+    execution, forwarded, publish_raise, record_raise, Callback, CommandTracking, Natives,
+    OwnedCommand, PredicateTracking, ReadSource, CAN_EXECUTE,
+};
 use crate::wait_for_graph::{waits, Resource};
 use crate::MessageStream;
 
@@ -451,8 +454,9 @@ impl<T> ParameterizedGate<T> {
 }
 
 /// The state that `RelayCommand` and `RelayCommandOf` share: the disposal
-/// flag, the eligibility-change hub, and the trigger subscriptions. Each
-/// command keeps its own action and predicate, whose types differ.
+/// flag, the eligibility-change hub, the trigger subscriptions, and the
+/// predicate's tracking with the raise node (registered reactive state,
+/// R10). Each command keeps its own action and predicate, whose types differ.
 #[derive(Clone)]
 struct RelayCore {
     disposed: Arc<Mutex<bool>>,
@@ -461,16 +465,48 @@ struct RelayCore {
     can_execute_changed: Arc<OnceLock<MessageHub>>,
     trigger_subscriptions: Arc<Mutex<Vec<Subscription>>>,
     sender_name: &'static str,
+    /// The raise node (R10.7, R15.1); zero-sized while tracked predicates
+    /// are off.
+    natives: Natives,
+    /// The frame of the predicate (R10.2); zero-sized while tracked
+    /// predicates are off.
+    tracking: CommandTracking,
 }
 
 impl RelayCore {
-    fn new(sender_name: &'static str, trigger_subscriptions: Vec<Subscription>) -> Self {
+    /// The core of a command named `sender_name`; with `union` its
+    /// dependency set is the union of its reads since its last raise, as a
+    /// parameterized command's is (R10.2).
+    fn new(sender_name: &'static str, union: bool, predicate: PredicateTracking) -> Self {
         Self {
             disposed: Arc::new(Mutex::new(false)),
             can_execute_changed: Arc::new(OnceLock::new()),
-            trigger_subscriptions: Arc::new(Mutex::new(trigger_subscriptions)),
+            trigger_subscriptions: Arc::new(Mutex::new(Vec::new())),
             sender_name,
+            natives: Natives::default(),
+            tracking: CommandTracking::new(sender_name, union, predicate),
         }
+    }
+
+    /// Runs `check`, an evaluation of the gate, in the command's frame
+    /// (R10.2).
+    fn evaluate(&self, check: impl FnOnce() -> bool) -> bool {
+        self.tracking.evaluate(|| self.raiser(), check)
+    }
+
+    /// R10.7: records the raise node in the running frame, unless disposed.
+    fn record_raise(&self) {
+        record_raise(&self.natives, || self.is_disposed());
+    }
+
+    /// The raise that a settle queues (R10.3). It captures the disposal flag,
+    /// the hub slot and the raise node, never the command (R17.2).
+    fn raiser(&self) -> Callback {
+        let disposed = Arc::clone(&self.disposed);
+        let hub = Arc::clone(&self.can_execute_changed);
+        let natives = self.natives.clone();
+        let sender_name = self.sender_name;
+        Arc::new(move || raise_relay(&disposed, &hub, &natives, sender_name))
     }
 
     /// Returns the eligibility hub, creating it on first use. A hub created
@@ -497,14 +533,15 @@ impl RelayCore {
         &self.disposed
     }
 
-    /// Publishes one eligibility-change message unless disposed.
+    /// Publishes one eligibility-change message unless disposed. The raise
+    /// node commits first, also when no hub exists (R10.7, R15.2).
     fn raise(&self) {
-        if self.is_disposed() {
-            return;
-        }
-        if let Some(hub) = self.can_execute_changed.get() {
-            hub.send(can_execute_changed_message(0, self.sender_name));
-        }
+        raise_relay(
+            &self.disposed,
+            &self.can_execute_changed,
+            &self.natives,
+            self.sender_name,
+        );
     }
 
     /// Makes the core inert and disposes its hub. Returns `true` only for the
@@ -521,10 +558,18 @@ impl RelayCore {
             }
         };
         if should_dispose {
+            // R10.9: the dependency set goes, so the command raises nothing
+            // more. The final message commits the raise node, which is then
+            // dropped with its edges kept: a commit that settles later, at
+            // the end of a change scope, still reaches its readers.
+            self.tracking.release();
             let hub = self.can_execute_changed.get();
-            if let Some(hub) = hub {
-                hub.send(can_execute_changed_message(0, self.sender_name));
-            }
+            publish_raise(&self.natives, || {
+                if let Some(hub) = hub {
+                    hub.send(can_execute_changed_message(0, self.sender_name));
+                }
+            });
+            self.natives.forget(&[CAN_EXECUTE]);
             // Release the trigger subscriptions outside the lock, so a
             // subscription's drop never runs while this mutex is held.
             let released = std::mem::take(&mut *lock(&self.trigger_subscriptions));
@@ -535,6 +580,25 @@ impl RelayCore {
         }
         should_dispose
     }
+}
+
+/// Publishes one eligibility-change message of a relay command on `hub`,
+/// once it exists, unless `disposed`. The raise node commits before the
+/// message, as a library publication (R10.7, R15.2).
+fn raise_relay(
+    disposed: &Mutex<bool>,
+    hub: &OnceLock<MessageHub>,
+    natives: &Natives,
+    sender_name: &str,
+) {
+    if *lock(disposed) {
+        return;
+    }
+    publish_raise(natives, || {
+        if let Some(hub) = hub.get() {
+            hub.send(can_execute_changed_message(0, sender_name));
+        }
+    });
 }
 
 #[derive(Clone)]
@@ -664,9 +728,18 @@ impl RelayCommand {
         Self {
             action,
             gate: None,
-            core: RelayCore::new("RelayCommand", Vec::new()),
+            core: RelayCore::new("RelayCommand", false, PredicateTracking::default()),
             error_stream,
         }
+    }
+
+    /// From here the predicate and the reason function run untracked and
+    /// keep no dependency set: a command that a VMx library class builds for
+    /// itself with `with_can_execute` (R10.10). Its raises still commit its
+    /// raise node (R10.7).
+    pub(crate) fn untracked_predicate(self) -> Self {
+        self.core.tracking.set_untracked();
+        self
     }
 
     /// Returns this command with an execution predicate.
@@ -750,9 +823,24 @@ impl RelayCommand {
 
     /// Makes the command inert and disposes its eligibility-change hub.
     pub fn dispose(&self) {
+        // R5.7, R16.7: refused inside an evaluation frame.
+        let _refused = execution("RelayCommand::dispose", || self.dispose_now());
+    }
+
+    /// The disposal that a library operation makes: it already ran its own
+    /// refusal, or it is a getter that disposes a command it built after its
+    /// owner's disposal, which may run inside a frame (R5.7).
+    pub(crate) fn dispose_now(&self) {
         if self.core.dispose() {
             self.error_stream.dispose();
         }
+    }
+
+    /// False for a library command, whose predicate runs untracked
+    /// (R10.10) (tests only).
+    #[cfg(test)]
+    pub(crate) fn is_predicate_tracked(&self) -> bool {
+        self.core.tracking.is_predicate_tracked()
     }
 
     /// Wraps the command with an asynchronous confirmation gate.
@@ -802,17 +890,25 @@ impl Command for RelayCommand {
         if self.core.is_disposed() {
             return false;
         }
-        let allowed = self.gate.as_deref().is_none_or(CommandGate::admits);
-        allowed && !self.core.is_disposed()
+        let allowed = self
+            .gate
+            .as_deref()
+            .is_none_or(|gate| self.core.evaluate(|| gate.admits()));
+        let allowed = allowed && !self.core.is_disposed();
+        self.core.record_raise();
+        allowed
     }
 
     fn execute(&self) {
-        if !self.can_execute() {
-            return;
-        }
-        if let Some(action) = &self.action {
-            action.execute((), self.core.disposed_flag());
-        }
+        // R5.7, R16.7: refused inside an evaluation frame, else untracked.
+        let _refused = execution("RelayCommand::execute", || {
+            if !self.can_execute() {
+                return;
+            }
+            if let Some(action) = &self.action {
+                action.execute((), self.core.disposed_flag());
+            }
+        });
     }
 
     fn can_execute_changed(&self) -> MessageStream {
@@ -823,14 +919,35 @@ impl Command for RelayCommand {
         if self.core.is_disposed() {
             return None;
         }
-        let reason = self.gate.as_ref()?.reason.as_ref()?;
-        let text = reason_text(|| reason());
-        // A disposal during the call leaves the command inert, with no reason.
-        if self.core.is_disposed() {
-            None
-        } else {
-            text
-        }
+        let text = self
+            .gate
+            .as_ref()
+            .and_then(|gate| gate.reason.as_ref())
+            .and_then(|reason| {
+                let text = reason_text(|| reason());
+                // A disposal during the call leaves the command inert, with no reason.
+                if self.core.is_disposed() {
+                    None
+                } else {
+                    text
+                }
+            });
+        self.core.record_raise();
+        text
+    }
+}
+
+impl OwnedCommand for RelayCommand {
+    fn tracking(&self) -> &CommandTracking {
+        &self.core.tracking
+    }
+
+    fn raiser(&self) -> Callback {
+        self.core.raiser()
+    }
+
+    fn dispose_owned(&self) {
+        self.dispose_now();
     }
 }
 
@@ -860,7 +977,7 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
         Self {
             action: Some(RelayAction::exclusive(action)),
             gate: None,
-            core: RelayCore::new("RelayCommandOf", Vec::new()),
+            core: RelayCore::new("RelayCommandOf", true, PredicateTracking::default()),
         }
     }
 
@@ -875,7 +992,7 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
         Self {
             action: None,
             gate: None,
-            core: RelayCore::new("RelayCommandOf", Vec::new()),
+            core: RelayCore::new("RelayCommandOf", true, PredicateTracking::default()),
         }
     }
 
@@ -940,7 +1057,15 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
 
     /// Makes the command inert and disposes its eligibility-change hub.
     pub fn dispose(&self) {
-        self.core.dispose();
+        // R5.7, R16.7: refused inside an evaluation frame.
+        let _refused = execution("RelayCommandOf::dispose", || self.core.dispose());
+    }
+
+    /// False for a library command, whose predicate runs untracked
+    /// (R10.10) (tests only).
+    #[cfg(test)]
+    pub(crate) fn is_predicate_tracked(&self) -> bool {
+        self.core.tracking.is_predicate_tracked()
     }
 
     /// Reports whether `parameter` is currently executable.
@@ -968,10 +1093,14 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
         let gate = self.clone();
         let read = Arc::clone(&parameter);
         let run = self.clone();
+        // The result's predicate runs untracked, as a library command's does
+        // (R10.10): a tracked one would raise the result when the parameter's
+        // source changes, which this method says it does not.
         RelayCommand::builder()
             .can_execute(move || gate.can_execute(&read()))
             .shared_action(move || run.execute(parameter()))
             .trigger(self.can_execute_changed())
+            .untracked_predicate()
             .build()
     }
 }
@@ -984,17 +1113,22 @@ impl<T: Clone + Send + 'static> CommandOf<T> for RelayCommandOf<T> {
         let allowed = self
             .gate
             .as_deref()
-            .is_none_or(|gate| gate.admits(parameter));
-        allowed && !self.core.is_disposed()
+            .is_none_or(|gate| self.core.evaluate(|| gate.admits(parameter)));
+        let allowed = allowed && !self.core.is_disposed();
+        self.core.record_raise();
+        allowed
     }
 
     fn execute(&self, parameter: T) {
-        if !self.can_execute(&parameter) {
-            return;
-        }
-        if let Some(action) = &self.action {
-            action.execute(parameter, self.core.disposed_flag());
-        }
+        // R5.7, R16.7: refused inside an evaluation frame, else untracked.
+        let _refused = execution("RelayCommandOf::execute", || {
+            if !self.can_execute(&parameter) {
+                return;
+            }
+            if let Some(action) = &self.action {
+                action.execute(parameter, self.core.disposed_flag());
+            }
+        });
     }
 
     fn can_execute_changed(&self) -> MessageStream {
@@ -1005,14 +1139,35 @@ impl<T: Clone + Send + 'static> CommandOf<T> for RelayCommandOf<T> {
         if self.core.is_disposed() {
             return None;
         }
-        let reason = self.gate.as_ref()?.reason.as_ref()?;
-        let text = reason_text(|| reason(parameter));
-        // A disposal during the call leaves the command inert, with no reason.
-        if self.core.is_disposed() {
-            None
-        } else {
-            text
-        }
+        let text = self
+            .gate
+            .as_ref()
+            .and_then(|gate| gate.reason.as_ref())
+            .and_then(|reason| {
+                let text = reason_text(|| reason(parameter));
+                // A disposal during the call leaves the command inert, with no reason.
+                if self.core.is_disposed() {
+                    None
+                } else {
+                    text
+                }
+            });
+        self.core.record_raise();
+        text
+    }
+}
+
+impl<T: Clone + Send + 'static> OwnedCommand for RelayCommandOf<T> {
+    fn tracking(&self) -> &CommandTracking {
+        &self.core.tracking
+    }
+
+    fn raiser(&self) -> Callback {
+        self.core.raiser()
+    }
+
+    fn dispose_owned(&self) {
+        self.core.dispose();
     }
 }
 
@@ -1026,6 +1181,7 @@ pub struct RelayCommandOfBuilder<T: Clone + Send + 'static> {
     predicate: Option<ParameterizedCommandPredicate<T>>,
     reason: Option<ParameterizedBlockedReason<T>>,
     triggers: Vec<(MessageHub, Option<TriggerFilter>)>,
+    tracking: PredicateTracking,
 }
 
 impl<T: Clone + Send + 'static> Default for RelayCommandOfBuilder<T> {
@@ -1035,6 +1191,7 @@ impl<T: Clone + Send + 'static> Default for RelayCommandOfBuilder<T> {
             predicate: None,
             reason: None,
             triggers: Vec::new(),
+            tracking: PredicateTracking::default(),
         }
     }
 }
@@ -1090,32 +1247,41 @@ impl<T: Clone + Send + 'static> RelayCommandOfBuilder<T> {
         self
     }
 
+    /// The command's predicate and reason function run untracked and keep no
+    /// dependency set: a command that a VMx library class builds for itself
+    /// (R10.10). Its raises still commit its raise node (R10.7). No library
+    /// class builds a parameterized command yet; one that joins the closed
+    /// list in chapter 24 calls it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn untracked_predicate(mut self) -> Self {
+        self.tracking = PredicateTracking::untracked();
+        self
+    }
+
     /// Creates a command and attaches every configured trigger.
     pub fn build(self) -> RelayCommandOf<T> {
         let command = RelayCommandOf {
             action: self.action,
             gate: ParameterizedGate::shared(self.predicate, self.reason),
-            core: RelayCore::new("RelayCommandOf", Vec::new()),
+            core: RelayCore::new("RelayCommandOf", true, self.tracking),
         };
-        // The subscriptions capture the disposal flag and the command's own
-        // hub, never the command, so a trigger cannot keep the command alive.
+        // The subscriptions capture the disposal flag, the command's own hub
+        // and its raise node, never the command, so a trigger cannot keep the
+        // command alive.
         let subscriptions = self
             .triggers
             .into_iter()
             .map(|(trigger, filter)| {
                 let disposed = command.core.disposed.clone();
                 let slot = command.core.can_execute_changed.clone();
+                let natives = command.core.natives.clone();
                 trigger.subscribe(move |message| {
                     if let Some(filter) = &filter {
                         if !evaluate_command_predicate(|| filter(message)) {
                             return;
                         }
                     }
-                    if !*lock(&disposed) {
-                        if let Some(hub) = slot.get() {
-                            hub.send(can_execute_changed_message(0, "RelayCommandOf"));
-                        }
-                    }
+                    raise_relay(&disposed, &slot, &natives, "RelayCommandOf");
                 })
             })
             .collect::<Vec<_>>();
@@ -1300,7 +1466,11 @@ pub struct AsyncRelayCommand {
     error_stream: CommandErrorStream,
     throw_on_cancel: bool,
     trigger_subscriptions: Arc<Mutex<Vec<Subscription>>>,
+    /// `is_executing` and the raise node (R10.5, R10.7, R15.1).
     natives: Natives,
+    /// The frame of the predicate (R10.2); zero-sized while tracked
+    /// predicates are off.
+    tracking: CommandTracking,
     #[cfg(test)]
     test_executions: Arc<Mutex<Option<Arc<test_execution::Collector>>>>,
 }
@@ -1331,13 +1501,19 @@ impl Drop for AsyncExecutionGuard {
         *active_token = None;
         self.cancel_pending.store(false, Ordering::SeqCst);
         drop(active_token);
-        // R10.5, R15.2: `is_executing` commits before the completion send.
-        self.natives.publish(&[IS_EXECUTING], || {
+        // R10.5, R10.7, R15.2: `is_executing` and the raise node commit
+        // before the completion send.
+        self.natives.publish(&[IS_EXECUTING, CAN_EXECUTE], || {
             if !self.disposed.load(Ordering::SeqCst) {
                 self.can_execute_changed
                     .send(can_execute_changed_message(0, "AsyncRelayCommand"));
             }
         });
+        // R15.1: a disposal during the execution left the table to this
+        // commit, which has run now.
+        if self.disposed.load(Ordering::SeqCst) {
+            self.natives.release();
+        }
     }
 }
 
@@ -1347,12 +1523,18 @@ impl AsyncRelayCommand {
     where
         F: Fn(CancellationToken) -> VmxResult<()> + Send + Sync + 'static,
     {
-        Self::from_parts(Some(Arc::new(action)), None, Vec::new(), false)
+        Self::from_parts(
+            Some(Arc::new(action)),
+            None,
+            Vec::new(),
+            false,
+            PredicateTracking::default(),
+        )
     }
 
     /// Creates an asynchronous command with no action.
     pub fn noop() -> Self {
-        Self::from_parts(None, None, Vec::new(), false)
+        Self::from_parts(None, None, Vec::new(), false, PredicateTracking::default())
     }
 
     fn from_parts(
@@ -1360,6 +1542,7 @@ impl AsyncRelayCommand {
         gate: Option<Arc<CommandGate>>,
         triggers: Vec<(MessageHub, Option<TriggerFilter>)>,
         throw_on_cancel: bool,
+        predicate: PredicateTracking,
     ) -> Self {
         let command = Self {
             action,
@@ -1374,6 +1557,7 @@ impl AsyncRelayCommand {
             throw_on_cancel,
             trigger_subscriptions: Arc::new(Mutex::new(Vec::new())),
             natives: Natives::default(),
+            tracking: CommandTracking::new("AsyncRelayCommand", false, predicate),
             #[cfg(test)]
             test_executions: Arc::new(Mutex::new(None)),
         };
@@ -1385,21 +1569,49 @@ impl AsyncRelayCommand {
                 // subscription, so a dropped command would never be freed.
                 let disposed = command.disposed.clone();
                 let can_execute_changed = command.can_execute_changed.clone();
+                let natives = command.natives.clone();
                 trigger.subscribe(move |message| {
                     if let Some(filter) = &filter {
                         if !evaluate_command_predicate(|| filter(message)) {
                             return;
                         }
                     }
-                    if !disposed.load(Ordering::SeqCst) {
-                        can_execute_changed
-                            .send(can_execute_changed_message(0, "AsyncRelayCommand"));
-                    }
+                    raise_async(&disposed, &can_execute_changed, &natives);
                 })
             })
             .collect();
         *lock(&command.trigger_subscriptions) = subscriptions;
         command
+    }
+
+    /// From here the predicate and the reason function run untracked and
+    /// keep no dependency set: a command that a VMx library class builds for
+    /// itself with `with_can_execute` (R10.10). Its raises still commit its
+    /// raise node (R10.7).
+    pub(crate) fn untracked_predicate(self) -> Self {
+        self.tracking.set_untracked();
+        self
+    }
+
+    /// The raise that a settle queues (R10.3). It captures the disposal flag,
+    /// the hub and the raise node, never the command (R17.2).
+    fn raiser(&self) -> Callback {
+        let disposed = Arc::clone(&self.disposed);
+        let hub = self.can_execute_changed.clone();
+        let natives = self.natives.clone();
+        Arc::new(move || raise_async(&disposed, &hub, &natives))
+    }
+
+    /// Runs the gate in the command's frame (R10.2). The frame reads the
+    /// predicate and the reason function only: the command reads its own
+    /// in-flight state from its execution epoch, outside the frame.
+    fn admits(&self, gate: &CommandGate) -> bool {
+        self.tracking.evaluate(|| self.raiser(), || gate.admits())
+    }
+
+    /// R10.7: records the raise node in the running frame, unless disposed.
+    fn record_raise(&self) {
+        record_raise(&self.natives, || self.disposed.load(Ordering::SeqCst));
     }
 
     /// Returns this command with `predicate` as its execution predicate. It
@@ -1443,11 +1655,14 @@ impl AsyncRelayCommand {
     /// Reports whether a new execution can be admitted.
     pub fn can_execute(&self) -> bool {
         let epoch = self.execution_epoch.load(Ordering::SeqCst);
-        epoch.is_multiple_of(2)
+        let allowed = epoch.is_multiple_of(2)
             && !self.disposed.load(Ordering::SeqCst)
-            && self.gate.as_deref().is_none_or(CommandGate::admits)
+            && self.gate.as_deref().is_none_or(|gate| self.admits(gate))
             && !self.disposed.load(Ordering::SeqCst)
-            && self.execution_epoch.load(Ordering::SeqCst) == epoch
+            && self.execution_epoch.load(Ordering::SeqCst) == epoch;
+        // Also in flight: the completion's raise reaches the reader (R10.7).
+        self.record_raise();
+        allowed
     }
 
     /// Returns why execution is blocked, or `None`. It reports no reason while an
@@ -1455,19 +1670,27 @@ impl AsyncRelayCommand {
     /// not called.
     pub fn blocked_reason(&self) -> Option<String> {
         let epoch = self.execution_epoch.load(Ordering::SeqCst);
-        if !epoch.is_multiple_of(2) || self.disposed.load(Ordering::SeqCst) {
-            return None;
-        }
-        let reason = self.gate.as_ref()?.reason.as_ref()?;
-        let text = reason_text(|| reason());
-        // An execution that starts, or a disposal, during the call reports no reason.
-        if !self.disposed.load(Ordering::SeqCst)
-            && self.execution_epoch.load(Ordering::SeqCst) == epoch
-        {
-            text
-        } else {
+        let text = if !epoch.is_multiple_of(2) || self.disposed.load(Ordering::SeqCst) {
             None
-        }
+        } else {
+            self.gate
+                .as_ref()
+                .and_then(|gate| gate.reason.as_ref())
+                .and_then(|reason| {
+                    let text = reason_text(|| reason());
+                    // An execution that starts, or a disposal, during the call
+                    // reports no reason.
+                    if !self.disposed.load(Ordering::SeqCst)
+                        && self.execution_epoch.load(Ordering::SeqCst) == epoch
+                    {
+                        text
+                    } else {
+                        None
+                    }
+                })
+        };
+        self.record_raise();
+        text
     }
 
     /// Starts fire-and-forget execution and routes failures to
@@ -1482,7 +1705,11 @@ impl AsyncRelayCommand {
     /// call (no action, an execution already running, a false predicate, or
     /// a disposed command) returns without starting a thread.
     pub fn execute(&self) {
-        let Some(handle) = self.start_execution(ExecutionReport::ErrorStream) else {
+        // R5.7, R16.7: refused inside an evaluation frame, else untracked.
+        let started = execution("AsyncRelayCommand::execute", || {
+            self.start_execution(ExecutionReport::ErrorStream)
+        });
+        let Ok(Some(handle)) = started else {
             return;
         };
         #[cfg(test)]
@@ -1500,8 +1727,14 @@ impl AsyncRelayCommand {
     /// handle still costs one short-lived thread; use [`execute`](Self::execute)
     /// when the result is not needed.
     pub fn execute_async(&self) -> std::thread::JoinHandle<VmxResult<()>> {
-        self.start_execution(ExecutionReport::JoinHandle)
-            .unwrap_or_else(|| spawn_worker(|| Ok(())))
+        // R5.7, R16.7: refused inside an evaluation frame with the write
+        // error, which the handle returns; else untracked.
+        match execution("AsyncRelayCommand::execute_async", || {
+            self.start_execution(ExecutionReport::JoinHandle)
+        }) {
+            Ok(handle) => handle.unwrap_or_else(|| spawn_worker(|| Ok(()))),
+            Err(error) => spawn_worker(move || Err(error)),
+        }
     }
 
     /// Runs an admitted execution and waits for its result, or returns
@@ -1531,11 +1764,18 @@ impl AsyncRelayCommand {
     /// without a thread.
     fn execute_awaitable(&self) -> AsyncValue<VmxResult<()>> {
         let completion = AsyncValue::pending();
-        if self
-            .start_execution(ExecutionReport::Completion(completion.clone()))
-            .is_none()
-        {
-            completion.resolve(Ok(()));
+        // R5.7, R16.7: an execution, refused inside an evaluation frame.
+        let started = execution("AsyncRelayCommand::execute_async", || {
+            self.start_execution(ExecutionReport::Completion(completion.clone()))
+        });
+        match started {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                completion.resolve(Ok(()));
+            }
+            Err(error) => {
+                completion.resolve(Err(error));
+            }
         }
         completion
     }
@@ -1549,7 +1789,8 @@ impl AsyncRelayCommand {
         {
             return None;
         }
-        let allowed = self.gate.as_deref().is_none_or(CommandGate::admits);
+        // R10.2: the check inside an execution runs in the command's frame.
+        let allowed = self.gate.as_deref().is_none_or(|gate| self.admits(gate));
         if !allowed
             || self.disposed.load(Ordering::SeqCst)
             || self
@@ -1661,6 +1902,11 @@ impl AsyncRelayCommand {
 
     /// Requests cancellation of the admitted execution, if any.
     pub fn cancel(&self) {
+        // R5.7, R16.7: refused inside an evaluation frame.
+        let _refused = execution("AsyncRelayCommand::cancel", || self.cancel_now());
+    }
+
+    fn cancel_now(&self) {
         if !self.executing() {
             return;
         }
@@ -1692,15 +1938,34 @@ impl AsyncRelayCommand {
     /// Cancels active work, sends one final `can_execute_changed` message once the
     /// command is inert, and disposes command-owned notification hubs.
     pub fn dispose(&self) {
+        // R5.7, R16.7: refused inside an evaluation frame.
+        let _refused = execution("AsyncRelayCommand::dispose", || self.dispose_now());
+    }
+
+    /// The disposal that a library operation makes, which is not refused
+    /// (R5.7).
+    pub(crate) fn dispose_now(&self) {
         if self.disposed.swap(true, Ordering::SeqCst) {
             return;
         }
-        self.cancel();
-        self.natives.release();
+        self.cancel_now();
+        // R10.9: the dependency set goes, so the command raises nothing more.
+        self.tracking.release();
+        let idle = !self.executing();
         // One final notification once the command is inert (spec/04 §10.2, CMD-025).
         // The completion notification of a run cancelled here is dropped by its guard.
-        self.can_execute_changed
-            .send(can_execute_changed_message(0, "AsyncRelayCommand"));
+        // The raise node commits first and is then dropped with its edges
+        // kept, so a commit that settles later still reaches its readers.
+        publish_raise(&self.natives, || {
+            self.can_execute_changed
+                .send(can_execute_changed_message(0, "AsyncRelayCommand"));
+        });
+        self.natives.forget(&[CAN_EXECUTE]);
+        // R15.1: during an execution the table stays until the completion
+        // commits `is_executing`; the completion releases it then.
+        if idle {
+            self.natives.release();
+        }
         lock(&self.trigger_subscriptions).clear();
         self.can_execute_changed.dispose();
         self.errors.dispose();
@@ -1742,11 +2007,46 @@ impl AsyncRelayCommand {
 
     /// Publishes one eligibility-change message unless disposed.
     pub fn raise_can_execute_changed(&self) {
-        if self.disposed.load(Ordering::SeqCst) {
-            return;
-        }
-        self.can_execute_changed
-            .send(can_execute_changed_message(0, "AsyncRelayCommand"));
+        raise_async(&self.disposed, &self.can_execute_changed, &self.natives);
+    }
+
+    /// False for a library command, whose predicate runs untracked
+    /// (R10.10) (tests only).
+    #[cfg(test)]
+    pub(crate) fn is_predicate_tracked(&self) -> bool {
+        self.tracking.is_predicate_tracked()
+    }
+
+    /// The native-node table (tests only).
+    #[cfg(test)]
+    pub(crate) fn natives(&self) -> &Natives {
+        &self.natives
+    }
+}
+
+/// Publishes one eligibility-change message of an async command on `hub`
+/// unless `disposed`. The raise node commits before the message, as a library
+/// publication (R10.7, R15.2).
+fn raise_async(disposed: &AtomicBool, hub: &MessageHub, natives: &Natives) {
+    if disposed.load(Ordering::SeqCst) {
+        return;
+    }
+    publish_raise(natives, || {
+        hub.send(can_execute_changed_message(0, "AsyncRelayCommand"));
+    });
+}
+
+impl OwnedCommand for AsyncRelayCommand {
+    fn tracking(&self) -> &CommandTracking {
+        &self.tracking
+    }
+
+    fn raiser(&self) -> Callback {
+        AsyncRelayCommand::raiser(self)
+    }
+
+    fn dispose_owned(&self) {
+        self.dispose_now();
     }
 }
 
@@ -1765,6 +2065,7 @@ pub struct AsyncRelayCommandBuilder {
     reason: Option<CommandBlockedReason>,
     triggers: Vec<(MessageHub, Option<TriggerFilter>)>,
     throw_on_cancel: bool,
+    tracking: PredicateTracking,
 }
 
 impl AsyncRelayCommandBuilder {
@@ -1821,6 +2122,14 @@ impl AsyncRelayCommandBuilder {
         self
     }
 
+    /// The command's predicate and reason function run untracked and keep no
+    /// dependency set: a command that a VMx library class builds for itself
+    /// (R10.10). Its raises still commit its raise node (R10.7).
+    pub(crate) fn untracked_predicate(mut self) -> Self {
+        self.tracking = PredicateTracking::untracked();
+        self
+    }
+
     /// Creates an asynchronous command from this immutable configuration.
     pub fn build(self) -> AsyncRelayCommand {
         AsyncRelayCommand::from_parts(
@@ -1828,6 +2137,7 @@ impl AsyncRelayCommandBuilder {
             CommandGate::shared(self.predicate, self.reason),
             self.triggers,
             self.throw_on_cancel,
+            self.tracking,
         )
     }
 }
@@ -1839,6 +2149,7 @@ pub struct RelayCommandBuilder {
     predicate: Option<CommandPredicate>,
     reason: Option<CommandBlockedReason>,
     triggers: Vec<(MessageHub, Option<TriggerFilter>)>,
+    tracking: PredicateTracking,
 }
 
 impl RelayCommandBuilder {
@@ -1918,23 +2229,36 @@ impl RelayCommandBuilder {
         self.triggers.len()
     }
 
+    /// The command's predicate and reason function run untracked and keep no
+    /// dependency set: a command that a VMx library class builds for itself
+    /// (R10.10). Its raises still commit its raise node (R10.7).
+    pub(crate) fn untracked_predicate(mut self) -> Self {
+        self.tracking = PredicateTracking::untracked();
+        self
+    }
+
     /// Creates a command and attaches every configured trigger.
     pub fn build(self) -> RelayCommand {
-        let core = RelayCore::new("RelayCommand", Vec::new());
+        let core = RelayCore::new("RelayCommand", false, self.tracking);
         let subscriptions = self
             .triggers
             .into_iter()
             .map(|(trigger, filter)| {
                 let slot = core.can_execute_changed.clone();
+                let natives = core.natives.clone();
                 trigger.subscribe(move |message| {
                     if let Some(filter) = &filter {
                         if !evaluate_command_predicate(|| filter(message)) {
                             return;
                         }
                     }
-                    if let Some(hub) = slot.get() {
-                        hub.send(can_execute_changed_message(0, "RelayCommand"));
-                    }
+                    // R10.7, R15.2: the raise node commits first, also when
+                    // no hub exists.
+                    publish_raise(&natives, || {
+                        if let Some(hub) = slot.get() {
+                            hub.send(can_execute_changed_message(0, "RelayCommand"));
+                        }
+                    });
                 })
             })
             .collect::<Vec<_>>();
@@ -1995,6 +2319,9 @@ pub struct CompositeCommand {
     can_execute_changed: MessageHub,
     subscriptions: Arc<Mutex<Vec<Subscription>>>,
     disposed: Arc<AtomicBool>,
+    /// The raise node (R10.7, R15.1); zero-sized while tracked predicates
+    /// are off. The composite has no frame: it forwards (R10.8).
+    natives: Natives,
 }
 
 impl CompositeCommand {
@@ -2013,12 +2340,17 @@ impl CompositeCommand {
     /// Creates a composite from dynamically dispatched child commands.
     pub fn new(commands: Vec<Arc<dyn Command>>) -> Self {
         let can_execute_changed = MessageHub::new();
+        let natives = Natives::default();
         let subscriptions = commands
             .iter()
             .map(|command| {
                 let hub = can_execute_changed.clone();
+                let natives = natives.clone();
                 command.can_execute_changed().subscribe(move |_| {
-                    hub.send(can_execute_changed_message(0, "CompositeCommand"));
+                    // R10.7, R10.8: a forwarded raise commits the raise node.
+                    publish_raise(&natives, || {
+                        hub.send(can_execute_changed_message(0, "CompositeCommand"));
+                    });
                 })
             })
             .collect::<Vec<_>>();
@@ -2027,6 +2359,7 @@ impl CompositeCommand {
             can_execute_changed,
             subscriptions: Arc::new(Mutex::new(subscriptions)),
             disposed: Arc::new(AtomicBool::new(false)),
+            natives,
         }
     }
 
@@ -2049,14 +2382,22 @@ impl CompositeCommand {
     /// creator; the composite releases its subscriptions to their change hubs,
     /// announces the change once, and completes its own hub.
     pub fn dispose(&self) {
-        if self.disposed.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let subscriptions = std::mem::take(&mut *lock(&self.subscriptions));
-        drop(subscriptions);
-        self.can_execute_changed
-            .send(can_execute_changed_message(0, "CompositeCommand"));
-        self.can_execute_changed.dispose();
+        // R5.7, R16.7: refused inside an evaluation frame.
+        let _refused = execution("CompositeCommand::dispose", || {
+            if self.disposed.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            let subscriptions = std::mem::take(&mut *lock(&self.subscriptions));
+            drop(subscriptions);
+            // The final message commits the raise node, which is then dropped
+            // with its edges kept (R10.9).
+            publish_raise(&self.natives, || {
+                self.can_execute_changed
+                    .send(can_execute_changed_message(0, "CompositeCommand"));
+            });
+            self.natives.forget(&[CAN_EXECUTE]);
+            self.can_execute_changed.dispose();
+        });
     }
 
     fn is_disposed(&self) -> bool {
@@ -2065,13 +2406,18 @@ impl CompositeCommand {
 }
 
 impl Command for CompositeCommand {
+    /// The children are evaluated in the caller's frame; the composite has
+    /// no frame of its own (R10.8), and a call inside a frame records its
+    /// raise node (R10.7).
     fn can_execute(&self) -> bool {
-        !self.is_disposed()
+        let allowed = !self.is_disposed()
             && self
                 .commands
                 .iter()
                 .any(|command| evaluate_command_predicate(|| command.can_execute()))
-            && !self.is_disposed()
+            && !self.is_disposed();
+        record_raise(&self.natives, || self.is_disposed());
+        allowed
     }
 
     /// Returns the first reason that a child sets, in child order, and `None`
@@ -2095,16 +2441,19 @@ impl Command for CompositeCommand {
     }
 
     fn execute(&self) {
-        // A child may dispose the composite; no later child runs once disposal
-        // is observed (spec §8.4, ADR-0134).
-        for command in &self.commands {
-            if self.is_disposed() {
-                return;
+        // R5.7, R16.7: refused inside an evaluation frame, else untracked.
+        let _refused = execution("CompositeCommand::execute", || {
+            // A child may dispose the composite; no later child runs once
+            // disposal is observed (spec §8.4, ADR-0134).
+            for command in &self.commands {
+                if self.is_disposed() {
+                    return;
+                }
+                if evaluate_command_predicate(|| command.can_execute()) && !self.is_disposed() {
+                    command.execute();
+                }
             }
-            if evaluate_command_predicate(|| command.can_execute()) && !self.is_disposed() {
-                command.execute();
-            }
-        }
+        });
     }
 
     fn can_execute_changed(&self) -> MessageStream {
@@ -2125,21 +2474,31 @@ struct RelayedChangeHub {
     hub: MessageHub,
     subscription: Arc<Mutex<Option<Subscription>>>,
     sender_name: &'static str,
+    /// The wrapper's raise node (R10.7, R15.1), which every send commits
+    /// first; zero-sized while tracked predicates are off.
+    natives: Natives,
 }
 
 impl RelayedChangeHub {
     fn new(source: &MessageHub, sender_name: &'static str) -> Self {
         let hub = MessageHub::new();
+        let natives = Natives::default();
         let target = hub.clone();
+        let raise_node = natives.clone();
         let completed = hub.clone();
         let subscription = source.subscribe_with_completion(
-            move |_| target.send(can_execute_changed_message(0, sender_name)),
+            move |_| {
+                publish_raise(&raise_node, || {
+                    target.send(can_execute_changed_message(0, sender_name));
+                });
+            },
             move || completed.dispose(),
         );
         Self {
             hub,
             subscription: Arc::new(Mutex::new(Some(subscription))),
             sender_name,
+            natives,
         }
     }
 
@@ -2147,12 +2506,40 @@ impl RelayedChangeHub {
         self.hub.clone()
     }
 
+    /// R10.7: records the wrapper's raise node, unless `disposed`.
+    fn record_raise(&self, disposed: &AtomicBool) {
+        record_raise(&self.natives, || disposed.load(Ordering::SeqCst));
+    }
+
+    /// The wrapper's own raise, which a settle queues for a decorator's extra
+    /// predicate (R10.8): one message unless `disposed`, after the raise node
+    /// commits. It captures the hub, the raise node and the flag, never the
+    /// decorator (R17.2).
+    fn raiser(&self, disposed: &Arc<AtomicBool>) -> Callback {
+        let disposed = Arc::clone(disposed);
+        let hub = self.hub.clone();
+        let natives = self.natives.clone();
+        let sender_name = self.sender_name;
+        Arc::new(move || {
+            if !disposed.load(Ordering::SeqCst) {
+                publish_raise(&natives, || {
+                    hub.send(can_execute_changed_message(0, sender_name));
+                });
+            }
+        })
+    }
+
     /// Releases the inner subscription, notifies once, and disposes the hub.
+    /// The final message commits the raise node, which is then dropped with
+    /// its edges kept (R10.9).
     fn close(&self) {
         let subscription = lock(&self.subscription).take();
         drop(subscription);
-        self.hub
-            .send(can_execute_changed_message(0, self.sender_name));
+        publish_raise(&self.natives, || {
+            self.hub
+                .send(can_execute_changed_message(0, self.sender_name));
+        });
+        self.natives.forget(&[CAN_EXECUTE]);
         self.hub.dispose();
     }
 }
@@ -2176,6 +2563,9 @@ pub struct DecoratorCommand<C: Command + Clone> {
     post: Option<Arc<dyn Fn() + Send + Sync>>,
     can_execute_changed: RelayedChangeHub,
     disposed: Arc<AtomicBool>,
+    /// The frame of the extra predicate (R10.8); zero-sized while tracked
+    /// predicates are off.
+    tracking: CommandTracking,
 }
 
 impl<C: Command + Clone> DecoratorCommand<C> {
@@ -2205,6 +2595,16 @@ impl<C: Command + Clone> DecoratorCommand<C> {
     {
         let can_execute_changed =
             RelayedChangeHub::new(inner.can_execute_changed().hub(), "DecoratorCommand");
+        // R10.8: only an extra predicate has a frame.
+        let tracking = CommandTracking::new(
+            "DecoratorCommand",
+            false,
+            if predicate.is_some() {
+                PredicateTracking::default()
+            } else {
+                PredicateTracking::untracked()
+            },
+        );
         Self {
             inner,
             predicate: predicate.map(|p| Arc::new(p) as Arc<dyn Fn() -> bool + Send + Sync>),
@@ -2212,6 +2612,7 @@ impl<C: Command + Clone> DecoratorCommand<C> {
             post: post.map(|p| Arc::new(p) as Arc<dyn Fn() + Send + Sync>),
             can_execute_changed,
             disposed: Arc::new(AtomicBool::new(false)),
+            tracking,
         }
     }
 
@@ -2222,30 +2623,21 @@ impl<C: Command + Clone> DecoratorCommand<C> {
     /// hub, announces the change once on its own hub, and completes that hub.
     /// Subscribers of the inner command receive nothing.
     pub fn dispose(&self) {
-        if !self.disposed.swap(true, Ordering::SeqCst) {
-            self.can_execute_changed.close();
-        }
+        // R5.7, R16.7: refused inside an evaluation frame.
+        let _refused = execution("DecoratorCommand::dispose", || {
+            if !self.disposed.swap(true, Ordering::SeqCst) {
+                // R10.9: the extra predicate's set goes first.
+                self.tracking.release();
+                self.can_execute_changed.close();
+            }
+        });
     }
 
     fn is_disposed(&self) -> bool {
         self.disposed.load(Ordering::SeqCst)
     }
-}
 
-impl<C: Command + Clone> Command for DecoratorCommand<C> {
-    fn can_execute(&self) -> bool {
-        // The inner and extra predicates may dispose the decorator.
-        !self.is_disposed()
-            && evaluate_command_predicate(|| self.inner.can_execute())
-            && self
-                .predicate
-                .as_ref()
-                .map(|predicate| evaluate_command_predicate(|| predicate()))
-                .unwrap_or(true)
-            && !self.is_disposed()
-    }
-
-    fn execute(&self) {
+    fn execute_now(&self) {
         if !self.can_execute() {
             return;
         }
@@ -2275,13 +2667,52 @@ impl<C: Command + Clone> Command for DecoratorCommand<C> {
         }
     }
 
+    /// False for a decorator with no extra predicate, which has no frame
+    /// (R10.8) (tests only).
+    #[cfg(test)]
+    pub(crate) fn is_predicate_tracked(&self) -> bool {
+        self.tracking.is_predicate_tracked()
+    }
+}
+
+impl<C: Command + Clone> Command for DecoratorCommand<C> {
+    /// The extra predicate runs in the decorator's frame; the inner command
+    /// is evaluated untracked, because the decorator forwards its raises
+    /// (R10.8). A call inside a frame records the decorator's raise node
+    /// (R10.7).
+    fn can_execute(&self) -> bool {
+        // The inner and extra predicates may dispose the decorator.
+        let allowed = !self.is_disposed()
+            && evaluate_command_predicate(|| forwarded(|| self.inner.can_execute()))
+            && self
+                .predicate
+                .as_ref()
+                .map(|predicate| {
+                    self.tracking.evaluate(
+                        || self.can_execute_changed.raiser(&self.disposed),
+                        || evaluate_command_predicate(|| predicate()),
+                    )
+                })
+                .unwrap_or(true)
+            && !self.is_disposed();
+        self.can_execute_changed.record_raise(&self.disposed);
+        allowed
+    }
+
+    fn execute(&self) {
+        // R5.7, R16.7: refused inside an evaluation frame, else untracked.
+        let _refused = execution("DecoratorCommand::execute", || self.execute_now());
+    }
+
     /// Returns the inner command's reason, and `None` once the decorator is
-    /// disposed (spec `04-commands.md` §8.2, ADR-0331).
+    /// disposed (spec `04-commands.md` §8.2, ADR-0331). The inner command is
+    /// read untracked (R10.8).
     fn blocked_reason(&self) -> Option<String> {
         if self.is_disposed() {
             return None;
         }
-        let reason = reason_text(|| self.inner.blocked_reason());
+        let reason = reason_text(|| forwarded(|| self.inner.blocked_reason()));
+        self.can_execute_changed.record_raise(&self.disposed);
         // A disposal during the call leaves the decorator inert, with no reason.
         if self.is_disposed() {
             None
@@ -2479,8 +2910,17 @@ impl<C: Command + Clone + 'static> ConfirmationDecoratorCommand<C> {
     }
 
     /// The awaited flow behind [`execute_async`](Self::execute_async) and the
-    /// [`Command::as_async`] entry point.
+    /// [`Command::as_async`] entry point. Inside an evaluation frame, which
+    /// it marks failed, it resolves to the write error and runs nothing;
+    /// otherwise it starts untracked (R5.7, R16.7).
     fn execute_awaitable(&self) -> AsyncValue<VmxResult<()>> {
+        execution("ConfirmationDecoratorCommand::execute_async", || {
+            self.start_awaitable()
+        })
+        .unwrap_or_else(|error| AsyncValue::ready(Err(error)))
+    }
+
+    fn start_awaitable(&self) -> AsyncValue<VmxResult<()>> {
         if self.disposed.load(Ordering::SeqCst) || !self.can_execute() {
             return AsyncValue::ready(Ok(()));
         }
@@ -2514,11 +2954,43 @@ impl<C: Command + Clone + 'static> ConfirmationDecoratorCommand<C> {
     /// announces the change once on its own hub, and completes that hub
     /// (spec §8.4). Subscribers of the inner command receive nothing.
     pub fn dispose(&self) {
+        // R5.7, R16.7: refused inside an evaluation frame.
+        let _refused = execution("ConfirmationDecoratorCommand::dispose", || {
+            self.dispose_now()
+        });
+    }
+
+    /// The disposal that a library operation makes, which is not refused
+    /// (R5.7).
+    pub(crate) fn dispose_now(&self) {
         if !self.disposed.swap(true, Ordering::SeqCst) {
             self.can_execute_changed.close();
             self.errors.dispose();
             self.error_stream.dispose();
         }
+    }
+
+    fn execute_now(&self) {
+        if self.disposed.load(Ordering::SeqCst) || !self.can_execute() {
+            return;
+        }
+        let decision = match catch_unwind(AssertUnwindSafe(|| (self.confirm)())) {
+            Ok(decision) => decision,
+            Err(payload) => {
+                self.publish_error(panic_error(payload.as_ref()));
+                return;
+            }
+        };
+        let command = self.clone();
+        // The inner command never runs inside this call, also when the
+        // confirmation has already settled (spec/04 §8.3.1, ADR-0195).
+        decision.when_settled_off_caller(move |decision| match decision {
+            Ok(confirmed) => command.execute_after(confirmed),
+            Err(panic) => command.publish_error(VmxError::Other(format!(
+                "command panicked: {}",
+                panic.message()
+            ))),
+        });
     }
 
     fn execute_after(&self, confirmed: bool) {
@@ -2544,10 +3016,14 @@ impl<C: Command + Clone + 'static> ConfirmationDecoratorCommand<C> {
 }
 
 impl<C: Command + Clone + 'static> Command for ConfirmationDecoratorCommand<C> {
+    /// The decorator has no predicate and no frame of its own (R10.8); a
+    /// call inside a frame records its raise node (R10.7).
     fn can_execute(&self) -> bool {
-        !self.disposed.load(Ordering::SeqCst)
+        let allowed = !self.disposed.load(Ordering::SeqCst)
             && evaluate_command_predicate(|| self.inner.can_execute())
-            && !self.disposed.load(Ordering::SeqCst)
+            && !self.disposed.load(Ordering::SeqCst);
+        self.can_execute_changed.record_raise(&self.disposed);
+        allowed
     }
 
     /// Returns the inner command's reason, and `None` once the decorator is
@@ -2557,6 +3033,7 @@ impl<C: Command + Clone + 'static> Command for ConfirmationDecoratorCommand<C> {
             return None;
         }
         let reason = reason_text(|| self.inner.blocked_reason());
+        self.can_execute_changed.record_raise(&self.disposed);
         // A disposal during the call leaves the decorator inert, with no reason.
         if self.disposed.load(Ordering::SeqCst) {
             None
@@ -2566,25 +3043,9 @@ impl<C: Command + Clone + 'static> Command for ConfirmationDecoratorCommand<C> {
     }
 
     fn execute(&self) {
-        if self.disposed.load(Ordering::SeqCst) || !self.can_execute() {
-            return;
-        }
-        let decision = match catch_unwind(AssertUnwindSafe(|| (self.confirm)())) {
-            Ok(decision) => decision,
-            Err(payload) => {
-                self.publish_error(panic_error(payload.as_ref()));
-                return;
-            }
-        };
-        let command = self.clone();
-        // The inner command never runs inside this call, also when the
-        // confirmation has already settled (spec/04 §8.3.1, ADR-0195).
-        decision.when_settled_off_caller(move |decision| match decision {
-            Ok(confirmed) => command.execute_after(confirmed),
-            Err(panic) => command.publish_error(VmxError::Other(format!(
-                "command panicked: {}",
-                panic.message()
-            ))),
+        // R5.7, R16.7: refused inside an evaluation frame, else untracked.
+        let _refused = execution("ConfirmationDecoratorCommand::execute", || {
+            self.execute_now();
         });
     }
 
