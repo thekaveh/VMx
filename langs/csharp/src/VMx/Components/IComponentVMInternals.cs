@@ -37,4 +37,7 @@ internal interface IComponentVMInternals
     /// which is the host of its own registrations.
     /// </summary>
     IReactiveHost? DecoratorHost { get; }
+
+    /// <summary>The view-model that a forwarding decorator wraps directly; null for a view-model.</summary>
+    IComponentVM? Wrapped { get; }
 }

@@ -1,6 +1,7 @@
 using System.Reactive.Linq;
 using VMx.Components;
 using VMx.Internal;
+using VMx.Reactive;
 using VMx.Services;
 
 namespace VMx.Messages;
@@ -39,6 +40,8 @@ public static class SubscribeValueExtensions
         ThrowHelper.ThrowIfNull(callback, nameof(callback));
 
         var comparer = equalityComparer ?? EqualityComparer<TValue>.Default;
+        // Before the first read, so that a computed that it reads is memoized and announced (R4.2 f).
+        ReactiveActivation.ActivateSender(source);
         var current = selector(source);
         if (fireImmediately) callback(current, current);
 

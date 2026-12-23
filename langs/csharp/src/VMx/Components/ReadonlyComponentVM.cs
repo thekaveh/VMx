@@ -52,6 +52,10 @@ public sealed class ReadonlyComponentVM<M> : ComponentVMBase, IReadonlyComponent
             vm.NotifyCommitted(nameof(Model));
         });
 
+    /// <summary>The native nodes of this class (R15.1).</summary>
+    private protected override string? NativeNodeOf(string name)
+        => name is nameof(Model) or nameof(ModeledHint) ? name : base.NativeNodeOf(name);
+
     internal ReadonlyComponentVM(ReadonlyComponentVMBuilder<M>.State state)
         : base(state.Name!, state.Hint, state.Hub!, state.Dispatcher!,
             state.OnConstruct, state.OnDestruct, state.Background)

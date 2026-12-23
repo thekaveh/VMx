@@ -1,6 +1,7 @@
 using System.Reactive.Subjects;
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
+using VMx.Reactive;
 
 namespace VMx.Collections;
 
@@ -31,7 +32,7 @@ namespace VMx.Collections;
 /// </para>
 /// </remarks>
 /// <typeparam name="TKey">The key type. It must not be null.</typeparam>
-public sealed class SelectionSet<TKey> : IDisposable where TKey : notnull
+public sealed class SelectionSet<TKey> : IDisposable, INativeNodeSource where TKey : notnull
 {
     private readonly Subject<IReadOnlyList<TKey>> _changes = new();
     private readonly IsolatedObservable<IReadOnlyList<TKey>> _changed;
@@ -53,15 +54,54 @@ public sealed class SelectionSet<TKey> : IDisposable where TKey : notnull
             _changes.CompletesAfterDispose(), captureCompletionFailures: true, captureNextFailures: true);
     }
 
+    // The keys are one native node of registered reactive state (R15.1): Items,
+    // Count and Contains read it. Each operation is one library operation: it is
+    // refused inside an evaluation frame (R5.7), and commits the node before it
+    // emits (R15.2).
+
+    private void TrackKeys()
+    {
+        if (ReactiveGraph.NativeTracking && !_disposed) NativeNodes.Track(this, nameof(Items));
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        if (name is not (nameof(Items) or nameof(Count))) return false;
+        TrackKeys();
+        return true;
+    }
+
+    private TResult Run<TState, TResult>(string operation, TState state, Func<SelectionSet<TKey>, TState, TResult> body)
+        => ReactiveGraph.LibraryOperation(operation, LibraryOperationKind.Publication,
+            (Self: this, State: state, Body: body), static s => s.Body(s.Self, s.State));
+
+    private void Run<TState>(string operation, TState state, Action<SelectionSet<TKey>, TState> body)
+        => ReactiveGraph.LibraryOperation(operation, LibraryOperationKind.Publication,
+            (Self: this, State: state, Body: body), static s => s.Body(s.Self, s.State));
+
     /// <summary>
     /// The selected keys in selection order: a key selected later comes after the keys selected
     /// earlier. Each call returns a new array, so a later change does not alter an array already
     /// returned. After <see cref="Dispose"/> it is empty.
     /// </summary>
-    public IReadOnlyList<TKey> Items => _keys.ToArray();
+    public IReadOnlyList<TKey> Items
+    {
+        get
+        {
+            TrackKeys();
+            return _keys.ToArray();
+        }
+    }
 
     /// <summary>The number of selected keys.</summary>
-    public int Count => _keys.Count;
+    public int Count
+    {
+        get
+        {
+            TrackKeys();
+            return _keys.Count;
+        }
+    }
 
     /// <summary>
     /// Emits the new <see cref="Items"/> once for each operation that changes the keys or their
@@ -72,7 +112,11 @@ public sealed class SelectionSet<TKey> : IDisposable where TKey : notnull
 
     /// <summary>Returns <see langword="true"/> when <paramref name="key"/> is selected.</summary>
     /// <param name="key">The key to test.</param>
-    public bool Contains(TKey key) => _members.Contains(key);
+    public bool Contains(TKey key)
+    {
+        TrackKeys();
+        return _members.Contains(key);
+    }
 
     /// <summary>
     /// Selects <paramref name="key"/>, which goes to the end of the order, and emits when the key
@@ -80,13 +124,13 @@ public sealed class SelectionSet<TKey> : IDisposable where TKey : notnull
     /// <see cref="Dispose"/> it returns <see langword="false"/>.
     /// </summary>
     /// <param name="key">The key to select.</param>
-    public bool Add(TKey key)
+    public bool Add(TKey key) => Run("Add()", key, static (self, added) =>
     {
-        if (_disposed || !_members.Add(key)) return false;
-        _keys.Add(key);
-        Publish();
+        if (self._disposed || !self._members.Add(added)) return false;
+        self._keys.Add(added);
+        self.Publish();
         return true;
-    }
+    });
 
     /// <summary>
     /// Deselects <paramref name="key"/> and emits when the key was selected. Returns
@@ -94,13 +138,13 @@ public sealed class SelectionSet<TKey> : IDisposable where TKey : notnull
     /// <see langword="false"/>.
     /// </summary>
     /// <param name="key">The key to deselect.</param>
-    public bool Remove(TKey key)
+    public bool Remove(TKey key) => Run("Remove()", key, static (self, removed) =>
     {
-        if (_disposed || !_members.Remove(key)) return false;
-        _keys.Remove(key);
-        Publish();
+        if (self._disposed || !self._members.Remove(removed)) return false;
+        self._keys.Remove(removed);
+        self.Publish();
         return true;
-    }
+    });
 
     /// <summary>
     /// Selects <paramref name="key"/> when it is not selected, and deselects it otherwise. Emits once
@@ -108,13 +152,13 @@ public sealed class SelectionSet<TKey> : IDisposable where TKey : notnull
     /// After <see cref="Dispose"/> it returns <see langword="false"/>.
     /// </summary>
     /// <param name="key">The key to toggle.</param>
-    public bool Toggle(TKey key)
+    public bool Toggle(TKey key) => Run("Toggle()", key, static (self, toggled) =>
     {
-        if (_disposed) return false;
-        if (_members.Contains(key)) Remove(key);
-        else Add(key);
-        return _members.Contains(key);
-    }
+        if (self._disposed) return false;
+        if (self._members.Contains(toggled)) self.Remove(toggled);
+        else self.Add(toggled);
+        return self._members.Contains(toggled);
+    });
 
     /// <summary>
     /// Selects each key in <paramref name="keys"/> that is not yet selected, in the order given, and
@@ -123,7 +167,9 @@ public sealed class SelectionSet<TKey> : IDisposable where TKey : notnull
     /// </summary>
     /// <param name="keys">The keys to select.</param>
     /// <exception cref="ArgumentNullException"><paramref name="keys"/> is null.</exception>
-    public void AddRange(IEnumerable<TKey> keys)
+    public void AddRange(IEnumerable<TKey> keys) => Run("AddRange()", keys, static (self, added) => self.AddKeys(added));
+
+    private void AddKeys(IEnumerable<TKey> keys)
     {
         if (_disposed) return;
         ThrowHelper.ThrowIfNull(keys, nameof(keys));
@@ -150,7 +196,9 @@ public sealed class SelectionSet<TKey> : IDisposable where TKey : notnull
     /// </summary>
     /// <param name="keys">The new selection, in order.</param>
     /// <exception cref="ArgumentNullException"><paramref name="keys"/> is null.</exception>
-    public void Replace(IEnumerable<TKey> keys)
+    public void Replace(IEnumerable<TKey> keys) => Run("Replace()", keys, static (self, next) => self.ReplaceKeys(next));
+
+    private void ReplaceKeys(IEnumerable<TKey> keys)
     {
         if (_disposed) return;
         ThrowHelper.ThrowIfNull(keys, nameof(keys));
@@ -180,7 +228,9 @@ public sealed class SelectionSet<TKey> : IDisposable where TKey : notnull
     /// </summary>
     /// <param name="keep">Returns <see langword="true"/> for a key that stays selected.</param>
     /// <exception cref="ArgumentNullException"><paramref name="keep"/> is null.</exception>
-    public void Retain(Func<TKey, bool> keep)
+    public void Retain(Func<TKey, bool> keep) => Run("Retain()", keep, static (self, kept) => self.RetainKeys(kept));
+
+    private void RetainKeys(Func<TKey, bool> keep)
     {
         if (_disposed) return;
         ThrowHelper.ThrowIfNull(keep, nameof(keep));
@@ -202,24 +252,32 @@ public sealed class SelectionSet<TKey> : IDisposable where TKey : notnull
     /// Deselects every key and emits the empty <see cref="Items"/> when any key was selected. After
     /// <see cref="Dispose"/> it does nothing.
     /// </summary>
-    public void Clear()
+    public void Clear() => Run("Clear()", 0, static (self, _) =>
     {
-        if (_disposed || _keys.Count == 0) return;
-        _keys.Clear();
-        _members.Clear();
-        Publish();
-    }
+        if (self._disposed || self._keys.Count == 0) return;
+        self._keys.Clear();
+        self._members.Clear();
+        self.Publish();
+    });
 
     /// <summary>
     /// Empties the set without emitting and completes <see cref="Changed"/>. Every step runs, and the
     /// first failure of a completion subscriber is rethrown. A second call does nothing.
     /// </summary>
-    public void Dispose()
+    public void Dispose() => Run("Dispose()", 0, static (self, _) => self.DisposeCore());
+
+    private void DisposeCore()
     {
         if (_disposed) return;
         _disposed = true;
+        var emptied = _keys.Count > 0;
         _keys.Clear();
         _members.Clear();
+        if (ReactiveGraph.NativeTracking)
+        {
+            if (emptied) NativeNodes.Commit(this, nameof(Items));
+            NativeNodes.Drop(this);
+        }
         _pending.Clear();
 
         // A throwing step must not skip a later one, so every step runs and the first failure
@@ -233,7 +291,12 @@ public sealed class SelectionSet<TKey> : IDisposable where TKey : notnull
 
     // Emits the new Items for one effective operation. The value is a snapshot taken now, so a
     // value queued behind a re-entrant change still shows the state of its own operation.
-    private void Publish() => Emit(_keys.ToArray())?.Throw();
+    // A re-entrant change commits its native node here too, before its value waits.
+    private void Publish()
+    {
+        if (ReactiveGraph.NativeTracking) NativeNodes.Commit(this, nameof(Items));
+        Emit(_keys.ToArray())?.Throw();
+    }
 
     // Delivers value after the changes already being delivered. A subscriber that changes the set
     // re-entrantly queues its change behind this one. A throwing subscriber does not drop later

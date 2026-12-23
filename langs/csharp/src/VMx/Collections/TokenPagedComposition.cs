@@ -7,6 +7,7 @@ using VMx.Commands;
 using VMx.Components;
 using VMx.Internal;
 using VMx.Lifecycle;
+using VMx.Reactive;
 
 namespace VMx.Collections;
 
@@ -28,8 +29,13 @@ public sealed record TokenPage<TVM, TToken>(IReadOnlyList<TVM> Items, TToken? Ne
 public sealed class TokenPagedComposition<TVM, TToken> :
     INotifyCollectionChanged,
     INotifyPropertyChanged,
-    IDisposable
+    IDisposable,
+    INativeNodeSource
 {
+    // The announced properties, in order. Each is a native node of registered
+    // reactive state (R15.1).
+    private static readonly string[] s_properties = [nameof(Items), nameof(CurrentToken), nameof(HasMore)];
+
     private readonly Func<TToken?, Task<TokenPage<TVM, TToken>>> _fetchNext;
     private readonly bool _autoConstructOnAdd;
     private readonly Func<IReadOnlyList<TVM>, IReadOnlyList<TVM>, bool> _pagesEqual;
@@ -85,11 +91,24 @@ public sealed class TokenPagedComposition<TVM, TToken> :
             .Build();
     }
 
+    private void TrackNative(string name)
+    {
+        if (ReactiveGraph.NativeTracking && IsLive()) NativeNodes.Track(this, name);
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        if (Array.IndexOf(s_properties, name) < 0) return false;
+        TrackNative(name);
+        return true;
+    }
+
     /// <summary>Accumulated items loaded so far.</summary>
     public IReadOnlyList<TVM> Items
     {
         get
         {
+            TrackNative(nameof(Items));
             lock (_gate)
             {
                 return _items.ToArray();
@@ -102,6 +121,7 @@ public sealed class TokenPagedComposition<TVM, TToken> :
     {
         get
         {
+            TrackNative(nameof(CurrentToken));
             lock (_gate)
             {
                 return _currentToken;
@@ -114,6 +134,7 @@ public sealed class TokenPagedComposition<TVM, TToken> :
     {
         get
         {
+            TrackNative(nameof(HasMore));
             lock (_gate)
             {
                 return HasMoreLocked();
@@ -181,10 +202,7 @@ public sealed class TokenPagedComposition<TVM, TToken> :
         }
         // A page with no items mutates nothing, so it publishes no Reset; the
         // property notifications and the command signal still follow (spec/21 §6.2, ADR-0287).
-        if (additions.Length == 0)
-            NotifyPropertiesIfLive()?.Throw();
-        else
-            NotifyResetIfLive();
+        Publish(reset: additions.Length > 0);
     }
 
     private async Task RefreshAsync()
@@ -265,7 +283,7 @@ public sealed class TokenPagedComposition<TVM, TToken> :
         {
             try
             {
-                NotifyPropertiesIfLive()?.Throw();
+                Publish(reset: false);
             }
             finally
             {
@@ -276,7 +294,7 @@ public sealed class TokenPagedComposition<TVM, TToken> :
         {
             try
             {
-                NotifyResetIfLive();
+                Publish(reset: true);
             }
             finally
             {
@@ -325,6 +343,19 @@ public sealed class TokenPagedComposition<TVM, TToken> :
         }
     }
 
+    // Publishes a committed page as one library operation (R15.2): the native
+    // nodes commit outside the lock and before the first delivery. The load
+    // reports through its command's task, so a failure of an observer of a
+    // dependent does not fail it.
+    private void Publish(bool reset)
+        => ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Publication, (Self: this, Reset: reset),
+            static s =>
+            {
+                if (ReactiveGraph.NativeTracking) NativeNodes.Commit(s.Self, s_properties);
+                if (s.Reset) s.Self.NotifyResetIfLive();
+                else s.Self.NotifyPropertiesIfLive()?.Throw();
+            }, streamFed: true);
+
     // Each step runs every handler it reaches, even when one throws, so a failing
     // subscriber skips no later step (spec/21 §6.2, ADR-0239, ADR-0220 rule 1). The
     // first failure is rethrown after the last step (ADR-0191 rule 5).
@@ -343,7 +374,7 @@ public sealed class TokenPagedComposition<TVM, TToken> :
     private ExceptionDispatchInfo? NotifyPropertiesIfLive()
     {
         ExceptionDispatchInfo? firstFailure = null;
-        foreach (var name in new[] { nameof(Items), nameof(CurrentToken), nameof(HasMore) })
+        foreach (var name in s_properties)
         {
             if (!IsLive()) return firstFailure;
             ExceptionDispatchInfo? failure = FanOut.Raise(
@@ -403,6 +434,10 @@ public sealed class TokenPagedComposition<TVM, TToken> :
 
     /// <inheritdoc/>
     public void Dispose()
+        => ReactiveGraph.LibraryOperation("Dispose()", LibraryOperationKind.Publication, this,
+            static self => self.DisposeCore());
+
+    private void DisposeCore()
     {
         TVM[] held;
         lock (_gate)
@@ -411,6 +446,7 @@ public sealed class TokenPagedComposition<TVM, TToken> :
             _disposed = true;
             held = _items.ToArray();
         }
+        if (ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
         try
         {
             // Best-effort teardown: a throwing command dispose must not skip the

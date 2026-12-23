@@ -22,7 +22,7 @@ internal enum LibraryOperationKind
     Mutation,
 
     /// <summary>
-    /// A mutation inside an open container batch. Its commits keep reads fresh
+    /// A mutation inside an open batch of a container or a list. Its commits keep reads fresh
     /// and settle when the batch closes, or with a write that settles before.
     /// </summary>
     Batched,
@@ -35,15 +35,17 @@ internal enum LibraryOperationKind
     Publication,
 }
 
-// Native nodes and library operations (proposal phase 3a, internal until #2168):
+// Native nodes and library operations (proposal phases 3a and 3b, internal until #2168):
 // the switch, the library-operation and publication primitives, the publication
 // hold and the native commits (R5.7, R5.8, R9.8, R15.1, R15.2, R16.7).
 internal static partial class ReactiveGraph
 {
     /// <summary>
     /// The internal switch of native tracking (proposal §7.1): off by default.
-    /// While it is off, the view-model classes behave as before and reach
-    /// nothing below. Until #2168 turns it on, only tests do.
+    /// While it is off, the library classes behave as before and reach
+    /// nothing below, except that a helper call or a local raise of a name that
+    /// <see cref="Read{T}"/> follows is a publication (R15.3). Until #2168 turns
+    /// it on, only tests do.
     /// </summary>
     private static bool s_nativeTracking;
 
@@ -72,6 +74,12 @@ internal static partial class ReactiveGraph
         get => s_nativeTracking;
         set => s_nativeTracking = value;
     }
+
+    /// <summary>
+    /// True when a helper call or a local raise of a view-model has something
+    /// to commit: native tracking is on, or a frame follows an announced name (R15.3).
+    /// </summary>
+    internal static bool TracksSends => s_nativeTracking || AnnouncementNodes.InUse;
 
     /// <summary>True while a frame records reads on this thread (R5.1).</summary>
     internal static bool IsTracking => t_tracker is not null;

@@ -1013,6 +1013,19 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
     private protected override IEnumerable<IComponentVM> ReactiveChildren()
         => _children?.ToArray() ?? [];
 
+    /// <summary>
+    /// The native nodes of this class (R15.1). A getter that reads more than
+    /// one node, such as <see cref="IsFirst"/>, records the others itself.
+    /// </summary>
+    private protected override string? NativeNodeOf(string name)
+        => name switch
+        {
+            nameof(HierarchicalParent) or nameof(IsRoot) or nameof(IsFirst) or nameof(IsLast) => nameof(HierarchicalParent),
+            nameof(Children) or nameof(IsLeaf) => nameof(Children),
+            nameof(Path) or nameof(Depth) => nameof(Path),
+            _ => base.NativeNodeOf(name),
+        };
+
     private ReadOnlyCollection<TVM> BuildPath()
     {
         var chain = new List<TVM>();

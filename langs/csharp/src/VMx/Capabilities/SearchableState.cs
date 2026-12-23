@@ -4,6 +4,7 @@ using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
+using VMx.Reactive;
 
 namespace VMx.Capabilities;
 
@@ -12,7 +13,7 @@ namespace VMx.Capabilities;
 /// a debounced filter. See spec/06-composite-vm.md §Search / filter and
 /// ADR-0014.
 /// </summary>
-public sealed class SearchableState<TItem> : ISearchable, IDisposable
+public sealed class SearchableState<TItem> : ISearchable, IDisposable, INativeNodeSource
 {
     private readonly Func<IEnumerable<TItem>> _itemsSource;
     private readonly Func<TItem, string, bool> _predicate;
@@ -65,36 +66,12 @@ public sealed class SearchableState<TItem> : ISearchable, IDisposable
                 .Catch<string, Exception>(_ => Observable.Empty<string>());
         var recomputeStream = debouncedTerm.Merge(forceFilter).Merge(sourceFilter);
 
-        _subscription = recomputeStream.Subscribe(term =>
-        {
-            // The debounce runs on DefaultScheduler; Dispose() can dispose
-            // _filteredSubject while a recompute is between ApplyFilter and
-            // OnNext (subscription disposal does not wait for an in-flight
-            // callback on another thread). Post-dispose Subject.OnNext throws
-            // ObjectDisposedException, so drop that fault — a disposed searchable
-            // has no observers to notify (mirrors AsyncRelayCommand.EmitError).
-            // A failing predicate or item supplier stops this recompute only:
-            // Filtered keeps its last snapshot and the failure is discarded, so
-            // it never reaches the term setter, Search() or the debounce timer
-            // (spec/03 §3.6 and spec/06 §8.2, ADR-0191).
-            List<TItem> snapshot;
-            try
-            {
-                snapshot = ApplyFilter(term);
-            }
-            catch
-            {
-                return;
-            }
-
-            try
-            {
-                _filteredSubject.OnNext(snapshot);
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-        });
+        // A recompute runs untracked and holds the drain until Filtered has
+        // delivered (R5.8, R15.2). It can come from the debounce or the source
+        // signal, so a failure of the drain does not reach them.
+        _subscription = recomputeStream.Subscribe(term => ReactiveGraph.LibraryOperation(
+            null, LibraryOperationKind.Publication, (Self: this, Term: term),
+            static s => s.Self.Recompute(s.Term), streamFed: true));
 
         // Close the initial snapshot/attach gap. No caller can observe the
         // constructor-only first value, while a signal arriving after the
@@ -109,24 +86,81 @@ public sealed class SearchableState<TItem> : ISearchable, IDisposable
             }
             catch
             {
-                try { Dispose(); } catch { /* keep the original failure (ADR-0224 rule 3) */ }
+                // Not Dispose(), which is refused inside an evaluation frame (R5.7).
+                try { DisposeCore(); } catch { /* keep the original failure (ADR-0224 rule 3) */ }
                 throw;
             }
         }
     }
 
+    private void Recompute(string term)
+    {
+        // The debounce runs on DefaultScheduler; Dispose() can dispose
+        // _filteredSubject while a recompute is between ApplyFilter and
+        // OnNext (subscription disposal does not wait for an in-flight
+        // callback on another thread). Post-dispose Subject.OnNext throws
+        // ObjectDisposedException, so drop that fault — a disposed searchable
+        // has no observers to notify (mirrors AsyncRelayCommand.EmitError).
+        // A failing predicate or item supplier stops this recompute only:
+        // Filtered keeps its last snapshot and the failure is discarded, so
+        // it never reaches the term setter, Search() or the debounce timer
+        // (spec/03 §3.6 and spec/06 §8.2, ADR-0191).
+        List<TItem> snapshot;
+        try
+        {
+            snapshot = ApplyFilter(term);
+        }
+        catch
+        {
+            return;
+        }
+
+        try
+        {
+            _filteredSubject.OnNext(snapshot);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    // SearchTerm is a native node of registered reactive state (R15.1).
+    // Filtered is a stream, not a node.
+
+    private void TrackTerm()
+    {
+        if (ReactiveGraph.NativeTracking && !_disposed) NativeNodes.Track(this, nameof(SearchTerm));
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        if (name is not nameof(SearchTerm)) return false;
+        TrackTerm();
+        return true;
+    }
+
     /// <inheritdoc/>
     public string SearchTerm
     {
-        get => _disposed ? string.Empty : _termSubject.Value;
-        set
+        get
         {
-            if (_disposed) return;
-            // Spec wording is "emission on a new value" — guard against no-op
-            // re-sets so debounce + recompute don't fire when nothing changed.
-            if (string.Equals(_termSubject.Value, value, StringComparison.Ordinal)) return;
-            _termSubject.OnNext(value);
+            TrackTerm();
+            return _disposed ? string.Empty : _termSubject.Value;
         }
+        // R5.7, R15.2: one library operation, with the recompute that it causes.
+        set => ReactiveGraph.LibraryOperation("SearchTerm assignment", LibraryOperationKind.Publication,
+            (Self: this, Value: value), static s => s.Self.SetTerm(s.Value));
+    }
+
+    private void SetTerm(string value)
+    {
+        if (_disposed) return;
+        // Spec wording is "emission on a new value" — guard against no-op
+        // re-sets so debounce + recompute don't fire when nothing changed.
+        if (string.Equals(_termSubject.Value, value, StringComparison.Ordinal)) return;
+        // Committed here, because the subject stores the term and delivers it in one call.
+        if (ReactiveGraph.NativeTracking) NativeNodes.Commit(this, nameof(SearchTerm));
+        _termSubject.OnNext(value);
     }
 
     /// <summary>Observable of the current filtered snapshot. A subscriber that
@@ -139,10 +173,10 @@ public sealed class SearchableState<TItem> : ISearchable, IDisposable
 
     /// <inheritdoc/>
     public void Search()
-    {
-        if (_disposed) return;
-        _forceSearchSubject.OnNext(Unit.Default);
-    }
+        => ReactiveGraph.LibraryOperation("Search()", LibraryOperationKind.Publication, this, static self =>
+        {
+            if (!self._disposed) self._forceSearchSubject.OnNext(Unit.Default);
+        });
 
     private List<TItem> ApplyFilter(string term)
     {
@@ -155,9 +189,19 @@ public sealed class SearchableState<TItem> : ISearchable, IDisposable
 
     /// <summary>Completes <see cref="Filtered"/> and tears down internal subscriptions.</summary>
     public void Dispose()
+        => ReactiveGraph.LibraryOperation("Dispose()", LibraryOperationKind.Publication, this,
+            static self => self.DisposeCore());
+
+    private void DisposeCore()
     {
         if (_disposed) return;
         _disposed = true;
+        if (ReactiveGraph.NativeTracking)
+        {
+            // The term reads empty from here.
+            if (!string.IsNullOrEmpty(_termSubject.Value)) NativeNodes.Commit(this, nameof(SearchTerm));
+            NativeNodes.Drop(this);
+        }
         // Best-effort teardown: a throwing completion observer must not skip the
         // remaining subjects. Run every step, then rethrow the first failure.
         ExceptionDispatchInfo? firstError = null;

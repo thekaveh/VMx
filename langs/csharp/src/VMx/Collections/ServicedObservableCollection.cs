@@ -1,9 +1,11 @@
+using System.Collections;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
 using VMx.Messages;
+using VMx.Reactive;
 using VMx.Services;
 
 namespace VMx.Collections;
@@ -21,7 +23,8 @@ namespace VMx.Collections;
 /// See spec/21-collections.md §2, ADR-0024, and ADR-0096.
 /// </summary>
 /// <typeparam name="T">Element type.</typeparam>
-public class ServicedObservableCollection<T> : ObservableCollection<T>, IObservableMembershipSource<T>
+public class ServicedObservableCollection<T> : ObservableCollection<T>, IObservableMembershipSource<T>,
+    IList<T>, IReadOnlyList<T>, INativeNodeSource
 {
     private readonly IMessageHub? _hub;
 
@@ -128,6 +131,17 @@ public class ServicedObservableCollection<T> : ObservableCollection<T>, IObserva
     /// </remarks>
     protected override void OnPropertyChanged(PropertyChangedEventArgs e)
     {
+        // A mutation is refused inside an evaluation frame, so a raise there is a
+        // subclass's own and commits nothing (R16.7).
+        if (ReactiveGraph.NativeTracking && _mutationDepth > 0 && CanChangeItemsItself && !ReactiveGraph.InEvaluation &&
+            e.PropertyName is nameof(Count) or "Item[]")
+            CommitContents();
+        ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Call, (Self: this, Args: e),
+            static s => s.Self.RaisePropertyChanged(s.Args));
+    }
+
+    private void RaisePropertyChanged(PropertyChangedEventArgs e)
+    {
         PropertyChangedEventHandler? handler;
         lock (_localHandlers) handler = _propertyChanged;
         if (_mutationDepth == 0)
@@ -144,6 +158,94 @@ public class ServicedObservableCollection<T> : ObservableCollection<T>, IObserva
         _propertyFailure = outerFailure ?? failure;
     }
 
+    // ── Native node (R15.1) ─────────────────────────────────────────────────
+    // The contents are one native node of registered reactive state. Collection<T>
+    // declares Count, the indexer and GetEnumerator() non-virtual, and a `new`
+    // member would be public API, so only the interface implementations below
+    // record a read. Snapshot() and LINQ read through them. A read through the
+    // concrete type or a base class is not tracked (#2168).
+
+    private protected void TrackContents()
+    {
+        if (ReactiveGraph.NativeTracking) NativeNodes.Track(this, nameof(Count));
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        if (name is not (nameof(Count) or "Item[]")) return false;
+        TrackContents();
+        return true;
+    }
+
+    int ICollection<T>.Count => TrackedCount;
+
+    int IReadOnlyCollection<T>.Count => TrackedCount;
+
+    private int TrackedCount
+    {
+        get
+        {
+            TrackContents();
+            return Count;
+        }
+    }
+
+    T IList<T>.this[int index]
+    {
+        get => TrackedItem(index);
+        set => this[index] = value;
+    }
+
+    T IReadOnlyList<T>.this[int index] => TrackedItem(index);
+
+    private T TrackedItem(int index)
+    {
+        TrackContents();
+        return this[index];
+    }
+
+    bool ICollection<T>.Contains(T item)
+    {
+        TrackContents();
+        return Contains(item);
+    }
+
+    void ICollection<T>.CopyTo(T[] array, int arrayIndex)
+    {
+        TrackContents();
+        CopyTo(array, arrayIndex);
+    }
+
+    int IList<T>.IndexOf(T item)
+    {
+        TrackContents();
+        return IndexOf(item);
+    }
+
+    IEnumerator<T> IEnumerable<T>.GetEnumerator() => TrackedEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => TrackedEnumerator();
+
+    private IEnumerator<T> TrackedEnumerator()
+    {
+        TrackContents();
+        return GetEnumerator();
+    }
+
+    // R15.2: the publication points of the contents. In this class and the keyed
+    // one only a mutation changes the items, so it commits once, right where the
+    // change is stored. A subclass can also change Items itself, in an override
+    // or a handler of any raise, and can keep raises back. So its contents commit
+    // where they are raised: at each Count and Item[] raise of a mutation and at
+    // each CollectionChanged, which is one write. A repeated commit evaluates a
+    // dependent again only when an observer read it, or wrote state, in between;
+    // after such a write, a dependent whose value is new each time is announced again.
+    // The Count and Item[] raises that a subclass makes outside a mutation commit
+    // nothing: its CollectionChanged publishes the change once.
+    private protected virtual bool CanChangeItemsItself => GetType() != typeof(ServicedObservableCollection<T>);
+
+    private void CommitContents() => NativeNodes.Commit(this, nameof(Count));
+
     // Closes one mutation. When the outermost mutation ends, a held-back
     // PropertyChanged failure that no OnCollectionChanged rethrew is returned.
     private ExceptionDispatchInfo? EndMutation()
@@ -154,13 +256,22 @@ public class ServicedObservableCollection<T> : ObservableCollection<T>, IObserva
         return leftover;
     }
 
+    // Runs one mutation as one library operation: with an operation name it is
+    // refused inside an evaluation frame before anything changes (R5.7), and it
+    // settles once, after the local events and the hub message (R15.2).
+    private void Mutate<TState>(string? operation, TState state, Action<ServicedObservableCollection<T>, TState> body)
+        => ReactiveGraph.LibraryOperation(operation, LibraryOperationKind.Publication,
+            (Self: this, State: state, Body: body), static s => s.Self.RunMutation(s.State, s.Body));
+
     // Runs one mutation as one scope (#1430, COL-072). The scope counts the
     // mutation, runs the body and closes it in finally. A held PropertyChanged
     // failure is rethrown only after a normal exit, so a body that throws keeps
     // its own exception. The body is a static lambda that gets the collection and
     // a state value, so a mutation allocates no closure.
-    private void Mutate<TState>(TState state, Action<ServicedObservableCollection<T>, TState> body)
+    private void RunMutation<TState>(TState state, Action<ServicedObservableCollection<T>, TState> body)
     {
+        // The commit only marks, and no user code runs between it and the change.
+        if (ReactiveGraph.NativeTracking && !CanChangeItemsItself) CommitContents();
         _mutationDepth++;
         ExceptionDispatchInfo? leftover;
         try
@@ -176,7 +287,7 @@ public class ServicedObservableCollection<T> : ObservableCollection<T>, IObserva
 
     // Raises Count, Item[] and one Reset as one mutation (ReplaceAll).
     private protected void RaiseResetNotifications() =>
-        Mutate(0, static (self, _) =>
+        Mutate(null, 0, static (self, _) =>
         {
             self.OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
             self.OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
@@ -210,7 +321,12 @@ public class ServicedObservableCollection<T> : ObservableCollection<T>, IObserva
     public virtual void ReplaceAll(IEnumerable<T> items)
     {
         ThrowHelper.ThrowIfNull(items, nameof(items));
+        ReactiveGraph.LibraryOperation("ReplaceAll()", LibraryOperationKind.Publication, (Self: this, Items: items),
+            static s => s.Self.ReplaceContents(s.Items));
+    }
 
+    private void ReplaceContents(IEnumerable<T> items)
+    {
         T[] snapshot = items.ToArray();
         if (Count == 0 && snapshot.Length == 0) return;
 
@@ -222,33 +338,35 @@ public class ServicedObservableCollection<T> : ObservableCollection<T>, IObserva
 
     /// <inheritdoc/>
     protected override void InsertItem(int index, T item) =>
-        Mutate((Index: index, Item: item), static (self, s) => self.BaseInsertItem(s.Index, s.Item));
+        Mutate("InsertItem()", (Index: index, Item: item), static (self, s) => self.BaseInsertItem(s.Index, s.Item));
 
     /// <inheritdoc/>
     protected override void RemoveItem(int index) =>
-        Mutate(index, static (self, i) => self.BaseRemoveItem(i));
+        Mutate("RemoveItem()", index, static (self, i) => self.BaseRemoveItem(i));
 
     /// <inheritdoc/>
     protected override void SetItem(int index, T item) =>
-        Mutate((Index: index, Item: item), static (self, s) => self.BaseSetItem(s.Index, s.Item));
+        Mutate("SetItem()", (Index: index, Item: item), static (self, s) => self.BaseSetItem(s.Index, s.Item));
 
     /// <inheritdoc/>
     protected override void ClearItems()
     {
+        ReactiveGraph.RefuseInFrame("ClearItems()");
         if (Count == 0) return;
-        Mutate(0, static (self, _) => self.BaseClearItems());
+        Mutate(null, 0, static (self, _) => self.BaseClearItems());
     }
 
     /// <inheritdoc/>
     protected override void MoveItem(int oldIndex, int newIndex)
     {
+        ReactiveGraph.RefuseInFrame("MoveItem()");
         if ((uint)oldIndex >= (uint)Count)
             throw new ArgumentOutOfRangeException(nameof(oldIndex));
         if ((uint)newIndex >= (uint)Count)
             throw new ArgumentOutOfRangeException(nameof(newIndex));
         if (oldIndex == newIndex) return;
 
-        Mutate((OldIndex: oldIndex, NewIndex: newIndex),
+        Mutate(null, (OldIndex: oldIndex, NewIndex: newIndex),
             static (self, s) => self.BaseMoveItem(s.OldIndex, s.NewIndex));
     }
 
@@ -265,6 +383,31 @@ public class ServicedObservableCollection<T> : ObservableCollection<T>, IObserva
 
     /// <inheritdoc/>
     protected override void OnCollectionChanged(NotifyCollectionChangedEventArgs e)
+    {
+        if (ReactiveGraph.NativeTracking && CanChangeItemsItself) PublishChange(e);
+        else DeliverCollectionChanged(e);
+    }
+
+    // The CollectionChanged raise of a subclass as one publication of the
+    // contents. Inside an evaluation frame it commits nothing and is reported
+    // (R16.7).
+    private void PublishChange(NotifyCollectionChangedEventArgs e)
+    {
+        if (ReactiveGraph.InEvaluation)
+        {
+            ReactiveGraph.DiscardStreamFed(new ReactiveWriteException(
+                $"A change of a {ReactiveRegistration.ClassNameOf(this)} inside an evaluation frame commits no native node"));
+            DeliverCollectionChanged(e);
+            return;
+        }
+        ReactiveGraph.RunOperation(null, LibraryOperationKind.Publication, (Self: this, Args: e), static s =>
+        {
+            s.Self.CommitContents();
+            s.Self.DeliverCollectionChanged(s.Args);
+        });
+    }
+
+    private void DeliverCollectionChanged(NotifyCollectionChangedEventArgs e)
     {
         // 1. Raise the standard local event first. A throwing local handler
         //    stops neither the later handlers nor the hub message for the
@@ -292,6 +435,8 @@ public class ServicedObservableCollection<T> : ObservableCollection<T>, IObserva
         // 2. Publish to hub (if present).
         if (_hub is not null)
         {
+            // R9.8: the collection is the producer.
+            if (ReactiveGraph.NativeTracking) ReactiveGraph.FlushProducer(this);
             FirstFailure.Capture(
                 ref firstFailure,
                 (Owner: this, Hub: _hub, Args: e),

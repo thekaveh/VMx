@@ -25,6 +25,9 @@ internal sealed class AggregateParent(ComponentVMBase owner, IAggregateSlots slo
         for (var slot = 0; slot < count; slot++) owner.CommitNative(s_slotNames[slot]);
     }
 
+    /// <summary>True when <paramref name="name"/> is one of the aggregate's <paramref name="count"/> slots (R15.1).</summary>
+    internal static bool IsSlot(string name, int count) => Array.IndexOf(s_slotNames, name, 0, count) >= 0;
+
     public IParentCompositeVM? OwnerParent => owner.GetParent();
     public bool SupportsChildSelection => false;
     public IComponentVM? CurrentChild => null;

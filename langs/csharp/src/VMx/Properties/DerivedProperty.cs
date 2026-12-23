@@ -3,6 +3,7 @@ using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
+using VMx.Reactive;
 
 namespace VMx.Properties;
 
@@ -10,7 +11,7 @@ namespace VMx.Properties;
 /// A read-only-or-read-write value computed from one or more source observables
 /// via a pure transform. See spec/15-derived-properties.md and ADR-0011.
 /// </summary>
-public sealed class DerivedProperty<TValue> : IDisposable
+public sealed class DerivedProperty<TValue> : IDisposable, INativeNodeSource
 {
     private readonly Subject<TValue> _changes = new();
     private readonly IsolatedObservable<TValue> _valueChanged;
@@ -35,8 +36,16 @@ public sealed class DerivedProperty<TValue> : IDisposable
         _canSet = canSet;
         _setAction = setAction;
         _valueChanged = new IsolatedObservable<TValue>(_changes.CompletesAfterDispose(), captureCompletionFailures: true);
-        _subscription = computations.Subscribe(OnCompute, OnSourceError);
+        _subscription = computations.Subscribe(Recompute, OnSourceError);
     }
+
+    // Value is a native node of registered reactive state (R15.1). A recompute
+    // is one library operation, which commits the node before it delivers
+    // (R15.2). A source causes it, so a failure of an observer of a dependent
+    // never reaches that source or detaches this subscription.
+    private void Recompute(Func<TValue> compute)
+        => ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Publication, (Self: this, Compute: compute),
+            static s => s.Self.OnCompute(s.Compute), streamFed: true);
 
     // A failing transform stops that one recompute: the last value stays, nothing
     // is published, and the subscription stays (spec/15 §4.2). The failure takes
@@ -67,6 +76,7 @@ public sealed class DerivedProperty<TValue> : IDisposable
         {
             _value = v;
             _hasValue = true;
+            CommitValue();
             return;
         }
         // _value is non-null here: _hasValue is true so OnNext has stored a prior emission.
@@ -75,7 +85,25 @@ public sealed class DerivedProperty<TValue> : IDisposable
         // failing one never reaches the source or detaches this subscription
         // (spec/03 §3.6, ADR-0191).
         _value = v;
+        CommitValue();
         _changes.OnNext(v);
+    }
+
+    private void CommitValue()
+    {
+        if (ReactiveGraph.NativeTracking) NativeNodes.Commit(this, nameof(Value));
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        if (name is not nameof(Value)) return false;
+        TrackValue();
+        return true;
+    }
+
+    private void TrackValue()
+    {
+        if (ReactiveGraph.NativeTracking && !_disposed) NativeNodes.Track(this, nameof(Value));
     }
 
     /// <summary>Current value. Requires at least one source emission to have occurred.</summary>
@@ -83,6 +111,8 @@ public sealed class DerivedProperty<TValue> : IDisposable
     {
         get
         {
+            // Also while there is no value: the first one then evaluates the reader again.
+            TrackValue();
             if (!_hasValue)
                 throw new InvalidOperationException("Derived property has no value yet — no source has emitted.");
             return _value!;
@@ -101,17 +131,25 @@ public sealed class DerivedProperty<TValue> : IDisposable
     /// <summary>Invokes the write-back action with <paramref name="value"/>.
     /// Raises if <see cref="CanSet"/> returns false.</summary>
     public void SetValue(TValue value)
-    {
-        if (!CanSet(value))
-            throw new InvalidOperationException("CanSet returned false for the given value.");
-        _setAction?.Invoke(value);
-    }
+        // The write-back action is user code, so its writes deliver as they happen (R15.2).
+        => ReactiveGraph.LibraryOperation("SetValue()", LibraryOperationKind.Mutation, (Self: this, Value: value),
+            static s =>
+            {
+                if (!s.Self.CanSet(s.Value))
+                    throw new InvalidOperationException("CanSet returned false for the given value.");
+                s.Self._setAction?.Invoke(s.Value);
+            });
 
     /// <summary>Tears down source subscriptions and completes <see cref="ValueChanged"/>.</summary>
     public void Dispose()
+        => ReactiveGraph.LibraryOperation("Dispose()", LibraryOperationKind.Publication, this,
+            static self => self.DisposeCore());
+
+    private void DisposeCore()
     {
         if (_disposed) return;
         _disposed = true;
+        if (ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
         // Best-effort teardown: a throwing completion observer must not skip
         // the later completion observers or disposing the subject. Run every
         // step, then rethrow the first failure.

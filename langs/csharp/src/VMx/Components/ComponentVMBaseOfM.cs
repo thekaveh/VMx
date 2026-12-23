@@ -49,6 +49,10 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
             vm.NotifyCommitted(nameof(ComponentVM<M>.Model));
         });
 
+    /// <summary>The native nodes of this class (R15.1).</summary>
+    private protected override string? NativeNodeOf(string name)
+        => name is "Model" or nameof(ModeledHint) ? name : base.NativeNodeOf(name);
+
     /// <summary>
     /// Protected model getter/setter used by concrete subclasses.
     /// </summary>

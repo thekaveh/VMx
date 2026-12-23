@@ -144,6 +144,10 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
     /// <inheritdoc/>
     public override ViewModelType Type => ViewModelType.Component;
 
+    /// <summary>The native nodes of this class (R15.1).</summary>
+    private protected override string? NativeNodeOf(string name)
+        => name is nameof(State) ? name : base.NativeNodeOf(name);
+
     /// <summary>Gets the current immutable presentation snapshot.</summary>
     public AsyncResourceState<T> State
     {

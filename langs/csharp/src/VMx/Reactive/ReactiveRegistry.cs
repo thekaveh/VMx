@@ -49,8 +49,8 @@ internal sealed class ReactiveRegistry
 {
     private readonly object _gate = new();
 
-    /// <summary>Each registered name; a computed's holds its invalidation node (R3.3, R6.1).</summary>
-    private readonly Dictionary<string, VersionNode?> _names = new(StringComparer.Ordinal);
+    /// <summary>The node of each registered name and, for a computed, its invalidation node (R3.3, R6.1).</summary>
+    private readonly Dictionary<string, (ReactiveNode Node, VersionNode? Invalidation)> _names = new(StringComparer.Ordinal);
 
     /// <summary>The registered computeds with their invalidation nodes, in index order (R3.5, R4.1 step 3).</summary>
     private readonly List<(DerivedNode Node, VersionNode Invalidation)> _computeds = [];
@@ -66,21 +66,21 @@ internal sealed class ReactiveRegistry
     private volatile bool _pendingDecorators;
 
     /// <summary>
-    /// Registers <paramref name="name"/> on <paramref name="host"/>, with
-    /// <paramref name="computed"/> and its <paramref name="invalidation"/>
-    /// node for a computed. Returns whether the host is activated, read with
+    /// Registers <paramref name="name"/> on <paramref name="host"/> with its
+    /// <paramref name="node"/> and, for a computed, its <paramref name="invalidation"/>
+    /// node. Returns whether the host is activated, read with
     /// the registration, so that an activation either takes the new computed's
     /// baseline or leaves it to the registration (R4.3).
     /// </summary>
     /// <exception cref="InvalidOperationException">The name is registered already (R3.3).</exception>
-    internal bool Add(IReactiveHost host, string name, DerivedNode? computed, VersionNode? invalidation)
+    internal bool Add(IReactiveHost host, string name, ReactiveNode node, VersionNode? invalidation)
     {
         lock (_gate)
         {
             if (!_names.TryGetValue(name, out _))
             {
-                _names[name] = invalidation;
-                if (computed is not null) _computeds.Add((computed, invalidation!));
+                _names[name] = (node, invalidation);
+                if (node is DerivedNode computed) _computeds.Add((computed, invalidation!));
                 return host.IsActivated;
             }
         }
@@ -89,10 +89,13 @@ internal sealed class ReactiveRegistry
     }
 
     /// <summary>The invalidation node of the registered computed <paramref name="name"/>, or null (R6.1).</summary>
-    internal VersionNode? InvalidationOf(string name)
+    internal VersionNode? InvalidationOf(string name) => Find(name)?.Invalidation;
+
+    /// <summary>The node registered as <paramref name="name"/>, with its invalidation node for a computed, or null (R15.3).</summary>
+    internal (ReactiveNode Node, VersionNode? Invalidation)? Find(string name)
     {
         lock (_gate)
-            return _names.TryGetValue(name, out var invalidation) ? invalidation : null;
+            return _names.TryGetValue(name, out var registered) ? registered : null;
     }
 
     /// <summary>The invalidation node of every registered computed (R3.13).</summary>

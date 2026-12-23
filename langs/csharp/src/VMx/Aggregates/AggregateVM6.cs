@@ -121,6 +121,10 @@ public sealed class AggregateVM6<VM1, VM2, VM3, VM4, VM5, VM6> : ComponentVMBase
     /// <inheritdoc/>
     public override ViewModelType Type => ViewModelType.Aggregate;
 
+    /// <summary>The native nodes of this class (R15.1).</summary>
+    private protected override string? NativeNodeOf(string name)
+        => AggregateParent.IsSlot(name, 6) ? name : base.NativeNodeOf(name);
+
     // ── Constructor ─────────────────────────────────────────────────────────
 
     private AggregateVM6(
