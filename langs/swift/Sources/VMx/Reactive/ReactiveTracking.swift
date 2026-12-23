@@ -14,6 +14,9 @@ final class ReactiveThread {
     /// The running evaluation frames, equality contexts and direct calls,
     /// innermost last.
     var records: [ReactiveFrameRecord] = []
+    /// The probe frame that runs, if any (R19.1): a read then changes no
+    /// node, binds no wrapper and arms no command (`ReactiveTracking.probe`).
+    var probe: ReactiveProbe?
     /// The number of open change scopes (R7.1, R7.2).
     var changeDepth = 0
     /// The number of open library operations (R15.2): their native commits
@@ -92,6 +95,38 @@ final class ReactiveFrameRecord {
 
     func fail(_ error: ReactiveError) {
         if failure == nil { failure = error }
+    }
+}
+
+/// What one probe frame keeps instead of changing the graph and the tree
+/// (R19.1).
+final class ReactiveProbe {
+    /// The values of the nodes that were not up to date, by node index: each
+    /// is evaluated once.
+    var values: [UInt64: Any] = [:]
+    /// A node for each computed whose view-model is not bound. The wrapper is
+    /// kept with it, so its identifier is not reused.
+    private var unbound: [ObjectIdentifier: (wrapper: AnyObject, node: ReactiveDerivedNode)] = [:]
+    /// What detaches the children that a lazy hierarchical node attached for
+    /// the probe. The actions are kept until the frame closed, and with them
+    /// the children: a `deinit` may write registered state.
+    private var undos: [() -> Void] = []
+
+    func onEnd(_ undo: @escaping () -> Void) {
+        undos.append(undo)
+    }
+
+    func end() {
+        for undo in undos { undo() }
+    }
+
+    /// The node of the unbound computed `wrapper`, made by `make` once.
+    func node(of wrapper: AnyObject, _ make: () -> ReactiveDerivedNode) -> ReactiveDerivedNode {
+        let id = ObjectIdentifier(wrapper)
+        if let known = unbound[id] { return known.node }
+        let node = make()
+        unbound[id] = (wrapper, node)
+        return node
     }
 }
 
@@ -183,6 +218,12 @@ enum ReactiveTracking {
         ReactiveThread.current.records.contains { $0.kind != .direct }
     }
 
+    /// True for a read now that no frame, equality or probe of this thread
+    /// makes and no settle causes: a consumer read (R19.1).
+    static var isConsumerRead: Bool {
+        !isTracking && !isEvaluating && !ReactiveGraph.shared.withLock { $0.settling }
+    }
+
     /// Runs `body` in the frame of `consumer`; its reads become the consumer's
     /// sources (R5.2). An evaluation frame refuses writes (R16.7). With
     /// `passThrough`, the reads also count for the running frame (a command
@@ -193,6 +234,8 @@ enum ReactiveTracking {
         _ body: () -> T
     ) -> (T, ReactiveError?) {
         let thread = ReactiveThread.current
+        // A command that a probe reads keeps its dependency set (R19.1).
+        if passThrough, let probe = thread.probe { return isolated(.evaluation, in: probe, body) }
         let saved = thread.tracker
         let tracker = ReactiveTracker(consumer, enclosing: passThrough ? saved : nil)
         thread.tracker = tracker
@@ -243,28 +286,78 @@ enum ReactiveTracking {
     /// baseline's own frame throws `.write`. Each baseline runs in its own
     /// evaluation frame inside it.
     static func asActivation(_ body: () -> Void) {
-        let thread = ReactiveThread.current
-        let saved = thread.tracker
-        thread.tracker = nil
-        thread.records.append(ReactiveFrameRecord(.evaluation, node: nil))
-        body()
-        thread.records.removeLast()
-        thread.tracker = saved
-        ReactiveLibrary.commitDeferredNatives()
+        _ = isolated(.evaluation, body)
     }
 
     /// Runs a custom equality in its own context (R6.10): untracked, and as an
     /// evaluation frame that has no outcome to fail.
     static func inEquality(_ body: () -> Bool) -> Bool {
+        isolated(.equality, body).0
+    }
+
+    /// Runs `body`, user code that a diagnostic calls, in a probe frame
+    /// (R19.1): an evaluation frame of no node, so a write inside it fails it,
+    /// and its reads install no edge. They are not recorded either: the check
+    /// of the unpublished getters, which reads the record, has no Swift case
+    /// (R19.2). A read inside it is no consumer read, and what `body` reads
+    /// changes neither the graph nor the tree:
+    /// - a node that is not up to date is evaluated for the probe only
+    ///   (`ReactiveDerived`);
+    /// - a wrapper stays unbound (`Observed`, `Computed`);
+    /// - a command keeps its dependency set (`run`);
+    /// - a lazy hierarchical node detaches the children that it attached
+    ///   (`HierarchicalVM`), and commits nothing (`ReactiveLibrary`).
+    ///
+    /// Any other effect of `body` happens again, such as a `lazy var` that it
+    /// is the first to read, or a subscription, which activates its
+    /// view-model. What such an effect keeps of a lazy node's children is not
+    /// what a later read attaches. Returns the result with the error that
+    /// failed the frame, if any.
+    static func probe<T>(_ body: () -> T) -> (T, ReactiveError?) {
+        let probe = ReactiveProbe()
+        return isolated(.evaluation, in: probe) {
+            let result = body()
+            probe.end()
+            return result
+        }
+    }
+
+    /// True inside a probe frame of this thread.
+    static var isProbing: Bool { ReactiveThread.current.probe != nil }
+
+    /// Runs `body`, an activation, outside the probe that causes it: what it
+    /// evaluates belongs to the graph.
+    static func outsideProbe(_ body: () -> Void) {
         let thread = ReactiveThread.current
-        let saved = thread.tracker
+        let saved = thread.probe
+        thread.probe = nil
+        body()
+        thread.probe = saved
+    }
+
+    /// Runs `body` untracked in a record of `kind` that belongs to no node;
+    /// with `probe`, as that probe frame or as a part of it.
+    private static func isolated<T>(
+        _ kind: ReactiveFrameRecord.Kind, in probe: ReactiveProbe? = nil, _ body: () -> T
+    ) -> (T, ReactiveError?) {
+        let thread = ReactiveThread.current
+        let saved = (tracker: thread.tracker, probe: thread.probe)
+        let record = ReactiveFrameRecord(kind, node: nil)
         thread.tracker = nil
-        thread.records.append(ReactiveFrameRecord(.equality, node: nil))
-        let equal = body()
+        if let probe { thread.probe = probe }
+        thread.records.append(record)
+        let result = body()
         thread.records.removeLast()
-        thread.tracker = saved
+        thread.probe = saved.probe
+        thread.tracker = saved.tracker
         ReactiveLibrary.commitDeferredNatives()
-        return equal
+        return (result, record.failure)
+    }
+
+    /// Refuses `what` inside a probe frame before it binds a wrapper (R19.1);
+    /// outside every probe it does nothing.
+    static func refuseInProbe(_ what: String) throws {
+        if isProbing { try assertWritable(what) }
     }
 
     /// Refuses a write inside an evaluation frame before anything changes

@@ -8,7 +8,7 @@
 // `attack-r2-commands.test.ts` (CM1 to CM4), and K4 of
 // `attack-r1-commands.test.ts`, with an `AsyncResourceVM` that the item makes
 // in place of `keyedResource` (#2155); each test names the rules it checks
-// and the case it ports. No report is checked (#2160).
+// and the case it ports. The reports are in ReactiveDiagnosticsTests.
 //
 import Combine
 import XCTest

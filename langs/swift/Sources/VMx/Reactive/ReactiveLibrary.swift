@@ -20,12 +20,32 @@
 import Foundation
 import os
 
-/// The storage of `Reactive.nativeTracking`. Every native getter and library
-/// operation reads it, also with the switch off, so a read takes only an
+/// The process-wide switches that the library's hot paths read. They are one
+/// value behind one lock, so a helper call reads them all at once.
+struct ReactiveSwitchState: Sendable {
+    /// `Reactive.nativeTracking`.
+    var nativeTracking: Bool
+    /// `Reactive.developmentDiagnostics`, the override of R19.13.
+    var developmentOverride: Bool?
+    /// Set when the first class that declares a wrapper is bound. Until then
+    /// no name is known to be registered, and a helper call checks none
+    /// (R19.3).
+    var hasRegisteredNames = false
+
+    /// The development switch of `owner` (R19.11, R19.13): the override when
+    /// it is set, else the owner's switch, else the `DEBUG` default.
+    func developmentDiagnostics(for owner: (any ReactiveOwner)?) -> Bool {
+        developmentOverride ?? owner?.developmentDiagnostics
+            ?? Reactive.defaultDevelopmentDiagnostics
+    }
+}
+
+/// The storage of `ReactiveSwitchState`. Every native getter and library
+/// operation reads it, also with native tracking off, so a read takes only an
 /// unfair lock. `OSAllocatedUnfairLock` exists on every platform floor of the
 /// package.
-final class ReactiveNativeTrackingSwitch: Sendable {
-    static let shared = ReactiveNativeTrackingSwitch()
+final class ReactiveSwitchStorage: Sendable {
+    static let shared = ReactiveSwitchStorage()
 
     #if VMX_NATIVE_TRACKING_DEFAULT_ON
         private static let initial = true
@@ -33,11 +53,16 @@ final class ReactiveNativeTrackingSwitch: Sendable {
         private static let initial = false
     #endif
 
-    private let flag = OSAllocatedUnfairLock(initialState: ReactiveNativeTrackingSwitch.initial)
+    private let state = OSAllocatedUnfairLock(
+        initialState: ReactiveSwitchState(nativeTracking: ReactiveSwitchStorage.initial))
 
-    var value: Bool {
-        get { flag.withLock { $0 } }
-        set { flag.withLock { $0 = newValue } }
+    var value: ReactiveSwitchState { state.withLock { $0 } }
+
+    /// `Reactive.nativeTracking`, which the native getters read.
+    var nativeTracking: Bool { state.withLock { $0.nativeTracking } }
+
+    func update(_ change: @Sendable (inout ReactiveSwitchState) -> Void) {
+        state.withLock(change)
     }
 }
 
@@ -48,8 +73,8 @@ extension Reactive {
     /// frames and run them untracked (R5.7, R5.8), and flush their producers
     /// (R9.5, R9.8). A test that sets it restores it afterwards.
     static var nativeTracking: Bool {
-        get { ReactiveNativeTrackingSwitch.shared.value }
-        set { ReactiveNativeTrackingSwitch.shared.value = newValue }
+        get { ReactiveSwitchStorage.shared.nativeTracking }
+        set { ReactiveSwitchStorage.shared.update { $0.nativeTracking = newValue } }
     }
 
     /// The refusal of a library operation (R5.7, R16.7): `.write` inside an
@@ -182,7 +207,9 @@ enum ReactiveLibrary {
             ReactiveSettle.markNative(nodes)
             return
         }
-        if !publication { ReactiveThread.current.deferredNative += nodes }
+        // A probe undoes the change (R19.1), so it commits nothing.
+        let thread = ReactiveThread.current
+        if !publication && thread.probe == nil { thread.deferredNative += nodes }
     }
 
     /// Producer order (R9.8) at a send of a library object that is not a

@@ -137,12 +137,19 @@ extension ReactiveTrackedCommand {
     /// also count for the running frame (R10.2). A frame that a write or a
     /// cycle failed reads false and keeps its reads (R16.4, R16.7, R16.8). A
     /// library command's check runs untracked and keeps no set (R10.10), and
-    /// so does the check of a command disposed meanwhile.
+    /// so does the check of a command disposed meanwhile. In development a
+    /// failed frame is reported (R19.6).
     private func _trackedPredicate(_ check: () -> Bool) -> Bool {
         guard let frame = _commandTracking()?.frame else {
             return ReactiveTracking.untracked(check)
         }
-        return (try? frame.evaluate(check).get()) ?? false
+        switch frame.evaluate(check) {
+        case .success(let allowed):
+            return allowed
+        case .failure(let error):
+            ReactiveDiagnostics.notePredicateFailure(error, of: self, frame)
+            return false
+        }
     }
 
     /// R10.7: a `canExecute()` or `blockedReason()` call inside a frame
@@ -205,6 +212,8 @@ extension ReactiveTrackedCommand {
         case .untracked:
             made = ReactiveCommandTracking(frame: nil)
         case .tracked, .union:
+            // A probe makes no frame (R19.1): the check then runs in the probe.
+            if ReactiveTracking.isProbing { return nil }
             let isUnion = if case .union = slot { true } else { false }
             let frame = ReactiveCommandFrame(owner: owner, label: _commandLabel, union: isUnion) {
                 [weak self] in self?._raiseTracked()

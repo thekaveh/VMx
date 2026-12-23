@@ -10,9 +10,9 @@
 // the rules it checks and the case it ports.
 //
 // Not ported: the throwing predicate of `commands.test.ts` (Swift predicates
-// cannot throw, §5.1) and the stream-fed checks of K1 (#2160). The trap of
-// `execute()`, `cancel()` and `dispose()` inside a frame cannot be tested;
-// the refusal check that they call is.
+// cannot throw, §5.1) and the stream-fed checks of K1 (Swift has no such
+// route, §4.7). The trap of `execute()`, `cancel()` and `dispose()` inside a
+// frame cannot be tested; the refusal check that they call is.
 //
 import Combine
 import XCTest
@@ -228,7 +228,7 @@ final class ReactiveCommandTests: ReactiveCommandTestCase {
 
     func testR16_7_aPredicateThatWritesReadsFalseAndAppliesNothing() {
         // R16.7, R10.2; ports fix-r1.test.ts R19.6 and errors.test.ts "a
-        // predicate reads false" (the report is #2160's)
+        // predicate reads false" (its report is in ReactiveDiagnosticsTests)
         final class Writer: ComponentVM {
             @Observed var n = 1
             lazy var command = relayCommand(
@@ -618,7 +618,7 @@ final class ReactiveCommandTests: ReactiveCommandTestCase {
         gate.open = false
         XCTAssertEqual(counter.count, ReactiveGraphState.drainLimit, "delivered up to the bound")
         XCTAssertEqual(overflows.all.count, 1)
-        let named = overflows.all.first?.messageTypes ?? []
+        let named = overflows.all.first?.entries ?? []
         XCTAssertTrue(named.contains { $0.hasPrefix("Door(door):command#") }, "\(named)")
     }
 

@@ -2,7 +2,7 @@
 // Test support for the reactive graph core (phase 1, #2120): a view-model
 // that owns graph nodes, a light owner whose disposal and switch a test
 // controls, the diamond of R6.9, delivery recorders, and a base class that
-// captures overflow reports and resets the development override. Phase 3a
+// captures the development reports (#2160) and resets the override. Phase 3a
 // (#2130) adds a recorder of every hub message and a base class that turns
 // native tracking on. The tests at the end cover the development switch
 // (R19.11, R19.13) and error equality (R16.2).
@@ -201,6 +201,7 @@ final class ReactiveTestGate: ReactiveOwner {
     var hasPublishedDisposed = false
     let reactiveLabel: String
     var developmentDiagnostics: Bool
+    var overflowHandler: ((MessageHubOverflowError) -> Void)?
     private let onAnnounce: (String) -> Void
 
     init(
@@ -269,16 +270,30 @@ final class ReactiveLog<Element> {
     }
 }
 
-/// The overflow reports of a test (R9.6, §4.5).
+/// The overflow reports of a test that reach the report sink: those of a
+/// view-model whose hub has no diagnostic handler (R9.6, §4.5).
 final class ReactiveOverflowReports: @unchecked Sendable {
-    private let lock = NSLock()
-    private var reports: [MessageHubOverflowError] = []
+    struct Report {
+        static let prefix =
+            "Reactive drain processed one entry more than 10000 times; cycle involving: "
 
-    func record(_ report: MessageHubOverflowError) {
-        lock.withLock { reports.append(report) }
+        let text: String
+        /// The entry names with their counts, most repeated first.
+        var entries: [String] {
+            text.dropFirst(Self.prefix.count).components(separatedBy: ", ")
+        }
     }
 
-    var all: [MessageHubOverflowError] {
+    private let lock = NSLock()
+    private var reports: [Report] = []
+
+    /// Records `message` when it is an overflow.
+    func record(_ message: String) {
+        guard message.hasPrefix(Report.prefix) else { return }
+        lock.withLock { reports.append(Report(text: message)) }
+    }
+
+    var all: [Report] {
         lock.withLock { reports }
     }
 }
@@ -295,28 +310,31 @@ func reactiveHubLog(_ hub: MessageHubProtocol) -> ReactiveLog<String> {
     return log
 }
 
-/// Every message of `hub`, in delivery order: `sender.name` for a property
-/// change, `sender:Status` for a status change, `sender:tree` for a tree
-/// structure change and `sender:collection` for a collection change. Only the
-/// hub is observed, so no view-model is activated by it (R4.2 b).
+/// Every message of `hub` as `reactiveMessageText` prints it, in delivery
+/// order. Only the hub is observed, so no view-model is activated by it (R4.2
+/// b).
 func reactiveMessageLog(_ hub: MessageHubProtocol) -> ReactiveLog<String> {
     let log = ReactiveLog<String>()
-    log.keep(
-        hub.messages.sink { message in
-            switch message {
-            case let change as PropertyChangedMessage:
-                log.append("\(change.senderName).\(change.propertyName)")
-            case let change as ConstructionStatusChangedMessage:
-                log.append("\(change.senderName):\(change.status.name)")
-            case is TreeStructureChangedMessage:
-                log.append("\(message.senderName):tree")
-            case is CollectionChangedMessage<ComponentVMBase>:
-                log.append("\(message.senderName):collection")
-            default:
-                log.append("\(message.senderName):\(type(of: message))")
-            }
-        })
+    log.keep(hub.messages.sink { log.append(reactiveMessageText($0)) })
     return log
+}
+
+/// `sender.name` for a property change, `sender:Status` for a status change,
+/// `sender:tree` for a tree structure change and `sender:collection` for a
+/// collection change.
+func reactiveMessageText(_ message: any Message) -> String {
+    switch message {
+    case let change as PropertyChangedMessage:
+        return "\(change.senderName).\(change.propertyName)"
+    case let change as ConstructionStatusChangedMessage:
+        return "\(change.senderName):\(change.status.name)"
+    case is TreeStructureChangedMessage:
+        return "\(message.senderName):tree"
+    case is CollectionChangedMessage<ComponentVMBase>:
+        return "\(message.senderName):collection"
+    default:
+        return "\(message.senderName):\(type(of: message))"
+    }
 }
 
 /// The base of the phase 3a tests (#2130): native tracking is on during each
@@ -402,11 +420,10 @@ final class RaiseCounter {
 }
 
 /// The base of the reactive tests: it captures the overflow reports, and
-/// afterwards resets the development override (R19.13), restores the overflow
-/// handler, checks that the graph is idle and releases the test view-models.
+/// afterwards resets the development override and the report sink (R19.12,
+/// R19.13), checks that the graph is idle and releases the test view-models.
 class ReactiveTestCase: XCTestCase {
     let overflows = ReactiveOverflowReports()
-    private var savedHandler: (@Sendable (MessageHubOverflowError) -> Void)?
     /// The objects that `keep(_:)` holds until the test ends.
     private var kept: [AnyObject] = []
 
@@ -420,14 +437,13 @@ class ReactiveTestCase: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        savedHandler = Reactive.overflowHandler
         let overflows = overflows
-        Reactive.overflowHandler = { overflows.record($0) }
+        Reactive.reportSink = { overflows.record($0) }
     }
 
     override func tearDown() {
         Reactive.developmentDiagnostics = nil
-        if let savedHandler { Reactive.overflowHandler = savedHandler }
+        Reactive.reportSink = nil
         XCTAssertTrue(
             ReactiveGraph.shared.withLock { $0.isIdle }, "the graph is idle after the test")
         ReactiveTestVM.liveOwners.removeAll()

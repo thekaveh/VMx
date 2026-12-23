@@ -57,6 +57,7 @@ final class ReactiveRegistry: @unchecked Sendable {
 
     func record(_ layout: [ReactiveWrapperSlot], of type: AnyClass) {
         lock.withLock { layouts[ObjectIdentifier(type)] = layout }
+        if !layout.isEmpty { ReactiveSwitchStorage.shared.update { $0.hasRegisteredNames = true } }
     }
 }
 
@@ -167,8 +168,16 @@ final class Observed<Value>: ReactiveWrapper {
         wrapped wrappedKeyPath: ReferenceWritableKeyPath<VM, Value>,
         storage storageKeyPath: ReferenceWritableKeyPath<VM, Observed<Value>>
     ) -> Value {
-        get { vm[keyPath: storageKeyPath].source(on: vm).read() }
+        get { vm[keyPath: storageKeyPath].read(on: vm) }
         set { vm[keyPath: storageKeyPath].source(on: vm).set(newValue) }
+    }
+
+    /// A tracked read (R5.1). A probe binds nothing (R19.1): a state that is
+    /// not bound was never written, so it has its initial value.
+    private func read(on vm: ComponentVMBase) -> Value {
+        if let node = vm._reactiveLock.withLock({ node }) { return node.read() }
+        if ReactiveTracking.isProbing { return initial }
+        return source(on: vm).read()
     }
 
     /// The node of this wrapper on `vm`. The first access binds `vm`'s
@@ -243,18 +252,32 @@ final class Computed<Value>: ReactiveWrapper {
     /// and one that was never activated calls its function (R5.6).
     func read(on vm: ComponentVMBase) -> Value {
         let node = derived(on: vm)
-        return node.isActivated ? node.read() : node.readUnactivated()
+        guard node.isActivated else { return node.readUnactivated() }
+        let value = node.read()
+        ReactiveDiagnostics.noteRead(of: node, on: vm)
+        return value
     }
 
     /// The throwing read (`Reactive.read`, R16.1, R16.8).
     func readThrowing(on vm: ComponentVMBase) throws -> Value {
         let node = derived(on: vm)
-        return try node.isActivated ? node.readThrowing() : node.readUnactivatedThrowing()
+        guard node.isActivated else { return try node.readUnactivatedThrowing() }
+        let value = try node.readThrowing()
+        ReactiveDiagnostics.noteRead(of: node, on: vm)
+        return value
     }
 
-    /// The node of this wrapper on `vm`, as `Observed.source(on:)` finds it.
+    /// The node of this wrapper on `vm`, as `Observed.source(on:)` finds it. A
+    /// probe binds nothing (R19.1): it keeps a node of its own for a wrapper
+    /// that is not bound, which detects a cycle as the bound one does.
     private func derived(on vm: ComponentVMBase) -> ReactiveDerived<Value> {
         if let node = vm._reactiveLock.withLock({ node }) { return node }
+        if let probe = ReactiveThread.current.probe,
+            let node = probe.node(of: self, { makeNode(on: vm, owner: vm, name: "computed").node })
+                as? ReactiveDerived<Value>
+        {
+            return node
+        }
         vm._bindReactiveWrappers()
         guard let node = vm._reactiveLock.withLock({ node }) else {
             preconditionFailure(ReactiveWrappers.unbound(vm))
@@ -265,6 +288,16 @@ final class Computed<Value>: ReactiveWrapper {
     func binding(on vm: ComponentVMBase, owner: any ReactiveOwner, name: String)
         -> ReactiveWrapperBinding
     {
+        let made = makeNode(on: vm, owner: owner, name: name)
+        return ReactiveWrapperBinding(
+            install: { self.node = made.node }, node: made.node,
+            computed: ReactiveComputedEntry(
+                name: name, node: made.node, invalidation: made.invalidation))
+    }
+
+    private func makeNode(
+        on vm: ComponentVMBase, owner: any ReactiveOwner, name: String
+    ) -> (node: ReactiveDerived<Value>, invalidation: ReactiveVersion) {
         let invalidation = ReactiveVersion(owner: owner, name: "\(name):invalidate")
         let evaluate = self.evaluate
         // The node holds the view-model weakly: the view-model holds the
@@ -276,9 +309,7 @@ final class Computed<Value>: ReactiveWrapper {
             guard let vm else { preconditionFailure("the view-model of \(name) is gone") }
             return evaluate(vm)
         }
-        return ReactiveWrapperBinding(
-            install: { self.node = node }, node: node,
-            computed: ReactiveComputedEntry(name: name, node: node, invalidation: invalidation))
+        return (node, invalidation)
     }
 
     private static func erase<VM: ComponentVMBase>(
@@ -309,6 +340,7 @@ extension Reactive {
     static func set<VM: ComponentVMBase, Value>(
         _ storage: ReferenceWritableKeyPath<VM, Observed<Value>>, on vm: VM, to value: Value
     ) throws {
+        try ReactiveTracking.refuseInProbe("A write")
         try vm[keyPath: storage].source(on: vm).write(value)
     }
 

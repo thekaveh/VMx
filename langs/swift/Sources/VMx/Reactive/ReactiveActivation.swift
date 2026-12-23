@@ -83,8 +83,10 @@ enum ReactiveActivation {
         let identity = vm._ownershipIdentity
         let roots = identity === vm ? [vm] : [identity, vm]
         guard roots.contains(where: needsActivation) else { return }
-        ReactiveTracking.untracked {
-            for root in roots { activateTree(root) }
+        ReactiveTracking.outsideProbe {
+            ReactiveTracking.untracked {
+                for root in roots { activateTree(root) }
+            }
         }
     }
 
@@ -147,8 +149,8 @@ enum ReactiveActivation {
             // drain entry that may drain the queue after it (R12.9), so it
             // runs outside the activation's frame.
             for reaction in level.alive { reaction.start() }
-            // Step 5 (#2160): the development probe of the unpublished
-            // getters is scheduled here (R19.2).
+            // Step 5, the development probe of the unpublished getters, has no
+            // Swift case: Swift has no runtime list of getters (R19.2).
         }
     }
 

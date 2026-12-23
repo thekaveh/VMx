@@ -59,7 +59,7 @@ enum ReactiveDrain {
             }
         }
         let ended = ReactiveGraph.shared.withLock { $0.endDrain() }
-        if let repeats = ended.overflow { report(repeats) }
+        if let repeats = ended.overflow { report(repeats, boundTo: begun.bound) }
     }
 
     /// Runs `body`, the start of a reaction of `owner`, as one drain entry
@@ -86,12 +86,22 @@ enum ReactiveDrain {
     }
 
     /// Reports an overflow (R9.6, §4.5): the entry names of R9.6 with their
-    /// counts, most repeated first, at most ten.
-    private static func report(_ repeats: [ReactiveRepetition]) {
+    /// counts, most repeated first, at most ten. The diagnostic handler of the
+    /// hub of `owner`, the bound owner, receives it; without one, the report
+    /// sink receives the text of `ReactiveError.overflow`. Every overflow is
+    /// reported, and none traps, unlike the hub's own overflow without a
+    /// handler (spec/03 §3.3).
+    private static func report(
+        _ repeats: [ReactiveRepetition], boundTo owner: (any ReactiveOwner)?
+    ) {
         let report = MessageHubOverflowError(
             limit: ReactiveGraphState.drainLimit,
             messageTypes: repeats.map { "\($0.identity.entryName) x\($0.count)" })
-        Reactive.overflowHandler(report)
+        guard let handler = owner?.overflowHandler else {
+            return ReactiveDiagnostics.deliver(
+                ReactiveError(overflow: report).description, owner: owner)
+        }
+        ReactiveTracking.untracked { handler(report) }
     }
 
     /// Producer order (R9.8): before `owner` sends outside the graph, delivers
