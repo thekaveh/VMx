@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from concurrent.futures import Future
+from functools import partial
 from typing import Any
 
 from reactivex import Observable
@@ -18,6 +19,8 @@ from reactivex.subject import Subject
 from vmx._asyncio_runner import submit_background
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import in_frame
 from vmx.commands._disposal_signal import DisposalSignal
 from vmx.commands.protocols import Command, ReasonedCommand, _AsyncCommand
 
@@ -101,6 +104,12 @@ class ConfirmationDecoratorCommand:
         synchronous inner command is routed to the :attr:`errors` channel instead
         of being swallowed (spec/04-commands.md §8.3.1).
         """
+        # Refused inside an evaluation frame, else untracked (R5.7).
+        if _native.active and in_frame():
+            _native.call(
+                "execute()", partial(ConfirmationDecoratorCommand.execute, self, parameter)
+            )
+            return
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:

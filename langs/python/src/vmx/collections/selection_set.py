@@ -11,12 +11,15 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable, Iterable
+from functools import partial
 from typing import Generic, TypeVar
 
 from reactivex import Observable
 
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import ReactiveNode
 from vmx._subscriber_failures import FanOutSubject
 
 K = TypeVar("K")
@@ -40,6 +43,14 @@ class SelectionSet(Generic[K]):
     The helper is used from one thread and takes no locks.
     """
 
+    # The keys are one native node of registered reactive state, ``items``
+    # (R15.1). An operation is refused inside an evaluation frame and runs
+    # untracked, with the ``==`` and ``hash`` of the keys (R5.7). It commits the
+    # node before it emits or queues its value (R15.2).
+
+    # The native nodes that frames read, made on demand (vmx._reactive.native).
+    _native_nodes: dict[str, ReactiveNode] | None = None
+
     def __init__(self) -> None:
         # Insertion order is selection order. A dict keeps each key once, and a
         # key that is removed and selected again moves to the end.
@@ -56,11 +67,15 @@ class SelectionSet(Generic[K]):
     @property
     def items(self) -> tuple[K, ...]:
         """The selected keys in selection order. Empty after :meth:`dispose`."""
+        if _native.active:
+            _native.track_object(self, "items")
         return tuple(self._keys)
 
     @property
     def count(self) -> int:
         """The number of selected keys."""
+        if _native.active:
+            _native.track_object(self, "items")
         return len(self._keys)
 
     @property
@@ -74,6 +89,8 @@ class SelectionSet(Generic[K]):
 
     def contains(self, key: K) -> bool:
         """Return whether *key* is selected."""
+        if _native.active:
+            _native.track_object(self, "items")
         return key in self._keys
 
     def add(self, key: K) -> bool:
@@ -82,6 +99,11 @@ class SelectionSet(Generic[K]):
         Returns False and changes nothing when *key* is already selected, and
         after :meth:`dispose`.
         """
+        if _native.active:
+            return _native.mutate("add()", partial(self.__add, key))
+        return self.__add(key)
+
+    def __add(self, key: K) -> bool:
         if self._disposed or key in self._keys:
             return False
         self._keys[key] = None
@@ -94,6 +116,11 @@ class SelectionSet(Generic[K]):
         Returns False and changes nothing when *key* is not selected, and after
         :meth:`dispose`.
         """
+        if _native.active:
+            return _native.mutate("remove()", partial(self.__remove, key))
+        return self.__remove(key)
+
+    def __remove(self, key: K) -> bool:
         if self._disposed or key not in self._keys:
             return False
         del self._keys[key]
@@ -105,6 +132,11 @@ class SelectionSet(Generic[K]):
 
         Returns False after :meth:`dispose`.
         """
+        if _native.active:
+            return _native.mutate("toggle()", partial(self.__toggle, key))
+        return self.__toggle(key)
+
+    def __toggle(self, key: K) -> bool:
         if self._disposed:
             return False
         if key in self._keys:
@@ -117,6 +149,12 @@ class SelectionSet(Generic[K]):
         The whole union is one operation: it emits once, and only when a key
         was added.
         """
+        if _native.active:
+            _native.mutate("add_range()", partial(self.__add_range, keys))
+            return
+        self.__add_range(keys)
+
+    def __add_range(self, keys: Iterable[K]) -> None:
         if self._disposed:
             return
         # Read every key before the first change, so an iterable that raises
@@ -135,6 +173,12 @@ class SelectionSet(Generic[K]):
         Emits only when the new selection differs from the current one in its
         keys or in their order.
         """
+        if _native.active:
+            _native.mutate("replace()", partial(self.__replace, keys))
+            return
+        self.__replace(keys)
+
+    def __replace(self, keys: Iterable[K]) -> None:
         if self._disposed:
             return
         incoming: dict[K, None] = dict.fromkeys(keys)
@@ -149,6 +193,12 @@ class SelectionSet(Generic[K]):
         *keep* runs once for each selected key, in selection order, before any
         key is removed. When it raises, the selection is unchanged.
         """
+        if _native.active:
+            _native.mutate("retain()", partial(self.__retain, keep))
+            return
+        self.__retain(keep)
+
+    def __retain(self, keep: Callable[[K], bool]) -> None:
         if self._disposed:
             return
         dropped = [key for key in tuple(self._keys) if not keep(key)]
@@ -162,6 +212,8 @@ class SelectionSet(Generic[K]):
 
     def clear(self) -> None:
         """Deselect every key. Does nothing when nothing is selected or after dispose."""
+        if _native.active:
+            _native.refuse("clear()")
         if self._disposed or not self._keys:
             return
         self._keys = {}
@@ -172,10 +224,19 @@ class SelectionSet(Generic[K]):
 
         Idempotent. Every later operation does nothing.
         """
+        if _native.active:
+            _native.mutate("dispose()", self.__dispose)
+            return
+        self.__dispose()
+
+    def __dispose(self) -> None:
         if self._disposed:
             return
         self._disposed = True
+        emptied = bool(self._keys)
         self._keys = {}
+        if _native.active:
+            _native.release_object(self, *(("items",) if emptied else ()))
         self._pending.clear()
         _run_disposal_steps(self._changes.on_completed, self._changes.dispose)
 
@@ -187,6 +248,13 @@ class SelectionSet(Generic[K]):
         A raising subscriber does not stop later queued values. The first
         failure is re-raised once the queue is drained.
         """
+        if _native.active:
+            with _native.publication(self, "items"):
+                self.__deliver(value)
+            return
+        self.__deliver(value)
+
+    def __deliver(self, value: tuple[K, ...]) -> None:
         self._pending.append(value)
         if self._emitting:
             return

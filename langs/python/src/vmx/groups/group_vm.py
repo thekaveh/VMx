@@ -237,8 +237,13 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         return self.on_collection_changed.subscribe(lambda _event: callback())
 
     def _reactive_children(self) -> tuple[VM, ...]:
-        """The activation cascade visits the children in order (R4.1 step 2)."""
-        return self.snapshot()
+        """The activation cascade visits the children in order (R4.1 step 2).
+
+        It does not call ``snapshot()``, which a subclass may override: a hub
+        helper activates its sender (R4.2 f), and it needs no member of it.
+        """
+        with self._membership_gate:
+            return tuple(self._children)
 
     # ── MutableSequence-like interface ───────────────────────────────────────
 

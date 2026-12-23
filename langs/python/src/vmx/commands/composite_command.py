@@ -6,11 +6,14 @@ See spec/04-commands.md §Decorators and ADR-0012.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from functools import partial
 from typing import Any
 
 import reactivex as rx
 from reactivex import Observable
 
+from vmx._reactive import native as _native
+from vmx._reactive.graph import in_frame
 from vmx.commands._disposal_signal import DisposalSignal
 from vmx.commands.protocols import Command, ReasonedCommand
 
@@ -61,6 +64,10 @@ class CompositeCommand:
         return None
 
     def execute(self, parameter: Any = None) -> None:
+        # Refused inside an evaluation frame, else untracked (R5.7).
+        if _native.active and in_frame():
+            _native.call("execute()", partial(CompositeCommand.execute, self, parameter))
+            return
         # A child may dispose the composite; no later child runs once disposal
         # is observed (spec §8.4, ADR-0134).
         for c in self._inner:

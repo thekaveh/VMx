@@ -6,9 +6,11 @@ See spec/21-collections.md §2 and ADR-0024.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from functools import partial
 from typing import TypeVar, overload
 
 from vmx._indexes import _reject_bool_index
+from vmx._reactive import native as _native
 from vmx._subscriber_failures import FanOutSubject
 from vmx.collections._serviced_base import _ServicedCollectionBase
 from vmx.messages.collection_changed import CollectionChangedMessage
@@ -44,6 +46,9 @@ class ServicedObservableCollection(_ServicedCollectionBase[T]):
         self._subject = FanOutSubject()
 
     # ── MutableSequence ABC ───────────────────────────────────────────────────
+    # Each mutation is refused inside an evaluation frame while native tracking
+    # is on (R5.7). One that runs user code before its change (an iterable, an
+    # ``==``) runs whole as a library operation.
 
     @overload
     def __setitem__(self, index: int, value: T) -> None: ...
@@ -52,6 +57,12 @@ class ServicedObservableCollection(_ServicedCollectionBase[T]):
     def __setitem__(self, index: slice, value: Iterable[T]) -> None: ...
 
     def __setitem__(self, index: int | slice, value: T | Iterable[T]) -> None:
+        if _native.active:
+            _native.mutate("item assignment", partial(self.__set, index, value))
+            return
+        self.__set(index, value)
+
+    def __set(self, index: int | slice, value: T | Iterable[T]) -> None:
         _reject_bool_index(index)
         if isinstance(index, slice):
             # Slice replacement: emit reset (coarse-grained)
@@ -66,6 +77,8 @@ class ServicedObservableCollection(_ServicedCollectionBase[T]):
             self.replace(index, new_item)
 
     def __delitem__(self, index: int | slice) -> None:
+        if _native.active:
+            _native.refuse("item deletion")
         if isinstance(index, slice):
             if not self._items[index]:
                 return  # Deleting an empty slice changes nothing.
@@ -80,6 +93,8 @@ class ServicedObservableCollection(_ServicedCollectionBase[T]):
         :meth:`list.insert`). The emitted payload carries the actual
         insertion index (spec/21 §3.2).
         """
+        if _native.active:
+            _native.refuse("insert()")
         _reject_bool_index(index)
         if index < 0:
             index = max(index + len(self._items), 0)
@@ -92,12 +107,16 @@ class ServicedObservableCollection(_ServicedCollectionBase[T]):
 
     def append(self, value: T) -> None:
         """Append *value* to the end of the collection."""
+        if _native.active:
+            _native.refuse("append()")
         index = len(self._items)
         self._items.append(value)
         self._emit(CollectionChangedMessage.for_add(self, value, index))
 
     def clear(self) -> None:
         """Remove all items and emit a Reset event."""
+        if _native.active:
+            _native.refuse("clear()")
         if not self._items:
             return
         self._items.clear()
@@ -105,6 +124,12 @@ class ServicedObservableCollection(_ServicedCollectionBase[T]):
 
     def remove(self, value: T) -> None:
         """Remove the first occurrence of *value*."""
+        if _native.active:
+            _native.mutate("remove()", partial(self.__remove, value))
+            return
+        self.__remove(value)
+
+    def __remove(self, value: T) -> None:
         index = self._items.index(value)
         item = self._items[index]
         del self._items[index]
@@ -112,6 +137,8 @@ class ServicedObservableCollection(_ServicedCollectionBase[T]):
 
     def remove_at(self, index: int) -> T:
         """Remove and return the item at *index* using Python index semantics."""
+        if _native.active:
+            _native.refuse("remove_at()")
         _reject_bool_index(index)
         item = self._items[index]
         resolved_index = index + len(self._items) if index < 0 else index
@@ -121,6 +148,8 @@ class ServicedObservableCollection(_ServicedCollectionBase[T]):
 
     def replace(self, index: int, new_item: T) -> T:
         """Replace the item at *index* and return the former item."""
+        if _native.active:
+            _native.refuse("replace()")
         _reject_bool_index(index)
         old_item = self._items[index]
         resolved_index = index + len(self._items) if index < 0 else index
@@ -130,6 +159,12 @@ class ServicedObservableCollection(_ServicedCollectionBase[T]):
 
     def replace_all(self, values: Iterable[T]) -> None:
         """Replace all contents with a fully materialized snapshot of *values*."""
+        if _native.active:
+            _native.mutate("replace_all()", partial(self.__replace_all, values))
+            return
+        self.__replace_all(values)
+
+    def __replace_all(self, values: Iterable[T]) -> None:
         replacement = list(values)
         if not self._items and not replacement:
             return
@@ -138,6 +173,8 @@ class ServicedObservableCollection(_ServicedCollectionBase[T]):
 
     def move(self, from_index: int, to_index: int) -> None:
         """Move one item between strict pre-move indices."""
+        if _native.active:
+            _native.refuse("move()")
         _reject_bool_index(from_index, to_index)
         count = len(self._items)
         if from_index < 0 or from_index >= count or to_index < 0 or to_index >= count:
@@ -154,6 +191,8 @@ class ServicedObservableCollection(_ServicedCollectionBase[T]):
         Zero or one item is a no-op. Observers never see an interim order
         (spec/21 §2.3.6, ADR-0193).
         """
+        if _native.active:
+            _native.refuse("reverse()")
         if len(self._items) < 2:
             return
         self._items.reverse()

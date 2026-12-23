@@ -668,9 +668,10 @@ class ComponentVMBase(ABC, _DisposalScope):
 
         While native tracking is on, it is a publication: it commits the native
         node *property_name*, and this VM's queued announcements go first (R9.8,
-        R15.2, R16.7).
+        R15.2, R16.7). It bumps the announcement node of *property_name* first
+        (R15.3).
         """
-        if _native.active:
+        if _native.sends_tracked:
             _native.raise_local(self, property_name, partial(_emit_local, self, property_name))
             return
         _emit_local(self, property_name)
@@ -682,9 +683,10 @@ class ComponentVMBase(ABC, _DisposalScope):
         publication: it commits the native node *property_name*, this VM's
         queued announcements go first, and the pair holds the drain (R9.8,
         R15.2). Inside an evaluation frame it still delivers, commits nothing
-        and is reported (R16.7).
+        and is reported (R16.7). Every call, the graph's own included, bumps the
+        announcement node of *property_name* first (R15.3).
         """
-        if _native.active:
+        if _native.sends_tracked:
             _native.notify(self, property_name, _deliver_notification)
             return
         _deliver_notification(self, property_name)
@@ -2136,6 +2138,8 @@ class ComponentVMBase(ABC, _DisposalScope):
             active_property_notifications = self._active_property_notifications
             if active_property_notifications:
                 self._property_notification_teardown_pending = True
+        # The VM-local surface announces nothing more (R15.3).
+        _native.drop_announcements(self)
 
         try:
             self._status_trigger.on_completed()

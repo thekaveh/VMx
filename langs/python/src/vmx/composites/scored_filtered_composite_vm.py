@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TypeVar
 
+from vmx._reactive import native as _native
 from vmx.components.base import _ComponentVMBase
 from vmx.composites.composite_vm import CompositeVM
 from vmx.composites.filtered_composite_vm import FilteredCompositeVM, FilteredCursorPolicy
@@ -47,4 +48,7 @@ class ScoredFilteredCompositeVM(FilteredCompositeVM[VM]):
         return [item for _, _, item in scored]
 
     def refresh_scores(self) -> None:
+        if _native.active:
+            _native.mutate("refresh_scores()", self._recompute)
+            return
         self._recompute()

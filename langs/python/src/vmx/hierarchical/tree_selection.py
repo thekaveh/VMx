@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable
+from functools import partial
 from typing import Any, Generic, TypeVar
 
 from reactivex import Observable
@@ -15,6 +16,8 @@ from reactivex.internal.exceptions import DisposedException
 
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import ReactiveNode
 from vmx._subscriber_failures import FanOutSubject
 from vmx.hierarchical.hierarchical_vm import HierarchicalVM
 from vmx.lifecycle.status import ConstructionStatus
@@ -51,6 +54,13 @@ class TreeSelection(Generic[TVM]):
         ValueError: When ``root`` is ``None``.
     """
 
+    # current is a native node of registered reactive state (R15.1). A change is
+    # refused inside an evaluation frame (R5.7), and commits the node before it
+    # emits or queues its value (R15.2).
+
+    # The native nodes that frames read, made on demand (vmx._reactive.native).
+    _native_nodes: dict[str, ReactiveNode] | None = None
+
     def __init__(self, root: TVM) -> None:
         if root is None:
             raise ValueError("root must not be None")
@@ -75,6 +85,8 @@ class TreeSelection(Generic[TVM]):
     @property
     def current(self) -> TVM | None:
         """The selected node, or ``None`` when nothing is selected."""
+        if _native.active:
+            _native.track_object(self, "current")
         return self._current
 
     @property
@@ -108,6 +120,12 @@ class TreeSelection(Generic[TVM]):
             ValueError: When *node* is ``None`` or :meth:`can_select` rejects
                 it. ``current`` keeps its value and nothing is emitted.
         """
+        if _native.active:
+            _native.mutate("select()", partial(self.__select, node))
+            return
+        self.__select(node)
+
+    def __select(self, node: TVM) -> None:
         if self._disposed:
             return
         if node is None:
@@ -130,9 +148,18 @@ class TreeSelection(Generic[TVM]):
 
         Does nothing when nothing is selected or after :meth:`dispose`.
         """
+        if _native.active:
+            _native.mutate("clear()", self.__clear)
+            return
+        self.__clear()
+
+    def __clear(self) -> None:
         if self._disposed or self._current is None:
             return
         self._current = None
+        if _native.active:
+            # Also when releasing a subscription raises, which skips _emit().
+            _native.commit_object(self, "current")
         self._release_watch()
         self._emit(None)
 
@@ -143,10 +170,19 @@ class TreeSelection(Generic[TVM]):
         re-raises the first failure. Never disposes or detaches a node.
         Idempotent.
         """
+        if _native.active:
+            _native.mutate("dispose()", self.__dispose)
+            return
+        self.__dispose()
+
+    def __dispose(self) -> None:
         if self._disposed:
             return
         self._disposed = True
+        selected = self._current is not None
         self._current = None
+        if _native.active:
+            _native.release_object(self, *(("current",) if selected else ()))
         self._pending.clear()
         subscriptions = [subscription for _, subscription in self._subscriptions.values()]
         self._subscriptions = {}
@@ -235,9 +271,12 @@ class TreeSelection(Generic[TVM]):
         if path is not None:
             self._watch(path)
             return
-        self._current = None
-        self._release_watch()
-        self._emit(None)
+        # The message of a node causes this, so a failure of the drain does not reach
+        # the node's sender.
+        if _native.active:
+            _native.mutate(None, self.__clear, stream_fed=True)
+            return
+        self.__clear()
 
     def _emit(self, value: TVM | None) -> None:
         """Deliver *value* after the changes already being delivered.
@@ -245,6 +284,13 @@ class TreeSelection(Generic[TVM]):
         A raising subscriber does not stop later queued changes; the first
         failure is re-raised once the queue is drained.
         """
+        if _native.active:
+            with _native.publication(self, "current"):
+                self.__deliver(value)
+            return
+        self.__deliver(value)
+
+    def __deliver(self, value: TVM | None) -> None:
         self._pending.append(value)
         if self._emitting:
             return

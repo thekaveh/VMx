@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable
 from contextlib import suppress
+from functools import partial
 from typing import Generic, TypeVar
 
 import reactivex as rx
@@ -20,6 +21,8 @@ from reactivex.subject import BehaviorSubject, Subject
 
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import ReactiveNode, in_evaluation, untracked
 from vmx._subscriber_failures import FanOutBehaviorSubject, isolated, log_stream_fed_failure
 from vmx.capabilities.search import ISearchable
 
@@ -46,6 +49,9 @@ class SearchableState(ISearchable, Generic[T]):
             failure stops automatic refresh without terminating ``filtered``.
     """
 
+    # The native nodes that frames read, made on demand (vmx._reactive.native).
+    _native_nodes: dict[str, ReactiveNode] | None = None
+
     def __init__(
         self,
         items: Callable[[], Iterable[T]],
@@ -58,7 +64,7 @@ class SearchableState(ISearchable, Generic[T]):
         self._predicate = predicate
         self._term_subject: BehaviorSubject[str] = BehaviorSubject("")
         self._filtered_subject: BehaviorSubject[list[T]] = FanOutBehaviorSubject(
-            self._apply_filter("")
+            self.__initial_filter("")
         )
         self._force_search: Subject[None] = Subject()
         self._disposed = False
@@ -82,7 +88,7 @@ class SearchableState(ISearchable, Generic[T]):
             else rx.empty()
         )
         recompute = rx.merge(debounced, force, source)
-        self._subscription = recompute.subscribe(on_next=self._emit_filtered)
+        self._subscription = recompute.subscribe(on_next=self.__recompute)
 
         # Close the initial snapshot/attach gap. This constructor-only first
         # value cannot be observed by callers; signals after attachment flow
@@ -91,14 +97,28 @@ class SearchableState(ISearchable, Generic[T]):
         # never receives the helper to dispose (ADR-0232).
         if source_changes is not None:
             try:
-                self._filtered_subject.on_next(self._apply_filter(self._term_subject.value))
+                self._filtered_subject.on_next(self.__initial_filter(self._term_subject.value))
             except BaseException:
                 with suppress(Exception):
-                    self.dispose()
+                    if _native.active and in_evaluation():
+                        self.__dispose()  # dispose() is refused there (R5.7).
+                    else:
+                        self.dispose()
                 raise
+
+    def __initial_filter(self, term: str) -> list[T]:
+        # A frame that builds the helper does not depend on the items (R5.7).
+        if _native.active:
+            return untracked(partial(self._apply_filter, term))
+        return self._apply_filter(term)
+
+    # search_term is a native node of registered reactive state (R15.1);
+    # ``filtered`` is a stream, not a node.
 
     @property
     def search_term(self) -> str:
+        if _native.active:
+            _native.track_object(self, "search_term")
         # After dispose the BehaviorSubject's value is None; keep the declared
         # str contract by reporting an empty term.
         if self._disposed:
@@ -107,12 +127,21 @@ class SearchableState(ISearchable, Generic[T]):
 
     @search_term.setter
     def search_term(self, value: str) -> None:
+        if _native.active:
+            _native.mutate("search_term assignment", partial(self.__set_term, value))
+            return
+        self.__set_term(value)
+
+    def __set_term(self, value: str) -> None:
         if self._disposed:
             return
         # Spec wording is "emission on a new value" — guard against no-op
         # re-sets so debounce + recompute don't fire when nothing changed.
         if value == self._term_subject.value:
             return
+        # Before the subject, which stores the term and delivers it in one call.
+        if _native.active:
+            _native.commit_object(self, "search_term")
         self._term_subject.on_next(value)
 
     @property
@@ -133,12 +162,27 @@ class SearchableState(ISearchable, Generic[T]):
         return next(iter(self._items_source()), _NO_ITEM) is not _NO_ITEM
 
     def search(self) -> None:
+        if _native.active:
+            _native.mutate("search()", self.__search)
+            return
+        self.__search()
+
+    def __search(self) -> None:
         if self._disposed:
             return
         self._force_search.on_next(None)
 
     def _apply_filter(self, term: str) -> list[T]:
         return [item for item in self._items_source() if self._predicate(item, term)]
+
+    def __recompute(self, term: str) -> None:
+        # It runs untracked and holds the drain until ``filtered`` has delivered
+        # (R5.8, R15.2). The debounce or the source can cause it, so a failure of
+        # the drain does not reach them.
+        if _native.active:
+            _native.mutate(None, partial(self._emit_filtered, term), stream_fed=True)
+            return
+        self._emit_filtered(term)
 
     def _emit_filtered(self, term: str) -> None:
         # The debounce runs on a background Timer thread; dispose() can dispose
@@ -172,9 +216,18 @@ class SearchableState(ISearchable, Generic[T]):
 
     def dispose(self) -> None:
         """Tear down internal subscriptions and complete the streams. Idempotent."""
+        if _native.active:
+            _native.mutate("dispose()", self.__dispose)
+            return
+        self.__dispose()
+
+    def __dispose(self) -> None:
         if self._disposed:
             return
         self._disposed = True
+        if _native.active:
+            # The term reads empty from here.
+            _native.release_object(self, *(("search_term",) if self._term_subject.value else ()))
         _run_disposal_steps(
             self._subscription.dispose,
             self._term_subject.on_completed,

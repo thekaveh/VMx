@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
+from functools import partial
 from typing import Generic, TypeVar, overload
 
 import reactivex as rx
@@ -15,6 +16,8 @@ from reactivex.subject import Subject
 from vmx._disposal import _run_disposal_steps
 from vmx._indexes import _reject_bool_index
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import ReactiveNode
 from vmx._subscriber_failures import FanOutSubject
 from vmx.collections.collection_changed import CollectionChangedEvent
 
@@ -54,6 +57,9 @@ class ObservableList(Generic[T]):
 
     See spec/21-collections.md §3 and ADR-0026.
     """
+
+    # The native nodes that frames read, made on demand (vmx._reactive.native).
+    _native_nodes: dict[str, ReactiveNode] | None = None
 
     def __init__(self) -> None:
         self._items: list[T] = []
@@ -114,16 +120,24 @@ class ObservableList(Generic[T]):
         return completes_after_dispose(self._prop_changed_subject)
 
     # ── Count / indexing ──────────────────────────────────────────────────────
+    # The contents are one native node of registered reactive state, ``count``
+    # (R15.1): every query here reads it.
 
     @property
     def count(self) -> int:
         """Number of items in the list."""
+        if _native.active:
+            _native.track_object(self, "count")
         return len(self._items)
 
     def __len__(self) -> int:
+        if _native.active:
+            _native.track_object(self, "count")
         return len(self._items)
 
     def __iter__(self) -> Iterator[T]:
+        if _native.active:
+            _native.track_object(self, "count")
         return iter(self._items)
 
     @overload
@@ -133,9 +147,16 @@ class ObservableList(Generic[T]):
     def __getitem__(self, index: slice) -> list[T]: ...
 
     def __getitem__(self, index: int | slice) -> T | list[T]:
+        if _native.active:
+            _native.track_object(self, "count")
         return self._items[index]
 
     # ── Mutations ─────────────────────────────────────────────────────────────
+    # Each mutation is refused inside an evaluation frame while native tracking
+    # is on (R5.7). One that runs user code before its change (an iterable, an
+    # ``==``) runs whole as a library operation. A mutation inside a batch
+    # commits the native node too, so reads stay fresh, and settles when the
+    # batch closes (R15.2).
 
     def add(self, item: T) -> None:
         """Append *item* to the end of the list (alias for :meth:`append`)."""
@@ -143,6 +164,8 @@ class ObservableList(Generic[T]):
 
     def append(self, item: T) -> None:
         """Append *item* to the end of the list."""
+        if _native.active:
+            _native.refuse("append()")
         index = len(self._items)
         self._items.append(item)
         self._on_added(item, index)
@@ -151,6 +174,8 @@ class ObservableList(Generic[T]):
         """Insert *item* at *index* (stdlib semantics: negative indexes count
         from the end; out-of-range indexes clamp like :meth:`list.insert`).
         """
+        if _native.active:
+            _native.refuse("insert()")
         _reject_bool_index(index)
         # Normalize before emitting: spec/21 §3.2 mandates the payload carry
         # the actual insertion index — a raw -1 (or an out-of-range 99 that
@@ -164,6 +189,12 @@ class ObservableList(Generic[T]):
 
     def remove(self, item: T) -> bool:
         """Remove the first occurrence of *item*. Returns ``True`` if removed."""
+        if _native.active:
+            batched = self._batch_depth > 0
+            return _native.mutate("remove()", partial(self.__remove, item), batched=batched)
+        return self.__remove(item)
+
+    def __remove(self, item: T) -> bool:
         try:
             idx = self._items.index(item)
         except ValueError:
@@ -174,6 +205,8 @@ class ObservableList(Generic[T]):
 
     def remove_at(self, index: int) -> None:
         """Remove the item at *index* (negative indexes count from the end)."""
+        if _native.active:
+            _native.refuse("remove_at()")
         _reject_bool_index(index)
         # Normalize before emitting: spec/21 §3.2 mandates the payload carry
         # the index *before removal* — a raw -1 violates the contract even
@@ -188,6 +221,8 @@ class ObservableList(Generic[T]):
 
     def replace(self, index: int, new_item: T) -> None:
         """Replace the item at *index* (negative indexes count from the end)."""
+        if _native.active:
+            _native.refuse("replace()")
         _reject_bool_index(index)
         if index < 0:
             index += len(self._items)
@@ -203,6 +238,13 @@ class ObservableList(Generic[T]):
         Empty-to-empty is the only no-op. Equal-length and element-for-element
         identical non-empty inputs still emit Reset without comparing elements.
         """
+        if _native.active:
+            batched = self._batch_depth > 0
+            _native.mutate("replace_all()", partial(self.__replace_all, items), batched=batched)
+            return
+        self.__replace_all(items)
+
+    def __replace_all(self, items: Iterable[T]) -> None:
         snapshot = list(items)
         old_count = len(self._items)
         if old_count == 0 and not snapshot:
@@ -215,6 +257,8 @@ class ObservableList(Generic[T]):
         """Remove all items, emitting Reset then ``Count`` — but only when the
         list was non-empty. Clearing an already-empty list changes nothing and
         emits nothing (ADR-0037 §2.2, mirroring the empty-batch precedent)."""
+        if _native.active:
+            _native.refuse("clear()")
         count_changed = bool(self._items)
         self._items.clear()
         # Clearing an empty list is a no-op: emit neither Reset nor Count.
@@ -233,6 +277,9 @@ class ObservableList(Generic[T]):
         emitted if any mutations occurred. If the count actually changed during
         the batch, a ``PropertyChanged("Count")`` is also emitted (spec §3.3).
         """
+        # R5.7: opening a batch is refused inside an evaluation frame; closing it is not.
+        if _native.active:
+            _native.refuse("batch_update()")
         if self._batch_depth == 0:
             self._count_at_batch_start = len(self._items)
         self._batch_depth += 1
@@ -240,14 +287,22 @@ class ObservableList(Generic[T]):
             yield
         finally:
             self._batch_depth -= 1
-            if self._batch_depth == 0 and self._mutated_in_batch and not self._disposed:
-                final_count = len(self._items)
-                self._mutated_in_batch = False
-                # Emit Count notification only if count actually changed (spec §3.3).
-                self._notify(
-                    lambda: self._reset_subject.on_next(None),
-                    final_count != self._count_at_batch_start,
-                )
+            if self._batch_depth == 0:
+                if _native.active:
+                    # Also without a Reset, it settles what the batch committed (R15.2).
+                    _native.mutate(None, self.__close_batch)
+                else:
+                    self.__close_batch()
+
+    def __close_batch(self) -> None:
+        if self._mutated_in_batch and not self._disposed:
+            final_count = len(self._items)
+            self._mutated_in_batch = False
+            # Emit Count notification only if count actually changed (spec §3.3).
+            self._notify(
+                lambda: self._reset_subject.on_next(None),
+                final_count != self._count_at_batch_start,
+            )
 
     # ── Disposal ──────────────────────────────────────────────────────────────
 
@@ -257,9 +312,17 @@ class ObservableList(Generic[T]):
         After disposal the list no longer emits; subscribing to the (now
         completed) streams behaves like any disposed reactivex Subject.
         """
+        if _native.active:
+            _native.mutate("dispose()", self.__dispose)
+            return
+        self.__dispose()
+
+    def __dispose(self) -> None:
         if self._disposed:
             return
         self._disposed = True
+        if _native.active:
+            _native.release_object(self)
         # Every subject completes and disposes even when an observer raises;
         # the first failure is re-raised afterwards.
         _run_disposal_steps(
@@ -284,6 +347,8 @@ class ObservableList(Generic[T]):
             return
         if self._batch_depth > 0:
             self._mutated_in_batch = True
+            if _native.active:
+                _native.commit_object(self, "count", batched=True)
             return
         self._notify(lambda: self._added_subject.on_next((item, index)), True)
 
@@ -292,6 +357,8 @@ class ObservableList(Generic[T]):
             return
         if self._batch_depth > 0:
             self._mutated_in_batch = True
+            if _native.active:
+                _native.commit_object(self, "count", batched=True)
             return
         self._notify(lambda: self._removed_subject.on_next((item, index)), True)
 
@@ -300,6 +367,8 @@ class ObservableList(Generic[T]):
             return
         if self._batch_depth > 0:
             self._mutated_in_batch = True
+            if _native.active:
+                _native.commit_object(self, "count", batched=True)
             return
         # Count does not change on replace — no PropertyChanged("Count")
         self._notify(
@@ -312,6 +381,8 @@ class ObservableList(Generic[T]):
             return
         if self._batch_depth > 0:
             self._mutated_in_batch = True
+            if _native.active:
+                _native.commit_object(self, "count", batched=True)
             return
         self._notify(lambda: self._reset_subject.on_next(None), count_changed)
 
@@ -333,6 +404,11 @@ class ObservableList(Generic[T]):
             if count_changed and not self._disposed:
                 self._prop_changed_subject.on_next("Count")
 
+        if _native.active:
+            # R15.2: one publication, which commits the native node before it delivers.
+            with _native.publication(self, "count"):
+                _run_disposal_steps(deliver, signal_collection_changed, raise_count)
+            return
         _run_disposal_steps(deliver, signal_collection_changed, raise_count)
 
 
@@ -352,6 +428,16 @@ class ReadOnlyObservableList(Generic[T]):
 
     def __init__(self, source: ObservableList[T]) -> None:
         self._source = source
+
+    # The view keeps no native node of registered reactive state: each query reads the
+    # node of its source (R15.1), also when ``vmx._reactive.read`` records it.
+    @property
+    def _native_nodes(self) -> dict[str, ReactiveNode] | None:
+        return self._source._native_nodes
+
+    @_native_nodes.setter
+    def _native_nodes(self, nodes: dict[str, ReactiveNode] | None) -> None:
+        self._source._native_nodes = nodes
 
     # ── Query surface ─────────────────────────────────────────────────────────
 

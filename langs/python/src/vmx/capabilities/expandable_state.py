@@ -13,6 +13,8 @@ from reactivex import Observable
 
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import ReactiveNode
 from vmx._subscriber_failures import FanOutSubject, isolated
 from vmx.capabilities.expansion import (
     ICollapsible,
@@ -29,6 +31,9 @@ class ExpandableState(IExpandable, ICollapsible, IExpansionTogglable):
     change observable and the matching commands. Compose into VMs that want
     expand/collapse."""
 
+    # The native nodes that frames read, made on demand (vmx._reactive.native).
+    _native_nodes: dict[str, ReactiveNode] | None = None
+
     def __init__(self, initially_expanded: bool = False) -> None:
         self._is_expanded = initially_expanded
         self._changes: FanOutSubject[bool] = FanOutSubject()
@@ -39,8 +44,14 @@ class ExpandableState(IExpandable, ICollapsible, IExpansionTogglable):
         self._collapse_command: RelayCommand | None = None
         self._toggle_expansion_command: RelayCommand | None = None
 
+    # is_expanded is a native node of registered reactive state (R15.1). A change
+    # is refused inside an evaluation frame (R5.7), and commits the node before
+    # it delivers (R15.2).
+
     @property
     def is_expanded(self) -> bool:
+        if _native.active:
+            _native.track_object(self, "is_expanded")
         return self._is_expanded
 
     @property
@@ -85,25 +96,41 @@ class ExpandableState(IExpandable, ICollapsible, IExpansionTogglable):
         return self._toggle_expansion_command
 
     def can_expand(self) -> bool:
+        if _native.active:
+            _native.track_object(self, "is_expanded")
         return not self._is_expanded
 
     def expand(self) -> None:
+        if _native.active:
+            _native.refuse("expand()")
         if self._disposed:
             return
         if self._is_expanded:
             return
         self._is_expanded = True
+        if _native.active:
+            with _native.publication(self, "is_expanded"):
+                self._changes.on_next(True)
+            return
         self._changes.on_next(True)
 
     def can_collapse(self) -> bool:
+        if _native.active:
+            _native.track_object(self, "is_expanded")
         return self._is_expanded
 
     def collapse(self) -> None:
+        if _native.active:
+            _native.refuse("collapse()")
         if self._disposed:
             return
         if not self._is_expanded:
             return
         self._is_expanded = False
+        if _native.active:
+            with _native.publication(self, "is_expanded"):
+                self._changes.on_next(False)
+            return
         self._changes.on_next(False)
 
     def can_toggle_expansion(self) -> bool:
@@ -132,9 +159,17 @@ class ExpandableState(IExpandable, ICollapsible, IExpansionTogglable):
     def dispose(self) -> None:
         """Dispose the commands that were read, then complete and dispose the
         change observable. Idempotent."""
+        if _native.active:
+            _native.mutate("dispose()", self.__dispose)
+            return
+        self.__dispose()
+
+    def __dispose(self) -> None:
         if self._disposed:
             return
         self._disposed = True
+        if _native.active:
+            _native.release_object(self)
         # A raising observer must not skip a later step (#768).
         commands = (
             self._expand_command,

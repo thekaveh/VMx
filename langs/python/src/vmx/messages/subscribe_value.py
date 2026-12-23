@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, TypeVar
 
 from reactivex.abc import DisposableBase
 
+from vmx._reactive.activation import activate_sender
 from vmx.messages._sender import canonical_sender, sender_messages
 from vmx.messages.property_changed import PropertyChangedMessage
 
@@ -27,11 +28,14 @@ def subscribe_value(
     fire_immediately: bool = False,
 ) -> DisposableBase:
     """Subscribe an imperative callback to selected state from one fixed VM."""
+    identity = canonical_sender(source)
+    # Before the first read, so a registered computed that the selector reads is
+    # memoized and announced (vmx._reactive, trigger f of proposal R4.2).
+    activate_sender(identity)
     current = selector(source)
     if fire_immediately:
         callback(current, current)
     equality_fn: Callable[[TValue, TValue], bool] = operator.eq if equality is None else equality
-    identity = canonical_sender(source)
 
     def on_message(message: object) -> None:
         nonlocal current

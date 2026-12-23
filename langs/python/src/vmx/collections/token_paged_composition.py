@@ -10,6 +10,8 @@ from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import ReactiveNode
 from vmx._subscriber_failures import FanOutSubject
 from vmx.collections.collection_changed import CollectionChangedEvent
 from vmx.commands.async_relay_command import AsyncRelayCommand
@@ -32,6 +34,9 @@ class TokenPagedComposition(Generic[TVM, TToken]):
     ADR-0273). With `cleanup_item`, the composition hands each item it releases to the
     callback, once (ADR-0301).
     """
+
+    # The native nodes that frames read, made on demand (vmx._reactive.native).
+    _native_nodes: dict[str, ReactiveNode] | None = None
 
     def __init__(
         self,
@@ -68,16 +73,25 @@ class TokenPagedComposition(Generic[TVM, TToken]):
             .build()
         )
 
+    # items, current_token and has_more are native nodes of registered reactive
+    # state (R15.1).
+
     @property
     def items(self) -> list[TVM]:
+        if _native.active:
+            _native.track_object(self, "items")
         return list(self._items)
 
     @property
     def current_token(self) -> TToken | None:
+        if _native.active:
+            _native.track_object(self, "current_token")
         return self._current_token
 
     @property
     def has_more(self) -> bool:
+        if _native.active:
+            _native.track_object(self, "has_more")
         return not self._loaded_once or self._current_token is not None
 
     @property
@@ -119,10 +133,7 @@ class TokenPagedComposition(Generic[TVM, TToken]):
             self._loaded_once = True
             # A page with no items mutates nothing, so it publishes no Reset; the
             # property notifications and the command signal still follow (spec/21 §6.2, ADR-0287).
-            if additions:
-                self._notify_reset()
-            else:
-                self._notify_properties()
+            self.__publish(self._notify_reset if additions else self._notify_properties)
         finally:
             # A fetched page that this operation did not commit is released (ADR-0301).
             if not committed:
@@ -159,10 +170,7 @@ class TokenPagedComposition(Generic[TVM, TToken]):
             if not retain or same_length:
                 self._current_token = next_token
             self._loaded_once = True
-            if retain:
-                self._notify_properties()
-            else:
-                self._notify_reset()
+            self.__publish(self._notify_properties if retain else self._notify_reset)
         finally:
             self._cleanup(released)
 
@@ -205,6 +213,16 @@ class TokenPagedComposition(Generic[TVM, TToken]):
             except BaseException:
                 pass
 
+    def __publish(self, notify: Callable[[], None]) -> None:
+        # R15.2: a committed page is one publication, which commits the native nodes
+        # before it delivers. The load reports through its command's task, so a
+        # failure of the drain does not fail it.
+        if _native.active:
+            with _native.publication(self, "items", "current_token", "has_more", stream_fed=True):
+                notify()
+            return
+        notify()
+
     # Each step runs even when an earlier subscriber raises, so a failing subscriber
     # skips no later step (spec/21 §6.2, ADR-0239, ADR-0220 rule 1). The first
     # failure is re-raised after the last step (ADR-0191 rule 5). A subscriber that
@@ -234,9 +252,17 @@ class TokenPagedComposition(Generic[TVM, TToken]):
             self._command_changed.on_next(None)
 
     def dispose(self) -> None:
+        if _native.active:
+            _native.mutate("dispose()", self.__dispose)
+            return
+        self.__dispose()
+
+    def __dispose(self) -> None:
         if self._disposed:
             return
         self._disposed = True
+        if _native.active:
+            _native.release_object(self)
         # Taken once, here: a repeated dispose returned above, so each held item is released once.
         held = list(self._items)
         try:

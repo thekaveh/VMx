@@ -8,8 +8,9 @@ disposal started is never activated (R4.3).
 
 The triggers (R4.2) live in the library classes: (a) the first construct, (b) the
 first subscription to ``property_changed``, (c) the addition of a child to an
-activated container, (d) the cascade of this module and (e) :func:`activate`.
-Trigger (f) is #2134.
+activated container, (d) the cascade of this module, (e) :func:`activate` and
+(f) a subscription to a hub helper that names the view-model as the sender
+(:func:`activate_sender`).
 
 The cascade (R4.1 step 2) reaches a view-model's materialized container children
 in container order, then the forwarding decorators that registered on its
@@ -26,14 +27,26 @@ attributes; the threading of the graph is #2163.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
-from typing import TYPE_CHECKING, Protocol
+from collections.abc import Callable, Iterable, Sequence
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar
+
+from reactivex import Observable
+from reactivex.abc import DisposableBase, ObserverBase, SchedulerBase
 
 from vmx._reactive import native
-from vmx._reactive.graph import DerivedNode, as_evaluation, assert_writable, baseline, untracked
+from vmx._reactive.graph import (
+    DerivedNode,
+    _report_stream_fed,
+    as_evaluation,
+    assert_writable,
+    baseline,
+    untracked,
+)
 
 if TYPE_CHECKING:
     from vmx.components.base import ComponentVMBase
+
+T = TypeVar("T")
 
 
 class _Container(Protocol):
@@ -129,6 +142,61 @@ def activate(vm: ComponentVMBase) -> None:
     if native.active:
         assert_writable("activate()")
     activate_identity(vm._ownership_identity)
+
+
+def activate_sender(identity: object) -> None:
+    """Trigger (f): activate the view-model that a hub helper names as the sender (R4.2 f).
+
+    *identity* is the canonical sender (``canonical_sender``). A sender that is
+    no VMx view-model activates nothing: its type decides, because a mock
+    synthesizes every attribute. As trigger (b), it is not refused inside a frame.
+
+    The subscription needs only the identity of the sender, so an activation
+    never fails it. A view-model whose base initializer has not run is left to a
+    later trigger. A failure, which only a partly built container causes, goes to
+    the stream-fed route.
+    """
+    from vmx.components.base import ComponentVMBase
+
+    if not issubclass(type(identity), ComponentVMBase) or "_status" not in vars(identity):
+        return
+    vm: Any = identity
+    try:
+        activate_identity(vm)
+    except Exception as error:
+        _report_stream_fed(error, "The activation of the sender of a hub helper failed")
+
+
+class ActivatingObservable(Observable[T]):
+    """The stream of a hub helper: each subscription first activates the sender (R4.2 f).
+
+    The activation of a direct ``subscribe()`` runs before the subscription
+    enters reactivex. Under ``reactivex.defer`` it would run inside the
+    current-thread trampoline, which queues the work of a baseline that reads a
+    cold observable itself, so such a baseline would take a wrong value. A
+    subscription through an operator enters reactivex first, so it keeps that
+    limit, as trigger (b) does.
+    """
+
+    def __init__(self, identity: object, source: Observable[T]) -> None:
+        super().__init__()
+        self._identity = identity
+        self._source = source
+
+    def subscribe(
+        self,
+        on_next: ObserverBase[T] | Callable[[T], None] | None = None,
+        on_error: Callable[[Exception], None] | None = None,
+        on_completed: Callable[[], None] | None = None,
+        *,
+        scheduler: SchedulerBase | None = None,
+    ) -> DisposableBase:
+        activate_sender(self._identity)
+        subscribe: Any = self._source.subscribe
+        subscription: DisposableBase = subscribe(
+            on_next, on_error, on_completed, scheduler=scheduler
+        )
+        return subscription
 
 
 def activate_attached(container: _Container, children: Iterable[ComponentVMBase]) -> None:

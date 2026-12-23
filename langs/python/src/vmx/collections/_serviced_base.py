@@ -18,6 +18,8 @@ from reactivex.abc import DisposableBase
 from reactivex.subject import Subject
 
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import ReactiveNode
 from vmx.collections._delivery import deliver_then_publish
 from vmx.messages.collection_changed import CollectionChangedMessage
 from vmx.services.message_hub import MessageHubProto
@@ -29,7 +31,15 @@ class _ServicedCollectionBase(MutableSequence[T], Generic[T]):
     """The read surface and emit path that both serviced collections share.
 
     A subclass sets ``_hub``, ``_items`` and ``_subject`` in its ``__init__``.
+
+    The contents are one native node of registered reactive state, ``items``
+    (R15.1): every query here reads it, and :meth:`_emit` commits it before it
+    delivers (R15.2). A mutation is refused inside an evaluation frame (R5.7).
+    The collection has no ``dispose()``, so its nodes live as long as it does.
     """
+
+    # The native nodes that frames read, made on demand (vmx._reactive.native).
+    _native_nodes: dict[str, ReactiveNode] | None = None
 
     _hub: MessageHubProto[CollectionChangedMessage[T]] | None
     _items: list[T]
@@ -47,6 +57,8 @@ class _ServicedCollectionBase(MutableSequence[T], Generic[T]):
 
     def snapshot(self) -> tuple[T, ...]:
         """Return the current ordered membership snapshot."""
+        if _native.active:
+            _native.track_object(self, "items")
         return tuple(self._items)
 
     def subscribe_membership(self, callback: Callable[[], None]) -> DisposableBase:
@@ -54,9 +66,13 @@ class _ServicedCollectionBase(MutableSequence[T], Generic[T]):
         return self.on_collection_changed.subscribe(lambda _message: callback())
 
     def __len__(self) -> int:
+        if _native.active:
+            _native.track_object(self, "items")
         return len(self._items)
 
     def __iter__(self) -> Iterator[T]:
+        if _native.active:
+            _native.track_object(self, "items")
         return iter(self._items)
 
     @overload
@@ -66,6 +82,8 @@ class _ServicedCollectionBase(MutableSequence[T], Generic[T]):
     def __getitem__(self, index: slice) -> list[T]: ...
 
     def __getitem__(self, index: int | slice) -> T | list[T]:
+        if _native.active:
+            _native.track_object(self, "items")
         return self._items[index]
 
     def _emit(self, message: CollectionChangedMessage[T]) -> None:
@@ -74,8 +92,20 @@ class _ServicedCollectionBase(MutableSequence[T], Generic[T]):
         A failing local subscriber does not suppress the hub message; the
         first failure is re-raised after publication (ADR-0171).
         """
-        deliver_then_publish(lambda: self._subject.on_next(message), lambda: self._publish(message))
+        if _native.active:
+            with _native.publication(self, "items"):
+                _deliver(self, message)
+            return
+        _deliver(self, message)
 
     def _publish(self, message: CollectionChangedMessage[T]) -> None:
         if self._hub is not None:
+            if _native.active:
+                _native.flush_object(self)
             self._hub.send(message)
+
+
+def _deliver(collection: _ServicedCollectionBase[T], message: CollectionChangedMessage[T]) -> None:
+    deliver_then_publish(
+        lambda: collection._subject.on_next(message), lambda: collection._publish(message)
+    )
