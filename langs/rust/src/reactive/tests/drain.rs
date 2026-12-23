@@ -178,6 +178,7 @@ fn with_the_override_off_the_same_loop_is_not_cut() {
 fn the_bound_follows_the_bound_owner_and_a_re_entrant_write_keeps_it() {
     // R19.11, R9.6
     let _serial = serial();
+    set_development_diagnostics(None);
     let quiet = TestVm::with_switch("quiet", false);
     let loud = TestVm::with_switch("loud", true);
     let start = quiet.state("start", false);
@@ -207,6 +208,7 @@ fn the_bound_follows_the_bound_owner_and_a_re_entrant_write_keeps_it() {
 fn a_drain_started_by_a_node_with_no_owner_follows_debug_assertions() {
     // R19.11, R19.13
     let _serial = serial();
+    set_development_diagnostics(None);
     let vm = TestVm::new("ownerless");
     let go = Source::state(None, "go", false);
     let n = Source::state(None, "n", 0_u32);

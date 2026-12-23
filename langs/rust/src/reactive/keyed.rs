@@ -8,9 +8,9 @@
 //! Rules of `spec/proposals/2026-11-15-registered-reactive-state.md` §3:
 //! R14.1 to R14.7, with R12.1, R12.2 and R12.10 (a constructed-kind reaction
 //! and its registration), R13.2 step 3 and R13.3 step 2 (the disable rule at
-//! the stop), R16.5 and R16.7 (failures and frames), and R17.1 (the
-//! release). Rust has no subclasses, so `follow_key` on the resource itself
-//! has no Rust case (R14.2).
+//! the stop), R16.5 and R16.7 (failures and frames), R17.1 (the release), and
+//! R19.8 (the report of an equal key). Rust has no subclasses, so `follow_key`
+//! on the resource itself has no Rust case (R14.2).
 //!
 //! The driver is a reaction, so it follows the internal switch of native
 //! tracking: with it off, `follow_key` installs nothing and returns an inert
@@ -31,8 +31,9 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use super::reactions::{Body, Cleanup, Equals, Reaction, ReactionHandle};
 use super::{
-    assert_writable, compare_values, lock, native, payload_text, report_stream_fed, run_frame,
-    untracked, vmx_error, Consumer, Equality, Failure, NodeValue, Payload, Reactive, Value,
+    assert_writable, compare_values, diagnostics, lock, native, payload_text, report_stream_fed,
+    run_frame, untracked, vmx_error, Consumer, Equality, Failure, NodeOwner, NodeValue, Payload,
+    Reactive, Value,
 };
 use crate::async_resource_vm::DriverStart;
 #[cfg(test)]
@@ -467,9 +468,10 @@ impl<K: NodeValue, T: Clone + Send + Sync + 'static, D: Dispatcher> KeyedDriver<
             return;
         };
         let was = std::mem::replace(&mut lock(&self.data).effective, enabled) && !first;
+        let owner = &reaction.frame().owner;
         untracked(|| match (was, key) {
-            (false, Some(key)) if enabled => self.enable(&key),
-            (true, Some(key)) if enabled => self.follow(&key),
+            (false, Some(key)) if enabled => self.enable(&key, owner),
+            (true, Some(key)) if enabled => self.follow(&key, owner),
             (true, _) => self.disable(),
             _ => {}
         });
@@ -542,11 +544,20 @@ impl<K: NodeValue, T: Clone + Send + Sync + 'static, D: Dispatcher> KeyedDriver<
         started.is_none_or(|started| !compare_values(&self.equality, started, key))
     }
 
+    /// R19.8: only the difference between `key` and the started key starts
+    /// the next load. In development two keys that a custom equality finds
+    /// different and `PartialEq` equal are reported; the load still runs.
+    fn note_reload(&self, owner: &Arc<NodeOwner>, started: Option<&Value>, key: &Value) {
+        if let (Equality::Custom(_), Some(started)) = (&self.equality, started) {
+            diagnostics::note_equal_key::<K>(owner, started, key);
+        }
+    }
+
     /// Rule 1: a resource that has not started before loads only with
     /// `auto_load`; otherwise the driver loads when `outdated` is set, in
     /// Error unless `retry_on_enable` is false (R14.6), or when the key
     /// differs from the started key.
-    fn enable(&self, key: &Value) {
+    fn enable(&self, key: &Value, owner: &Arc<NodeOwner>) {
         let (started_before, outdated, started) = {
             let data = lock(&self.data);
             (data.started_before, data.outdated, data.started_key.clone())
@@ -558,19 +569,24 @@ impl<K: NodeValue, T: Clone + Send + Sync + 'static, D: Dispatcher> KeyedDriver<
             return;
         }
         let retry = self.policy.retry_on_enable && self.status() == AsyncResourceStatus::Error;
-        if outdated || retry || self.differs(started.as_ref(), key) {
+        let by_key = !outdated && !retry && self.differs(started.as_ref(), key);
+        if by_key {
+            self.note_reload(owner, started.as_ref(), key);
+        }
+        if outdated || retry || by_key {
             self.start_load(key);
         }
     }
 
     /// Rule 2: a resource that started before loads when the key differs
     /// from the started key; the latest start wins (spec/23 §6).
-    fn follow(&self, key: &Value) {
+    fn follow(&self, key: &Value, owner: &Arc<NodeOwner>) {
         let (started_before, started) = {
             let data = lock(&self.data);
             (data.started_before, data.started_key.clone())
         };
         if started_before && self.differs(started.as_ref(), key) {
+            self.note_reload(owner, started.as_ref(), key);
             self.start_load(key);
         }
     }

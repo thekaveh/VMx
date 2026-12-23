@@ -969,6 +969,7 @@ fn several_registrations_on_one_view_model_share_one_graph() {
 fn a_node_owner_follows_the_development_switch_of_the_hub_and_the_override_wins() {
     // R19.11 (the owner decision of 2026-12-13: follow the hub), R19.13
     let _serial = serial();
+    set_development_diagnostics(None);
     let owner = |enabled: bool| {
         let vm = on_hub("vm", &MessageHub::with_development_diagnostics(enabled));
         let reactive = vm.reactive();
