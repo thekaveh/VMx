@@ -1356,3 +1356,5 @@ v3.30.0 also records that VMx ships no tree-inherited value helper; a node reads
 v3.30.0 also records that a browser React host builds its view-models on `RxDispatcher.default()` (ADR-0436, #1664). The React flagship and the TypeScript starters wire it, and the unwired flagship `ReactDispatcher` is removed. No conformance ID is added.
 
 v3.30.0 also records that VMx ships no Textual adapter package yet, and the Textual showcase adapter gains `BindingOwner`, a mixin that disposes a widget's bindings at unmount (ADR-0437, #1668). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no consumer analyzer rule set yet; the anti-pattern catalog is the guidance, and review finds the shapes (ADR-0438, #1684). No conformance ID is added.

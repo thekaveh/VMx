@@ -378,8 +378,7 @@ expect(mode.isActive("reconnecting")).toBe(true);
 expect(mode.activeKey).toBe("reconnecting");
 ```
 
-**Detected by:** a rule with type information on an enum field (proposed in
-#1684). No flavor ships this check yet.
+**Detected by:** review. VMx ships no analyzer rule for this shape (ADR-0438).
 
 ## 6.10.8. An Index Or Selection Flag Beside A Composite
 
@@ -420,8 +419,7 @@ expect(tabs.current).toBe(settings);
 expect(settings.isCurrent).toBe(true);
 ```
 
-**Detected by:** a syntax rule on field names (proposed in #1684). No flavor
-ships this check yet.
+**Detected by:** review. VMx ships no analyzer rule for this shape (ADR-0438).
 
 ## 6.10.9. An Own Disposed Flag
 
@@ -492,8 +490,7 @@ const exportCommand = AsyncRelayCommand.builder()
   .build();
 ```
 
-**Detected by:** a syntax rule on names (proposed in #1684). No flavor ships this
-check yet.
+**Detected by:** review. VMx ships no analyzer rule for this shape (ADR-0438).
 
 ## 6.10.11. An Import From An Implementation Module
 
@@ -592,8 +589,8 @@ class NavNodeVM extends HierarchicalVM<NavItem, NavNodeVM> {
 }
 ```
 
-**Detected by:** a syntax rule on hub construction in view-model constructors,
-proposed in #1684. Each hit needs reviewer judgment.
+**Detected by:** review; each hub construction needs a judgment. VMx ships no
+analyzer rule for this shape (ADR-0438).
 
 ## 6.10.13. Trigger A Command From Its Own Property Stream
 
