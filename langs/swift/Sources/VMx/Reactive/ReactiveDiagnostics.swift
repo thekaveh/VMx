@@ -346,7 +346,9 @@ final class ReactiveDiagnostics: @unchecked Sendable {
         case .cycle: kind = "ReactiveError.cycle"
         case .usage, .overflow: return
         }
-        let type: Any.Type = owner.map { Swift.type(of: $0) } ?? Swift.type(of: command)
+        // Two assignments: Swift 6.0 finds no common type for `map` and `??`.
+        let type: Any.Type
+        if let owner { type = Swift.type(of: owner) } else { type = Swift.type(of: command) }
         reportOnce(Report(.predicate, type, kind), owner: owner) {
             "\(owner == nil ? command._commandLabel : "\(type)"): a command predicate raised "
                 + "\(kind) (\(error)); it reads as false"
