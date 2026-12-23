@@ -111,6 +111,7 @@ on:
       - "langs/typescript/tests/unit/compositeRestoreRecipe.test.ts"
       - "langs/typescript/tests/unit/compositeLeaveGuardRecipe.test.ts"
       - "langs/typescript/tests/unit/connectionStateRecipe.test.ts"
+      - "langs/typescript/tests/unit/conversationTraceRecipes.test.ts"
       - "langs/typescript/tests/unit/expandableStateRecipes.test.ts"
       - "langs/typescript/tests/unit/gameViewLayerRecipe.test.ts"
       - "langs/typescript/tests/unit/hierarchicalServicesRecipe.test.ts"
