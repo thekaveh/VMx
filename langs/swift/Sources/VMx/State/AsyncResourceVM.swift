@@ -102,8 +102,21 @@ private final class AsyncResourceOperation {
     }
 }
 
+/// A handler of the entries of an `AsyncResourceVM` into Loading through an
+/// intent (phase 7, internal): a keyed driver registers one
+/// (KeyedDriver.swift). The handler object is the token that removes it.
+final class AsyncResourceLoadingHandler {
+    let entered: () -> Void
+
+    init(_ entered: @escaping () -> Void) {
+        self.entered = entered
+    }
+}
+
 public final class AsyncResourceVM<Value>: ComponentVMBase {
-    private let loader: () async throws -> Value
+    /// Called once per load, after its admission: returns the loader that the
+    /// load's task runs. A keyed resource reads its key here (R14.1).
+    private let makeLoader: () -> () async throws -> Value
     private let retention: AsyncResourceRetention
     private let cleanupValue: ((Value) -> Void)?
     private let resourceLock = NSRecursiveLock()
@@ -113,12 +126,15 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     private var operationID: UInt64 = 0
     private var operation: AsyncResourceOperation?
     private var resourceDisposed = false
+    /// The Loading-entry handlers, in registration order; empty unless a
+    /// keyed driver follows the resource. Guarded by `resourceLock`.
+    private var loadingHandlers: [AsyncResourceLoadingHandler] = []
 
     public private(set) var loadCommand: AsyncRelayCommand
     public private(set) var reloadCommand: AsyncRelayCommand
     public private(set) var cancelCommand: RelayCommand
 
-    public init(
+    public convenience init(
         name: String,
         loader: @escaping () async throws -> Value,
         hub: MessageHubProtocol,
@@ -127,7 +143,31 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         retention: AsyncResourceRetention = .discardPrevious,
         cleanupValue: ((Value) -> Void)? = nil
     ) {
-        self.loader = loader
+        self.init(
+            name: name,
+            makeLoader: { loader },
+            hub: hub,
+            dispatcher: dispatcher,
+            hint: hint,
+            retention: retention,
+            cleanupValue: cleanupValue
+        )
+    }
+
+    /// A resource whose `makeLoader` is called once per load, after the load
+    /// was admitted and published, outside every lock; the task of the load
+    /// runs the loader that it returns (R14.1). Otherwise as the public
+    /// initializer.
+    init(
+        name: String,
+        makeLoader: @escaping () -> () async throws -> Value,
+        hub: MessageHubProtocol,
+        dispatcher: Dispatcher,
+        hint: String = "",
+        retention: AsyncResourceRetention = .discardPrevious,
+        cleanupValue: ((Value) -> Void)? = nil
+    ) {
+        self.makeLoader = makeLoader
         self.retention = retention
         self.cleanupValue = cleanupValue
         self.loadCommand = AsyncRelayCommand(
@@ -403,13 +443,76 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
 
         resourceLock.lock()
         let shouldNotify = isCurrentLocked(admitted)
+        let handlers = shouldNotify ? loadingHandlers : []
         resourceLock.unlock()
         guard shouldNotify else {
             admitted.finish()
             return (admitted, false)
         }
-        notifyStateChanged()
+        publishLoading(handlers)
         return (admitted, true)
+    }
+
+    /// The Loading publication of an admitted intent, then each of
+    /// `handlers`, in one hold of the drain: the entries that observers of
+    /// the publication queue run after the handlers, so a keyed driver that
+    /// runs again sees the key of this load (R14.3). Only this path calls the
+    /// handlers, outside `resourceLock`.
+    private func publishLoading(_ handlers: [AsyncResourceLoadingHandler]) {
+        if handlers.isEmpty {
+            notifyStateChanged()
+            return
+        }
+        ReactiveLibrary.run(.publication) {
+            notifyStateChanged()
+            for handler in handlers { handler.entered() }
+        }
+    }
+
+    // ── Keyed drivers (phase 7, internal) ───────────────────────────────
+
+    /// Registers `entered`, which runs at each entry into Loading through an
+    /// intent, right after its publication (R14.3). Returns the token that
+    /// `removeLoadingHandler(_:)` takes.
+    func addLoadingHandler(_ entered: @escaping () -> Void) -> AsyncResourceLoadingHandler {
+        let handler = AsyncResourceLoadingHandler(entered)
+        resourceLock.withLock { loadingHandlers.append(handler) }
+        return handler
+    }
+
+    /// Removes a handler that `addLoadingHandler(_:)` registered. Idempotent.
+    func removeLoadingHandler(_ handler: AsyncResourceLoadingHandler) {
+        // The removed handler is released after the lock.
+        _ = resourceLock.withLock { () -> AsyncResourceLoadingHandler? in
+            guard let position = loadingHandlers.firstIndex(where: { $0 === handler }) else {
+                return nil
+            }
+            return loadingHandlers.remove(at: position)
+        }
+    }
+
+    /// The Loading-entry handlers registered now, for tests.
+    var _loadingHandlerCount: Int {
+        resourceLock.withLock { loadingHandlers.count }
+    }
+
+    /// The start of a keyed driver's load (R14.4 rule 5): `load()` from Idle
+    /// and `reload()` otherwise. The intent is admitted now, as
+    /// `AsyncRelayCommand.execute()` admits, and not awaited; its loader runs
+    /// in the task that the admission starts.
+    func startForDriver() {
+        let idle = resourceLock.withLock { currentState.status == .idle }
+        _ = admit(idle ? .load : .reload)
+    }
+
+    /// For tests: the wait for the operation in flight now, or `nil` when
+    /// none is. It returns once that operation finished: its outcome was
+    /// published, or it was cancelled or superseded. A driver's load has no
+    /// caller that awaits it.
+    func _operationInFlight() -> (@Sendable () async -> Void)? {
+        guard let current = resourceLock.withLock({ operation }) else { return nil }
+        let box = UncheckedSendableBox(current)
+        return { await box.value.wait() }
     }
 
     /// Starts the loader of `admitted`, unless the operation is no longer
@@ -423,7 +526,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
             return
         }
 
-        let loader = self.loader
+        let loader = makeLoader()
         let cleanupLate = self.cleanupValue
         let owner = UncheckedSendableWeakBox(self)
         let context = UncheckedSendableBox((admitted, loader, cleanupLate))
