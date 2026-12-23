@@ -10,7 +10,7 @@ from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _MAKEFILE = _REPO_ROOT / "Makefile"
-_DOCS_TARGETS = ("docs-build", "docs-check", "docs-serve", "docs-wiki")
+_DOCS_TARGETS = ("docs-build", "docs-check", "docs-number", "docs-serve", "docs-wiki")
 _TARGET_LINE = re.compile(r"^([A-Za-z][\w-]*):\s*$")
 
 

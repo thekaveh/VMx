@@ -789,6 +789,7 @@ Run these checks before you open a documentation PR. Use a Python with
 
 ```bash
 make docs-check PYTHON=python3   # lint, links, snippets, diagrams, tests, strict site build
+make docs-number PYTHON=python3  # renumber section headings after you add, remove or move one
 make docs-wiki PYTHON=python3    # generate the wiki and dry-run its sync
 make docs-serve PYTHON=python3   # optional: serve the site locally
 ```
@@ -801,6 +802,15 @@ A manual run of `wiki` (`workflow_dispatch`) publishes only when it runs on
 scheduled `docs-drift` workflow compares the served `revision.txt` and the
 published wiki with the commit of the last publishing run on `main`, and fails
 on a difference.
+
+The docs tools live in four places:
+
+| Purpose | Location | Tests | Makefile targets |
+| --- | --- | --- | --- |
+| Site and wiki build, docs gate, links, snippets, opener, naming tables, heading numbers, wiki sync, deployment check | `scripts/docs/` (modules `scripts.docs.*`) | `tests/docs/` | `docs-build`, `docs-check`, `docs-number`, `docs-serve`, `docs-wiki` |
+| Diagram registry, diagram links and PNG assets | `tools/docs/validate_diagrams.py` | `tools/tests/test_docs_diagrams.py` | `docs-build`, `docs-check` |
+| Root diagrams in `assets/` | `tools/generate-doc-diagrams.py` | `tools/tests/test_root_doc_diagrams.py` | `docs-build`, `docs-check` |
+| Documentation diagrams in `docs/assets/diagrams/` | `docs/assets/diagrams/generate_diagrams.py` | `docs/assets/diagrams/test_generate_diagrams.py` | `docs-build`, `docs-check` |
 
 Do not edit the wiki directly. Each wiki sync deletes every wiki page and
 writes the generated pages again, so a direct edit is lost at the next
