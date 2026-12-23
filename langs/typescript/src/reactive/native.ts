@@ -1,21 +1,28 @@
 /**
- * Native nodes and library operations of the view-model classes (phase 3a, internal until #2168).
+ * Native nodes, announcement nodes and library operations of the library classes (phases 3a and 3b, internal until
+ * #2168).
  *
  * Rules of `spec/proposals/2026-11-15-registered-reactive-state.md` §3: R15.1 (native nodes), R15.2 (state first, the
- * publication hold, one write per library mutation), R5.7 and R5.8 (library operations and deliveries run untracked;
- * a library operation is refused inside an evaluation frame), R9.5 and R9.8 (producer order) and R16.7.
+ * publication hold, one write per library mutation), R15.3 (announcement nodes, which `read.ts` takes), R5.7 and R5.8
+ * (library operations and deliveries run untracked; a library operation is refused inside an evaluation frame), R9.5
+ * and R9.8 (producer order) and R16.7.
  *
- * Each view-model's native nodes are kept by property name, in a module-private map keyed by the view-model. A node is
+ * The nodes of each library object are kept by property name, in a module-private map keyed by the object. A node is
  * made at the first read of its property inside a frame, so a commit of a property that no frame read costs one lookup.
- * A node's owner is the view-model's registered state, made then. A forwarding decorator forwards these properties, so
- * the nodes belong to the canonical identity. The graph release of R17.1 (#2147) drops the table.
+ * The owner of a view-model's native node is the view-model's registered state, made then. A forwarding decorator
+ * forwards these properties, so the nodes belong to the canonical identity. The nodes of an object that is no
+ * view-model have no owner. An object drops its nodes when it is disposed (R15.1, R15.3).
  *
- * Everything here runs only while the internal switch is on: `setNativeTrackingForTests(true)` installs it into the
- * slot that the classes read (`nativeSwitch.ts`). The switch is off by default; #2168 turns it on.
+ * An announcement node belongs to (source, name), and a forwarding decorator is a source of its own (R15.3). `read()`
+ * through a decorator records the node of each layer that it passes and the node of the view-model itself.
+ *
+ * Native tracking runs only while the internal switch is on: `setNativeTrackingForTests(true)` installs it into the
+ * slot that the classes read (`nativeSwitch.ts`). The switch is off by default; #2168 turns it on. Announcement nodes
+ * need no switch.
  */
 import type { ComponentVMBase } from "../components/componentVMBase.js";
-import { identityOf, viewModels } from "./activation.js";
-import { reportStreamFed } from "./diagnostics.js";
+import { identityOf, isViewModel, viewModels } from "./activation.js";
+import { hubDevelopmentDiagnostics, reportStreamFed } from "./diagnostics.js";
 import { ReactiveWriteError } from "./errors.js";
 import {
   assertWritable,
@@ -26,14 +33,21 @@ import {
   inLibraryOperation,
   isTracking,
   libraryOperation,
+  type NodeOwner,
   type OperationKind,
   ReactiveNode,
   readSource,
   setEvaluationReturned,
   untracked,
 } from "./graph.js";
-import { type NativeTracking, nativeTracking, setNativeTracking } from "./nativeSwitch.js";
-import { stateOf } from "./vmState.js";
+import {
+  type Announcements,
+  type NativeTracking,
+  nativeTracking,
+  setAnnouncements,
+  setNativeTracking,
+} from "./nativeSwitch.js";
+import { labelOf, stateOf } from "./vmState.js";
 
 const NO_NAMES: readonly string[] = [];
 const STATUS: readonly string[] = ["status"];
@@ -50,56 +64,151 @@ export function setNativeTrackingForTests(on: boolean): void {
   setEvaluationReturned(on ? commitDeferredNatives : null);
 }
 
-// ── Native nodes (R15.1) ─────────────────────────────────────────────────────────────────────────────────────
+// ── Native and announcement nodes (R15.1, R15.3) ─────────────────────────────────────────────────────────────
 
-/** The native nodes of each view-model that a frame read, by property name. */
-const nativeTables = new WeakMap<ComponentVMBase, Map<string, ReactiveNode>>();
+type Table = Map<string, ReactiveNode>;
+
+/** The nodes of each library object that a frame read, by property name. Null once the object is disposed. */
+const tables = new WeakMap<object, Table | null>();
 
 /**
- * Records a read of the native node `name` of `vm` in the running frame (R15.1, R5.1). The node is made at the first
- * such read. Outside every frame, and once the view-model published Disposed (R5.6), nothing is recorded.
+ * The announcement nodes of the forwarding decorators of each canonical view-model, by decorator. The disposal of the
+ * view-model drops them all, and a decorator that nothing else refers to takes its own nodes with it.
  */
-export function trackNative(vm: ComponentVMBase, name: string): void {
-  if (!isTracking()) return;
-  const identity = identityOf(vm);
-  if (viewModels().isDisposed(identity)) return;
-  let natives = nativeTables.get(identity);
-  if (natives === undefined) {
-    natives = new Map<string, ReactiveNode>();
-    nativeTables.set(identity, natives);
+const decoratorTables = new WeakMap<ComponentVMBase, WeakMap<ComponentVMBase, Table>>();
+
+/** The nodes of `source`, the canonical view-model `vm` or a forwarding decorator of it, if a frame made one. */
+function announcedBy(source: ComponentVMBase, vm: ComponentVMBase): Table | null | undefined {
+  return source === vm ? tables.get(vm) : decoratorTables.get(vm)?.get(source);
+}
+
+/** The names of the nodes that frames made on `source`, a library object or a decorator; null once it is disposed. */
+export function nodeNamesForTests(source: object): readonly string[] | null {
+  const vm = isViewModel(source) ? identityOf(source) : null;
+  if (tables.get(vm ?? source) === null) return null;
+  const table = vm === null ? tables.get(source) : announcedBy(source as ComponentVMBase, vm);
+  return [...(table?.keys() ?? [])];
+}
+
+/** The nodes of `source`, made at the first call; null once it is disposed. */
+function tableOf(source: object): Table | null {
+  let table = tables.get(source);
+  if (table === undefined) {
+    table = new Map();
+    tables.set(source, table);
   }
-  let node = natives.get(name);
-  if (node === undefined) {
-    node = new ReactiveNode("native", stateOf(identity), name, 0, Object.is);
-    natives.set(name, node);
+  return table;
+}
+
+/** The nodes of `decorator`, a forwarding decorator of the canonical view-model `vm`, made at the first call. */
+function decoratorTableOf(decorator: ComponentVMBase, vm: ComponentVMBase): Table {
+  let byDecorator = decoratorTables.get(vm);
+  if (byDecorator === undefined) {
+    byDecorator = new WeakMap();
+    decoratorTables.set(vm, byDecorator);
   }
-  readSource(node);
+  let table = byDecorator.get(decorator);
+  if (table === undefined) {
+    table = new Map();
+    byDecorator.set(decorator, table);
+  }
+  return table;
+}
+
+function addNode(
+  table: Table,
+  kind: "native" | "announcement",
+  owner: NodeOwner | null,
+  name: string,
+): ReactiveNode {
+  const node = new ReactiveNode(kind, owner, name, 0, Object.is);
+  table.set(name, node);
+  return node;
 }
 
 /**
- * Commits the existing native nodes `names` of the canonical view-model `vm` (R15.2). With `sent`, the helper call
- * or local raise of each committed name that follows in the running operation commits nothing more. With
- * `publication`, a commit inside an evaluation frame does nothing (R16.7).
+ * Records a read of the native node `name` of `source` in the running frame (R15.1, R5.1). The node is made at the
+ * first such read. Outside every frame, and once `source` is disposed (R5.6), nothing is recorded.
  */
-function commitNodes(vm: ComponentVMBase, names: readonly string[], sent: boolean, publication: boolean): void {
-  const natives = nativeTables.get(vm);
-  if (natives === undefined) return;
+export function trackNative(source: object, name: string): void {
+  if (!isTracking()) return;
+  const vm = isViewModel(source) ? identityOf(source) : null;
+  const table = tableOf(vm ?? source);
+  if (table === null) return;
+  readSource(table.get(name) ?? addNode(table, "native", vm === null ? null : stateOf(vm), name));
+}
+
+/**
+ * Records a read of the announcement node of (`source`, `name`) in the running frame (R15.3): every emission of `name`
+ * that `source`, a view-model or a forwarding decorator, makes on the VM-local surface bumps it. The node does not
+ * subscribe, so it activates nothing. `read()` calls it inside a frame only. Once the view-model published Disposed,
+ * nothing is recorded (R5.6).
+ *
+ * A decorator emits on the surface of the view-model that it wraps (ADR-0221). This departs from R15.3, by which each
+ * emission of that surface bumps the view-model's announcement node: one that a decorator makes bumps only the
+ * decorator's, as the property of the view-model did not change. For a native name, only the automatic announcement of
+ * a name that the decorator registered skips the view-model's node: a computed of the decorator over the wrapped
+ * property of the same name would otherwise mark itself again without end. The decorator's own send commits that node
+ * (R15.1), so a frame that reads the property directly on the decorator follows it.
+ */
+export function trackAnnouncement(source: ComponentVMBase, name: string): void {
+  const vm = identityOf(source);
+  if (viewModels().isDisposed(vm)) return;
+  const own = tableOf(vm);
+  if (own === null) return;
+  const table = source === vm ? own : decoratorTableOf(source, vm);
+  if (nativeTracking === null) setAnnouncements(ANNOUNCEMENTS);
+  readSource(table.get(name) ?? addNode(table, "announcement", announcementOwner(source), name));
+}
+
+/** The owner of an announcement node: it does not refer to `vm`, so no frame keeps a disposed source through the node. */
+function announcementOwner(vm: ComponentVMBase): NodeOwner {
+  return {
+    disposing: false,
+    label: labelOf(vm),
+    developmentDiagnostics: hubDevelopmentDiagnostics(viewModels().hubOf(vm)),
+  };
+}
+
+/**
+ * Commits the nodes `names` that `table`, the nodes of one source, has (R15.2). With `sentBy`, the helper call or local
+ * raise that this view-model makes of each committed name later in the running operation commits nothing more. With
+ * `publication`, a commit inside an evaluation frame does nothing (R16.7); without it, the commit waits for the
+ * outermost evaluation to return.
+ */
+function commitNodes(
+  table: Table | null | undefined,
+  names: readonly string[],
+  publication: boolean,
+  sentBy: ComponentVMBase | null = null,
+): void {
+  if (table === undefined || table === null) return;
   let nodes: ReactiveNode[] | null = null;
   for (const name of names) {
-    const node = natives.get(name);
+    const node = table.get(name);
     if (node === undefined) continue;
     (nodes ??= []).push(node);
-    if (sent) markSent(vm, name);
+    if (sentBy !== null) markSent(sentBy, name);
   }
   if (nodes !== null) commitNativeNodes(nodes, publication);
 }
 
 /**
- * Commits the native nodes `names` of `vm` where the library stores their new values (R15.2): their dependents are
- * marked, and the library operation around the commit settles them. A property that no frame read has no node.
+ * Commits the native nodes `names` of `source` where the library stores their new values (R15.2): their dependents
+ * are marked, and the library operation around the commit settles them. A property that no frame read has no node.
  */
-export function commitNative(vm: ComponentVMBase, names: readonly string[]): void {
-  commitNodes(identityOf(vm), names, false, false);
+export function commitNative(source: object, names: readonly string[]): void {
+  commitNodes(tables.get(isViewModel(source) ? identityOf(source) : source), names, false);
+}
+
+/**
+ * R15.1, R15.3: commits `names`, whose values the disposal of `source` changed, then drops the nodes of `source` and of
+ * its forwarding decorators.
+ */
+function release(source: object, names: readonly string[] = NO_NAMES): void {
+  commitNodes(tables.get(source), names, false);
+  tables.set(source, null);
+  decoratorTables.delete(source as ComponentVMBase);
 }
 
 /**
@@ -136,12 +245,17 @@ function run<T>(operation: string | null, kind: OperationKind, fn: () => T): T {
 // ── Publications and producer order (R9.5, R9.8, R15.2) ──────────────────────────────────────────────────────
 
 /**
- * R9.8: delivers, in queue order, the queued announcements up to and including the last one of `vm`, and of the
- * forwarding decorators whose announcements `vm` sends (R3.8). A view-model with nothing queued costs one lookup.
+ * R9.8: delivers, in queue order, the queued announcements up to and including the last one of `sender`, and of the
+ * forwarding decorators whose announcements it sends (R3.8). A sender with nothing queued costs one lookup; one that
+ * is no view-model never has an entry.
  */
-function flush(vm: ComponentVMBase): void {
+function flush(sender: object): void {
+  if (!isViewModel(sender)) {
+    flushProducer(sender);
+    return;
+  }
   const vms = viewModels();
-  const state = vms.stateOf(vm);
+  const state = vms.stateOf(sender);
   if (state === null) return;
   flushProducer(state);
   for (const ref of state.decorators) {
@@ -158,13 +272,122 @@ function flush(vm: ComponentVMBase): void {
  */
 function publish(vm: ComponentVMBase, deliver: () => void, names: readonly string[] = NO_NAMES): void {
   const identity = identityOf(vm);
-  commitNodes(identity, names, false, true);
+  commitNodes(tables.get(identity), names, true);
   flush(identity);
   run(null, "publication", deliver);
 }
 
-/** The graph's announcement that the helper delivers now (R9.8); the helper takes it. */
-let graphEmission: { readonly vm: ComponentVMBase; readonly name: string } | null = null;
+/**
+ * R16.7: a helper call or a local raise that user code makes inside an evaluation frame delivers and commits nothing.
+ * It is reported on the stream-fed route.
+ */
+function reportInEvaluation(vm: ComponentVMBase, name: string): void {
+  if (!inEvaluation()) return;
+  reportStreamFed(
+    new ReactiveWriteError(
+      `A library publication of ${vm.name}.${name} inside an evaluation frame commits no native node`,
+    ),
+  );
+}
+
+/**
+ * The emission of a name that the helper or the local raise of the canonical view-model `vm` delivers next. `source`,
+ * `vm` itself or a forwarding decorator of it, makes the emission; its nodes are the ones that it bumps (R15.3).
+ */
+interface Emission {
+  readonly vm: ComponentVMBase;
+  readonly source: ComponentVMBase;
+  readonly name: string;
+  /** The graph's own announcement (R8.3), which is no direct send (R9.8). */
+  readonly byGraph: boolean;
+}
+
+/** Null when nothing says more about the next emission: its view-model then makes it, by hand. */
+let emission: Emission | null = null;
+
+function emitAs(source: ComponentVMBase, name: string, byGraph: boolean, send: () => void): void {
+  const saved = emission;
+  emission = { vm: identityOf(source), source, name, byGraph };
+  try {
+    send();
+  } finally {
+    emission = saved;
+  }
+}
+
+/** Takes the emission of `name` by `vm`, so that one of the same name that an observer makes during it is its own. */
+function takeEmission(vm: ComponentVMBase, name: string): Emission {
+  const current = emission;
+  if (current?.vm !== vm || current.name !== name) return { vm, source: vm, name, byGraph: false };
+  emission = null;
+  return current;
+}
+
+/** The graph's own announcement of `name`, which `vm`, a view-model or a forwarding decorator, registered (R8.3). */
+function announce(vm: ComponentVMBase, name: string, send: () => void): void {
+  emitAs(vm, name, true, send);
+}
+
+/** `decorator` sends `name` through the view-model that it wraps, by hand or for the graph. */
+function forward(decorator: ComponentVMBase, name: string, send: () => void): void {
+  if (emission?.source === decorator && emission.name === name) send();
+  else emitAs(decorator, name, false, send);
+}
+
+/**
+ * Delivers the graph's announcement. A frame that read the name before its source registered it follows the announcement
+ * too (R15.3, proposal §6 question 1).
+ */
+function deliverAnnouncement(table: Table | null | undefined, name: string, deliver: () => void): void {
+  if (table?.has(name) !== true) {
+    deliver();
+    return;
+  }
+  // Inside an evaluation frame the commit waits: the graph did change the value.
+  commitNodes(table, [name], false);
+  run(null, "publication", deliver);
+}
+
+/**
+ * The forwarding decorator `vm` registered `names`: the frames that read one of them through it evaluate again, and then
+ * read its own node (proposal §6 question 1). The registration stands whatever that write's drain does: its failure goes
+ * to the stream-fed route, as for a late state registration (R3.13).
+ */
+function registered(vm: ComponentVMBase, names: readonly string[]): void {
+  const identity = identityOf(vm);
+  if (identity === vm) return;
+  const table = announcedBy(vm, identity);
+  if (table === undefined) return;
+  try {
+    run(null, "mutation", () => {
+      commitNodes(table, names, false);
+    });
+  } catch (error) {
+    reportStreamFed(error);
+  }
+}
+
+/** What announcement nodes need while the switch is off (R15.3): a followed name is a publication, any other is as before. */
+const ANNOUNCEMENTS: Announcements = {
+  notify(vm, name, deliver) {
+    const { source, byGraph } = takeEmission(vm, name);
+    // A registered or hand-notified name: with the switch off there is no native node.
+    const table = announcedBy(source, vm);
+    if (byGraph) {
+      deliverAnnouncement(table, name, deliver);
+    } else if (table?.has(name) === true) {
+      reportInEvaluation(vm, name);
+      commitNodes(table, [name], true);
+      run(null, "publication", deliver);
+    } else {
+      deliver();
+    }
+  },
+  announce,
+  forward,
+  registered,
+  release,
+};
 
 const NATIVE: NativeTracking = {
   track: trackNative,
@@ -172,50 +395,39 @@ const NATIVE: NativeTracking = {
   run,
   commit: commitNative,
   commitSent: (vm, names) => {
-    commitNodes(identityOf(vm), names, true, false);
+    const identity = identityOf(vm);
+    commitNodes(tables.get(identity), names, false, identity);
   },
   publish,
+  release,
+
+  announce,
+  forward,
+  registered,
 
   notify(vm, name, deliver) {
-    const emission = graphEmission;
-    if (emission?.vm === vm && emission.name === name) {
-      // Taken, so a send of the same name that an observer makes during this delivery is a direct send.
-      graphEmission = null;
-      deliver();
+    const { source, byGraph } = takeEmission(vm, name);
+    if (byGraph) {
+      deliverAnnouncement(announcedBy(source, vm), name, deliver);
       return;
     }
-    if (inEvaluation()) {
-      reportStreamFed(
-        new ReactiveWriteError(
-          `A library publication of ${vm.name}.${name} inside an evaluation frame commits no native node`,
-        ),
-      );
-    }
-    publish(vm, deliver, takeCommittedSend(vm, name) ? NO_NAMES : [name]);
+    reportInEvaluation(vm, name);
+    if (source !== vm) commitNodes(announcedBy(source, vm), [name], true);
+    // R15.1: a decorator's own send of a name that is native below it commits that node too, in the same write.
+    const done = source === vm ? takeCommittedSend(vm, name) : tables.get(vm)?.get(name)?.kind !== "native";
+    publish(vm, deliver, done ? NO_NAMES : [name]);
   },
 
   flush,
 
   status(vm, constructedChanges, apply) {
     run(null, "publication", () => {
-      commitNodes(vm, constructedChanges ? STATUS_AND_CONSTRUCTED : STATUS, true, false);
+      commitNodes(tables.get(vm), constructedChanges ? STATUS_AND_CONSTRUCTED : STATUS, false, vm);
       // The local raise of an unchanged isConstructed commits nothing either.
-      if (!constructedChanges && nativeTables.get(vm)?.has("isConstructed") === true) markSent(vm, "isConstructed");
+      if (!constructedChanges && tables.get(vm)?.has("isConstructed") === true) markSent(vm, "isConstructed");
       apply();
     });
   },
 
-  announce(vm, name, send) {
-    const saved = graphEmission;
-    graphEmission = { vm: identityOf(vm), name };
-    try {
-      send();
-    } finally {
-      graphEmission = saved;
-    }
-  },
-
-  untracked(fn) {
-    untracked(fn);
-  },
+  untracked,
 };

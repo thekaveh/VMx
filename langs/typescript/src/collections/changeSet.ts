@@ -1,4 +1,8 @@
 import { Subject, type Observable } from "rxjs";
+import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
+
+/** The native node of the pending keys: `count` and `isEmpty` read it (R15.1). */
+const COUNT: readonly string[] = ["count"];
 
 /** The kind of pending change of one key. */
 type Kind = "added" | "changed" | "removed";
@@ -22,11 +26,13 @@ export class ChangeSet<TKey> {
 
   /** Number of keys with a pending change. */
   get count(): number {
+    nativeTracking?.track(this, "count");
     return this.#entries.size;
   }
 
   /** True when no key has a pending change. */
   get isEmpty(): boolean {
+    nativeTracking?.track(this, "count");
     return this.#entries.size === 0;
   }
 
@@ -35,28 +41,36 @@ export class ChangeSet<TKey> {
     return this.#pending.asObservable();
   }
 
+  // While native tracking is on, a mark, take() and dispose() inside an evaluation frame throw before they change
+  // anything (R5.7).
+
   /** Marks `key` as added since the last take. */
   markAdded(key: TKey): void {
-    this.#mark(key, "added");
+    this.#mark("markAdded()", key, "added");
   }
 
   /** Marks `key` as changed since the last take. */
   markChanged(key: TKey): void {
-    this.#mark(key, "changed");
+    this.#mark("markChanged()", key, "changed");
   }
 
   /** Marks `key` as removed since the last take. */
   markRemoved(key: TKey): void {
-    this.#mark(key, "removed");
+    this.#mark("markRemoved()", key, "removed");
   }
 
   /** Returns the pending changes and clears them; later marks go to the next take. */
   take(): ChangeSetDiff<TKey> {
-    const entries = this.#entries;
-    this.#entries = new Map<TKey, Kind>();
-    const added: TKey[] = [];
-    const changed: TKey[] = [];
-    const removed: TKey[] = [];
+    return operate("take()", this, Self.#take);
+  }
+
+  static #take<K>(this: void, set: ChangeSet<K>): ChangeSetDiff<K> {
+    const entries = set.#entries;
+    set.#entries = new Map<K, Kind>();
+    if (entries.size > 0) nativeTracking?.commit(set, COUNT);
+    const added: K[] = [];
+    const changed: K[] = [];
+    const removed: K[] = [];
     for (const [key, kind] of entries) {
       if (kind === "added") added.push(key);
       else if (kind === "changed") changed.push(key);
@@ -67,26 +81,40 @@ export class ChangeSet<TKey> {
 
   /** Clears the pending changes and completes {@link pending}. Idempotent. */
   dispose(): void {
-    if (this.#disposed) return;
-    this.#disposed = true;
-    this.#entries = new Map<TKey, Kind>();
-    this.#pending.complete();
+    operate("dispose()", this, Self.#dispose);
   }
 
-  #mark(key: TKey, mark: Kind): void {
+  static #dispose<K>(this: void, set: ChangeSet<K>): void {
+    if (set.#disposed) return;
+    set.#disposed = true;
+    const emptied = set.#entries.size > 0;
+    set.#entries = new Map<K, Kind>();
+    nativeTracking?.release(set, emptied ? COUNT : undefined);
+    set.#pending.complete();
+  }
+
+  #mark(operation: string, key: TKey, mark: Kind): void {
+    nativeTracking?.refuse(operation);
     if (this.#disposed) return;
-    const wasEmpty = this.#entries.size === 0;
+    const size = this.#entries.size;
     const previous = this.#entries.get(key);
     const next = coalesce(previous, mark);
     if (next === previous) return;
-    if (next === undefined) {
-      this.#entries.delete(key);
-      return;
-    }
-    this.#entries.set(key, next); // Map.set keeps the position of a known key.
-    if (wasEmpty) this.#pending.next();
+    if (next === undefined) this.#entries.delete(key);
+    else this.#entries.set(key, next); // Map.set keeps the position of a known key.
+    // A mark that only changes the kind of a pending key changes no count.
+    if (this.#entries.size !== size) operate(null, this, Self.#publish, size === 0);
+  }
+
+  /** Publishes a new count: `pending` emits when the set became non-empty. */
+  static #publish<K>(this: void, set: ChangeSet<K>, becameNonEmpty: boolean): void {
+    nativeTracking?.commit(set, COUNT);
+    if (becameNonEmpty) set.#pending.next();
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof ChangeSet = ChangeSet;
 
 // spec/21 §10.1: the state after `mark` when the key's pending state is `previous`.
 function coalesce(previous: Kind | undefined, mark: Kind): Kind | undefined {

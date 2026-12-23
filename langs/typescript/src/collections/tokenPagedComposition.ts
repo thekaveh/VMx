@@ -10,10 +10,14 @@ import {
   ContainerRollbackError,
 } from "../components/parentTransfer.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
+import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
 import {
   makeCollectionChangedEvent,
   type CollectionChangedEvent,
 } from "./collectionChangedEvent.js";
+
+/** The announced properties, in order; each is a native node of registered reactive state (R15.1). */
+const PROPERTIES: readonly string[] = ["items", "currentToken", "hasMore"];
 
 export interface TokenPage<TVM, TToken> {
   readonly items: readonly TVM[];
@@ -71,14 +75,17 @@ export class TokenPagedComposition<TVM, TToken> {
   }
 
   get items(): TVM[] {
+    nativeTracking?.track(this, "items");
     return [...this.#items];
   }
 
   get currentToken(): TToken | null {
+    nativeTracking?.track(this, "currentToken");
     return this.#currentToken;
   }
 
   get hasMore(): boolean {
+    nativeTracking?.track(this, "hasMore");
     return !this.#loadedOnce || this.#currentToken !== null;
   }
 
@@ -117,11 +124,7 @@ export class TokenPagedComposition<TVM, TToken> {
       committed = true;
       // An empty page does not mutate the accumulator: no collection event, only
       // the property notifications (spec 21 §6.2, ADR-0287).
-      if (page.items.length === 0) {
-        this.#notifyProperties();
-      } else {
-        this.#notifyReset();
-      }
+      operate(null, this, Self.#publish, page.items.length > 0);
     } finally {
       // A page that is not committed is released after its operation (ADR-0301).
       if (!committed) this.#releaseItems(page.items);
@@ -153,8 +156,7 @@ export class TokenPagedComposition<TVM, TToken> {
       }
       if (!retain || sameLength) this.#currentToken = page.nextToken;
       this.#loadedOnce = true;
-      if (retain) this.#notifyProperties();
-      else this.#notifyReset();
+      operate(null, this, Self.#publish, !retain);
     } finally {
       // Released after the operation's notifications (ADR-0301): the displaced items
       // of a replacing refresh, otherwise the fetched page that was not committed.
@@ -198,19 +200,17 @@ export class TokenPagedComposition<TVM, TToken> {
     }
   }
 
-  #notifyReset(): void {
-    if (this.#disposed) return;
-    this.#collectionChanged.next(makeCollectionChangedEvent("reset"));
-    this.#notifyProperties();
-  }
-
-  #notifyProperties(): void {
-    for (const name of ["items", "currentToken", "hasMore"]) {
-      if (this.#disposed) return;
-      this.#propertyChanged.next(name);
+  /** Publishes a committed page; the collection event comes first when the items changed. */
+  static #publish<V, T>(this: void, pager: TokenPagedComposition<V, T>, itemsChanged: boolean): void {
+    // R15.2: the native nodes commit before the first delivery.
+    nativeTracking?.commit(pager, PROPERTIES);
+    if (itemsChanged) pager.#collectionChanged.next(makeCollectionChangedEvent("reset"));
+    for (const name of PROPERTIES) {
+      if (pager.#disposed) return;
+      pager.#propertyChanged.next(name);
     }
-    if (this.#disposed) return;
-    this.#commandChanged.next();
+    if (pager.#disposed) return;
+    pager.#commandChanged.next();
   }
 
   /**
@@ -232,17 +232,25 @@ export class TokenPagedComposition<TVM, TToken> {
   }
 
   dispose(): void {
-    if (this.#disposed) return;
-    this.#disposed = true;
-    this.#loadMoreCommand.dispose();
-    this.#refreshCommand.dispose();
-    this.#collectionChanged.complete();
-    this.#propertyChanged.complete();
-    this.#commandChanged.complete();
+    operate("dispose()", this, Self.#dispose);
+  }
+
+  static #dispose<V, T>(this: void, pager: TokenPagedComposition<V, T>): void {
+    if (pager.#disposed) return;
+    pager.#disposed = true;
+    nativeTracking?.release(pager);
+    pager.#loadMoreCommand.dispose();
+    pager.#refreshCommand.dispose();
+    pager.#collectionChanged.complete();
+    pager.#propertyChanged.complete();
+    pager.#commandChanged.complete();
     // The held items are released once, after the dispose steps (ADR-0301).
-    this.#releaseItems(this.#items);
+    pager.#releaseItems(pager.#items);
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof TokenPagedComposition = TokenPagedComposition;
 
 function shallowEqual<T>(left: readonly T[], right: readonly T[]): boolean {
   return left.length === right.length && left.every((item, index) => Object.is(item, right[index]));

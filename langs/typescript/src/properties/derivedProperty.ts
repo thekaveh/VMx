@@ -1,5 +1,8 @@
 import { combineLatest, Observable, OperatorFunction, Subject, Subscription } from "rxjs";
+import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
 import { reportUnhandled } from "../services/reportUnhandled.js";
+
+const VALUE: readonly string[] = ["value"];
 
 /**
  * Registry key of the internal state seam that VMx's own adapters (for
@@ -60,21 +63,28 @@ export class DerivedProperty<TValue> {
     this.#setAction = setAction;
     this.#subscription = derivedStream.subscribe({
       next: (v) => {
-      if (!this.#hasValue) {
+        const first = !this.#hasValue;
+        if (!first && Object.is(v, this.#value)) return;
         this.#value = v;
         this.#hasValue = true;
-        // The first value is not a ValueChanged emission (DPROP-009).
-        this.#states.next();
-        return;
-      }
-      if (Object.is(v, this.#value)) return;
-      this.#value = v;
-      this.#changes.next(v);
-      this.#states.next();
+        const native = nativeTracking;
+        if (native === null) DerivedProperty.#publish(this, v, first);
+        // R15.2: the native node commits before the delivery.
+        else native.run(null, "publication", () => {
+          native.commit(this, VALUE);
+          DerivedProperty.#publish(this, v, first);
+        });
       },
       // A failing source ends that source; the last value stays (spec/15 §4.2).
       error: (error: unknown) => reportUnhandled(error),
     });
+  }
+
+  // Static, so that an instance carries no private-method brand (no new per-instance memory).
+  static #publish<T>(property: DerivedProperty<T>, value: T, first: boolean): void {
+    // The first value is not a ValueChanged emission (DPROP-009).
+    if (!first) property.#changes.next(value);
+    property.#states.next();
   }
 
   static {
@@ -91,6 +101,8 @@ export class DerivedProperty<TValue> {
   }
 
   get value(): TValue {
+    // A native node of registered reactive state (R15.1), also while there is no value yet.
+    nativeTracking?.track(this, "value");
     if (!this.#hasValue) {
       throw new Error(
         "Derived property has no value yet — no source has emitted.",
@@ -110,18 +122,28 @@ export class DerivedProperty<TValue> {
   }
 
   setValue(value: TValue): void {
-    if (!this.canSet(value)) {
+    // The setter action is user code, so its writes deliver as they happen (R15.2).
+    operate("setValue()", this, DerivedProperty.#setValue, value, "mutation");
+  }
+
+  static #setValue<T>(this: void, property: DerivedProperty<T>, value: T): void {
+    if (!property.canSet(value)) {
       throw new Error("canSet returned false for the given value");
     }
-    if (this.#setAction) this.#setAction(value);
+    if (property.#setAction) property.#setAction(value);
   }
 
   dispose(): void {
-    if (this.#disposed) return;
-    this.#disposed = true;
-    this.#subscription.unsubscribe();
-    this.#changes.complete();
-    this.#states.complete();
+    operate("dispose()", this, DerivedProperty.#dispose);
+  }
+
+  static #dispose<T>(this: void, property: DerivedProperty<T>): void {
+    if (property.#disposed) return;
+    property.#disposed = true;
+    nativeTracking?.release(property);
+    property.#subscription.unsubscribe();
+    property.#changes.complete();
+    property.#states.complete();
   }
 }
 

@@ -49,7 +49,7 @@ export class AggregateVM3<
   )) {
     super(opts);
     libraryClassMarked ||= markLibraryClass(
-      AggregateVM3.prototype,
+      Self.prototype,
       (vm: AggregateVM3<ComponentVMBase, ComponentVMBase, ComponentVMBase>) => vm.components(),
     );
     this.#aggregateParent = new AggregateParent(this, () => this.components());
@@ -138,6 +138,9 @@ export class AggregateVM3<
     return b;
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof AggregateVM3 = AggregateVM3;
 
 interface AggregateVM3BuilderState<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase> {
   name: string | null;

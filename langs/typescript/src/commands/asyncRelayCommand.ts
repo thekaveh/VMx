@@ -1,6 +1,9 @@
 import { Subject, Subscription } from "rxjs";
 import type { Observable } from "rxjs";
+import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
 import type { IAsyncCommand } from "./types.js";
+
+const IS_EXECUTING: readonly string[] = ["isExecuting"];
 
 /** The asynchronous work of an `AsyncRelayCommand`. `signal` aborts when the run is cancelled. */
 export type AsyncTask = (signal: AbortSignal) => Promise<void>;
@@ -66,6 +69,8 @@ export class AsyncRelayCommand implements IAsyncCommand {
   }
 
   get isExecuting(): boolean {
+    // A native node of registered reactive state (R10.5, R15.1).
+    nativeTracking?.track(this, "isExecuting");
     return this.#isExecuting;
   }
 
@@ -154,9 +159,11 @@ export class AsyncRelayCommand implements IAsyncCommand {
       }
     }
 
-    this.#isExecuting = true;
-    this.raiseCanExecuteChanged();
+    // With native tracking on, the publication of the start can fail (R9.6). It then ends the run like a failed task.
+    const tracked = nativeTracking !== null;
+    if (!tracked) Self.#setExecuting(this, true);
     try {
+      if (tracked) operate(null, this, Self.#setExecuting, true);
       await this.#task(controller.signal);
     } catch (err) {
       // Non-throwing default (DIA-007 alignment): swallow only a cancellation we
@@ -175,11 +182,19 @@ export class AsyncRelayCommand implements IAsyncCommand {
       if (externalAbortListener !== null) {
         externalSignal?.removeEventListener("abort", externalAbortListener);
       }
-      this.#isExecuting = false;
       this.#controller = null;
       this.#cancellationOrigin = null;
-      this.raiseCanExecuteChanged();
+      operate(null, this, Self.#setExecuting, false);
     }
+  }
+
+  /** Stores the in-flight state, commits its native node, then raises `canExecuteChanged` (R10.5, R15.2). */
+  static #setExecuting(this: void, command: AsyncRelayCommand, executing: boolean): void {
+    command.#isExecuting = executing;
+    // R15.1: a command that is disposed while it runs keeps its node until the run's completion commits here.
+    if (command.#disposed) nativeTracking?.release(command, IS_EXECUTING);
+    else nativeTracking?.commit(command, IS_EXECUTING);
+    command.raiseCanExecuteChanged();
   }
 
   cancel(): void {
@@ -207,6 +222,7 @@ export class AsyncRelayCommand implements IAsyncCommand {
     if (this.#disposed) return;
     this.#disposed = true;
     if (this.#isExecuting) this.#cancellationOrigin ??= "command";
+    else nativeTracking?.release(this);
     this.#controller?.abort();
     // One final notification once the command is inert (spec/04 §10.2, CMD-025).
     // The cancelled run's completion notification is dropped by raiseCanExecuteChanged.
@@ -220,6 +236,9 @@ export class AsyncRelayCommand implements IAsyncCommand {
     return new AsyncRelayCommandBuilder(null, null, [], false);
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof AsyncRelayCommand = AsyncRelayCommand;
 
 /** Builds an {@link AsyncRelayCommand}. Its build() validates the required fields (spec/10-builders.md). */
 export class AsyncRelayCommandBuilder {

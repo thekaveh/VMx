@@ -2,9 +2,10 @@ import { Observable, Subject } from "rxjs";
 import type { Subscription } from "rxjs";
 import type { IMessageHub } from "../services/messageHub.js";
 import { CollectionChangedMessage } from "../messages/collectionChanged.js";
-import type { ObservableMembershipSource } from "./observableMembership.js";
+import { MEMBERSHIP, type ObservableMembershipSource } from "./observableMembership.js";
 import { emittedIndex, indexOutOfRange } from "./emittedIndex.js";
 import { resolveSpliceStart } from "./spliceStart.js";
+import { copyItems, nativeTracking, operate } from "../reactive/nativeSwitch.js";
 
 export interface KeyedServicedObservableCollectionOptions<TKey, TItem> {
   readonly keyOf: (item: TItem) => TKey;
@@ -39,18 +40,22 @@ export class KeyedServicedObservableCollection<TKey, TItem>
   }
 
   get length(): number {
+    nativeTracking?.track(this, "length");
     return this.#items.length;
   }
 
   at(index: number): TItem | undefined {
+    nativeTracking?.track(this, "length");
     return this.#items.at(index);
   }
 
   toArray(): TItem[] {
+    nativeTracking?.track(this, "length");
     return [...this.#items];
   }
 
   [Symbol.iterator](): IterableIterator<TItem> {
+    nativeTracking?.track(this, "length");
     return this.#items[Symbol.iterator]();
   }
 
@@ -63,16 +68,21 @@ export class KeyedServicedObservableCollection<TKey, TItem>
   }
 
   get(key: TKey): TItem | undefined {
+    nativeTracking?.track(this, "length");
     const index = this.#indexByKey.get(key);
     return index === undefined ? undefined : this.#items[index];
   }
 
   has(key: TKey): boolean {
+    nativeTracking?.track(this, "length");
     return this.#indexByKey.has(key);
   }
 
+  // While native tracking is on, a mutation inside an evaluation frame throws before it changes anything (R5.7).
+
   push(item: TItem): void {
-    const key = this.#keyOf(item);
+    nativeTracking?.refuse("push()");
+    const key = this.#project(item);
     this.#throwIfDuplicate(key);
     const index = this.#items.length;
     this.#items.push(item);
@@ -82,6 +92,7 @@ export class KeyedServicedObservableCollection<TKey, TItem>
   }
 
   pop(): TItem | undefined {
+    nativeTracking?.refuse("pop()");
     if (this.#items.length === 0) return undefined;
     const index = this.#items.length - 1;
     const item = this.#items[index] as TItem;
@@ -94,6 +105,7 @@ export class KeyedServicedObservableCollection<TKey, TItem>
   }
 
   remove(item: TItem): boolean {
+    nativeTracking?.refuse("remove()");
     const index = this.#items.indexOf(item);
     if (index === -1) return false;
     this.#removeAt(index);
@@ -101,11 +113,13 @@ export class KeyedServicedObservableCollection<TKey, TItem>
   }
 
   removeAt(index: number): void {
+    nativeTracking?.refuse("removeAt()");
     index = this.#validateIndex(index);
     this.#removeAt(index);
   }
 
   delete(key: TKey): boolean {
+    nativeTracking?.refuse("delete()");
     const index = this.#indexByKey.get(key);
     if (index === undefined) return false;
     this.#removeAt(index);
@@ -118,8 +132,9 @@ export class KeyedServicedObservableCollection<TKey, TItem>
    * once before commit and may reuse keys removed by the same operation.
    */
   splice(start: number, deleteCount?: number, ...newItems: TItem[]): TItem[] {
+    nativeTracking?.refuse("splice()");
     const deleteCountProvided = arguments.length >= 2;
-    const insertedKeys = newItems.map((item) => this.#keyOf(item));
+    const insertedKeys = newItems.map((item) => this.#project(item));
     const candidateItems = [...this.#items];
     const candidateKeys = [...this.#keys];
     const resolvedStart = resolveSpliceStart(start, candidateItems.length);
@@ -155,8 +170,9 @@ export class KeyedServicedObservableCollection<TKey, TItem>
   }
 
   replace(index: number, newItem: TItem): void {
+    nativeTracking?.refuse("replace()");
     index = this.#validateIndex(index);
-    const newKey = this.#keyOf(newItem);
+    const newKey = this.#project(newItem);
     const owner = this.#indexByKey.get(newKey);
     if (owner !== undefined && owner !== index) this.#throwDuplicate();
     this.#replaceAt(index, newItem, newKey);
@@ -167,8 +183,9 @@ export class KeyedServicedObservableCollection<TKey, TItem>
   }
 
   replaceAll(items: Iterable<TItem>): void {
-    const snapshot = [...items];
-    const keys = snapshot.map((item) => this.#keyOf(item));
+    nativeTracking?.refuse("replaceAll()");
+    const snapshot = copyItems(items);
+    const keys = snapshot.map((item) => this.#project(item));
     const indexByKey = this.#buildIndex(keys);
     if (this.#items.length === 0 && snapshot.length === 0) return;
 
@@ -179,6 +196,7 @@ export class KeyedServicedObservableCollection<TKey, TItem>
   }
 
   move(fromIndex: number, toIndex: number): void {
+    nativeTracking?.refuse("move()");
     fromIndex = this.#validateIndex(fromIndex);
     toIndex = this.#validateIndex(toIndex);
     if (fromIndex === toIndex) return;
@@ -196,6 +214,7 @@ export class KeyedServicedObservableCollection<TKey, TItem>
   }
 
   clear(): void {
+    nativeTracking?.refuse("clear()");
     if (this.#items.length === 0) return;
     this.#items = [];
     this.#keys = [];
@@ -204,7 +223,8 @@ export class KeyedServicedObservableCollection<TKey, TItem>
   }
 
   upsert(item: TItem): boolean {
-    const key = this.#keyOf(item);
+    nativeTracking?.refuse("upsert()");
+    const key = this.#project(item);
     const index = this.#indexByKey.get(key);
     if (index === undefined) {
       const insertionIndex = this.#items.length;
@@ -217,6 +237,12 @@ export class KeyedServicedObservableCollection<TKey, TItem>
 
     this.#replaceAt(index, item, key);
     return false;
+  }
+
+  /** The key of `item`. The projection is user code, so a mutation calls it untracked (R5.7). */
+  #project(item: TItem): TKey {
+    const native = nativeTracking;
+    return native === null ? this.#keyOf(item) : native.untracked(() => this.#keyOf(item));
   }
 
   #removeAt(index: number): void {
@@ -257,8 +283,19 @@ export class KeyedServicedObservableCollection<TKey, TItem>
   }
 
   #emit(message: CollectionChangedMessage<TItem>): void {
-    this.#subject.next(message);
-    this.#hub?.send(message);
+    operate(null, this, Self.#publish, message);
+  }
+
+  /** The native node commits (R15.2), then the local subscribers, then the hub after the producer flush (R9.8). */
+  static #publish<K, V>(
+    this: void,
+    collection: KeyedServicedObservableCollection<K, V>,
+    message: CollectionChangedMessage<V>,
+  ): void {
+    nativeTracking?.commit(collection, MEMBERSHIP);
+    collection.#subject.next(message);
+    nativeTracking?.flush(collection);
+    collection.#hub?.send(message);
   }
 
   /** Rejects an index outside the items; returns it with -0 as +0 (#769). */
@@ -273,3 +310,6 @@ export class KeyedServicedObservableCollection<TKey, TItem>
     return emittedIndex(index);
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof KeyedServicedObservableCollection = KeyedServicedObservableCollection;

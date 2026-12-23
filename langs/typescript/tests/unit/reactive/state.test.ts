@@ -18,7 +18,7 @@ import { activate } from "../../../src/reactive/activation.js";
 import { setReactiveDevelopmentDiagnostics } from "../../../src/reactive/diagnostics.js";
 import { ReactiveCycleError, ReactiveOverflowError, ReactiveWriteError } from "../../../src/reactive/errors.js";
 import { change, computed, invalidate, memo, observable, signal } from "../../../src/reactive/helpers.js";
-import { tick } from "./support.js";
+import { StubEffect, tick } from "./support.js";
 import { stateOf } from "../../../src/reactive/vmState.js";
 import { base, Recorder, type Services, services, Source, thrownBy } from "./vmSupport.js";
 
@@ -374,6 +374,27 @@ describe("registration (R3.1, R3.2, R3.3, R3.12)", () => {
 });
 
 describe("reads (R3.9, R3.10, R3.11, R5.6)", () => {
+  it("R3.11, R7.2 a signal that a scope changes and changes back runs no effect, also when an observer read it meanwhile", () => {
+    const s = services();
+    const vm = new Source(s);
+    const level = signal(vm, 1);
+    let runs = 0;
+    new StubEffect(stateOf(vm), () => {
+      runs += 1;
+      void level.value;
+    }).start();
+    const seen: number[] = [];
+    s.hub.messages.subscribe(() => seen.push(level.value));
+
+    change(vm, () => {
+      level.value = 2;
+      new ComponentVM(base(s, "other")).construct(); // its status messages arrive now
+      level.value = 1;
+    });
+    expect(new Set(seen)).toEqual(new Set([2]));
+    expect(runs).toBe(1);
+  });
+
   it("R3.9, R3.11 an activated computed returns its memoized value while clean; a signal read is tracked and peek() records nothing; a memo is lazy and receives its previous value", () => {
     const s = services();
     const source = new Source(s);

@@ -132,7 +132,7 @@ export class GroupVM<VM extends ComponentVMBase>
     childrenFactory?: (() => Iterable<VM>) | null;
   }) {
     super(opts);
-    libraryClassMarked ||= markLibraryClass(GroupVM.prototype, (vm: GroupVM<ComponentVMBase>) => vm._children);
+    libraryClassMarked ||= markLibraryClass(Self.prototype, (vm: GroupVM<ComponentVMBase>) => vm._children);
     this.#groupParent = new GroupParent(this);
     this.#autoConstructOnAdd = opts.autoConstructOnAdd ?? false;
     this.#destructOrder = requireChildOrder(opts.destructOrder ?? "insertion");
@@ -613,6 +613,9 @@ export class GroupVM<VM extends ComponentVMBase>
     return b.build();
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof GroupVM = GroupVM;
 
 /**
  * Options for the additive {@link GroupVM.create} construction form

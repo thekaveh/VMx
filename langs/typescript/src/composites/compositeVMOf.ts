@@ -56,7 +56,7 @@ export class CompositeVMOf<M, VM extends ComponentVMBase> extends CompositeVMBas
     currentSelector?: ((xs: Iterable<VM>) => VM | null) | null;
   }) {
     super({ ...opts, currentSelector: opts.current ?? opts.currentSelector ?? null });
-    libraryClassMarked ||= markLibraryClass(CompositeVMOf.prototype);
+    libraryClassMarked ||= markLibraryClass(Self.prototype);
     this.#childrenModels = opts.childrenModels;
     this.#childModelToChildVM = opts.childModelToChildViewModel;
   }
@@ -93,6 +93,9 @@ export class CompositeVMOf<M, VM extends ComponentVMBase> extends CompositeVMBas
     return b;
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof CompositeVMOf = CompositeVMOf;
 
 // ---------------------------------------------------------------------------
 // Builder

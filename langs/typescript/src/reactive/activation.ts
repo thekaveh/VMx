@@ -4,8 +4,9 @@
  *
  * Activation turns a view-model's registered computeds into memoized, announced nodes. A view-model is activated at
  * the first of its triggers (R4.2): (a) its first construct, (b) the first subscription to its `propertyChanged`,
- * (c) its addition to an activated container, (d) the activation of its container, and (e) `activate(vm)`. Trigger (f)
- * and the member parts of (c) and (d) come with later phases (#2132, #2142).
+ * (c) its addition to an activated container, (d) the activation of its container, (e) `activate(vm)`, and (f) a
+ * subscription to a hub helper that names it as the sender (`senderActivation.ts`). The member parts of (c) and (d)
+ * come with #2142.
  *
  * The cascade (R4.1 step 2) visits a view-model's materialized container children in container order, then the
  * forwarding decorators that follow it (R3.8), depth-first with an explicit stack, so a deep hierarchy does not
@@ -26,6 +27,7 @@ import type { VMState } from "./vmState.js";
 
 /** The private members of a view-model that `src/reactive/` reads and writes. `ComponentVMBase` installs it. */
 export interface ViewModelSeam {
+  isViewModel(value: object): value is ComponentVMBase;
   /** R4: the view-model's own activation flag; a forwarding decorator has one of its own (R3.8). */
   isActivated(vm: ComponentVMBase): boolean;
   markActivated(vm: ComponentVMBase): void;
@@ -54,6 +56,11 @@ export function setViewModelSeam(value: ViewModelSeam): void {
 /** The seam to the private members of view-models. */
 export function viewModels(): ViewModelSeam {
   return seam;
+}
+
+/** True for a VMx view-model. No object is one while `ComponentVMBase`, which installs the seam, is not loaded. */
+export function isViewModel(value: object): value is ComponentVMBase {
+  return (seam as ViewModelSeam | undefined)?.isViewModel(value) === true;
 }
 
 /**

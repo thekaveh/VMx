@@ -109,9 +109,9 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
 
   setPredicate(predicate: (vm: VM) => boolean): void {
     const native = nativeTracking;
-    if (native === null) FilteredCompositeVM.#setPredicate(this, predicate);
+    if (native === null) Self.#setPredicate(this, predicate);
     else native.run("setPredicate()", "call", () => {
-      FilteredCompositeVM.#setPredicate(this, predicate);
+      Self.#setPredicate(this, predicate);
     });
   }
 
@@ -136,9 +136,9 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
    */
   setComparer(comparer: ((a: VM, b: VM) => number) | null): void {
     const native = nativeTracking;
-    if (native === null) FilteredCompositeVM.#setComparer(this, comparer);
+    if (native === null) Self.#setComparer(this, comparer);
     else native.run("setComparer()", "call", () => {
-      FilteredCompositeVM.#setComparer(this, comparer);
+      Self.#setComparer(this, comparer);
     });
   }
 
@@ -177,9 +177,9 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
 
   setCurrent(item: VM | null): void {
     const native = nativeTracking;
-    if (native === null) FilteredCompositeVM.#setCurrent(this, item);
+    if (native === null) Self.#setCurrent(this, item);
     else native.run("setCurrent()", "call", () => {
-      FilteredCompositeVM.#setCurrent(this, item);
+      Self.#setCurrent(this, item);
     });
   }
 
@@ -195,9 +195,9 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
 
   moveToNextVisible(): void {
     const native = nativeTracking;
-    if (native === null) FilteredCompositeVM.#moveToNextVisible(this);
+    if (native === null) Self.#moveToNextVisible(this);
     else native.run("moveToNextVisible()", "call", () => {
-      FilteredCompositeVM.#moveToNextVisible(this);
+      Self.#moveToNextVisible(this);
     });
   }
 
@@ -219,9 +219,9 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
 
   moveToPreviousVisible(): void {
     const native = nativeTracking;
-    if (native === null) FilteredCompositeVM.#moveToPreviousVisible(this);
+    if (native === null) Self.#moveToPreviousVisible(this);
     else native.run("moveToPreviousVisible()", "call", () => {
-      FilteredCompositeVM.#moveToPreviousVisible(this);
+      Self.#moveToPreviousVisible(this);
     });
   }
 
@@ -284,3 +284,6 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
     this.#collectionChanged.complete();
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof FilteredCompositeVM = FilteredCompositeVM;

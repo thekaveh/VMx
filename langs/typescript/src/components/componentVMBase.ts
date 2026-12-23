@@ -17,7 +17,8 @@ import { queueSelectionInputs } from "./selectionInputScope.js";
 import { setLocalChanges, setRunWhenReleased, type ParentTransfer } from "./parentTransfer.js";
 import { activateIdentity, activateQuietly, identityOf, setViewModelSeam } from "../reactive/activation.js";
 import { markLibraryClass } from "../reactive/library.js";
-import { nativeTracking } from "../reactive/nativeSwitch.js";
+import { announcements, nativeTracking } from "../reactive/nativeSwitch.js";
+import { setSenderActivation } from "../reactive/senderActivation.js";
 import type { VMState } from "../reactive/vmState.js";
 import {
   countedActionsOf,
@@ -360,17 +361,19 @@ export abstract class ComponentVMBase {
   protected _raisePropertyChanged(propertyName: string): void {
     const owner = this._ownershipIdentity;
     if (owner !== this) {
-      owner._raisePropertyChanged(propertyName);
+      const forwarded = announcements;
+      if (forwarded === null) owner._raisePropertyChanged(propertyName);
+      else forwarded.forward(this, propertyName, () => { owner._raisePropertyChanged(propertyName); });
       return;
     }
     if (this.#triggersDisposed) return;
-    const native = nativeTracking;
-    if (native === null) {
+    const announced = announcements;
+    if (announced === null) {
       this.#propertyChangedSubject.next(propertyName);
       return;
     }
-    // R9.8, R15.2: a flush and a publication. The flush can dispose this VM, so the emission checks again.
-    native.notify(this, propertyName, () => {
+    // R9.8, R15.2, R15.3: a flush and a publication. The flush can dispose this VM, so the emission checks again.
+    announced.notify(this, propertyName, () => {
       if (!this.#triggersDisposed) this.#propertyChangedSubject.next(propertyName);
     });
   }
@@ -383,17 +386,19 @@ export abstract class ComponentVMBase {
   protected _notifyPropertyChanged(propertyName: string): void {
     const owner = this._ownershipIdentity;
     if (owner !== this) {
-      owner._notifyPropertyChanged(propertyName);
+      const forwarded = announcements;
+      if (forwarded === null) owner._notifyPropertyChanged(propertyName);
+      else forwarded.forward(this, propertyName, () => { owner._notifyPropertyChanged(propertyName); });
       return;
     }
-    const native = nativeTracking;
-    if (native === null) {
+    const announced = announcements;
+    if (announced === null) {
       this.#notify(propertyName);
       return;
     }
     if (this.#isNotificationClosed()) return;
-    // R9.8, R15.2: a flush and a publication. The flush can dispose this VM, so the pair checks again.
-    native.notify(this, propertyName, () => {
+    // R9.8, R15.2, R15.3: a flush and a publication. The flush can dispose this VM, so the pair checks again.
+    announced.notify(this, propertyName, () => {
       this.#notify(propertyName);
     });
   }
@@ -846,7 +851,9 @@ export abstract class ComponentVMBase {
     setLocalChanges((vm) => vm._ownershipIdentity.#propertyChangedSubject);
     // Internal seams of registered reactive state (src/reactive/); they stay out of the declarations.
     markLibraryClass(this.prototype);
+    setSenderActivation((identity) => { if (#reactiveFlags in identity) activateIdentity(identity); });
     setViewModelSeam({
+      isViewModel: (value): value is ComponentVMBase => #reactiveFlags in value,
       isActivated: (vm) => (vm.#reactiveFlags & REACTIVE_ACTIVATED) !== 0,
       markActivated: (vm) => { vm.#reactiveFlags |= REACTIVE_ACTIVATED; },
       isDisposalStarted: (vm) => (vm.#reactiveFlags & REACTIVE_DISPOSAL_STARTED) !== 0,
@@ -857,9 +864,9 @@ export abstract class ComponentVMBase {
       nameOf: (vm) => vm.#name,
       hubOf: (vm) => vm.#hub,
       notify: (vm, name) => {
-        const native = nativeTracking;
-        if (native === null) vm._notifyPropertyChanged(name);
-        else native.announce(vm, name, () => { vm._notifyPropertyChanged(name); });
+        const announced = announcements;
+        if (announced === null) vm._notifyPropertyChanged(name);
+        else announced.announce(vm, name, () => { vm._notifyPropertyChanged(name); });
       },
     });
   }
@@ -1221,6 +1228,8 @@ export abstract class ComponentVMBase {
       () => {
         if (!this.#triggersDisposed) {
           this.#triggersDisposed = true;
+          // R15.3: the VM-local surface announces nothing more.
+          announcements?.release(this);
           this.#statusTrigger.complete();
           // Completed, never disposed (ADR-0242): see #emitSelectionInputs.
           this.#selectionTrigger.complete();

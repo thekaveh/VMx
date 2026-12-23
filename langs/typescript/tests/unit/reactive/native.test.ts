@@ -18,6 +18,7 @@ import {
   CompositeVM,
   ConstructionStatus,
   ConstructionStatusChangedMessage,
+  ForwardingComponentVM,
   GroupVM,
   HierarchicalVM,
   PropertyChangedMessage,
@@ -45,6 +46,24 @@ function constructedList(s: Services, ...names: string[]): CompositeVM<Component
 class Node extends HierarchicalVM<string, Node> {
   constructor(s: Services, model: string, factory: (parent: Node) => Iterable<Node> = () => []) {
     super({ ...base(s, model), model, childrenFactory: factory });
+  }
+}
+
+/** A decorator that adds a suffix of its own to the native modeledHint, and sends it by hand. */
+class Suffixed extends ForwardingComponentVM<number> {
+  #suffix = "";
+
+  override get modeledHint(): string {
+    return super.modeledHint + this.#suffix;
+  }
+  rename(suffix: string): void {
+    this.#suffix = suffix;
+    this._notifyPropertyChanged("modeledHint");
+  }
+  /** Changes the suffix and raises the name on the VM-local surface only. */
+  renameLocally(suffix: string): void {
+    this.#suffix = suffix;
+    this._raisePropertyChanged("modeledHint");
   }
 }
 
@@ -136,6 +155,17 @@ describe("one native node per property of the table (R15.1)", () => {
     // The hint is committed too; its value did not change, so it is evaluated again and not announced.
     expect(hint.vm.evaluations - hintEvaluations).toBe(1);
     expect(hint.announced).toEqual([]);
+  });
+
+  it("R15.1 modeledHint: a computed that reads it directly on a decorator follows the decorator's own sends of it", () => {
+    const s = services();
+    const suffixed = new Suffixed(new ComponentVMOf<number>({ ...base(s, "inner"), model: 0, modeledHinter: String }));
+    const direct = watch(s, () => [suffixed.modeledHint]);
+
+    suffixed.rename("a");
+    suffixed.renameLocally("b");
+    expect(direct.announced).toEqual([["0a"], ["0b"]]);
+    expect(direct.vm.evaluations).toBe(3);
   });
 
   it("R15.2 a commit that the library made for its own send does not outlive its operation", () => {

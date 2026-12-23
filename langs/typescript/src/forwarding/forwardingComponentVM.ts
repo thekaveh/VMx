@@ -38,7 +38,7 @@ export class ForwardingComponentVM<M> extends ForwardingVMBase implements ICompo
       hub: wrapped.hub,
       dispatcher: NullDispatcher.INSTANCE,
     });
-    libraryClassMarked ||= markLibraryClass(ForwardingComponentVM.prototype);
+    libraryClassMarked ||= markLibraryClass(Self.prototype);
     this._wrapped = wrapped;
   }
 
@@ -127,3 +127,6 @@ export class ForwardingComponentVM<M> extends ForwardingVMBase implements ICompo
     if (this._wrapped instanceof ComponentVMBase) this._wrapped._publishIsCurrent();
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof ForwardingComponentVM = ForwardingComponentVM;

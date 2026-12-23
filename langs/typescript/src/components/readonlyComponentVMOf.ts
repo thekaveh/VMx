@@ -37,7 +37,7 @@ export class ReadonlyComponentVMOf<M> extends ComponentVMBase {
     background?: boolean;
   }) {
     super(opts);
-    libraryClassMarked ||= markLibraryClass(ReadonlyComponentVMOf.prototype);
+    libraryClassMarked ||= markLibraryClass(Self.prototype);
     this.#model = opts.model;
     this.#modeledHint = (opts.modeledHinter ?? (() => ""))(opts.model);
   }
@@ -81,6 +81,9 @@ export class ReadonlyComponentVMOf<M> extends ComponentVMBase {
     return arguments.length === 0 ? b : b.model(model as M);
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof ReadonlyComponentVMOf = ReadonlyComponentVMOf;
 
 // ---------------------------------------------------------------------------
 // Builder

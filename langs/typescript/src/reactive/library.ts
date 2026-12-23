@@ -7,6 +7,10 @@
  * bundle, as they cannot drop a class whose definition has a side effect. `ComponentVM`, which declares no constructor,
  * and `ComponentVMBase`, which every view-model needs, mark theirs from a static block. The module imports no VMx
  * class, so the library classes import it without a cycle, and it adds no class member.
+ *
+ * A library class refers to itself in its body only through `Self`, an alias that its module declares after the class.
+ * The bundler renames a class whose body names it (`var _FormVM = class _FormVM`), and the name of a class is public:
+ * it is the default name of a `HierarchicalVM` and the default sender name of a collection's messages.
  */
 
 /** Marks the prototype of a VMx library class (R3.3). */
@@ -25,7 +29,7 @@ type ChildrenReader = (container: object) => Iterable<object> | null;
  * Marks `prototype` as the prototype of a VMx library class. A container also passes the reader of its materialized
  * children, in container order, for the activation cascade; null stands for none. The reader must not materialize
  * anything: a hierarchical node reads its child cache and never its children factory. Returns true, so a constructor
- * marks its class once with `libraryClassMarked ||= markLibraryClass(Class.prototype)`.
+ * marks its class once with `libraryClassMarked ||= markLibraryClass(Self.prototype)`.
  */
 export function markLibraryClass(prototype: object, children?: (container: never) => Iterable<object> | null): true {
   Object.defineProperty(prototype, LIBRARY_CLASS, { value: true });
