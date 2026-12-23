@@ -721,9 +721,11 @@ run before closing the loop. Once a loop is closed, VMx cannot finish pending
 tasks, deliver callbacks discarded by closure, or force coroutine `finally`
 blocks. The shared daemon loop used by the no-loop command fallback is VMx
 infrastructure. VMx starts it, as the daemon thread `vmx-asyncio-runner`, on the
-first fire-and-forget call made with no running loop. It lives for the rest of
-the process: neither VMx nor the application stops or closes it, and work still
-pending on it when the interpreter exits is dropped.
+first fire-and-forget call made with no running loop, or on the first
+`vmx.submit_background` call
+([§6.6.9.3](#6693-running-your-own-coroutine-on-the-shared-loop)). It lives for
+the rest of the process: neither VMx nor the application stops or closes it, and
+work still pending on it when the interpreter exits is dropped.
 
 The tracked
 [`langs/python/tests/unit/state/test_async_resource_threading.py`](../../../langs/python/tests/unit/state/test_async_resource_threading.py)
@@ -794,7 +796,8 @@ hub.dispose()
 Some hosts, such as Blender, do not support Python threads and run add-on code
 with no running event loop. In such a host, `AsyncRelayCommand.execute()`,
 `ConfirmationDecoratorCommand.execute()`, and `FormVM.approve_command.execute()`
-would start the shared `vmx-asyncio-runner` thread. Call the awaitable forms
+would start the shared `vmx-asyncio-runner` thread. `submit_background()` always
+starts it, so do not call it there. Call the awaitable forms
 instead (`execute_async()`, `approve_async()`, and `AsyncResourceVM.load()` or
 `reload()`) on an event loop that the host creates, steps from its own timer,
 and closes:
@@ -819,6 +822,31 @@ true. Before the host closes the loop, it cancels the tasks it created and
 keeps stepping until `asyncio.all_tasks(loop)` is empty.
 [`test_host_loop_ownership.py`](../../../langs/python/tests/unit/services/test_host_loop_ownership.py)
 runs these steps.
+
+### 6.6.9.3. Running Your Own Coroutine On The Shared Loop
+
+Synchronous application code that starts a coroutine and keeps its result calls
+`vmx.submit_background(coroutine)`. It schedules the coroutine on the VMx shared
+daemon loop (the thread `vmx-asyncio-runner`) and returns a
+`concurrent.futures.Future` at once. It uses that loop even when the calling
+thread runs an event loop; code on a running loop that wants its own loop calls
+`loop.create_task(coroutine)` instead. The result, a failure or a cancellation
+arrives on the `Future`, and `Future.cancel()` cancels the task. Never call
+`Future.result()` inside a coroutine that runs on the shared loop: the loop
+would wait for itself.
+
+<!-- checked-snippet: langs/python/tests/unit/services/test_background_loop.py#submit-background -->
+
+```python
+from vmx import submit_background
+
+def start_load(symbol: str) -> Future[str]:
+    """Start a load from synchronous code; the caller keeps the Future."""
+    return submit_background(_load_series(symbol))
+
+future = start_load("ACME")
+assert future.result(timeout=5) == "ACME: loaded"
+```
 
 ## 6.6.10. Common Pitfalls
 

@@ -50,7 +50,26 @@ _BACKGROUND_EVENT_LOOP = _BackgroundEventLoop()
 
 
 def submit_background(coroutine: Coroutine[Any, Any, T]) -> Future[T]:
-    """Schedule *coroutine* on the shared daemon loop and return immediately."""
+    """Schedule *coroutine* on the VMx shared background loop and return its Future.
+
+    Public as ``vmx.submit_background`` and ``vmx.services.submit_background``.
+    The loop runs on the daemon thread ``vmx-asyncio-runner``. VMx starts it on
+    first use and shares it with the no-loop fallbacks of
+    ``AsyncRelayCommand.execute()``, ``ConfirmationDecoratorCommand.execute()``
+    and ``FormVM.approve_command``. It lives for the rest of the process:
+    neither VMx nor the application stops or closes it, and work still pending
+    on it when the interpreter exits is dropped (ADR-0385).
+
+    The coroutine always runs on that loop, also when the calling thread runs
+    an event loop, and the call returns at once. The returned
+    :class:`concurrent.futures.Future` carries the result, the exception or the
+    cancellation, and ``Future.cancel()`` cancels the task on the loop. VMx does
+    not deliver the result to a UI thread.
+
+    Never call ``Future.result()`` on the ``vmx-asyncio-runner`` thread, for
+    example inside a coroutine that runs on the shared loop: the loop would wait
+    for itself. Await ``asyncio.wrap_future(future)`` there instead.
+    """
     return _BACKGROUND_EVENT_LOOP.submit(coroutine)
 
 
