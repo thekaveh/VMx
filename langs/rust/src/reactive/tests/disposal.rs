@@ -44,11 +44,10 @@ fn reactions_of(vm: &ComponentVm) -> Vec<Arc<crate::reactive::reactions::Reactio
 
 #[test]
 fn the_teardowns_come_first_then_the_members_disposed_the_hook_the_resources_and_the_commands() {
-    // R13.3 (prototype: dispose dispose order and retention case 1): teardowns last in first
-    // out, the member, Disposed and the dispose hook, the own() resources
-    // last in first out with the helper command (an own() cleanup that
-    // disposes a RelayCommand while #2141 is open), the streams, then the
-    // built-in commands
+    // R10.9, R13.3 (prototype: dispose dispose order and retention case 1):
+    // teardowns last in first out, the member, Disposed and the dispose hook,
+    // the own() resources last in first out with the helper command, the
+    // streams, then the built-in commands
     let _serial = serial();
     let log = Log::new();
     let hub = MessageHub::new();
@@ -59,8 +58,7 @@ fn the_teardowns_come_first_then_the_members_disposed_the_hook_the_resources_and
         Ok(())
     }));
     owner.reactive().member(&member).unwrap();
-    let command = RelayCommand::new(|| {});
-    owner.own(with!(command => move || command.dispose()));
+    let command = owner.reactive().relay_command(RelayCommand::builder());
     for label in ["a", "b"] {
         owner
             .reactive()
@@ -759,8 +757,9 @@ fn churn(source: &State<String>) {
 
 #[test]
 fn the_graph_release_drops_the_closures_that_capture_the_view_model_strongly() {
-    // R17.1, R17.2 (prototype: dispose dispose order and retention case 4): every closure
-    // below captures the view-model, so only the release breaks the cycles
+    // R10.9, R17.1, R17.2 (prototype: dispose dispose order and retention
+    // case 4): every closure below captures the view-model, so only the
+    // release breaks the cycles
     let _serial = serial();
     let settings = ComponentVm::new("settings");
     let theme = settings
@@ -810,8 +809,18 @@ fn the_graph_release_drops_the_closures_that_capture_the_view_model_strongly() {
                 Some(Box::new(move || drop(item)) as Cleanup)
             }))
             .detach();
+        let command = item
+            .reactive()
+            .relay_command(
+                RelayCommand::builder().can_execute(with!(item, theme => move || {
+                    untracked(|| item.status());
+                    theme.get() != "x"
+                })),
+            );
         item.construct().unwrap();
+        assert!(command.can_execute());
         theme.set("dark".to_string()).unwrap();
+        assert!(command.can_execute());
         let core = item.core.downgrade();
         item.dispose().unwrap();
         core
@@ -885,28 +894,32 @@ fn a_member_disposed_early_is_not_kept_by_its_long_lived_owner() {
 
 #[test]
 fn a_disposed_view_model_that_read_long_lived_objects_is_released() {
-    // R17.2 (prototype: attack-r2 dispose DD2): through native nodes and
-    // read(), while those objects keep changing; the command predicate of
-    // the prototype case belongs to #2141
+    // R10.7, R17.2 (prototype: attack-r2 dispose DD2): through native
+    // nodes, read() and a helper command's `can_execute()`, while those
+    // objects keep changing
     let _serial = serial();
     let common = ComponentVm::new("common");
     let other = ComponentVm::new("other");
     let settings = ComponentVm::new("settings");
     let online = settings.reactive().observable("online", true).unwrap();
+    let save = settings
+        .reactive()
+        .relay_command(RelayCommand::builder().can_execute(with!(online => move || online.get())));
     let make = || {
         let item = ComponentVm::new("item");
         let summary = item
             .reactive()
             .computed(
                 "summary",
-                with!(item, common, other, online => move || {
+                with!(item, common, other, online, save => move || {
                     let read_other =
                         read(&other, "is_expanded", || other.is_expanded()).unwrap_or_default();
                     format!(
-                        "{}/{}/{}/{:?}",
+                        "{}/{}/{}/{}/{:?}",
                         common.is_expanded(),
                         read_other,
                         online.get(),
+                        save.can_execute(),
                         untracked(|| item.status())
                     )
                 }),
@@ -929,14 +942,15 @@ fn a_disposed_view_model_that_read_long_lived_objects_is_released() {
         common.toggle_expansion();
         other.toggle_expansion();
         online.set(!online.peek()).unwrap();
+        save.can_execute();
     }
     assert!(core.upgrade().is_none());
 }
 
 #[test]
 fn the_graph_release_forgets_the_command_frames() {
-    // R17.1: the list that #2141 fills; a command frame that read a
-    // long-lived node loses that edge
+    // R17.1: the list that the helper commands fill; a command frame that
+    // read a long-lived node loses that edge
     let _serial = serial();
     let settings = ComponentVm::new("settings");
     let online = settings.reactive().observable("online", true).unwrap();

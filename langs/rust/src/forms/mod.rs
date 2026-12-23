@@ -1699,6 +1699,8 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
                         move || form.can_approve()
                     })
                     .trigger(self.approve_can_execute_changed.clone())
+                    // A library command: its predicate runs untracked (R10.10).
+                    .untracked_predicate()
                     .build()
             })
             .clone()
@@ -1709,10 +1711,12 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         self.deny_command
             .get_or_init(|| {
                 let form = self.command_target();
-                RelayCommand::new_shared(move || form.revert()).with_can_execute({
-                    let form = self.command_target();
-                    move || !*lock(&form.disposed)
-                })
+                RelayCommand::new_shared(move || form.revert())
+                    .with_can_execute({
+                        let form = self.command_target();
+                        move || !*lock(&form.disposed)
+                    })
+                    .untracked_predicate()
             })
             .clone()
     }

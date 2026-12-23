@@ -10,10 +10,14 @@
 //! the internal switch `native_tracking_enabled()`. Phase 3b does the same for
 //! the other library classes and every view-model's `is_expanded`, and adds
 //! `read()`, which follows a view-model that notifies by hand through
-//! announcement nodes. Phase 6 (`reactions`) adds the reactions (`effect`,
-//! `reaction`, `while_constructed` and alive reactions) with their handles,
-//! the reactive steps of the construct, destruct and dispose sequences, and
-//! the graph release.
+//! announcement nodes. Phase 4 (`commands`) tracks every command predicate
+//! in the command's own frame, commits each command's raise node, makes
+//! command executions library operations and adds the three command helpers,
+//! behind the internal switch `tracked_predicates_enabled()`. Phase 6
+//! (`reactions`) adds the reactions (`effect`, `reaction`,
+//! `while_constructed` and alive reactions) with their handles, the reactive
+//! steps of the construct, destruct and dispose sequences, and the graph
+//! release.
 //!
 //! Rules of `spec/proposals/2026-11-15-registered-reactive-state.md` §3:
 //! R3 (registration), R4.1 to R4.6 except trigger R4.2 (f) (activation),
@@ -23,8 +27,9 @@
 //! switch and its override); with phase 3a also R5.7, R5.8, R9.5, R9.8, R15.1
 //! and R15.2 for the view-model classes; with phase 3b also R10.5, R15.3 and
 //! R15.4, and R5.7, R9.8, R15.1 and R15.2 for the other library classes;
-//! with phase 6 also R12, R13.1 step 5, R13.2 steps 2, 3 and 6, R13.3 steps 1,
-//! 2 and 7, and R17.
+//! with phase 4 also R10, R5.7 for the command executions and R15.1 for the
+//! raise node of every command; with phase 6 also R12, R13.1 step 5, R13.2
+//! steps 2, 3 and 6, R13.3 steps 1, 2 and 7, and R17.
 //!
 //! The graph knows no view-model type. A node's owner supplies its label, its
 //! disposal and its announcement through `NodeOwner`; a command or a reaction
@@ -65,11 +70,16 @@ use crate::{
     VmxError, VmxResult,
 };
 
+mod commands;
 mod native;
 mod reactions;
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub(crate) use commands::{
+    execution, forwarded, publish_raise, record_raise, CommandTracking, OwnedCommand,
+    PredicateTracking, CAN_EXECUTE,
+};
 pub(crate) use native::{
     commit_announcement, commit_native, flush, flush_sender, has_queued_announcements,
     library_operation, lifecycle, list_owner, mutation, mutation_or, publication,
@@ -90,11 +100,19 @@ pub(crate) fn native_tracking_enabled() -> bool {
     cfg!(test)
 }
 
+/// The internal switch of tracked command predicates (proposal §7.1): on in
+/// the library unit tests and off elsewhere, as native tracking is. With it
+/// off no command makes a frame or a raise node. #1580 turns it on. It is a
+/// constant, so with it off a command pays nothing.
+pub(crate) fn tracked_predicates_enabled() -> bool {
+    cfg!(test)
+}
+
 /// Refuses library operation `operation` inside an evaluation frame, before
 /// it changes anything (R5.7, R16.7): it marks the running frame failed with
 /// the write error and returns that error. An equality records nothing to
 /// fail, so there the error is the only effect. With the switch off it
-/// refuses nothing. #2136 and #2141 reuse it.
+/// refuses nothing. #2136 and the command executions (`commands`) reuse it.
 pub(crate) fn refuse_in_frame(operation: &str) -> Result<(), ReactiveError> {
     if !native_tracking_enabled() {
         return Ok(());
@@ -109,7 +127,7 @@ impl<T: Clone + PartialEq + Send + Sync + 'static> NodeValue for T {}
 type Value = Arc<dyn Any + Send + Sync>;
 type Payload = Box<dyn Any + Send>;
 type Compute = Arc<dyn Fn(Option<Value>) -> Value + Send + Sync>;
-type Callback = Arc<dyn Fn() + Send + Sync>;
+pub(crate) type Callback = Arc<dyn Fn() + Send + Sync>;
 type CustomEquality = Arc<dyn Fn(&dyn Any, &dyn Any) -> bool + Send + Sync>;
 
 /// The development bound: one entry processed this often in one drain (R9.6).
@@ -216,6 +234,11 @@ pub(crate) trait OwnerCore: Send + Sync {
     fn name(&self) -> Option<String>;
     /// True once the owner published Disposed, or is gone (R6.2, R9.2).
     fn is_disposed(&self) -> bool;
+    /// True once the owner's disposal started: a settle then queues no raise
+    /// of a command that it owns (R9.2, R10.9).
+    fn disposal_started(&self) -> bool {
+        self.is_disposed()
+    }
     /// Announces `name` through the helper: the hub message, then the local
     /// name (R8.3).
     fn announce(&self, name: Cow<'static, str>);
@@ -229,6 +252,10 @@ impl<D: Dispatcher> OwnerCore for WeakComponentCore<D> {
     fn is_disposed(&self) -> bool {
         self.upgrade()
             .is_none_or(|core| core.peek_status() == ConstructionStatus::Disposed)
+    }
+
+    fn disposal_started(&self) -> bool {
+        self.upgrade().is_none_or(|core| core.disposal_started())
     }
 
     fn announce(&self, name: Cow<'static, str>) {
@@ -269,6 +296,10 @@ impl NodeOwner {
 
     fn is_disposed(&self) -> bool {
         self.core.is_disposed()
+    }
+
+    fn disposal_started(&self) -> bool {
+        self.core.disposal_started()
     }
 
     /// The key of the owner's queued-announcement count (R9.8).
@@ -836,6 +867,9 @@ struct Tracker {
     /// The frame's generation when the run began: a stop or a release during
     /// the run moves it (R12.4, R17.1).
     generation: u64,
+    /// The tracker of the enclosing frame, which a command predicate's reads
+    /// also count for (R10.2); `None` for every other run.
+    enclosing: Option<Box<Tracker>>,
 }
 
 impl Tracker {
@@ -850,6 +884,7 @@ impl Tracker {
             versions: Vec::new(),
             seen: HashSet::new(),
             generation,
+            enclosing: None,
         }
     }
 
@@ -905,9 +940,25 @@ impl Tracker {
         let old = match &consumer {
             Consumer::Derived(node) => std::mem::replace(&mut lock(&node.data).sources, recorded),
             Consumer::Frame(frame) => {
-                let mut data = lock(&frame.data);
-                data.versions = versions;
-                std::mem::replace(&mut data.sources, recorded)
+                let mut guard = lock(&frame.data);
+                let data = &mut *guard;
+                match data.union.as_mut() {
+                    // R10.2: a parameterized command keeps the union of the
+                    // reads since its last raise, so it drops no edge.
+                    Some(union) => {
+                        for (node, version) in recorded.into_iter().zip(versions) {
+                            if union.insert(node.index) {
+                                data.sources.push(node);
+                                data.versions.push(version);
+                            }
+                        }
+                        Vec::new()
+                    }
+                    None => {
+                        data.versions = versions;
+                        std::mem::replace(&mut data.sources, recorded)
+                    }
+                }
             }
         };
         for source in old.iter().filter(|source| !seen.contains(&source.index)) {
@@ -1066,6 +1117,9 @@ fn release_node(node: &Arc<Node>) {
                 if index < data.versions.len() {
                     data.versions.remove(index);
                 }
+                if let Some(union) = data.union.as_mut() {
+                    union.remove(&node.index);
+                }
                 Some(data.sources.remove(index))
             }),
         };
@@ -1074,22 +1128,23 @@ fn release_node(node: &Arc<Node>) {
     }
 }
 
-/// Records a read of `node` in the running frame and installs the edge (R5.1).
-/// A node never depends on itself (R5.5).
+/// Records a read of `node` in the running frame and installs the edge (R5.1),
+/// and in each enclosing frame that a command predicate's reads pass through
+/// to (R10.2). A node never depends on itself (R5.5).
 fn track(node: &Arc<Node>) {
-    let consumer = with_local(|local| {
-        let tracker = local.tracker.as_mut()?;
-        if tracker.consumer.index() == node.index || !tracker.seen.insert(node.index) {
-            return None;
+    with_local(|local| {
+        let mut tracker = local.tracker.as_mut();
+        while let Some(current) = tracker {
+            if current.consumer.index() != node.index && current.seen.insert(node.index) {
+                current.recorded.push(Arc::clone(node));
+                // The first read decides: a later change makes the frame run
+                // again (R9.2).
+                current.versions.push(node.version());
+                link(node, &current.consumer);
+            }
+            tracker = current.enclosing.as_deref_mut();
         }
-        tracker.recorded.push(Arc::clone(node));
-        // The first read decides: a later change makes the frame run again (R9.2).
-        tracker.versions.push(node.version());
-        Some(tracker.consumer.clone())
     });
-    if let Some(consumer) = consumer {
-        link(node, &consumer);
-    }
 }
 
 fn update_height(node: &Node) {
@@ -1112,8 +1167,29 @@ struct FrameRun<T> {
 /// Runs `f` in the frame of `consumer`; its reads become the consumer's
 /// sources, also when it panics (R5.2, R16.4 to R16.6).
 fn run_frame<T>(consumer: Consumer, evaluation: bool, f: impl FnOnce() -> T) -> FrameRun<T> {
-    let tracker = Tracker::new(consumer);
-    let saved = with_local(|local| local.tracker.replace(tracker));
+    run_frame_in(consumer, evaluation, false, f)
+}
+
+/// [`run_frame`]; with `pass_through` the reads also count for the running
+/// frame, which the run's tracker holds meanwhile (R10.2).
+fn run_frame_in<T>(
+    consumer: Consumer,
+    evaluation: bool,
+    pass_through: bool,
+    f: impl FnOnce() -> T,
+) -> FrameRun<T> {
+    let mut tracker = Tracker::new(consumer);
+    let saved = with_local(|local| {
+        let saved = local.tracker.take();
+        if pass_through {
+            tracker.enclosing = saved.map(Box::new);
+            local.tracker = Some(tracker);
+            None
+        } else {
+            local.tracker = Some(tracker);
+            saved
+        }
+    });
     let run = || catch_unwind(AssertUnwindSafe(f));
     let (result, record) = if evaluation {
         let (result, record) = with_record(RecordKind::Evaluation, run);
@@ -1121,7 +1197,14 @@ fn run_frame<T>(consumer: Consumer, evaluation: bool, f: impl FnOnce() -> T) -> 
     } else {
         (run(), None)
     };
-    let tracker = with_local(|local| std::mem::replace(&mut local.tracker, saved));
+    let tracker = with_local(|local| {
+        let mut tracker = local.tracker.take();
+        local.tracker = match tracker.as_mut() {
+            Some(tracker) if pass_through => tracker.enclosing.take().map(|enclosing| *enclosing),
+            _ => saved,
+        };
+        tracker
+    });
     if let Some(tracker) = tracker {
         tracker.commit();
     }
@@ -1162,7 +1245,7 @@ pub(crate) struct Frame {
 
 /// What a frame is, and what a settle that affects it queues (R6.6 b, c).
 enum Role {
-    /// A command: one raise of the callback. #2141 builds the commands.
+    /// A command: one raise of the callback (`commands`).
     Command(Callback),
     /// A reaction at graph level, for the tests of the graph core: one run of
     /// the callback, named `kind` in the overflow report (R9.6).
@@ -1180,6 +1263,10 @@ struct FrameData {
     /// Moves at each stop or release, so a run in progress keeps none of its
     /// reads (R12.4, R17.1).
     generation: u64,
+    /// The indices of the sources of a parameterized command, which keeps
+    /// the union of its reads since its last raise as a set, so that it grows
+    /// linearly (R10.2); `None` for every other frame.
+    union: Option<HashSet<u64>>,
 }
 
 impl Frame {
@@ -1190,6 +1277,17 @@ impl Frame {
         on_raise: impl Fn() + Send + Sync + 'static,
     ) -> Arc<Self> {
         Self::new(owner, Role::Command(Arc::new(on_raise)))
+    }
+
+    /// The frame of a command predicate (R10.2), which raises with `on_raise`;
+    /// with `union` it keeps the reads of every evaluation since its last
+    /// raise.
+    fn predicate(owner: &Arc<NodeOwner>, union: bool, on_raise: Callback) -> Arc<Self> {
+        let frame = Self::new(owner, Role::Command(on_raise));
+        if union {
+            lock(&frame.data).union = Some(HashSet::new());
+        }
+        frame
     }
 
     /// A reaction frame of `kind`: a settle that changes a node it read marks
@@ -1228,7 +1326,22 @@ impl Frame {
     /// predicate (R10.2). A panic or a write fails the run, the reads stay,
     /// and the caller's kind decides the result (R16.4).
     pub(crate) fn evaluate<T>(self: &Arc<Self>, f: impl FnOnce() -> T) -> Result<T, ReactiveError> {
-        let run = run_frame(Consumer::Frame(Arc::clone(self)), true, f);
+        self.evaluate_in(false, f)
+    }
+
+    /// [`Self::evaluate`] for a command predicate: its reads also count for
+    /// the running frame, so a computed that calls `can_execute()` depends
+    /// on the same nodes (R10.2).
+    fn evaluate_passing<T>(self: &Arc<Self>, f: impl FnOnce() -> T) -> Result<T, ReactiveError> {
+        self.evaluate_in(true, f)
+    }
+
+    fn evaluate_in<T>(
+        self: &Arc<Self>,
+        pass_through: bool,
+        f: impl FnOnce() -> T,
+    ) -> Result<T, ReactiveError> {
+        let run = run_frame_in(Consumer::Frame(Arc::clone(self)), true, pass_through, f);
         native::commit_deferred();
         match run.result {
             Ok(value) => run.failed.map_or(Ok(value), Err),
@@ -1246,11 +1359,12 @@ impl Frame {
     }
 
     /// A settle changed a node that the frame read: the entry to queue, if any.
+    /// A command whose owner started its disposal queues no raise (R9.2).
     fn affected(self: &Arc<Self>) -> Option<Entry> {
         match &self.role {
             Role::Command(_) => {
                 self.forget_sources();
-                Some(Entry::Raise(Arc::clone(self)))
+                (!self.owner.disposal_started()).then(|| Entry::Raise(Arc::clone(self)))
             }
             Role::Run(..) => {
                 lock(&self.data).dirty = true;
@@ -1268,6 +1382,9 @@ impl Frame {
             let mut data = lock(&self.data);
             data.versions.clear();
             data.generation += 1;
+            if let Some(union) = data.union.as_mut() {
+                union.clear();
+            }
             std::mem::take(&mut data.sources)
         };
         for source in &sources {
@@ -2978,7 +3095,7 @@ struct Registry {
     /// release (R3.11, R17.1). Filled with native tracking on.
     private_nodes: Vec<Weak<Node>>,
     /// The frames of the helper commands, held weakly, for the graph release
-    /// (R10, R17.1). #2141 fills it.
+    /// (R10.9, R17.1).
     command_frames: Vec<Weak<Frame>>,
 }
 

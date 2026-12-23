@@ -806,6 +806,8 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                 move || *lock(&has_more)
             })
             .trigger(command_change_trigger.clone())
+            // A library command: its predicate runs untracked (R10.10).
+            .untracked_predicate()
             .build();
 
         let refresh_natives = natives.clone();
@@ -911,6 +913,8 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                 Ok(())
             })
             .trigger(command_change_trigger.clone())
+            // A library command: its predicate runs untracked (R10.10).
+            .untracked_predicate()
             .build();
 
         Self {

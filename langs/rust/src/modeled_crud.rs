@@ -5,7 +5,6 @@
 use super::{
     Arc, AsyncValue, Command, ConfirmationDecoratorCommand, MessageHub, RelayCommand, Subscription,
 };
-use crate::commands::can_execute_changed_message;
 
 /// An absent confirmation gate for [`ModeledCrudCommands::with_options`],
 /// usable where `None` would need a type annotation.
@@ -161,15 +160,17 @@ impl<VM: Clone + PartialEq + Send + 'static> ModeledCrudCommands<VM> {
                 confirm().map(move |approved| approved && target.is_some() && current() == target)
             }
         };
-        let create_new_command = RelayCommand::new_shared(create_new);
+        // Library commands: their predicates run untracked (R10.10).
+        let create_new_command = RelayCommand::new_shared(create_new).untracked_predicate();
         let update = Self::current_command(current.clone(), update_current);
         let delete = Self::current_command(current, delete_current);
+        // The current-changed trigger raises through the commands, so each
+        // raise commits their raise nodes (R10.7).
         let subscription = current_changed.map(|trigger| {
-            let update_hub = update.can_execute_changed().hub().clone();
-            let delete_hub = delete.can_execute_changed().hub().clone();
+            let (update, delete) = (update.clone(), delete.clone());
             trigger.subscribe(move |_| {
-                update_hub.send(can_execute_changed_message(0, "ModeledCrudCommands"));
-                delete_hub.send(can_execute_changed_message(0, "ModeledCrudCommands"));
+                update.raise_can_execute_changed();
+                delete.raise_can_execute_changed();
             })
         });
         let update_confirmation = confirm_update.map(|confirm| {
@@ -207,6 +208,13 @@ impl<VM: Clone + PartialEq + Send + 'static> ModeledCrudCommands<VM> {
             }
         })
         .with_can_execute(move || predicate().is_some())
+        .untracked_predicate()
+    }
+
+    /// The update and delete relays under their confirmations (tests only).
+    #[cfg(test)]
+    pub(crate) fn relays(&self) -> (&RelayCommand, &RelayCommand) {
+        (&self.update_relay, &self.delete_relay)
     }
 
     /// Returns the command that creates a new value.
@@ -298,22 +306,26 @@ impl<VM: Clone + PartialEq + Send + 'static> ModeledCrudCommands<VM> {
     /// create, update and delete relays, which makes them inert. This matches
     /// the helper's `Dispose` in the other flavors (ADR-0210).
     pub fn dispose(&self) {
-        if let Some(subscription) = &self.current_changed_subscription {
-            subscription.dispose();
-        }
-        for confirmation in [&self.update_confirmation, &self.delete_confirmation]
-            .into_iter()
-            .flatten()
-        {
-            confirmation.dispose();
-        }
-        for relay in [
-            &self.create_new_command,
-            &self.update_relay,
-            &self.delete_relay,
-        ] {
-            relay.dispose();
-        }
+        // R5.7, R16.7: the commands' disposal, refused as one inside an
+        // evaluation frame, so that nothing is half disposed.
+        let _refused = crate::reactive::execution("ModeledCrudCommands::dispose", || {
+            if let Some(subscription) = &self.current_changed_subscription {
+                subscription.dispose();
+            }
+            for confirmation in [&self.update_confirmation, &self.delete_confirmation]
+                .into_iter()
+                .flatten()
+            {
+                confirmation.dispose_now();
+            }
+            for relay in [
+                &self.create_new_command,
+                &self.update_relay,
+                &self.delete_relay,
+            ] {
+                relay.dispose_now();
+            }
+        });
     }
 }
 
