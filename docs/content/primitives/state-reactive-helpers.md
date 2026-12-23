@@ -808,6 +808,144 @@ from a component view-model that holds the progress state and a gated cancel
 1. **Do not reuse `AsyncResourceVM` for progress.** Its cancellation restores the
    saved stable state (chapter 23 §7), so a cancelled job would show no outcome.
 
+### 6.5.3.10. Model Runtime Views
+
+A view of a running language model composes shipped types. VMx has no tensor,
+tokenizer or chart type. Create no view-model per token, head or cell. For the
+generated text, use [Streamed Results](#6538-streamed-results).
+
+- **Attention slices.** One `AsyncResourceVM` holds the shown slice. The key is
+  a field that the loader reads when a load starts. `show` calls `refresh()`,
+  which loads from `Idle` and reloads otherwise, so the newest key wins during a
+  scrub. `RetainPrevious` keeps the last slice on screen, and `cleanupValue`
+  releases each dropped slice once, stale ones included. Call `show` only when
+  the key changes, because the same key also starts a new load. Label the view
+  from the key of the slice it draws. While a load runs, or after one fails,
+  that is still the last slice.
+- **Lazy layers.** Each layer row owns one resource and calls `ensureLoaded()`
+  when the row expands. The call starts nothing while a load runs or after one
+  succeeds, and it retries after an error. A `DiscriminatorVM` picks the stage
+  that the view draws, with no load. A new run gets a new view-model, so no layer
+  shows data of another run.
+
+<!-- checked-snippet: langs/typescript/tests/unit/llmRuntimeViewRecipes.test.ts#attention-slices -->
+
+```typescript
+/** One slice of the attention tensor: a layer and a head. */
+interface SliceKey {
+  readonly layer: number;
+  readonly head: number;
+}
+
+/** A loaded slice. `release` frees its buffer. */
+interface AttentionSlice {
+  readonly key: SliceKey;
+  readonly weights: Float32Array;
+  release(): void;
+}
+
+interface AttentionApi {
+  slice(key: SliceKey, signal: AbortSignal): Promise<AttentionSlice>;
+}
+
+/** One resource for the shown slice; the newest key wins. */
+class AttentionVM extends ComponentVMBase {
+  readonly slice: AsyncResourceVM<AttentionSlice>;
+  #key: SliceKey;
+
+  constructor(api: AttentionApi, first: SliceKey, hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ name: "attention", hub, dispatcher });
+    this.#key = first;
+    this.slice = this.ownMember(
+      new AsyncResourceVM<AttentionSlice>({
+        name: "attention.slice",
+        hub,
+        dispatcher,
+        // The loader reads the key when the load starts.
+        loader: (signal) => api.slice(this.#key, signal),
+        // The last slice stays on screen while the next one loads.
+        retention: AsyncResourceRetention.RetainPrevious,
+        // Each slice the resource drops, stale ones included, is released once.
+        cleanupValue: (slice) => slice.release(),
+      }),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  show(key: SliceKey): void {
+    this.#key = key;
+    // Loads from Idle; otherwise a reload supersedes the running load (ADR-0302).
+    void this.slice.refresh();
+  }
+}
+```
+
+The lazy layers:
+
+<!-- checked-snippet: langs/typescript/tests/unit/llmRuntimeViewRecipes.test.ts#lazy-layers -->
+
+```typescript
+type Stage = "attention" | "mlp" | "residual";
+
+/** One layer's activations for one run, with one array per stage. */
+type LayerActivations = Readonly<Record<Stage, Float32Array>>;
+
+interface ActivationsApi {
+  layer(run: string, layer: number, signal: AbortSignal): Promise<LayerActivations>;
+}
+
+/** A layer row that loads its activations the first time it expands. */
+class LayerVM extends ComponentVMBase {
+  readonly expansion = this.own(new ExpandableState());
+  readonly activations: AsyncResourceVM<LayerActivations>;
+
+  constructor(api: ActivationsApi, run: string, layer: number, hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ name: `layer-${layer}`, hub, dispatcher });
+    this.activations = this.ownMember(
+      new AsyncResourceVM<LayerActivations>({
+        name: `layer-${layer}.activations`,
+        hub,
+        dispatcher,
+        loader: (signal) => api.layer(run, layer, signal),
+      }),
+    );
+    // ensureLoaded() starts nothing in Loading or Ready, so a later expansion
+    // loads nothing; after an Error it retries.
+    this.own(
+      this.expansion.isExpandedChanged.subscribe((expanded) => {
+        if (expanded) void this.activations.ensureLoaded();
+      }),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+}
+
+/** One run: its layers and the stage the view draws. A new run is a new view-model. */
+class RunActivationsVM extends ComponentVMBase {
+  readonly stage = this.own(new DiscriminatorVM<Stage>("residual"));
+  readonly layers: readonly LayerVM[];
+
+  constructor(api: ActivationsApi, run: string, layerCount: number, hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ name: `run-${run}`, hub, dispatcher });
+    this.layers = Array.from({ length: layerCount }, (_, layer) =>
+      this.ownMember(new LayerVM(api, run, layer, hub, dispatcher)),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+}
+```
+
+These recipes run as `langs/typescript/tests/unit/llmRuntimeViewRecipes.test.ts`.
+
 ## 6.5.4. Reactive Search Sources
 
 `SearchableState<TItem>` always keeps its existing lazy item supplier. Add the
