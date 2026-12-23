@@ -1360,3 +1360,5 @@ v3.30.0 also records that VMx ships no Textual adapter package yet, and the Text
 v3.30.0 also records that VMx ships no consumer analyzer rule set yet; the anti-pattern catalog is the guidance, and review finds the shapes (ADR-0438, #1684). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no project-inspection command; the installation page gives the Python import rule and the npm one-copy check (ADR-0439, #1685). No conformance ID is added.
+
+v3.30.0 also records that the Rust streams get no time operators; a Rust view samples a stream with one `DelayedTask`, as a checked recipe for high-rate series shows (ADR-0440, #1711). No conformance ID is added.
