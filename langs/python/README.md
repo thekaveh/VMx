@@ -156,6 +156,7 @@ from vmx import ComponentVM, ConstructionStatus, MessageHub, RelayCommand, RxDis
 | `RxDispatcher`                                    | Foreground/background scheduler pair                                                |
 | `NullDispatcher` / `NULL_DISPATCHER`              | Null-object variant per ADR-0017                                                    |
 | `DelayedTask`                                     | One replaceable delayed action on an injected scheduler (spec/11 §6.3)              |
+| `submit_background(coroutine)`                    | Runs a coroutine on the shared background loop; returns its `Future` (ADR-0429)     |
 | `ConstructionStatus`                              | 5-state lifecycle enum                                                              |
 | `StatusTransitionError`                           | Raised on illegal lifecycle operations                                              |
 | `BuilderValidationError`                          | Raised when a builder is missing required fields                                    |
@@ -210,6 +211,8 @@ VMx does not attach it to the observed VM's lifetime. See
 
 A synchronous caller without a running asyncio loop can start `AsyncResourceVM`
 with `load_command.execute()`; VMx runs the operation on its shared daemon loop.
+`vmx.submit_background(coroutine)` runs your own coroutine there and returns a
+`concurrent.futures.Future`.
 Application-owned loops must stay runnable until resource work is cancelled and
 drained. See
 [Python async resource operation loops](https://thekaveh.github.io/VMx/flavors/python/#735-async-resource-operation-loops)

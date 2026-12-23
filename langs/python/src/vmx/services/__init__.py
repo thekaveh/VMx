@@ -6,8 +6,10 @@ Public API re-exports:
 - ``Dispatcher``      — structural Protocol for fg/bg scheduler pair
 - ``RxDispatcher``    — concrete Rx-backed dispatcher
 - ``DelayedTask``     — at most one delayed action on a scheduler
+- ``submit_background`` — run a coroutine on the VMx shared background loop
 """
 
+from vmx._asyncio_runner import submit_background
 from vmx.services.delayed_task import DelayedTask
 from vmx.services.dispatcher import Dispatcher, RxDispatcher
 from vmx.services.message_hub import MessageHub, MessageHubProto, TransactionalMessageHubProto
@@ -30,4 +32,5 @@ __all__ = [
     "RxDispatcher",
     "TransactionalMessageHubProto",
     "null_message_hub_of",
+    "submit_background",
 ]

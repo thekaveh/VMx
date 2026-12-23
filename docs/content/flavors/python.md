@@ -113,7 +113,11 @@ scheduler; they keep their ordinary calling-context rules. For an
 application-owned loop, stop admissions, cancel, and drain while the loop can
 still run, then close it. VMx cannot finish pending tasks or force their
 `finally` blocks after the loop is closed. Applications do not own or close the
-VMx shared daemon loop. See the
+VMx shared daemon loop. To run your own coroutine on that loop from synchronous
+code, call `vmx.submit_background(coroutine)`; it returns a
+`concurrent.futures.Future`
+([Running Your Own Coroutine On The Shared Loop](../primitives/services-messages-dispatching.md#6693-running-your-own-coroutine-on-the-shared-loop)).
+See the
 [central scheduling and shutdown guidance](../primitives/services-messages-dispatching.md#669-python-asyncio-dispatcher-ownership)
 and the [disposal contract](../primitives/disposal-contract.md).
 

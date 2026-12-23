@@ -172,6 +172,7 @@ from vmx.services import (
     NullMessageHub,
     RxDispatcher,
     TransactionalMessageHubProto,
+    submit_background,
 )
 from vmx.state import (
     AsyncResourceError,
@@ -343,6 +344,7 @@ __all__ = [
     "observe_property",
     "precede_with",
     "property_value_changed_messages_for",
+    "submit_background",
     "subscribe_value",
     "succeed_with",
     "walk",

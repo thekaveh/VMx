@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- `vmx.submit_background(coroutine)` (also in `vmx.services`) schedules a coroutine on the VMx shared background loop, the daemon thread `vmx-asyncio-runner`, and returns a `concurrent.futures.Future` (ADR-0429, #574). The loop's lifetime does not change.
+
 Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
 
 Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
