@@ -105,10 +105,10 @@ pub(crate) enum Scope {
 }
 
 /// What one kind of reaction does at its start, its runs and its stop
-/// (R12.3, R12.4, R12.6). Each slot that holds a user closure is taken out
-/// while the closure runs and put back unless the reaction was removed
-/// meanwhile, so no lock is held while user code runs.
-trait Body: Send + Sync {
+/// (R12.3, R12.4, R12.6; the keyed driver, R14). Each slot that holds a user
+/// closure is taken out while the closure runs and put back unless the
+/// reaction was removed meanwhile, so no lock is held while user code runs.
+pub(super) trait Body: Send + Sync {
     /// The start (`first`) or a run, in the reaction's frame. A panic that
     /// the start must propagate, or that a run reports, is returned.
     fn run(&self, reaction: &Arc<Reaction>, first: bool) -> Result<(), Payload>;
@@ -181,8 +181,7 @@ impl Reaction {
         })
     }
 
-    /// The frame, for the tests.
-    #[cfg(test)]
+    /// The frame: the keyed driver evaluates in it, and the tests read it.
     pub(super) fn frame(&self) -> &Arc<Frame> {
         &self.frame
     }
@@ -844,8 +843,9 @@ impl<D: Dispatcher> Reactive<D> {
     /// view-model is Constructing, outside a run, that construct (never for
     /// an alive reaction); otherwise the instance. A drain overflow after a
     /// start that succeeded goes to the stream-fed route, as a registration's
-    /// write does (R16.10), and the handle is returned.
-    fn register_reaction(
+    /// write does (R16.10), and the handle is returned. The keyed driver
+    /// registers here too (`keyed`).
+    pub(super) fn register_reaction(
         &self,
         what: &str,
         kind: &'static str,

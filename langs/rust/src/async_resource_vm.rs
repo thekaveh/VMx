@@ -9,6 +9,7 @@ use crate::{
 };
 use std::fmt;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
@@ -203,12 +204,87 @@ pub struct AsyncResourceVm<T, D: Dispatcher = NullDispatcher> {
     cancel_command: RelayCommand,
 }
 
-#[derive(Clone, Copy)]
-enum StartIntent {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StartIntent {
     Load,
     Reload,
     Refresh,
     EnsureLoaded,
+}
+
+/// One start of a keyed driver (proposal R14.4 rule 5, R14.7; #2156): what
+/// its admission decided, whether the disable rule cancelled it, and whether
+/// its watcher finished. The admission and the disable rule decide a
+/// pending start with one compare-and-swap, so exactly one of them wins.
+#[derive(Default)]
+pub(crate) struct DriverStart {
+    /// `PENDING`, then `LOAD` or `RELOAD` (admitted) or `REFUSED`.
+    admission: AtomicU8,
+    /// Set by the disable rule.
+    cancelled: AtomicBool,
+    /// Set once the start's worker returned and its failure was routed.
+    finished: AtomicBool,
+}
+
+const PENDING: u8 = 0;
+const LOAD: u8 = 1;
+const RELOAD: u8 = 2;
+const REFUSED: u8 = 3;
+
+impl DriverStart {
+    /// The disable rule (R14.4 rule 3): marks the start cancelled, and
+    /// refuses it when it still waits for its admission. True when it
+    /// refused it: the start then never enters `Loading`. The operation of
+    /// an admitted start is the resource's to cancel (`cancel_loading`).
+    pub(crate) fn cancel(&self) -> bool {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.admission
+            .compare_exchange(PENDING, REFUSED, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    /// The admission, under the machine lock: records `intent`, the intent
+    /// that the refresh resolved to, or returns false for a refused start.
+    fn admit(&self, intent: StartIntent) -> bool {
+        let admitted = if intent == StartIntent::Load {
+            LOAD
+        } else {
+            RELOAD
+        };
+        self.admission
+            .compare_exchange(PENDING, admitted, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    /// The intent that the admission resolved, once admitted.
+    fn resolved(&self) -> Option<StartIntent> {
+        match self.admission.load(Ordering::SeqCst) {
+            LOAD => Some(StartIntent::Load),
+            RELOAD => Some(StartIntent::Reload),
+            _ => None,
+        }
+    }
+
+    /// True once the start was admitted: it entered `Loading`.
+    pub(crate) fn is_admitted(&self) -> bool {
+        self.resolved().is_some()
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// True once the watcher joined the start's worker.
+    pub(crate) fn is_finished(&self) -> bool {
+        self.finished.load(Ordering::SeqCst)
+    }
+
+    /// True while neither the admission nor the disable rule decided the
+    /// start (tests only).
+    #[cfg(test)]
+    pub(crate) fn is_pending(&self) -> bool {
+        !self.is_finished() && self.admission.load(Ordering::SeqCst) == PENDING
+    }
 }
 
 /// Whether `intent` admits an operation from `status`.
@@ -418,7 +494,7 @@ where
         let cancel_predicate = Arc::downgrade(&inner);
         let cancel_command = RelayCommand::new_shared(move || {
             if let Some(inner) = cancel_inner.upgrade() {
-                cancel_current(&inner);
+                let _ = cancel_current(&inner);
             }
         })
         .with_can_execute(move || {
@@ -729,10 +805,61 @@ where
         self.start_intent("ensure_loaded_async()", StartIntent::EnsureLoaded)
     }
 
+    /// The keyed driver's start (proposal R14.4 rule 5, R14.7; #2156). A
+    /// worker runs a refresh: the admission resolves it to a load from `Idle`
+    /// and a reload otherwise and records that intent in `start`, unless the
+    /// disable rule refused the start first. A watcher thread joins the
+    /// worker. A loader panic, which
+    /// resumes on the worker, or an error other than a cancellation reaches
+    /// the error channels of the resolved intent's command, as a
+    /// fire-and-forget failure does (spec/04 §10.4); after the resource's
+    /// disposal nothing is sent. The watcher then marks `start` finished.
+    pub(crate) fn start_for_driver(&self, start: Arc<DriverStart>) {
+        let inner = Arc::clone(&self.inner);
+        let admitted = Arc::clone(&start);
+        #[cfg(test)]
+        let hold = admission_hold::current();
+        let worker = spawn_worker(move || {
+            #[cfg(test)]
+            admission_hold::wait_for(hold);
+            let token = CancellationToken::new();
+            admit_and_run(inner, StartIntent::Refresh, token, Some(&admitted))
+        });
+        let resource = Arc::downgrade(&self.inner);
+        drop(spawn_worker(move || {
+            let failure = match worker.join() {
+                Err(payload) => Some(crate::commands::panic_error(&*payload)),
+                Ok(Err(error)) => Some(error),
+                Ok(Ok(())) => None,
+            };
+            if let (Some(error), Some(intent)) = (failure, start.resolved()) {
+                if let Some(inner) = resource.upgrade() {
+                    route_driver_failure(&inner, intent, error);
+                }
+            }
+            start.finished.store(true, Ordering::SeqCst);
+        }));
+    }
+
+    /// The disable rule's cancel (proposal R14.4 rule 3; #2156): cancels the
+    /// operation in `Loading` as [`cancel`](Self::cancel) does, and reports
+    /// whether there was one, decided under the machine lock. Without one it
+    /// changes nothing.
+    pub(crate) fn cancel_loading(&self) -> bool {
+        crate::reactive::mutation_or("cancel()", false, || {
+            let cancelled = cancel_current(&self.inner);
+            if cancelled {
+                self.load_command.cancel();
+                self.reload_command.cancel();
+            }
+            cancelled
+        })
+    }
+
     /// Cancels the active acquisition, if any.
     pub fn cancel(&self) {
         crate::reactive::mutation_or("cancel()", (), || {
-            cancel_current(&self.inner);
+            let _ = cancel_current(&self.inner);
             self.load_command.cancel();
             self.reload_command.cancel();
         });
@@ -875,10 +1002,39 @@ where
     T: Clone + Send + 'static,
     D: Dispatcher,
 {
+    admit_and_run(inner, intent, external_token, None)
+}
+
+/// [`run_intent`]; for a keyed driver's start (`driver`), the admission also
+/// records the intent that `intent` resolved to, or refuses a start that the
+/// disable rule refused first (proposal R14.4 rules 3 and 5).
+fn admit_and_run<T, D>(
+    inner: Arc<Inner<T, D>>,
+    intent: StartIntent,
+    external_token: CancellationToken,
+    driver: Option<&DriverStart>,
+) -> VmxResult<()>
+where
+    T: Clone + Send + 'static,
+    D: Dispatcher,
+{
     let (operation, previous, discarded, replaced_state) = {
         let mut machine = lock(&inner.machine);
-        if machine.disposed || !admits(intent, machine.state.status()) {
+        let status = machine.state.status();
+        if machine.disposed || !admits(intent, status) {
             return Ok(());
+        }
+        if let Some(start) = driver {
+            let resolved = if status == AsyncResourceStatus::Idle {
+                StartIntent::Load
+            } else {
+                StartIntent::Reload
+            };
+            // A start that the disable rule refused enters no Loading, so no
+            // observer sees a cancelled start.
+            if !start.admit(resolved) {
+                return Ok(());
+            }
         }
 
         machine.identity = machine.identity.wrapping_add(1);
@@ -976,7 +1132,7 @@ where
         // same lock before notifying, so no wakeup is lost.
         if external_token.is_cancelled() {
             drop(report);
-            cancel_operation(&inner, operation.identity);
+            let _ = cancel_operation(&inner, operation.identity);
             return Ok(());
         }
         if operation.token.is_cancelled() {
@@ -1121,7 +1277,29 @@ where
     }
 }
 
-fn cancel_current<T, D>(inner: &Inner<T, D>)
+/// Sends a keyed driver's failed start to the error channels of the command
+/// of `intent`, the intent that its admission resolved (proposal R14.7).
+/// Nothing is sent once the resource's disposal started.
+fn route_driver_failure<T, D: Dispatcher>(
+    inner: &Inner<T, D>,
+    intent: StartIntent,
+    error: VmxError,
+) {
+    if lock(&inner.machine).disposed {
+        return;
+    }
+    let commands = lock(&inner.commands).clone();
+    if let Some(commands) = commands {
+        let command = match intent {
+            StartIntent::Load => commands.load,
+            _ => commands.reload,
+        };
+        command.route_failure(error);
+    }
+}
+
+/// Cancels the current operation; true when there was one to cancel.
+fn cancel_current<T, D>(inner: &Inner<T, D>) -> bool
 where
     T: Clone + Send + 'static,
     D: Dispatcher,
@@ -1130,20 +1308,21 @@ where
         .operation
         .as_ref()
         .map(|operation| operation.identity);
-    if let Some(identity) = identity {
-        cancel_operation(inner, identity);
-    }
+    identity.is_some_and(|identity| cancel_operation(inner, identity))
 }
 
-fn cancel_operation<T, D>(inner: &Inner<T, D>, identity: u64)
+/// Cancels operation `identity` when it is still current; true when it was.
+fn cancel_operation<T, D>(inner: &Inner<T, D>, identity: u64) -> bool
 where
     T: Clone + Send + 'static,
     D: Dispatcher,
 {
-    if let Some(operation) = restore_baseline(inner, identity) {
-        operation.token.cancel();
-        notify_state(inner);
-    }
+    let Some(operation) = restore_baseline(inner, identity) else {
+        return false;
+    };
+    operation.token.cancel();
+    notify_state(inner);
+    true
 }
 
 /// Restores the stable state when the current loader cancels itself. The
@@ -1322,6 +1501,49 @@ fn notify_state<T, D: Dispatcher>(inner: &Inner<T, D>) {
             commands.cancel.raise_can_execute_changed();
         }
     });
+}
+
+// Unit-test instrumentation only: while a test holds the admissions, the
+// worker of each keyed driver start made meanwhile waits before its
+// admission until the hold drops, so a test can disable while starts wait.
+#[cfg(test)]
+pub(crate) mod admission_hold {
+    use crate::{lock, wait};
+    use std::sync::{Arc, Condvar, Mutex};
+
+    type Gate = Arc<(Mutex<bool>, Condvar)>;
+
+    static HOLD: Mutex<Option<Gate>> = Mutex::new(None);
+
+    /// Holds the admissions of the starts made until the guard drops.
+    pub(crate) struct Held(Gate);
+
+    pub(crate) fn hold() -> Held {
+        let gate = Gate::default();
+        *lock(&HOLD) = Some(Arc::clone(&gate));
+        Held(gate)
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            *lock(&HOLD) = None;
+            *lock(&self.0 .0) = true;
+            self.0 .1.notify_all();
+        }
+    }
+
+    pub(super) fn current() -> Option<Gate> {
+        lock(&HOLD).clone()
+    }
+
+    pub(super) fn wait_for(gate: Option<Gate>) {
+        if let Some(gate) = gate {
+            let mut open = lock(&gate.0);
+            while !*open {
+                open = wait(&gate.1, open);
+            }
+        }
+    }
 }
 
 // Unit-test instrumentation only: counts the times a load's waiting thread
