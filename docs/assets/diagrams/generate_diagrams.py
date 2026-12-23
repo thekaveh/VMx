@@ -5087,11 +5087,7 @@ def csharp_avalonia_notes_showcase() -> Diagram:
         ),
         adapter=(
             "Avalonia adapters",
-            (
-                "BindableVm / Derived",
-                "collection + command bridges",
-                "dispatcher + dialogs",
-            ),
+            ("dispatcher + dialogs", "theme + font scale"),
         ),
         root=(
             "WorkspaceVM",
@@ -5515,7 +5511,7 @@ def swift_notes_showcase() -> Diagram:
         ),
         adapter=(
             "SwiftUI adapters",
-            ("BindableVM", "BindableCollection", "command + derived bridges"),
+            ("BindableVM", "BindableCommand", "derived + theme bridges"),
         ),
         root=(
             "WorkspaceVM",

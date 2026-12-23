@@ -266,7 +266,7 @@ Python and TypeScript view tests also run each theme control.
   (ADR-0034). It lets `WorkspaceVM` compose its six heterogeneous children
   without a synthetic chrome wrapper.
 - **Swift / SwiftUI binding bridge.** The Swift flagship uses a Combine→SwiftUI
-  bridge: `BindableVM`, `BindableCollection`, `BindableCommand`,
+  bridge: `BindableVM`, `BindableCommand`,
   `BindableDerived`, and `ThemeAdapter`. The bridge is not part of the library
   (ADR-0036 "no new core types"). It is contained in the `NotesShowcase` app
   target. Views use `@StateObject`/`@ObservedObject` and live VM getters. The
