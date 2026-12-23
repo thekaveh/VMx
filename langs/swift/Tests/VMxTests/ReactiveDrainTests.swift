@@ -8,9 +8,6 @@ import XCTest
 
 @testable import VMx
 
-private let overflowPrefix =
-    "Reactive drain processed one entry more than 10000 times; cycle involving: "
-
 final class ReactiveDrainTests: ReactiveTestCase {
     private func queuedAnnouncements(of owner: any ReactiveOwner) -> Int {
         ReactiveGraph.shared.withLock { $0.queuedAnnouncements(of: owner) }
@@ -109,14 +106,12 @@ final class ReactiveDrainTests: ReactiveTestCase {
         try Reactive.write(others.map { $0.assign(1) } + [count.assign(1)])
         XCTAssertEqual(overflows.all.count, 1, "reported once")
         let report = try XCTUnwrap(overflows.all.first)
-        XCTAssertEqual(report.limit, 10_000)
-        XCTAssertEqual(report.messageTypes.count, 10, "at most ten entries")
+        XCTAssertEqual(report.entries.count, 10, "at most ten entries")
         // The most repeated entry comes first, although it was created and
         // first delivered last; ties keep their first-delivery order.
-        XCTAssertEqual(report.messageTypes[0], "ReactiveTestVM(runaway).count x10001")
-        XCTAssertEqual(report.messageTypes[1], "ReactiveTestVM(runaway).s0 x5001")
-        XCTAssertEqual(report.messageTypes[9], "ReactiveTestVM(runaway).s8 x5001")
-        XCTAssertTrue(ReactiveError(overflow: report).description.hasPrefix(overflowPrefix))
+        XCTAssertEqual(report.entries[0], "ReactiveTestVM(runaway).count x10001")
+        XCTAssertEqual(report.entries[1], "ReactiveTestVM(runaway).s0 x5001")
+        XCTAssertEqual(report.entries[9], "ReactiveTestVM(runaway).s8 x5001")
         // The rest of the queue was abandoned, and the per-owner count is back to zero.
         XCTAssertEqual(queuedAnnouncements(of: vm), 0)
         XCTAssertEqual(queuedEntries, 0)
@@ -144,7 +139,7 @@ final class ReactiveDrainTests: ReactiveTestCase {
         let report = try XCTUnwrap(overflows.all.first)
         XCTAssertEqual(overflows.all.count, 1)
         XCTAssertEqual(
-            report.messageTypes.first, "ReactiveTestVM(runaway):effect#\(effect.index) x10001")
+            report.entries.first, "ReactiveTestVM(runaway):effect#\(effect.index) x10001")
         // The rest of the queue was abandoned; the graph still works.
         let before = count.peek()
         try go.write(false)
@@ -215,7 +210,7 @@ final class ReactiveDrainTests: ReactiveTestCase {
         // A drain that the loud owner starts reports the overflow.
         try count.write(0)
         XCTAssertEqual(overflows.all.count, 1)
-        XCTAssertEqual(overflows.all.first?.messageTypes, ["ReactiveTestVM(loud).count x10001"])
+        XCTAssertEqual(overflows.all.first?.entries, ["ReactiveTestVM(loud).count x10001"])
         loop.cancel()
         trigger.cancel()
     }
@@ -287,8 +282,8 @@ final class ReactiveDrainTests: ReactiveTestCase {
         _ = try flushLoop(true)
         XCTAssertEqual(overflows.all.count, 1)
         XCTAssertEqual(
-            overflows.all.first.map { ReactiveError(overflow: $0).description },
-            overflowPrefix + "ReactiveTestVM(p).p1 x10001")
+            overflows.all.first?.text,
+            ReactiveOverflowReports.Report.prefix + "ReactiveTestVM(p).p1 x10001")
 
         XCTAssertEqual(try flushLoop(false), 12_000)
         XCTAssertEqual(overflows.all.count, 1)

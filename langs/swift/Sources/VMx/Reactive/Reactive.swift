@@ -7,12 +7,12 @@
 // R5.6 (tracking), R6 (writes and settles), R7 (change scopes), R8 (ordering),
 // R9 (the drain; for R9.5 and R9.8 only the producer flush), R16 (errors),
 // R18.7 (frames are per thread), R19.11 and R19.13 (the development switch
-// and its override).
+// and its override). The development reports are in ReactiveDiagnostics.swift.
 //
 // The graph knows no view-model type. A node's owner supplies its label, its
-// disposal, its development switch and its announcement through
-// `ReactiveOwner`; a command or a reaction supplies its callback through
-// `ReactiveFrame`.
+// disposal, its development switch, its overflow handler and its announcement
+// through `ReactiveOwner`; a command or a reaction supplies its callback
+// through `ReactiveFrame`.
 //
 // Algorithm (informative): push-pull coloring with an equality cut-off. A
 // write commits, marks its direct dependents dirty and their transitive
@@ -43,6 +43,10 @@ protocol ReactiveOwner: AnyObject {
     /// The development switch of the owner's hub (R19.11): the
     /// `developmentDiagnostics` of `MessageHub(developmentDiagnostics:)`.
     var developmentDiagnostics: Bool { get }
+    /// The diagnostic handler of the owner's hub, which receives the overflow
+    /// of a drain that the owner's write started (R9.6, §4.5); `nil` for a hub
+    /// without one.
+    var overflowHandler: ((MessageHubOverflowError) -> Void)? { get }
     /// Announces `name` through the helper `_notifyPropertyChanged`: one hub
     /// message, then one VM-local name (R8.3).
     func announce(_ name: String)
@@ -55,29 +59,15 @@ enum Reactive {
     /// the decision to each owner (R19.11). A test that sets it resets it to
     /// `nil` afterwards.
     static var developmentDiagnostics: Bool? {
-        get { ReactiveGraph.shared.withLock { $0.developmentOverride } }
-        set { ReactiveGraph.shared.withLock { $0.developmentOverride = newValue } }
-    }
-
-    /// Receives the development overflow report of a drain (R9.6, §4.5).
-    /// Tests replace it. Its default passes the description of
-    /// `ReactiveError.overflow` to `debugPrint`; #2160 routes the report to the
-    /// hub's diagnostic handler and to `Reactive.reportSink`.
-    static var overflowHandler: @Sendable (MessageHubOverflowError) -> Void {
-        get { ReactiveGraph.shared.withLock { $0.overflowHandler } }
+        get { ReactiveSwitchStorage.shared.value.developmentOverride }
         set {
-            // The replaced handler is released after the lock.
-            _ = ReactiveGraph.shared.withLock { state in
-                let replaced = state.overflowHandler
-                state.overflowHandler = newValue
-                return replaced
+            ReactiveSwitchStorage.shared.update { switches in
+                switches.developmentOverride = newValue
+                // The copy that a write reads under the graph lock it takes
+                // anyway, set under this lock so that the two agree.
+                ReactiveGraph.shared.withLock { $0.developmentOverride = newValue }
             }
         }
-    }
-
-    /// The default overflow handler.
-    static let debugPrintOverflow: @Sendable (MessageHubOverflowError) -> Void = { report in
-        debugPrint(ReactiveError(overflow: report).description)
     }
 
     /// The switch of a node with no owner: on in a `DEBUG` build (R19.11).
@@ -87,12 +77,12 @@ enum Reactive {
         static let defaultDevelopmentDiagnostics = false
     #endif
 
-    /// The development switch of a drain whose bound owner is `owner`
-    /// (R19.11, R19.13): the override when it is set, else the owner's switch,
-    /// else the `DEBUG` default. It is read at run time, never compiled out.
+    /// The development switch of `owner`, or of a drain whose bound owner is
+    /// `owner` (R19.11, R19.13): the override when it is set, else the owner's
+    /// switch, else the `DEBUG` default. It is read at run time, never
+    /// compiled out.
     static func developmentDiagnostics(for owner: (any ReactiveOwner)?) -> Bool {
-        if let override = developmentDiagnostics { return override }
-        return owner?.developmentDiagnostics ?? defaultDevelopmentDiagnostics
+        ReactiveSwitchStorage.shared.value.developmentDiagnostics(for: owner)
     }
 
     /// Runs `body` without recording its reads in the running frame (R5.5).

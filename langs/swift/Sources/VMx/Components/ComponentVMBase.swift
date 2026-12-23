@@ -539,11 +539,9 @@ open class ComponentVMBase {
     /// no `protected`; this is the cross-module analogue of C#'s
     /// `protected RaisePropertyChanged`).
     public func _raisePropertyChanged(_ propertyName: String) {
-        // R9.8: a send outside the graph comes after the queued announcements,
-        // which are delivered before the send is admitted, so a disposal
-        // during them drops it (spec/05 §2.3).
-        let tracking = Reactive.nativeTracking
-        if tracking { ReactiveDrain.flushProducer(self) }
+        // R9.8, R19.3: the queued announcements are delivered before the send
+        // is admitted.
+        let tracking = _prepareSend(of: propertyName, byHelper: false)
         guard _beginPropertyPublication() else { return }
         defer { _endPropertyPublication() }
         // R15.3: the name's announcement node commits before the emission.
@@ -555,11 +553,9 @@ open class ComponentVMBase {
     /// Publishes one hub message followed by one VM-local property change for
     /// state that a subclass has already equality-gated and assigned.
     public func _notifyPropertyChanged(_ propertyName: String) {
-        // R9.8: unless the graph makes this call, the queued announcements
-        // are delivered before the call is admitted, so a disposal during
-        // them drops it (spec/05 §2.3).
-        let tracking = Reactive.nativeTracking
-        if tracking, !_takeGraphEmission(propertyName) { ReactiveDrain.flushProducer(self) }
+        // R9.8, R19.3: unless the graph makes this call, the queued
+        // announcements are delivered before the call is admitted.
+        let tracking = _prepareSend(of: propertyName, byHelper: true)
         lifecycleLock.lock()
         guard !disposalRequested,
             _status != .disposed,

@@ -214,7 +214,7 @@ final class ReactiveRegistrationRulesTests: ReactiveTestCase {
         }
         loop.cancel()
         XCTAssertEqual(overflows.all.count, 1)
-        XCTAssertEqual(overflows.all.first?.messageTypes.first, "Runaway(runaway).n x10001")
+        XCTAssertEqual(overflows.all.first?.entries.first, "Runaway(runaway).n x10001")
         XCTAssertGreaterThan(vm.n, 1, "the writes of the body and of the drain stay")
     }
 

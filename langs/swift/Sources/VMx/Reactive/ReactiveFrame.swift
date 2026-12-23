@@ -12,8 +12,8 @@ class ReactiveFrame: ReactiveEntrySource {
     let index: UInt64
     /// False for a frame made with no owner: a command that no view-model
     /// owns (R10.2).
-    private let hasOwner: Bool
-    private weak var owner: (any ReactiveOwner)?
+    let hasOwner: Bool
+    private(set) weak var owner: (any ReactiveOwner)?
     /// `command`, or the reaction kind of R9.6.
     let kind: String
     /// The nodes that the last run read, in read order (R5.2).

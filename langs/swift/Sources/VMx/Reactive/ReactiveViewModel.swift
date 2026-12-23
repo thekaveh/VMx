@@ -105,6 +105,8 @@ final class ReactiveReleasedOwner: ReactiveOwner {
 
     var developmentDiagnostics: Bool { false }
 
+    var overflowHandler: ((MessageHubOverflowError) -> Void)? { nil }
+
     func announce(_ name: String) {}
 }
 
@@ -124,12 +126,20 @@ extension ComponentVMBase: ReactiveOwner {
         (hub as? MessageHub)?.developmentDiagnostics ?? Reactive.defaultDevelopmentDiagnostics
     }
 
+    /// The handler of a `MessageHub(diagnosticHandler:)`; `nil` for any other
+    /// hub (§4.5).
+    var overflowHandler: ((MessageHubOverflowError) -> Void)? {
+        (hub as? MessageHub)?.reactiveDiagnosticHandler
+    }
+
     /// One announcement through the helper: one hub message, then one
     /// VM-local name (R8.3). A forwarding decorator's helper reports through
     /// the wrapped view-model (ADR-0221). The helper makes no producer flush
-    /// for it (R9.8): it is the graph's own announcement.
+    /// for it (R9.8), and reports no hand-written call (R19.3): it is the
+    /// graph's own announcement.
     func announce(_ name: String) {
-        guard Reactive.nativeTracking else {
+        let switches = ReactiveSwitchStorage.shared.value
+        guard switches.nativeTracking || switches.developmentDiagnostics(for: self) else {
             _notifyPropertyChanged(name)
             return
         }
@@ -331,6 +341,7 @@ extension ComponentVMBase {
     /// `ReactiveError.write` and runs nothing (R7.4).
     @discardableResult
     func change<T>(_ body: () throws -> T) throws -> T {
+        try ReactiveTracking.refuseInProbe("change()")
         _bindReactiveWrappers()
         return try Reactive.change(body)
     }

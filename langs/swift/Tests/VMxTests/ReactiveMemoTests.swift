@@ -45,8 +45,8 @@ final class ReactiveMemoTests: ReactiveTestCase {
     }
 
     func testAReadOfAMemoizedComputedDoesNotRunItsFunctionAgain() {
-        // R3.9 (prototype: attack-r1-memo M3; its development part is the
-        // staleness check of phase 8, #2160)
+        // R3.9 (prototype: attack-r1-memo M3; its development part is in
+        // ReactiveDiagnosticsTests)
         let vm = ReactiveTestVM("counted")
         let n = vm.state("n", 1)
         var calls = 0
@@ -99,6 +99,6 @@ final class ReactiveMemoTests: ReactiveTestCase {
         XCTAssertEqual(joined.peek(), "odd:3")
     }
 
-    // Left out (prototype: attack-r1-memo M2, attack-r2-memo MM1 and MM2): the
-    // development staleness check belongs to phase 8 (#2160).
+    // The staleness checks of attack-r1-memo M2 and of attack-r2-memo MM1 and
+    // MM2 are in ReactiveDiagnosticsTests.
 }

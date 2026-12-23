@@ -151,6 +151,25 @@ extension ComponentVMBase {
         }
     }
 
+    /// Prepares a send of `name` by the helper, or by the local-only raise
+    /// (`byHelper` false), before it is admitted. A send outside the graph
+    /// comes after the queued announcements, which are delivered here (R9.8),
+    /// so a disposal during them drops it (spec/05 §2.3). In development a
+    /// send of a registered name is reported first (R19.3). Returns the switch
+    /// of native tracking. With it off, and with no wrapper in the process or
+    /// the development diagnostics off, this costs one read of the switches.
+    func _prepareSend(of name: String, byHelper: Bool) -> Bool {
+        let switches = ReactiveSwitchStorage.shared.value
+        let tracking = switches.nativeTracking
+        let diagnosed =
+            switches.hasRegisteredNames && switches.developmentDiagnostics(for: self)
+        guard tracking || diagnosed else { return false }
+        if byHelper, _takeGraphEmission(name) { return tracking }
+        if diagnosed { ReactiveDiagnostics.noteSend(of: name, on: self) }
+        if tracking { ReactiveDrain.flushProducer(self) }
+        return tracking
+    }
+
     /// True when the graph is delivering its announcement of `name` of this
     /// view-model through the helper now (R9.8): that is no send outside the
     /// graph, so it flushes nothing. The mark is taken, so a helper call that

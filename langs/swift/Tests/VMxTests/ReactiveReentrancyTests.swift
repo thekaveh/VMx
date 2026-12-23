@@ -162,7 +162,7 @@ final class ReactiveReentrancyTests: ReactiveNativeTestCase {
         try vm.construct()
         XCTAssertEqual(vm.status, .constructed)
         XCTAssertEqual(overflows.all.count, 1)
-        let entries = try XCTUnwrap(overflows.all.first?.messageTypes)
+        let entries = try XCTUnwrap(overflows.all.first?.entries)
         XCTAssertTrue(
             entries.contains { $0.hasPrefix("Host(runaway):effect#") }, "\(entries)")
         XCTAssertEqual(runs, 10_001, "the start and 10,000 runs")

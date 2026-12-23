@@ -295,6 +295,15 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     /// evaluation frame (R5.7).
     private func materializedChildren() -> Result<[TVM], HierarchyError> {
         if let cached = _children { return .success(cached) }
+        if let probe = ReactiveThread.current.probe {
+            // R19.1: a development check does not change the tree. It reads
+            // the children that a read attaches, and detaches them at its end.
+            let result = materializeChildren()
+            if case .success(let children) = result {
+                probe.onEnd { withExtendedLifetime(children) { self.detachCachedChildren() } }
+            }
+            return result
+        }
         return ReactiveLibrary.run(.mutation) {
             let result = materializeChildren()
             // R4.2 c: children that materialize under an activated node are
@@ -948,16 +957,8 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     private func dropChildren() {
         if rejectStructuralReentry() { return }
         if isDisposedNode { return }
-        guard let cached = _children else { return }
-        for child in cached {
-            let childNode = node(child)
-            guard childNode.parentLink === selfNode else { continue }
-            childNode.parentLink = nil
-            childNode._commitNative(["parent"])
-            // A detached child is the root of its own tree (ADR-0247 D1).
-            restampSubtree(child, root: child)
-        }
-        _children = nil
+        guard _children != nil else { return }
+        detachCachedChildren()
         _commitNative(["children"])
         // R9.8: the message is a send of this node.
         _libraryPublication {
@@ -968,6 +969,19 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
                     propertyName: "children"
                 ))
         }
+    }
+
+    /// Clears the child cache and the parent links that lead to this node.
+    private func detachCachedChildren() {
+        for child in _children ?? [] {
+            let childNode = node(child)
+            guard childNode.parentLink === selfNode else { continue }
+            childNode.parentLink = nil
+            childNode._commitNative(["parent"])
+            // A detached child is the root of its own tree (ADR-0247 D1).
+            restampSubtree(child, root: child)
+        }
+        _children = nil
     }
 
     /// Drops cached children for this node and all materialized descendants.

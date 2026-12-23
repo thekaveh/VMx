@@ -41,10 +41,21 @@ class ReactiveDerivedNode: ReactiveNode {
         !isOwnerDisposed && (isActivated || !liveFrameObservers.isEmpty)
     }
 
+    /// True while a read returns a stored value without evaluating the node
+    /// (R3.9): what the staleness check compares (R19.1).
+    var isMemoized: Bool {
+        evaluated && color == .clean && error == nil && !isReleased
+    }
+
     /// Evaluates the node and commits its outcome (R3.9, R6.4, R16.1).
     func evaluate() {
         preconditionFailure("ReactiveDerived overrides evaluate()")
     }
+
+    /// The staleness check of a memoized node (R19.1): true when its function
+    /// returns another value now, although no node that it read changed. It
+    /// changes nothing.
+    func changedUntracked() -> Bool { false }
 
     /// Removes `node` from the sources: the graph release of `node` (R17.1).
     func dropSource(_ node: ReactiveNode) {
@@ -199,6 +210,31 @@ final class ReactiveDerived<Value>: ReactiveDerivedNode {
         markObservers()
     }
 
+    /// The function runs in a probe frame, and so do the comparisons, so what
+    /// they read is no consumer read and queues no further check. A frame that
+    /// a write or a cycle failed decides nothing.
+    ///
+    /// The values compare by the node's equality. It finds a new object or
+    /// closure different although nothing changed, so a difference counts
+    /// only when the function gives one value twice: a second call then
+    /// equals the first. This takes the place of the structural pass of R19.1:
+    /// a `Mirror` child of an `unowned` property traps once its object is
+    /// released, and the check must not end the process.
+    override func changedUntracked() -> Bool {
+        guard isMemoized, let value, let compute else { return false }
+        // The results are released after the frame closed, as those of an
+        // evaluation are: a `deinit` may write registered state.
+        var results: [Value] = []
+        defer { withExtendedLifetime(results) {} }
+        let (changed, failure) = ReactiveTracking.probe { () -> Bool in
+            results.append(compute(value))
+            if equality.compare(value, results[0]) { return false }
+            results.append(compute(value))
+            return equality.compare(results[0], results[1])
+        }
+        return failure == nil && changed
+    }
+
     /// A tracked read (R5.4): brings the node up to date and records the edge
     /// after the pull, so the frame records the version it read (R9.2).
     ///
@@ -271,6 +307,14 @@ final class ReactiveDerived<Value>: ReactiveDerivedNode {
             if tracked { ReactiveTracking.track(self) }
             return .failure(.closingCycle(at: self))
         }
+        // R19.1: a probe changes no version and marks no dependent. It calls a
+        // node that this read would evaluate directly, and keeps the value.
+        if color != .clean || error != nil, let probe = ReactiveThread.current.probe {
+            if let known = probe.values[index], let value = known as? Value { return .value(value) }
+            let outcome = callDirectly(tracked: false)
+            if case .value(let value) = outcome { probe.values.updateValue(value, forKey: index) }
+            return outcome
+        }
         let cycle = refresh(forRead: true)
         if tracked { ReactiveTracking.track(self) }
         if let cycle { return .failure(cycle) }
@@ -284,17 +328,18 @@ final class ReactiveDerived<Value>: ReactiveDerivedNode {
     }
 
     /// Calls the function directly, without memoizing (R3.10): for a computed
-    /// whose owner is not activated, and for a node of a disposed owner that
-    /// was never evaluated, which has no last value (R5.6). The call is no
-    /// frame of its own: its reads belong to the caller's frame. A read of the
-    /// node during the call is a cycle (R16.8).
+    /// whose owner is not activated, for a node of a disposed owner that was
+    /// never evaluated, which has no last value (R5.6), and for a node that is
+    /// not up to date inside a probe (R19.1). The call is no frame of its own:
+    /// its reads belong to the caller's frame. A read of the node during the
+    /// call is a cycle (R16.8).
     private func callDirectly(tracked: Bool) -> Outcome {
         if evaluating { return .failure(.closingCycle(at: self)) }
         // The graph release keeps the function of a node with no outcome.
         guard let compute else { preconditionFailure("\(entryName) has no value") }
         evaluating = true
         let (result, failure) = ReactiveTracking.runDirectly(self, tracked: tracked) {
-            compute(nil)
+            compute(value)
         }
         evaluating = false
         if let failure { return .failure(ReactiveReadFailure(error: failure, cycle: nil)) }

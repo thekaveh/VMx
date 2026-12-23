@@ -1,8 +1,8 @@
 //
 // ReactiveGraph — the process-wide state of the reactive graph (R9.1): the
 // index counter, the open epoch and its bound owner, the settle flags, the
-// drain queue with its per-owner counts and repetitions, the drain hold of
-// library publications (R15.2), and the development switch.
+// drain queue with its per-owner counts and repetitions, and the drain hold of
+// library publications (R15.2).
 //
 // Lock order: the graph lock is a leaf. No user code runs, and no reference
 // that the state drops is released, while it is held: a state change that
@@ -22,9 +22,9 @@ struct ReactiveGraphState {
 
     /// One process-wide creation-order counter for nodes and frames (R3.5).
     private var lastIndex: UInt64 = 0
-    /// The override of R19.13.
+    /// A copy of the override of R19.13 (`Reactive.developmentDiagnostics`),
+    /// so that a write learns it from the lock it takes anyway (R19.7).
     var developmentOverride: Bool?
-    var overflowHandler: @Sendable (MessageHubOverflowError) -> Void = Reactive.debugPrintOverflow
 
     // ── Epochs and settles (R6.4, R6.5, R7) ─────────────────────────────
 
@@ -84,7 +84,8 @@ struct ReactiveGraphState {
     }
 
     /// The first node that an epoch commits names the owner whose switch
-    /// decides the drain bound (R19.11).
+    /// decides the drain bound, and whose hub receives its overflow (R19.11,
+    /// §4.5).
     mutating func noteCommit(owner: (any ReactiveOwner)?) {
         // A commit during a settle (a deferred native commit) joins the
         // settle, whose drain owner is decided.
