@@ -10,8 +10,9 @@
  *   1-3. `createWorkspace()` (composition.ts) builds the model (in-memory
  *      repo seeded from `buildSeed()`, exporting through a browser download),
  *      the dialog service (`ReactDialogService` portal-based modal flow), and
- *      the `WorkspaceVM`; defaults for hub, dispatcher, and notification hub
- *      come from `WorkspaceVMBuilder.build()`.
+ *      the `WorkspaceVM`; the dispatcher is `RxDispatcher.default()` (React
+ *      integration §9.8.8), and the hub and notification hub defaults come
+ *      from `WorkspaceVMBuilder.build()`.
  *   4. `await workspace.constructAsync()` so notebooks are loaded and the
  *      first root is current before the first paint (avoids a flicker).
  *   5. Mount `<App>` via `createRoot`.

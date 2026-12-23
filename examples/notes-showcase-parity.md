@@ -170,13 +170,18 @@ with their search term. Thus it owns no lifecycle-bearing search results.
     of this row to a live UI dispatcher. C# uses `AvaloniaDispatcher` on
     Avalonia's global UI thread, and Swift uses `DefaultDispatcher`.
 
-    The React and Textual flagships ship a purpose-built adapter:
-    `ReactDispatcher` (asap microtask) and `TextualDispatcher` (asyncio). The
-    `views/adapter/` unit tests exercise these adapters. But the composition
-    roots build the VM tree on the synchronous immediate dispatcher. Thus
-    `constructAsync()` completes before the first paint, and no
-    render-before-construct flicker occurs. To marshal foreground work onto the
-    framework loop, wire the shipped adapter.
+    The React flagship builds its tree on `RxDispatcher.default()`, the
+    TypeScript default of spec 11 §2. Its foreground runs inline on the
+    browser's single JavaScript thread, so React needs no marshalling adapter.
+    `main.tsx` awaits `constructAsync()` before the first paint, so no
+    render-before-construct flicker occurs.
+
+    The Textual flagship ships a purpose-built adapter, `TextualDispatcher`
+    (asyncio), which its `views/adapter/` unit tests exercise. But its
+    composition root builds the VM tree on the synchronous immediate
+    dispatcher. Thus `constructAsync()` completes before the first paint, and
+    no render-before-construct flicker occurs. To marshal foreground work onto
+    the Textual loop, wire the shipped adapter.
 
 ### 2.2. Locale scope
 

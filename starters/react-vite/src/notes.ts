@@ -67,9 +67,9 @@ export class NotebookApp {
   #disposed = false;
 
   constructor(store: InMemoryNoteStore, seed: readonly NoteModel[]) {
-    // `immediate()` runs foreground and background work synchronously. A UI
-    // host passes its own scheduler pair to `new RxDispatcher(...)` instead.
-    const dispatcher = RxDispatcher.immediate();
+    // `default()` runs foreground work inline and background construction on a
+    // macrotask (spec 11 §2). Unit tests may pass `RxDispatcher.immediate()`.
+    const dispatcher = RxDispatcher.default();
     const notes = seed.map((model) =>
       ComponentVMOf.builder<NoteModel>()
         .name(`note-${model.id}`)

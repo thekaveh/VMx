@@ -89,6 +89,9 @@ check catches mutations made while disconnected or between render and commit.
 objects one level deep. Call `store.dispose()` when the owning application scope
 is permanently destroyed.
 
+Build the view-models on `RxDispatcher.default()`; see
+[Choose A Dispatcher](https://github.com/thekaveh/VMx/blob/main/docs/content/integration/react.md#988-choose-a-dispatcher).
+
 ## 3. Focused hooks
 
 ```tsx

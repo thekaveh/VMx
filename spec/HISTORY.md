@@ -1352,3 +1352,5 @@ v3.30.0 also records that `HierarchicalVM` gets no structural batch scope and no
 v3.30.0 also records that `HierarchicalVM` gets no keyed index or tree reconcile; a checked TypeScript recipe reloads a tree by key and keeps node instances (ADR-0434, #1657). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no tree-inherited value helper; a node reads such a value through `Path`, as a checked TypeScript recipe shows (ADR-0435, #1659). No conformance ID is added.
+
+v3.30.0 also records that a browser React host builds its view-models on `RxDispatcher.default()` (ADR-0436, #1664). The React flagship and the TypeScript starters wire it, and the unwired flagship `ReactDispatcher` is removed. No conformance ID is added.

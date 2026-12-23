@@ -75,7 +75,7 @@ examples/typescript/react/notes-showcase/
 │       ├── App.tsx, theme.css
 │       ├── adapter/                 ← application-specific React host services
 │       │   ├── useDialogOverlay.ts
-│       │   ├── ReactDispatcher.ts, ReactDialogService.tsx
+│       │   ├── ReactDialogService.tsx
 │       │   ├── downloadExporter.ts  ← saves Export… as a browser download
 │       │   └── themeAdapter.ts      ← ThemeVM → CSS variables
 │       ├── components/
@@ -101,7 +101,7 @@ examples/typescript/react/notes-showcase/
 | 7   | `SearchableState` + `IFilterable<TItem>`                 | `viewmodels/notesViewVM.ts` (debounced 150 ms search + `showStarredOnly`); `noteFormVM` tag suggestions                                                                                                                                                         |
 | 8   | `IPageable` + `PagedComposition`                         | `viewmodels/notesViewVM.ts` (page size 5, paging commands delegate to inner `PagedComposition`)                                                                                                                                                                 |
 | 9   | `INotificationHub` + `NotificationVM`                    | `viewmodels/notificationsVM.ts`, `views/components/Notifications.tsx`                                                                                                                                                                                           |
-| 10  | Async `construct()` + dispatcher                         | `viewmodels/workspaceVM.ts` (`constructAsync()`), `views/adapter/ReactDispatcher.ts`                                                                                                                                                                            |
+| 10  | Async `construct()` + dispatcher                         | `viewmodels/workspaceVM.ts` (`constructAsync()`), `composition.ts` (`RxDispatcher.default()`)                                                                                                                                                                   |
 | 11  | `TreeStructureChangedMessage`                            | `viewmodels/notebooksRootVM.ts` (`addNotebookAsync` / `populateAsync`)                                                                                                                                                                                          |
 | 12  | `ConfirmationDecoratorCommand`                           | `viewmodels/noteVM.ts` (`deleteCommand` wraps inner delete)                                                                                                                                                                                                     |
 | 13  | `IDialogService`                                         | `viewmodels/dialogService.ts`; implemented by `views/adapter/ReactDialogService.tsx` + `views/components/modals/`. Export saves a browser download through `views/adapter/downloadExporter.ts`                                                                  |
