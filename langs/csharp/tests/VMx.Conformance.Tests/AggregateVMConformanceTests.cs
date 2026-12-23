@@ -458,6 +458,25 @@ public class AggregateVMConformanceTests
         child.GetParent().Should().NotBeNull();
     }
 
+    // A lazy slot factory runs on every construct, so a held child fails (#1904, ADR-0445).
+    [Fact]
+    public void Aggregate_Held_Slot_Factory_Fails_The_Second_Construct()
+    {
+        var (hub, dispatcher) = MakeServices();
+        var child = MakeLeaf(hub, dispatcher);
+        var aggregate = AggregateVM1<ComponentVM<string>>.Builder()
+            .Name("aggregate").Services(hub, dispatcher)
+            .Component1(() => child).Build();
+        aggregate.Construct();
+        aggregate.Destruct();
+
+        var act = aggregate.Invoking(candidate => candidate.Construct());
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*already has a parent*");
+        aggregate.Component1.Should().BeSameAs(child);
+        child.Status.Should().Be(ConstructionStatus.Destructed);
+    }
+
     [Fact]
     public void Fixed_Aggregate_Slot_Cannot_Transfer_To_Mutable_Parent()
     {

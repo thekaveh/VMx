@@ -25,7 +25,10 @@ An aggregate is a component-shaped parent with named child slots:
 
 - `Component1` is always present on every arity.
 - Higher arities add `Component2` through `Component6`.
-- Each slot is populated lazily through a factory during `construct()`.
+- Each slot is populated lazily through a factory on every `construct()`. The
+  factory must return a new, unowned instance on each call. `destruct()` keeps
+  the slot and its parent link, so the next `construct()` refuses an instance
+  that the factory held (spec 08 §2, ADR-0445).
 
 The explicit arity surface is deliberate. VMx keeps `AggregateVM1` through
 `AggregateVM6` rather than a variadic abstraction so every flavor preserves the
@@ -69,15 +72,23 @@ never observes a half-replaced aggregate.
 
 ## 6.2.4.5. Example
 
-- `C#`: `AggregateVM6<...>.Builder().Name("workspace").Services(hub, dispatcher).Component1(() => notebooks).Component2(() => notes).Build()`
-- `Python`: `AggregateVM6Builder[...]().name("workspace").services(hub, dispatcher).component_1(lambda: notebooks).component_2(lambda: notes).build()`
-- `TypeScript`: `AggregateVM6.builder<...>().name("workspace").services(hub, dispatcher).component1(() => notebooks).component2(() => notes).build()`
-- `Swift`: `try AggregateVM6<...>.builder().name("workspace").services(hub: hub, dispatcher: dispatcher).component1 { notebooks }.component2 { notes }.build()`
-- `Rust`: `AggregateVm6::<...>::builder().name("workspace").services(hub, dispatcher).component_1(move || notebooks.clone()).component_2(move || notes.clone()).build()?`
+- `C#`: `AggregateVM6<...>.Builder().Name("workspace").Services(hub, dispatcher).Component1(() => new NotebooksVM(...)).Component2(() => new NotesVM(...)).Build()`
+- `Python`: `AggregateVM6Builder[...]().name("workspace").services(hub, dispatcher).component_1(lambda: NotebooksVM(...)).component_2(lambda: NotesVM(...)).build()`
+- `TypeScript`: `AggregateVM6.builder<...>().name("workspace").services(hub, dispatcher).component1(() => new NotebooksVM(...)).component2(() => new NotesVM(...)).build()`
+- `Swift`: `try AggregateVM6<...>.builder().name("workspace").services(hub: hub, dispatcher: dispatcher).component1 { NotebooksVM(...) }.component2 { NotesVM(...) }.build()`
+- `Rust`: `AggregateVm6::<...>::builder().name("workspace").services(hub, dispatcher).component_1(|| NotebooksVm::new(...)).component_2(|| NotesVm::new(...)).build()?`
 
-The Notes Workspace shell uses this pattern as its six-pane root in the C#,
-Python, TypeScript, and Swift examples. The Rust TUI companion also uses an
-`AggregateVm6` for its workspace.
+To keep members that you create once across construct cycles, do not use an
+aggregate with slot factories. Own the members in a component view-model with
+the child-transition and member-disposal helpers
+([Children Of A Leaf View-Model](component-family.md#6237-children-of-a-leaf-view-model)),
+or use a `GroupVM` when the members are homogeneous. In Rust, `AggregateVmN::new`
+and `with_services` take the members as values, and their slots keep them on
+every construct.
+
+The Notes Workspace shells in C#, Python, TypeScript and Swift keep their six
+panes in an `AggregateVM6` that a component root owns as a member (ADR-0162). The
+Rust TUI companion builds its `AggregateVm6` with `AggregateVm6::new`.
 
 Rust implements the same aggregate type and builder shape.
 
@@ -86,6 +97,8 @@ Rust implements the same aggregate type and builder shape.
 - Using an aggregate when the child set is variable or homogeneous. Prefer
   `CompositeVM` or `GroupVM`.
 - Expecting slot factories to run at build time. They run at construct time.
+- Returning a held instance from a slot factory. The next `construct()` after a
+  `destruct()` refuses it, because the aggregate still owns it.
 - Passing a component that is still owned by a composite or group. Remove it
   explicitly before returning it from an aggregate factory.
 - Flattening semantic slots into a list and losing explicit ownership names.
