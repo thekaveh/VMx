@@ -3538,9 +3538,9 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// The helper: the hub `PropertyChanged`, then the local name. With
     /// native tracking on it is a library publication (R15.2) whose
     /// deliveries run untracked (R5.8). A call that the graph did not make
-    /// first delivers this view-model's queued announcements (R9.8); inside
-    /// an evaluation frame it still delivers and reports the write error
-    /// (R16.7).
+    /// first delivers this view-model's queued announcements (R9.8), and in
+    /// development it reports a registered name (R19.3); inside an evaluation
+    /// frame it still delivers and reports the write error (R16.7).
     pub(crate) fn notify_property_changed(&self, property_name: impl Into<Cow<'static, str>>) {
         let property_name = property_name.into();
         if !native_tracking_enabled() {
@@ -3550,7 +3550,7 @@ impl<D: Dispatcher> ComponentCore<D> {
         // publication of user code, so it flushes and reports nothing.
         if !crate::reactive::take_graph_emission(self.identity(), &property_name) {
             crate::reactive::report_publication_in_frame(|| self.name());
-            crate::reactive::flush(self);
+            crate::reactive::before_helper_call(self, &property_name);
         }
         library_operation(OperationKind::Publication, || {
             // R15.3: an announcement node of the name is one write of this

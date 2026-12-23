@@ -7,34 +7,54 @@ use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::reactive::diagnostics::{
+    drop_waiting, reset_reports, set_diagnostics_scheduler, set_report_sink,
+};
 use crate::reactive::{
     activate_node, graph, payload_text, set_development_diagnostics, take_reports, Derived, Frame,
     Node, NodeOwner, NodeValue, OwnerCore, Reactive, Source,
 };
 use crate::{
     lock, ComponentVm, Dispatcher, Message, MessageHub, MessageRecorder, NullDispatcher,
-    PropertyChangedStream, PropertyChangedSubscription, Subscription, VmxError, VmxResult,
+    PropertyChangedStream, PropertyChangedSubscription, Subscription, VirtualTimeScheduler,
+    VmxError, VmxResult,
 };
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
-/// Serializes the reactive tests, because the drain queue and the override
-/// are process-wide. It clears the override and the reports when it starts
-/// and resets the override when it drops.
-pub(crate) struct Serial {
+/// Serializes the reactive tests, because the drain queue, the override and
+/// the diagnostics are process-wide. A test starts with the override at
+/// `Some(false)`, so no diagnostic runs and the drain bound (R9.6) is off in
+/// every build: a test that needs either one, or the `None` default, sets the
+/// override itself. The later tasks of the diagnostics go to `scheduler`,
+/// which the test advances. The guard resets every setting when it drops,
+/// also after a panic.
+pub(crate) struct ReactiveTestGuard {
+    pub(crate) scheduler: VirtualTimeScheduler,
     _guard: MutexGuard<'static, ()>,
 }
 
-pub(crate) fn serial() -> Serial {
+pub(crate) fn serial() -> ReactiveTestGuard {
     let guard = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    set_development_diagnostics(None);
+    let scheduler = VirtualTimeScheduler::new();
+    set_development_diagnostics(Some(false));
+    set_diagnostics_scheduler(Some(Arc::new(scheduler.clone())));
+    set_report_sink(None);
+    reset_reports();
     take_reports();
-    Serial { _guard: guard }
+    ReactiveTestGuard {
+        scheduler,
+        _guard: guard,
+    }
 }
 
-impl Drop for Serial {
+impl Drop for ReactiveTestGuard {
     fn drop(&mut self) {
         set_development_diagnostics(None);
+        set_diagnostics_scheduler(None);
+        set_report_sink(None);
+        reset_reports();
+        drop_waiting();
     }
 }
 

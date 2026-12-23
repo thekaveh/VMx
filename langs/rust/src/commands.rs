@@ -9,8 +9,8 @@ use super::{
     ValueSubscription, VmxError, VmxResult, Weak,
 };
 use crate::reactive::{
-    execution, forwarded, publish_raise, record_raise, Callback, CommandTracking, Natives,
-    OwnedCommand, PredicateTracking, ReadSource, CAN_EXECUTE,
+    execution, forwarded, note_caught_predicate, publish_raise, record_raise, Callback,
+    CommandTracking, Natives, OwnedCommand, PredicateTracking, ReadSource, CAN_EXECUTE,
 };
 use crate::wait_for_graph::{waits, Resource};
 use crate::MessageStream;
@@ -363,11 +363,21 @@ type CommandBlockedReason = Arc<dyn Fn() -> Option<String> + Send + Sync + 'stat
 /// A message filter for a trigger step added with `trigger_when`.
 type TriggerFilter = Arc<dyn Fn(&Message) -> bool + Send + Sync + 'static>;
 
+/// Evaluates the predicate of a gate: a panicking one blocks the command, as
+/// in `evaluate_command_predicate`. The frame that it runs in keeps the error
+/// for the development report (R19.6).
+fn predicate_admits(predicate: impl FnOnce() -> bool) -> bool {
+    catch_unwind(AssertUnwindSafe(predicate)).unwrap_or_else(|payload| {
+        note_caught_predicate(&*payload);
+        false
+    })
+}
+
 /// Reports whether a reason function admits execution: it reports no reason
 /// and does not panic. A panicking reason blocks the command, as a panicking
-/// predicate does (see `evaluate_command_predicate`).
+/// predicate does.
 fn reason_admits(reason: impl FnOnce() -> Option<String>) -> bool {
-    evaluate_command_predicate(|| reason().is_none())
+    predicate_admits(|| reason().is_none())
 }
 
 /// Returns the reason a reason function reports for `blocked_reason`. A
@@ -394,7 +404,7 @@ impl CommandGate {
     fn admits(&self) -> bool {
         self.predicate
             .as_ref()
-            .map(|predicate| evaluate_command_predicate(|| predicate()))
+            .map(|predicate| predicate_admits(|| predicate()))
             .unwrap_or(true)
             && self
                 .reason
@@ -434,7 +444,7 @@ impl<T> ParameterizedGate<T> {
     fn admits(&self, parameter: &T) -> bool {
         self.predicate
             .as_ref()
-            .map(|predicate| evaluate_command_predicate(|| predicate(parameter)))
+            .map(|predicate| predicate_admits(|| predicate(parameter)))
             .unwrap_or(true)
             && self
                 .reason

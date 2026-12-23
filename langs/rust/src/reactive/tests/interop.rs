@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use super::native::{count, on_hub, Watch};
 use super::support::{serial, Log, Names};
+use crate::reactive::diagnostics::{explain, ExplainEntry};
 use crate::reactive::native::read;
 use crate::reactive::{activate, Node, State};
 use crate::{
@@ -138,9 +139,9 @@ fn a_reactive_view_model_follows_a_hand_notifying_one_through_read() {
 
 #[test]
 fn once_the_source_registers_the_name_the_same_call_tracks_the_node() {
-    // R15.4 (prototype interop, "once the source registers the name, the
-    // same call tracks the node"; `explain` is #2161): no announcement node
-    // is made for a registered name.
+    // R15.4, R19.4 (prototype interop, "once the source registers the name,
+    // the same call tracks the node"): no announcement node is made for a
+    // registered name.
     let _serial = serial();
     let hub = MessageHub::new();
     let migrated = on_hub("migrated", &hub);
@@ -155,6 +156,14 @@ fn once_the_source_registers_the_name_the_same_call_tracks_the_node() {
         .unwrap();
     activate(&reactive);
     assert!(announcement(&migrated, "count").is_none());
+    let read = explain(&reactive, "doubled");
+    assert_eq!(
+        read,
+        [ExplainEntry {
+            owner: "migrated".to_string(),
+            name: "count".to_string()
+        }]
+    );
     let names = Names::of(&hub);
     count.set(4).unwrap();
     assert_eq!(names.take(), ["migrated.count", "reactive.doubled"]);

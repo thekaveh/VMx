@@ -3,8 +3,8 @@
 //!
 //! Rules of `spec/proposals/2026-11-15-registered-reactive-state.md` §3:
 //! R10.1 to R10.10, R6.6 b, R9.2, R5.7 and R16.7 for the command executions,
-//! R15.1 and R15.2 for the raise node of every command, R16.4, R16.8 and
-//! R17; ADR-0235 §2.
+//! R15.1 and R15.2 for the raise node of every command, R16.4, R16.8, R17 and
+//! R19.6; ADR-0235 §2.
 //!
 //! Each command keeps a [`CommandTracking`], shared by its clones: the kind
 //! of its predicate and, with the switch on, the frame that its predicate and
@@ -29,9 +29,10 @@ use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 use super::{
-    assert_writable, library_operation, lock, refuse_in_frame, report_publication_in_frame,
-    tracked_predicates_enabled, untracked, vm_state, vmx_error, Callback, Frame, Natives,
-    NodeOwner, OperationKind, OwnerCore, Reactive, VmState,
+    assert_writable, diagnostics, is_probing, library_operation, lock, refuse_in_frame,
+    report_publication_in_frame, tracked_predicates_enabled, untracked, vm_state, vmx_error,
+    with_record, Callback, Frame, Natives, NodeOwner, OperationKind, OwnerCore, Reactive,
+    RecordKind, VmState,
 };
 use crate::{
     AsyncRelayCommand, AsyncRelayCommandBuilder, Dispatcher, RelayCommand, RelayCommandBuilder,
@@ -164,8 +165,10 @@ impl CommandTracking {
     /// frame that a write or a cycle failed reads false and keeps its reads
     /// (R16.4, R16.7, R16.8). `raise` makes the raise of a frame made now.
     /// A library command's check runs untracked and keeps no set (R10.10),
-    /// and so does the check of a disposed command. With the switch off it
-    /// calls `check`.
+    /// and so does the check of a disposed command. In development a write or
+    /// a cycle that made the predicate of a helper's command read false is
+    /// reported (R19.6). With the switch off it calls `check`.
+    /// `check` must not unwind: a command catches the panic of its functions.
     pub(crate) fn evaluate(
         &self,
         raise: impl FnOnce() -> Callback,
@@ -174,22 +177,34 @@ impl CommandTracking {
         let Some(slot) = self.slot() else {
             return check();
         };
+        // R19.1: a probe changes no command. The check runs in a frame of the
+        // probe; the command keeps its set and makes no frame.
+        let probing = is_probing();
         let frame = {
-            let mut slot = lock(slot);
-            if slot.released || slot.kind == Kind::Untracked {
-                None
-            } else {
-                if slot.frame.is_none() {
-                    let owner = slot.owner.clone().unwrap_or_else(|| unowned(slot.label));
-                    slot.frame = Some(Frame::predicate(&owner, slot.kind == Kind::Union, raise()));
-                }
-                slot.frame.clone()
+            let mut guard = lock(slot);
+            if guard.released || guard.kind == Kind::Untracked {
+                drop(guard);
+                // A plain call, so that a panic it catches is not noted on
+                // the frame of a predicate that asks this command (R19.6).
+                return untracked(|| with_record(RecordKind::Direct, check).0);
             }
+            if guard.frame.is_none() && !probing {
+                let owner = guard.owner.clone().unwrap_or_else(|| unowned(guard.label));
+                guard.frame = Some(Frame::predicate(&owner, guard.kind == Kind::Union, raise()));
+            }
+            guard.frame.clone().filter(|_| !probing)
         };
-        match frame {
-            Some(frame) => frame.evaluate_passing(check).unwrap_or(false),
-            None => untracked(check),
+        let (admitted, error) = match frame {
+            Some(frame) => frame.evaluate_predicate(check),
+            None => diagnostics::run_in_probe(RecordKind::Evaluation, check).admission(),
+        };
+        if let Some(error) = error {
+            let owner = lock(slot).owner.clone();
+            if let Some(owner) = owner {
+                diagnostics::note_predicate_failure(&owner, &error);
+            }
         }
+        admitted
     }
 
     /// A helper's command (R10.1): `owner`, the view-model, owns its frame,
@@ -243,6 +258,11 @@ impl CommandTracking {
     pub(crate) fn dependency_count(&self) -> usize {
         let frame = lock(&self.slot).frame.clone();
         frame.map_or(0, |frame| lock(&frame.data).sources.len())
+    }
+
+    /// Whether the command made its frame.
+    pub(crate) fn has_frame(&self) -> bool {
+        lock(&self.slot).frame.is_some()
     }
 
     /// A weak handle of the tracking state, for the retention probes (R17.2).

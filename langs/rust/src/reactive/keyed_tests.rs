@@ -5,9 +5,10 @@
 //! `attack-r2-keyed` file as `kd`.
 //! New cases cover the policy options (`policy_`, R14.6), a consumer reset
 //! (`reset_`), the error route (`error_route_`, R14.7), the races of a start
-//! (`race_`), the release (`release_`, R17.1) and a call inside an
-//! evaluation frame (`follow_key_in_frame_`, R16.7). The prototype's
-//! `followKey` on a subclass has no Rust case (R14.2).
+//! (`race_`), the release (`release_`, R17.1), a call inside an evaluation
+//! frame (`follow_key_in_frame_`, R16.7) and the report of an equal key
+//! (`equal_key_`, R19.8). The prototype's `followKey` on a subclass has no
+//! Rust case (R14.2).
 //!
 //! A start and its loader run on workers, so a test waits for what it
 //! asserts: a loader call, the end of the driver's starts (`settle`) or a
@@ -21,9 +22,10 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use super::diagnostics::{reset_reports, set_report_sink};
 use super::keyed::{disable_pause, FollowKeyOptions, KeyedResourceOptions, StartLog};
 use super::tests::support::{serial, Log};
-use super::{activate, take_reports, ReactiveError, State};
+use super::{activate, set_development_diagnostics, take_reports, ReactiveError, State};
 use crate::async_resource_vm::StartIntent::{Load, Reload};
 use crate::async_resource_vm::{admission_hold, DriverStart};
 use crate::{
@@ -270,6 +272,8 @@ struct Owner {
     vm: ComponentVm,
     topic: State<String>,
     hidden: State<bool>,
+    /// The key reads it and ignores its value.
+    poke: State<usize>,
     query: AsyncResourceVm<String>,
     loads: Loads,
     log: Arc<StartLog<String>>,
@@ -285,9 +289,13 @@ impl Owner {
         let reactive = vm.reactive();
         let topic = reactive.observable("topic", "t1".to_string()).unwrap();
         let hidden = reactive.observable("hidden", false).unwrap();
+        let poke = reactive.signal(0);
         let log = StartLog::new();
         let options = KeyedResourceOptions::new(
-            with!(topic => move || topic.get()),
+            with!(topic, poke => move || {
+                poke.get();
+                topic.get()
+            }),
             with!(loads => move |key, token| loads.call(key, token)),
         )
         .enabled(with!(hidden => move || !hidden.get()))
@@ -297,6 +305,7 @@ impl Owner {
             vm,
             topic,
             hidden,
+            poke,
             query,
             loads,
             log,
@@ -309,6 +318,11 @@ impl Owner {
 
     fn set_hidden(&self, hidden: bool) {
         self.hidden.set(hidden).unwrap();
+    }
+
+    /// Evaluates the key again, with the same value.
+    fn query_again(&self) {
+        self.poke.set(self.poke.peek() + 1).unwrap();
     }
 
     /// The keys of the driver's starts.
@@ -1349,8 +1363,8 @@ struct Filter {
 
 #[test]
 fn kd4_a_custom_equals_that_reports_a_difference_reloads_at_each_enable() {
-    // R14.4 rule 1, R19.1 (prototype: attack-r2-keyed KD4, without the R19.8
-    // report, #2161)
+    // R14.4 rule 1, R19.1 (prototype: attack-r2-keyed KD4; its R19.8 report is
+    // in `equal_key_`)
     let _serial = serial();
     let vm = ComponentVm::new("filtered");
     let reactive = vm.reactive();
@@ -2141,4 +2155,122 @@ fn follow_key_in_frame_returns_an_inert_handle_and_fails_the_frame() {
     topic.set("t2".to_string()).unwrap();
     assert!(log.keys().is_empty() && loads.keys().is_empty());
     tear_down(&vm, &loads, &log);
+}
+
+// ── The report of an equal key (R19.8) ───────────────────────────────────────
+
+/// Turns the diagnostics on; the reports that a test captures.
+fn capture_reports() -> Log {
+    let reports = Log::new();
+    set_development_diagnostics(Some(true));
+    set_report_sink(Some(Box::new(
+        with!(reports => move |message: &str| reports.push(message)),
+    )));
+    reports
+}
+
+const EQUAL_KEY: &str = "ComponentVm: a keyed resource reloaded with a key that is structurally \
+                         equal to the key of its last load, because its equals reported a \
+                         difference; pass an equality that compares the nested values, or a \
+                         primitive key";
+
+#[test]
+fn equal_key_a_reload_that_a_custom_equals_causes_is_reported_once_and_the_loads_stay() {
+    // R19.8, R14.4 rule 2 (prototype: fix-r1 R19.8, for a custom `equals`)
+    let _serial = serial();
+    let reports = capture_reports();
+    let owner = Owner::with(Loads::default(), |options| {
+        options.auto_load(true).equals(|_, _| false)
+    });
+    owner.vm.construct().unwrap();
+    owner.loads.wait_calls(1);
+    assert_eq!(reports.take(), [""; 0], "the first load follows no key");
+    owner.set_topic("t2");
+    owner.loads.wait_calls(2);
+    assert_eq!(reports.take(), [""; 0], "another key");
+    owner.query_again();
+    assert_eq!(reports.take(), [EQUAL_KEY], "reported before the load");
+    owner.loads.wait_calls(3);
+    owner.query_again();
+    assert_eq!(reports.take(), [""; 0], "once per class");
+    owner.loads.wait_calls(4);
+    assert_eq!(owner.starts(), ["t1", "t2", "t2", "t2"]);
+}
+
+#[test]
+fn equal_key_under_partial_eq_an_equal_key_starts_no_load_and_reports_nothing() {
+    // R19.8: no default-equality case in Rust
+    let _serial = serial();
+    let reports = capture_reports();
+    let owner = Owner::new(true);
+    owner.vm.construct().unwrap();
+    owner.loads.wait_calls(1);
+    owner.query_again();
+    assert_eq!(owner.starts(), ["t1"]);
+    assert_eq!(reports.take(), [""; 0]);
+}
+
+#[test]
+fn equal_key_an_enable_is_reported_only_when_the_key_alone_starts_the_load() {
+    // R19.8, R14.4 rule 1, R14.6 (prototype: attack-r2-keyed KD4): a cancelled
+    // load and the retry of an Error start a load whatever the key is
+    let _serial = serial();
+    let reports = capture_reports();
+    for failing in [false, true] {
+        for retry in [false, true] {
+            reset_reports();
+            let owner = Owner::with(Loads::default(), |options| {
+                let options = options.auto_load(true).equals(|_, _| false);
+                options.retry_on_enable(retry)
+            });
+            owner.vm.construct().unwrap();
+            owner.loads.wait_calls(1);
+            if failing {
+                owner
+                    .loads
+                    .open_live(|_| Err(VmxError::Other("no".to_string())));
+                wait_until("the load failed", || owner.log.running() == 0);
+                assert_eq!(owner.status(), AsyncResourceStatus::Error);
+            }
+            owner.set_hidden(true);
+            owner.set_hidden(false);
+            assert_eq!(owner.starts(), ["t1", "t1"], "the enable starts a load");
+            let expected: &[&str] = if failing && !retry { &[EQUAL_KEY] } else { &[] };
+            assert_eq!(reports.take(), expected, "failing {failing}, retry {retry}");
+            owner.loads.wait_calls(2);
+        }
+    }
+}
+
+#[test]
+fn equal_key_a_panicking_partial_eq_reports_nothing_and_the_load_starts() {
+    // R19.8, R19.12: the check of the keys is contained
+    #[derive(Clone)]
+    struct Key(i32);
+    impl PartialEq for Key {
+        fn eq(&self, _: &Self) -> bool {
+            panic!("the keys cannot be compared")
+        }
+    }
+    let _serial = serial();
+    let reports = capture_reports();
+    let vm = ComponentVm::new("owner");
+    let reactive = vm.reactive();
+    let viewers = reactive.signal(1);
+    let log = StartLog::new();
+    let options = KeyedResourceOptions::new(
+        with!(viewers => move || Key(viewers.get().min(1))),
+        |key: Key, _| Ok(key.0),
+    );
+    let _query = reactive
+        .keyed_resource(options.auto_load(true).equals(|_, _| false).start_log(&log))
+        .unwrap();
+    vm.construct().unwrap();
+    wait_until("the first load", || log.running() == 0);
+    viewers.set(2).unwrap();
+    wait_until("the reload", || log.running() == 0);
+    assert_eq!(log.keys().len(), 2);
+    assert_eq!(reports.take(), [""; 0]);
+    assert!(take_reports().is_empty());
+    vm.dispose().unwrap();
 }

@@ -18,7 +18,9 @@
 //! `while_constructed` and alive reactions) with their handles, the reactive
 //! steps of the construct, destruct and dispose sequences, and the graph
 //! release. Phase 7 (`keyed`) adds the keyed driver of an `AsyncResourceVm`,
-//! `keyed_resource` and `follow_key`.
+//! `keyed_resource` and `follow_key`. Phase 8 (`diagnostics`) adds the
+//! development diagnostics: the reports with their sink and scheduler, and
+//! `explain`.
 //!
 //! Rules of `spec/proposals/2026-11-15-registered-reactive-state.md` §3:
 //! R3 (registration), R4.1 to R4.6 except trigger R4.2 (f) (activation),
@@ -30,7 +32,8 @@
 //! R15.4, and R5.7, R9.8, R15.1 and R15.2 for the other library classes;
 //! with phase 4 also R10, R5.7 for the command executions and R15.1 for the
 //! raise node of every command; with phase 6 also R12, R13.1 step 5, R13.2
-//! steps 2, 3 and 6, R13.3 steps 1, 2 and 7, and R17; with phase 7 also R14.
+//! steps 2, 3 and 6, R13.3 steps 1, 2 and 7, and R17; with phase 7 also R14;
+//! with phase 8 also R19.1, R19.3, R19.4, R19.6 to R19.9 and R19.12.
 //!
 //! The graph knows no view-model type. A node's owner supplies its label, its
 //! disposal and its announcement through `NodeOwner`; a command or a reaction
@@ -72,6 +75,7 @@ use crate::{
 };
 
 mod commands;
+mod diagnostics;
 mod keyed;
 #[cfg(test)]
 mod keyed_tests;
@@ -84,11 +88,12 @@ pub(crate) use commands::{
     execution, forwarded, publish_raise, record_raise, CommandTracking, OwnedCommand,
     PredicateTracking, CAN_EXECUTE,
 };
+pub(crate) use diagnostics::{is_probing, keep_probed, probed};
 pub(crate) use native::{
-    commit_announcement, commit_native, flush, flush_sender, has_queued_announcements,
-    library_operation, lifecycle, list_owner, mutation, mutation_or, publication,
-    report_publication_in_frame, take_graph_emission, track_native, untracked_delivery, ListOwner,
-    Natives, OperationKind, ReadSource, MEMBERSHIP,
+    before_helper_call, commit_announcement, commit_native, flush, flush_sender,
+    has_queued_announcements, library_operation, lifecycle, list_owner, mutation, mutation_or,
+    publication, report_publication_in_frame, take_graph_emission, track_native,
+    untracked_delivery, ListOwner, Natives, OperationKind, ReadSource, MEMBERSHIP,
 };
 pub(crate) use reactions::{
     after_status_delivery, has_reactions, has_started_reactions, pause_reactions, release_graph,
@@ -243,6 +248,12 @@ pub(crate) trait OwnerCore: Send + Sync {
     fn disposal_started(&self) -> bool {
         self.is_disposed()
     }
+    /// The registered computeds, in index order, while the owner is not activated
+    /// and its disposal has not started, so that a write does not announce
+    /// them (R4.5, R19.7); empty otherwise.
+    fn unannounced(&self) -> Vec<Arc<Node>> {
+        Vec::new()
+    }
     /// Announces `name` through the helper: the hub message, then the local
     /// name (R8.3).
     fn announce(&self, name: Cow<'static, str>);
@@ -260,6 +271,16 @@ impl<D: Dispatcher> OwnerCore for WeakComponentCore<D> {
 
     fn disposal_started(&self) -> bool {
         self.upgrade().is_none_or(|core| core.disposal_started())
+    }
+
+    fn unannounced(&self) -> Vec<Arc<Node>> {
+        let state = self.upgrade().and_then(|core| {
+            core.with_reactive(|reactive| {
+                let open = !reactive.activated && !reactive.disposal_started;
+                reactive.state.clone().filter(|_| open)
+            })
+        });
+        state.map_or_else(Vec::new, |state| lock(&state.registry).computeds.clone())
     }
 
     fn announce(&self, name: Cow<'static, str>) {
@@ -326,8 +347,8 @@ pub(crate) fn set_development_diagnostics(enabled: Option<bool>) {
     DEVELOPMENT_OVERRIDE.store(stored, Ordering::Relaxed);
 }
 
-/// The switch of a drain whose bound owner is `owner` (R19.11): the override
-/// when set, else the owner's switch, else `debug_assertions`.
+/// The switch of `owner`, or of a drain whose bound owner is `owner` (R19.11):
+/// the override when set, else the owner's switch, else `debug_assertions`.
 pub(crate) fn development_diagnostics_for(owner: Option<&NodeOwner>) -> bool {
     match DEVELOPMENT_OVERRIDE.load(Ordering::Relaxed) {
         1 => false,
@@ -993,6 +1014,9 @@ struct FrameRecord {
     failed: Option<ReactiveError>,
     /// The error that the last failing read in the frame raised.
     raised: Option<ReactiveError>,
+    /// The error of the panic that a command caught from its predicate, which
+    /// ran in the frame (R19.6).
+    caught: Option<ReactiveError>,
 }
 
 impl FrameRecord {
@@ -1001,8 +1025,31 @@ impl FrameRecord {
             kind,
             failed: None,
             raised: None,
+            caught: None,
         }
     }
+}
+
+/// A command caught `payload`, the panic of its predicate, which then reads
+/// false: when a read of a node in a write or cycle error raised it, the frame
+/// of the predicate keeps the error for its report (R19.6). The panic of an
+/// `unwrap()` of `try_get()` has another text, so it is not noted. With
+/// tracked predicates off no predicate has a frame.
+pub(crate) fn note_caught_predicate(payload: &(dyn Any + Send)) {
+    if !tracked_predicates_enabled() {
+        return;
+    }
+    with_local(|local| {
+        let Some(record) = local.frames.last_mut() else {
+            return;
+        };
+        if matches!(
+            record.raised,
+            Some(ReactiveError::Write(_) | ReactiveError::Cycle(_))
+        ) {
+            record.caught = Some(failure_of(payload, record.raised.clone()));
+        }
+    });
 }
 
 /// Runs `f` with a record of `kind` on this thread's stack and returns the
@@ -1029,6 +1076,12 @@ struct Local {
     /// once the outermost one returned (R4.1, R12.5).
     activations: usize,
     alive: Vec<Arc<Reaction>>,
+    /// The probe frame that runs, if any (R19.1), and whether a read now is
+    /// one that a real evaluation would record.
+    probe: Option<Box<diagnostics::Probe>>,
+    probe_reads: bool,
+    /// Code that the diagnostics call runs: no read is a consumer's (R19.1).
+    diagnosing: bool,
 }
 
 thread_local! {
@@ -1041,6 +1094,9 @@ thread_local! {
             runs: Vec::new(),
             activations: 0,
             alive: Vec::new(),
+            probe: None,
+            probe_reads: false,
+            diagnosing: false,
         })
     };
 }
@@ -1049,19 +1105,26 @@ fn with_local<R>(f: impl FnOnce(&mut Local) -> R) -> R {
     LOCAL.with(|local| f(&mut local.borrow_mut()))
 }
 
-/// Clears the running tracker and restores it on drop, also while unwinding.
-pub(crate) struct Untracked(Option<Tracker>);
+/// Clears the running tracker, or the reads of a probe, and restores it on
+/// drop, also while unwinding.
+pub(crate) struct Untracked(Option<Tracker>, bool);
 
 impl Untracked {
     fn enter() -> Self {
-        Self(with_local(|local| local.tracker.take()))
+        with_local(|local| {
+            let reads = std::mem::take(&mut local.probe_reads);
+            Self(local.tracker.take(), reads)
+        })
     }
 }
 
 impl Drop for Untracked {
     fn drop(&mut self) {
         let saved = self.0.take();
-        with_local(|local| local.tracker = saved);
+        with_local(|local| {
+            local.tracker = saved;
+            local.probe_reads = self.1;
+        });
     }
 }
 
@@ -1166,6 +1229,38 @@ struct FrameRun<T> {
     result: Result<T, Payload>,
     failed: Option<ReactiveError>,
     raised: Option<ReactiveError>,
+    caught: Option<ReactiveError>,
+}
+
+impl<T> FrameRun<T> {
+    /// The outcome of a run with the record that it left.
+    fn new(result: Result<T, Payload>, record: FrameRecord) -> Self {
+        Self {
+            result,
+            failed: record.failed,
+            raised: record.raised,
+            caught: record.caught,
+        }
+    }
+
+    /// The value, or the error that failed the frame: a write whatever the
+    /// function returned (R16.7), or its panic (R16.1).
+    fn outcome(self) -> Result<T, ReactiveError> {
+        match self.result {
+            Ok(value) => self.failed.map_or(Ok(value), Err),
+            Err(payload) => Err(failure_of(&*payload, self.raised)),
+        }
+    }
+}
+
+impl FrameRun<bool> {
+    /// The result of a command predicate, false when its frame failed
+    /// (R16.4), with the error of the write that failed it, or of the panic
+    /// that the command caught from it (R19.6). Both make it false.
+    fn admission(self) -> (bool, Option<ReactiveError>) {
+        let admitted = matches!((&self.result, &self.failed), (Ok(true), None));
+        (admitted, self.failed.or(self.caught))
+    }
 }
 
 /// Runs `f` in the frame of `consumer`; its reads become the consumer's
@@ -1196,10 +1291,9 @@ fn run_frame_in<T>(
     });
     let run = || catch_unwind(AssertUnwindSafe(f));
     let (result, record) = if evaluation {
-        let (result, record) = with_record(RecordKind::Evaluation, run);
-        (result, Some(record))
+        with_record(RecordKind::Evaluation, run)
     } else {
-        (run(), None)
+        (run(), FrameRecord::new(RecordKind::Direct))
     };
     let tracker = with_local(|local| {
         let mut tracker = local.tracker.take();
@@ -1212,12 +1306,7 @@ fn run_frame_in<T>(
     if let Some(tracker) = tracker {
         tracker.commit();
     }
-    let (failed, raised) = record.map_or((None, None), |record| (record.failed, record.raised));
-    FrameRun {
-        result,
-        failed,
-        raised,
-    }
+    FrameRun::new(result, record)
 }
 
 /// Refuses a write inside an evaluation frame before anything changes (R6.2,
@@ -1330,27 +1419,21 @@ impl Frame {
     /// predicate (R10.2). A panic or a write fails the run, the reads stay,
     /// and the caller's kind decides the result (R16.4).
     pub(crate) fn evaluate<T>(self: &Arc<Self>, f: impl FnOnce() -> T) -> Result<T, ReactiveError> {
-        self.evaluate_in(false, f)
+        let run = run_frame(Consumer::Frame(Arc::clone(self)), true, f);
+        native::commit_deferred();
+        run.outcome()
     }
 
     /// [`Self::evaluate`] for a command predicate: its reads also count for
     /// the running frame, so a computed that calls `can_execute()` depends
     /// on the same nodes (R10.2).
-    fn evaluate_passing<T>(self: &Arc<Self>, f: impl FnOnce() -> T) -> Result<T, ReactiveError> {
-        self.evaluate_in(true, f)
-    }
-
-    fn evaluate_in<T>(
+    fn evaluate_predicate(
         self: &Arc<Self>,
-        pass_through: bool,
-        f: impl FnOnce() -> T,
-    ) -> Result<T, ReactiveError> {
-        let run = run_frame_in(Consumer::Frame(Arc::clone(self)), true, pass_through, f);
+        check: impl FnOnce() -> bool,
+    ) -> (bool, Option<ReactiveError>) {
+        let run = run_frame_in(Consumer::Frame(Arc::clone(self)), true, true, check);
         native::commit_deferred();
-        match run.result {
-            Ok(value) => run.failed.map_or(Ok(value), Err),
-            Err(payload) => Err(failure_of(&*payload, run.raised)),
-        }
+        run.admission()
     }
 
     /// Starts a reaction with its first run as a drain entry (R12.9 at graph
@@ -1454,18 +1537,24 @@ impl Frame {
 /// untracked, as an evaluation frame that a write does not mark failed, and
 /// a panic counts as "not equal" and is reported once (R6.10, R16.11).
 fn compare_values(equality: &Equality, a: &Value, b: &Value) -> bool {
+    call_equality(equality, a, b).unwrap_or_else(|payload| {
+        report_stream_fed(Failure::Payload(payload));
+        false
+    })
+}
+
+/// [`compare_values`] without the report: the panic of a custom equality is
+/// returned.
+fn call_equality(equality: &Equality, a: &Value, b: &Value) -> Result<bool, Payload> {
     let equals = match equality {
-        Equality::PartialEq(equals) => return equals(&**a, &**b),
+        Equality::PartialEq(equals) => return Ok(equals(&**a, &**b)),
         Equality::Custom(equals) => equals,
     };
     let _untracked = Untracked::enter();
     let (result, _) = with_record(RecordKind::Equality, || {
         catch_unwind(AssertUnwindSafe(|| equals(&**a, &**b)))
     });
-    result.unwrap_or_else(|payload| {
-        report_stream_fed(Failure::Payload(payload));
-        false
-    })
+    result
 }
 
 /// Compares two values of `node` and remembers the pair for the changed set
@@ -1560,6 +1649,9 @@ struct Graph {
     /// begins it (R19.11).
     drain_owner: Option<Arc<NodeOwner>>,
     settling: bool,
+    /// A settle evaluated its nodes and decides its changed set, which may
+    /// call an equality: no read is then a consumer's (R19.1).
+    comparing: bool,
     settle_counter: u64,
     pending: BTreeMap<u64, Arc<Node>>,
     queue: VecDeque<Option<Entry>>,
@@ -1582,6 +1674,7 @@ static GRAPH: Mutex<Graph> = Mutex::new(Graph {
     epoch_owner: None,
     drain_owner: None,
     settling: false,
+    comparing: false,
     settle_counter: 0,
     pending: BTreeMap::new(),
     queue: VecDeque::new(),
@@ -1840,13 +1933,7 @@ fn evaluate(node: &Arc<Node>, report: bool) {
     // Clean before the equality runs: a read of the node inside it returns the
     // previous value instead of evaluating the node again.
     lock(&node.data).color = Color::Clean;
-    let outcome = match run.result {
-        // R16.7: a frame that a write marked failed ends in error state
-        // whatever its function returned.
-        Ok(next) => run.failed.map_or(Ok(next), Err),
-        Err(payload) => Err(failure_of(&*payload, run.raised)),
-    };
-    match (outcome, cycle) {
+    match (run.outcome(), cycle) {
         // R16.8: a cycle cannot be hidden, also when the function caught it.
         (Ok(_), Some(cycle)) => fail(node, cycle, had_error, report),
         (Err(error), _) => fail(node, error, had_error, report),
@@ -1913,12 +2000,16 @@ fn fail(node: &Node, error: ReactiveError, had_error: bool, report: bool) {
 /// The error for a node read during its own evaluation; that evaluation then
 /// fails with it (R16.8).
 fn cycle_error(node: &Node) -> ReactiveError {
-    let error = ReactiveError::Cycle(format!(
-        "{} was read during its own evaluation",
-        node.describe()
-    ));
+    let error = cycle_of(node);
     lock(&node.data).cycle.get_or_insert_with(|| error.clone());
     error
+}
+
+fn cycle_of(node: &Node) -> ReactiveError {
+    ReactiveError::Cycle(format!(
+        "{} was read during its own evaluation",
+        node.describe()
+    ))
 }
 
 /// Brings `node` up to date: verifies "check" sources first, evaluates when
@@ -2015,6 +2106,9 @@ fn read_source(node: &Arc<Node>) -> Value {
 fn read_derived(node: &Arc<Node>, track_read: bool) -> Result<Value, ReactiveError> {
     // R5.6: a disposed owner's node returns its last value or error, with no edge.
     if !node.owner_disposed() {
+        if let Some(outcome) = diagnostics::read_in_probe(node, RecordKind::Evaluation) {
+            return outcome;
+        }
         let evaluating = lock(&node.data).evaluating;
         if evaluating {
             // R16.8: the reader that closes a cycle records its edge first, so
@@ -2046,6 +2140,15 @@ fn read_derived(node: &Arc<Node>, track_read: bool) -> Result<Value, ReactiveErr
 /// The call is no frame of its own, but a read of the node during it is a
 /// cycle (R16.8), and an error that a read in it raised keeps its variant.
 fn call_directly(node: &Arc<Node>, track_read: bool) -> Result<Value, ReactiveError> {
+    let in_probe = || diagnostics::read_in_probe(node, RecordKind::Direct);
+    let probed = if track_read {
+        in_probe()
+    } else {
+        untracked(in_probe)
+    };
+    if let Some(outcome) = probed {
+        return outcome;
+    }
     let evaluating = lock(&node.data).evaluating;
     if evaluating {
         return Err(cycle_error(node));
@@ -2086,6 +2189,7 @@ pub(crate) struct Assignment {
 pub(crate) fn write_sources(assignments: Vec<Assignment>) -> Result<bool, ReactiveError> {
     assert_writable("A write")?;
     let mut accepted = false;
+    let mut diagnosed = Vec::new();
     // `PartialEq` runs directly (R6.10), so its panic reaches the writer, but
     // only after the keys committed before it have settled and drained, as a
     // panicking change scope does (R7.3).
@@ -2113,9 +2217,11 @@ pub(crate) fn write_sources(assignments: Vec<Assignment>) -> Result<bool, Reacti
             };
             drop(previous);
             mark_observers(&node);
+            diagnosed.extend(diagnosed_owner(&node));
         }
     }));
     let settled = if accepted { after_commit() } else { Ok(()) };
+    diagnosed.iter().for_each(diagnostics::note_write);
     if let Err(payload) = committed {
         resume_unwind(payload);
     }
@@ -2126,6 +2232,7 @@ pub(crate) fn write_sources(assignments: Vec<Assignment>) -> Result<bool, Reacti
 pub(crate) fn bump_versions(versions: &[&Version]) -> Result<(), ReactiveError> {
     assert_writable("An invalidation")?;
     let mut accepted = false;
+    let mut diagnosed = Vec::new();
     for version in versions {
         let node = &version.node;
         if node.owner_disposed() {
@@ -2145,11 +2252,18 @@ pub(crate) fn bump_versions(versions: &[&Version]) -> Result<(), ReactiveError> 
         };
         drop(previous);
         mark_observers(node);
+        diagnosed.extend(diagnosed_owner(node));
     }
-    if accepted {
-        after_commit()?;
-    }
-    Ok(())
+    let settled = if accepted { after_commit() } else { Ok(()) };
+    diagnosed.iter().for_each(diagnostics::note_write);
+    settled
+}
+
+/// The owner of a node that a write changed, when its development switch is
+/// on: the write is noted once it settled (R19.7).
+fn diagnosed_owner(node: &Node) -> Option<Arc<NodeOwner>> {
+    let owner = node.owner.as_ref()?;
+    development_diagnostics_for(Some(&**owner)).then(|| Arc::clone(owner))
 }
 
 /// Settles and drains after an accepted write, unless a change scope is open
@@ -2231,6 +2345,7 @@ fn settle() {
     let touched = {
         let mut graph = graph();
         graph.settling = false;
+        graph.comparing = true;
         graph
             .epoch
             .take()
@@ -2264,6 +2379,7 @@ fn settle() {
         .chain(commands.chain(reactions).filter_map(Frame::affected))
         .collect();
     let mut graph = graph();
+    graph.comparing = false;
     for entry in entries {
         graph.enqueue(entry);
     }
@@ -2300,6 +2416,7 @@ impl Drop for Interrupted {
         let (epoch, pending) = {
             let mut graph = graph();
             graph.settling = false;
+            graph.comparing = false;
             graph.drain_owner = None;
             (graph.epoch.take(), std::mem::take(&mut graph.pending))
         };
@@ -2953,6 +3070,7 @@ pub(crate) fn activate_core<D: Dispatcher>(core: &ComponentCore<D>) {
     else {
         return;
     };
+    let _outside = diagnostics::outside_probe();
     // From here a read of these computeds is memoized, also from the cascade
     // or from an earlier baseline (R3.9).
     for node in &computeds {
@@ -3461,6 +3579,7 @@ impl<D: Dispatcher> Reactive<D> {
             })
             .map_err(|reason| self.usage_error(name, reason))?;
         if self.is_activated() {
+            diagnostics::note_late_state(&state.owner, name);
             // R3.13: one write that evaluates every registered computed again.
             // The state is registered already, so the call does not fail.
             let invalidations = state.every_invalidation();
@@ -3603,15 +3722,20 @@ impl<T: NodeValue> Computed<T> {
 
     /// R3.10: before activation the read is a plain call, which also reads
     /// the invalidation node and memoizes nothing, so it stays one after
-    /// Disposed (R5.6). An activated computed returns its last value then.
+    /// Disposed (R5.6). An activated computed returns its last value then. In
+    /// development a tracked read of an activated computed may queue a
+    /// staleness check (R19.1).
     fn read(&self, track: bool) -> Result<Value, ReactiveError> {
         let node = &self.0.node;
         let activated = lock(&node.data).activated;
-        if activated {
-            read_derived(node, track)
-        } else {
-            call_directly(node, track)
+        if !activated {
+            return call_directly(node, track);
         }
+        let outcome = read_derived(node, track);
+        if track {
+            diagnostics::note_read(node);
+        }
+        outcome
     }
 }
 

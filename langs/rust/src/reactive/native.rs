@@ -32,9 +32,9 @@ use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe, RefUnwindSafe, U
 use std::sync::{Arc, Mutex, Weak};
 
 use super::{
-    drain, flush_producer, graph, lock, mark_observers, native_tracking_enabled, note_commit,
-    open_epoch, refuse_in_frame, report_stream_fed, settle, touch, vmx_error, with_local, Failure,
-    Node, NodeOwner, ReactiveError, RecordKind, Untracked, Value, Version,
+    diagnostics, drain, flush_producer, graph, lock, mark_observers, native_tracking_enabled,
+    note_commit, open_epoch, refuse_in_frame, report_stream_fed, settle, touch, vmx_error,
+    with_local, Failure, Node, NodeOwner, ReactiveError, RecordKind, Untracked, Value, Version,
 };
 use crate::component_core::{ComponentCore, WeakComponentCore};
 use crate::{Dispatcher, VmxError, VmxResult};
@@ -273,10 +273,15 @@ fn owner_of<D: Dispatcher>(core: &ComponentCore<D>) -> Option<Arc<NodeOwner>> {
 /// Records a read of the native node `name` of the view-model of `core` in
 /// the running frame (R15.1, R5.1), and returns whether a frame records
 /// reads. A read outside every frame costs no lookup; a read of a view-model
-/// that published Disposed records nothing (R5.6).
+/// that published Disposed records nothing (R5.6). A probe frame counts as a
+/// frame that records nothing: its read returns what the evaluation that it
+/// repeats read (R19.1).
 pub(crate) fn track_native<D: Dispatcher>(core: &ComponentCore<D>, name: &'static str) -> bool {
-    if !native_tracking_enabled() || !is_tracking() {
+    if !native_tracking_enabled() {
         return false;
+    }
+    if !is_tracking() {
+        return with_local(|local| local.probe_reads);
     }
     if let Some(node) = native_node(core, name) {
         let _ = super::read_source(&node);
@@ -358,6 +363,19 @@ pub(crate) fn flush<D: Dispatcher>(core: &ComponentCore<D>) {
     }
     if let Some(owner) = owner_of(core) {
         flush_producer(&owner);
+    }
+}
+
+/// Before the helper of the view-model of `core` sends `name` by a call that
+/// the graph did not make: the report of a registered name (R19.3), then the
+/// producer flush (R9.8).
+pub(crate) fn before_helper_call<D: Dispatcher>(core: &ComponentCore<D>, name: &str) {
+    if !native_tracking_enabled() {
+        return;
+    }
+    if let Some(state) = core.with_reactive(|reactive| reactive.state.clone()) {
+        diagnostics::note_helper_call(&state, name);
+        flush_producer(&state.owner);
     }
 }
 

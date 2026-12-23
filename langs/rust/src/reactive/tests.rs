@@ -18,6 +18,9 @@
 //! The phase-6 files (`reactions`, `sequences`, `disposal`, `reentrancy`)
 //! port `reactions`, `dispose`, `fix-r2` and the `attack` files on lifecycle,
 //! dispose and re-entrancy: the reactions and the sequences around them.
+//! The phase-8 file (`diagnostics`) ports `diagnostics` and the report cases
+//! of the `fix` and `attack` files: the development reports and checks. The
+//! report of an equal key is in `keyed_tests`.
 //! Each test names the rules it checks.
 
 /// Clones the named handles into a closure: `with!(a, b => move || ...)`.
@@ -34,6 +37,7 @@ mod command_wrappers;
 mod commands;
 mod containers;
 mod cycles;
+mod diagnostics;
 mod disposal;
 mod drain;
 mod errors;

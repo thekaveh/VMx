@@ -10,7 +10,9 @@ use super::{
     VmxResult, Weak, HIERARCHY_TOPOLOGY_GATE,
 };
 use crate::components::{ComponentCommands, LazyCommands};
-use crate::reactive::{library_operation, mutation, mutation_or, OperationKind};
+use crate::reactive::{
+    is_probing, keep_probed, library_operation, mutation, mutation_or, probed, OperationKind,
+};
 use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 
@@ -230,6 +232,24 @@ where
     handles.append(&mut lock(&inner.parked_attach_items));
     handles
 }
+
+/// Whether the children factory of a node runs now for a development check,
+/// and whether it read the node's children.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Building {
+    No,
+    Running,
+    Reentered,
+}
+
+/// A node with the children that a development check made for it. The node is
+/// kept with them, so that its address stays its own.
+#[derive(Clone)]
+struct ProbedChildren<T>(T, Vec<T>);
+
+/// The node that a development check linked a child to.
+#[derive(Clone)]
+struct ProbedParent<T>(T);
 
 /// Commits the tree's native nodes that a structural change changed, each
 /// `(node, "children")` or `(node, "parent")`, as one write (R15.1, R15.2).
@@ -494,6 +514,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     }
 
     fn parent_unlocked(&self) -> Option<Self> {
+        if let Some(ProbedParent(parent)) = probed(self.probe_key()) {
+            return Some(parent);
+        }
         lock(&self.inner.parent)
             .as_ref()
             .and_then(Weak::upgrade)
@@ -506,10 +529,11 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     /// Returns the root of this node's tree, the node with no parent (ADR-0247
     /// D1). The stamped root answers in O(1). A stamped root that has been
     /// dropped no longer names this node's tree, so the parent links give the
-    /// top of the tree instead, in O(depth) (ADR-0249 §2.1).
+    /// top of the tree instead, in O(depth) (ADR-0249 §2.1), as they do in a
+    /// development check, whose links are stamped nowhere (R19.1).
     fn root_unlocked(&self) -> Self {
         let stamped = lock(&self.inner.root).upgrade();
-        if let Some(inner) = stamped {
+        if let Some(inner) = stamped.filter(|_| !is_probing()) {
             return Self {
                 inner,
                 materialization_context: None,
@@ -1149,6 +1173,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     }
 
     fn materialize_children(&self) -> VmxResult<Vec<Self>> {
+        if is_probing() {
+            return self.probe_children();
+        }
         let current = thread::current().id();
         let epoch = loop {
             let topology = lock(&HIERARCHY_TOPOLOGY_GATE);
@@ -1240,40 +1267,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                     hook();
                 }
             }
-            let self_root = self.root_unlocked();
-            let mut seen = HashSet::new();
-            for child in &children {
-                if !seen.insert(child.id()) {
-                    return Err(VmxError::InvalidArgument(
-                        "children factory returned duplicate child identity".to_string(),
-                    ));
-                }
-                let parented = child.parent_unlocked().is_some();
-                // A parentless child is this node or an ancestor only when it is
-                // this node's tree root, so the check is O(1) (ADR-0247 D2). The
-                // ancestor walk runs only for a parented child, to choose between
-                // the two error messages.
-                let self_or_ancestor = if parented {
-                    self.is_self_or_ancestor_unlocked(child)
-                } else {
-                    child.id() == self.id() || child.id() == self_root.id()
-                };
-                if self_or_ancestor {
-                    return Err(VmxError::InvalidArgument(
-                        "children factory returned this node or one of its ancestors".to_string(),
-                    ));
-                }
-                if parented {
-                    return Err(VmxError::InvalidArgument(
-                        "children factory returned an already-parented child".to_string(),
-                    ));
-                }
-                // R11.3: a hierarchy adopts no view-model that has an owner.
-                let child_id = child.id();
-                if crate::tree::has_member_owner(child_id) {
-                    return Err(crate::tree::owned_child_refusal(child_id));
-                }
-            }
+            self.validate_children_unlocked(&children)?;
             let (materialization_state, ready) = &*self.inner.materializing_children;
             let mut materialization_state = lock(materialization_state);
             if materialization_state.epoch != epoch
@@ -1323,6 +1317,95 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
             }
         }
         committed
+    }
+
+    /// Checks the output of the children factory. The caller holds
+    /// `HIERARCHY_TOPOLOGY_GATE`.
+    fn validate_children_unlocked(&self, children: &[Self]) -> VmxResult<()> {
+        let self_root = self.root_unlocked();
+        let mut seen = HashSet::new();
+        for child in children {
+            if !seen.insert(child.id()) {
+                return Err(VmxError::InvalidArgument(
+                    "children factory returned duplicate child identity".to_string(),
+                ));
+            }
+            let parented = child.parent_unlocked().is_some();
+            // A parentless child is this node or an ancestor only when it is
+            // this node's tree root, so the check is O(1) (ADR-0247 D2). The
+            // ancestor walk runs only for a parented child, to choose between
+            // the two error messages.
+            let self_or_ancestor = if parented {
+                self.is_self_or_ancestor_unlocked(child)
+            } else {
+                child.id() == self.id() || child.id() == self_root.id()
+            };
+            if self_or_ancestor {
+                return Err(VmxError::InvalidArgument(
+                    "children factory returned this node or one of its ancestors".to_string(),
+                ));
+            }
+            if parented {
+                return Err(VmxError::InvalidArgument(
+                    "children factory returned an already-parented child".to_string(),
+                ));
+            }
+            // R11.3: a hierarchy adopts no view-model that has an owner.
+            let child_id = child.id();
+            if crate::tree::has_member_owner(child_id) {
+                return Err(crate::tree::owned_child_refusal(child_id));
+            }
+        }
+        Ok(())
+    }
+
+    /// The children as a development check reads them (R19.1): the cache, or
+    /// else children that the factory makes for the check alone. The check may
+    /// run beside the threads that use the tree, so it changes none of it:
+    /// the probe keeps the children, and their parent links, until it ends.
+    fn probe_children(&self) -> VmxResult<Vec<Self>> {
+        let topology = lock(&HIERARCHY_TOPOLOGY_GATE);
+        let cached = lock(&self.inner.children).clone();
+        drop(topology);
+        if let Some(children) = cached {
+            return Ok(children);
+        }
+        if let Some(ProbedChildren::<Self>(_, children)) = probed(self.probe_key()) {
+            return Ok(children);
+        }
+        let building = || probed(self.probe_key()).unwrap_or(Building::No);
+        let reentered = || {
+            Err(VmxError::InvalidArgument(
+                "children factory re-entered structural materialization".to_string(),
+            ))
+        };
+        if building() != Building::No {
+            keep_probed(self.probe_key(), Building::Reentered);
+            return reentered();
+        }
+        keep_probed(self.probe_key(), Building::Running);
+        let generated = catch_unwind(AssertUnwindSafe(|| (self.inner.children_factory)(self)));
+        let ended = building();
+        keep_probed(self.probe_key(), Building::No);
+        if ended == Building::Reentered {
+            return reentered();
+        }
+        let children = generated.unwrap_or_else(|payload| resume_unwind(payload));
+        {
+            let _topology = lock(&HIERARCHY_TOPOLOGY_GATE);
+            self.validate_children_unlocked(&children)?;
+        }
+        for child in &children {
+            keep_probed(child.probe_key(), ProbedParent(self.clone()));
+        }
+        let kept = ProbedChildren(self.clone(), children.clone());
+        keep_probed(self.probe_key(), kept);
+        Ok(children)
+    }
+
+    /// The key of this node in a development check.
+    fn probe_key(&self) -> usize {
+        Arc::as_ptr(&self.inner) as usize
     }
 
     fn tree_root(&self) -> Self {
