@@ -120,8 +120,9 @@ extension ComponentVMBase {
     /// activated. The registration runs untracked. Its scope: during a run of
     /// another reaction of the same view-model, that run; while the
     /// view-model is Constructing, outside a run, that construct (never for an
-    /// alive reaction); otherwise the instance.
-    private func _registerReaction(
+    /// alive reaction); otherwise the instance. A keyed driver registers here
+    /// too (KeyedDriver.swift).
+    func _registerReaction(
         _ what: String, kind: String, alive: Bool, _ body: () -> any ReactiveReactionBody
     ) -> ReactionHandle {
         ReactiveReactions.trapInEvaluation(what)
