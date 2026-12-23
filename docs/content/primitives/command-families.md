@@ -531,6 +531,34 @@ function inOrder(save: IAsyncCommand, refresh: IAsyncCommand): AsyncRelayCommand
   (`await save.execute_async()`) and Swift (`try await save.executeAsync()`). In Rust, start
   each step with `as_async()` and `wait()` on its `AsyncValue` before starting the next.
 
+### 6.3.6.6. Awaited And Confirmed Save And Delete Per Item
+
+`ModeledCrudCommands` runs synchronous actions over a composite's current child (spec 06 §7).
+When each item saves and deletes itself, and the caller must await the result, give each item its
+own commands (ADR-0431):
+
+<!-- checked-snippet: langs/typescript/tests/unit/awaitedCrudRecipe.test.ts#awaited-confirmed-crud -->
+
+```typescript
+const saveCommand = AsyncRelayCommand.builder()
+  .task(async () => {
+    await repository.save(note);
+  })
+  .build();
+const deleteCommand = AsyncRelayCommand.builder()
+  .task(async (signal) => {
+    // Read the dialog service when the user deletes, not when the note is built.
+    const confirmed = await services.dialog.confirm(`Delete "${note.title}"?`);
+    if (!confirmed || signal.aborted) return;
+    await repository.delete(note.id);
+  })
+  .build();
+```
+
+Read the dialog service inside the task, so a service replaced after the item is built is the one
+asked. Asking inside the task also opens only one prompt when the user clicks twice
+([§6.3.6.3](#6363-confirming-async-work) has the cancellation rules and the other flavors).
+
 ## 6.3.7. Common Pitfalls
 
 - Depending on mutable state in `CanExecute` without a trigger that raises

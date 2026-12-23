@@ -1,6 +1,6 @@
 # ADR 0016 — Modeled CRUD commands
 
-**Status:** Accepted (2026-05-25; extended by ADR-0283)
+**Status:** Accepted (2026-05-25; extended by ADR-0283; clarified by ADR-0431)
 **Spec version:** introduced in 2.0.0
 
 ## 1. Context

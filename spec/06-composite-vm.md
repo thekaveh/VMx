@@ -747,6 +747,11 @@ command the helper built (ADR-0210).
 
 The helper is opt-in; the base `CompositeVM<M, VM>` retains its current shape.
 
+The actions are synchronous callables. An application that needs an awaited and confirmed Save or Delete
+on each item gives the item its own `AsyncRelayCommand` (chapter 04 §10) instead of this helper, and asks
+for confirmation inside the command's task (ADR-0361, ADR-0431). Each such command acts on its own item,
+so the current-item check of ADR-0283 does not apply to it.
+
 ## 8. Search / filter (spec v2.0, source reactivity v3.19)
 
 A composite (or group) MAY opt into search/filter via the `SearchableState`
