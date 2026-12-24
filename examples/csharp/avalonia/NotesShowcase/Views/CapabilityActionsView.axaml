@@ -4,15 +4,15 @@
              x:Class="NotesShowcase.Views.CapabilityActionsView"
              x:DataType="vm:CapabilityActionsVM">
     <!--
-      Binds to ``ActionsBindable`` (BindableDerived<IReadOnlyList<ActionVM>>)
-      so the bar repopulates whenever focus shifts. The raw ``Actions``
-      DerivedProperty does not raise INPC — see Phase 5.a binding gap #3.
+      Binds to ``ActionsValue``. The VM raises PropertyChanged for it when the
+      derived ``Actions`` change, so the bar repopulates whenever focus shifts
+      (ADR-0448).
     -->
     <StackPanel Orientation="Horizontal" Spacing="6">
         <Button Content="+ Note"
                 AutomationProperties.Name="Add note"
                 Command="{Binding AddNoteCommand}" />
-        <ItemsControl ItemsSource="{Binding ActionsBindable.Value}">
+        <ItemsControl ItemsSource="{Binding ActionsValue}">
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
                     <StackPanel Orientation="Horizontal" Spacing="6" />

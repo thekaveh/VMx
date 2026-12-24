@@ -1376,3 +1376,5 @@ v3.30.0 also records that an aggregate slot factory returns a new instance on ev
 v3.30.0 also records that conformance clauses stay reviewer-checked: the pull-request template asks for a test that asserts each new or changed `**Then**` or `**And**` clause in every flavor, and the gates stay at the level of IDs (ADR-0446, #1970). No conformance ID is added.
 
 v3.30.0 also records that `TreeSelection` keeps one root; several top-level nodes share a hidden root node (ADR-0447, #2283). No conformance ID is added.
+
+v3.30.0 also records that C# derived values bind through the `INotifyPropertyChanged` of the view-model; `DerivedProperty<T>` gains none (ADR-0448, #1672). No conformance ID is added.
