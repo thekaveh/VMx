@@ -47,7 +47,10 @@ Three separate statements describe a flavor's conformance:
    test for every library ID. `tools/check-conformance-execution.py` reads the
    runner's own report and checks this.
 1. **Behavioral strength.** A test's assertions would catch a violation of the
-   behavior its ID names. Reviewers judge this; no tool proves it.
+   behavior its ID names. Reviewers judge this; no tool proves it. The
+   pull-request template asks the author to confirm that each new or changed
+   **Then** or **And** clause has a test that asserts it in every flavor
+   (ADR-0446).
 
 Neither of the first two implies the third, and none of them is member-level
 parity between flavors. For Rust ownership-assertion conventions, see

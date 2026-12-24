@@ -1372,3 +1372,5 @@ v3.30.0 also makes the filtered cursor policy `PreserveIfVisible` a deprecated a
 v3.30.0 also makes each `FileFilter.extensions` element a wildcard pattern such as `*.png`, makes an empty list mean no restriction, and names the pick result a string (chapter 19 §2, ADR-0444, #1776). The Rust documentation and test now use the pattern form. No flavor changes its behavior, and no conformance ID is added.
 
 v3.30.0 also records that an aggregate slot factory returns a new instance on every construct, and that VMx adds no held-member aggregate path (ADR-0445, #1904). No behavior changes, and no conformance ID is added.
+
+v3.30.0 also records that conformance clauses stay reviewer-checked: the pull-request template asks for a test that asserts each new or changed `**Then**` or `**And**` clause in every flavor, and the gates stay at the level of IDs (ADR-0446, #1970). No conformance ID is added.
