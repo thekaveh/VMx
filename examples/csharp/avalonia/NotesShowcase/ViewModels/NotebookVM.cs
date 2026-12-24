@@ -35,10 +35,9 @@ public sealed class NotebookVM
     public override ViewModelType Type => ViewModelType.Component;
 
     /// <summary>
-    /// Public accessor for the underlying <see cref="IMessageHub"/> — exposed
+    /// Public accessor for the underlying <see cref="IMessageHub"/>, exposed
     /// on the example VMs (not the library) so views and tests can subscribe
-    /// without reflection. The view layer uses this to drive its
-    /// <c>BindableVm</c> adapter (see Phase 4.a).
+    /// without reflection.
     /// </summary>
     public new IMessageHub Hub => base.Hub;
 

@@ -41,13 +41,13 @@ the language allows:
 
 Why the adapter exception:
 
-The C# Avalonia flavor places its INPC sidecars (``BindableDerived<T>``,
-``BindableVm``, etc.) under ``Views/Adapter/`` because they're framework-
-specific binding helpers, but the VM layer references them directly (the
-WPF/Avalonia binding model requires INPC-aware properties to live on the
-VM, not on the view). The Python and TypeScript flavors avoid this with
-adapter-side helpers (``bind_derived_property`` / ``useDerivedProperty``)
-because their binding models don't require an INPC sidecar.
+The C# Avalonia flavor places its INPC sidecar (``BindableDerived<T>``)
+under ``Views/Adapter/`` because it is a framework-specific binding helper,
+but the VM layer references it directly (the WPF/Avalonia binding model
+requires INPC-aware properties to live on the VM, not on the view). The
+Python and TypeScript flavors avoid this with adapter-side helpers
+(``bind_derived_property`` / ``useDerivedProperty``) because their binding
+models don't require an INPC sidecar.
 
 To stay symmetric *and* faithful to the Pure-VM contract, the adapter
 sub-layer (``Views.Adapter`` / ``views.adapter`` / ``views/adapter``) is
