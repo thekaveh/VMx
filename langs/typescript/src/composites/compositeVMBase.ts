@@ -39,6 +39,7 @@ import type {
   ObservableMembershipSource,
 } from "../collections/index.js";
 import type { Subscription } from "rxjs";
+import { memberObserver } from "./memberObserver.js";
 import { startDisposal } from "../reactive/activation.js";
 import { markLibraryClass } from "../reactive/library.js";
 import { nativeTracking } from "../reactive/nativeSwitch.js";
@@ -221,6 +222,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     return new ParentTransfer(
       () => {
         this.#uncommitted = false;
+        memberObserver(this)?.left(child);
         let hasError = false;
         let firstError: unknown;
         try {
@@ -454,6 +456,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     this._children.splice(index, 1);
     this.#members.remove(item);
     if (item._parent === this) item._parent = null;
+    memberObserver(this)?.left(item);
     this.#publishCommittedMembership([
       () => this.#clearDetached([item]),
       () =>
@@ -583,6 +586,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     const detached = this._children;
     for (const child of detached) {
       if (child._parent === this) child._parent = null;
+      memberObserver(this)?.left(child);
     }
     this._children = [];
     this.#members.clear();
@@ -787,6 +791,9 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
 
   /** Admits the staged children, or forgets them on rollback (spec/06 §4.3 rule 2). */
   #admit(): void {
+    for (const child of this.#unadmitted) {
+      if (this.#members.isMember(child)) memberObserver(this)?.admitted(child);
+    }
     this.#unadmitted.clear();
     this.#uncommitted = false;
   }
@@ -964,6 +971,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
    */
   #detachClearingCurrent(detached: VM): void {
     if (detached._parent === this) detached._parent = null;
+    memberObserver(this)?.left(detached);
     this.#clearDetached([detached]);
   }
 
@@ -993,6 +1001,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   #commitCurrentNow(value: VM | null): void {
     const previous = this.#current;
     this.#current = value;
+    memberObserver(this)?.currentCommitted(value);
     const previousChanged = previous?._commitIsCurrent(false) ?? false;
     const valueChanged = value?._commitIsCurrent(true) ?? false;
     const native = nativeTracking;

@@ -91,6 +91,7 @@ mod conformance {
     mod hub_membership_wait_cycle;
     mod inline_dispose_cascade;
     mod item_clone_reentry;
+    mod keyed_composite;
     mod leaf_hook_disposal;
     mod lifecycle;
     mod localization;

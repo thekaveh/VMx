@@ -227,6 +227,18 @@ func hasOwner(_ vm: ComponentVMBase) -> Bool {
         || isOwnershipTransactionInProgress(vm)
 }
 
+/// Ends the life of a child that a library operation removed from its
+/// container: destructs it when it is Constructed, and then disposes it. A
+/// child that has an owner again is skipped (spec/06 §4.5 rule 9 and §10
+/// rule 4). `failure` keeps the first failure.
+func retire(_ child: ComponentVMBase, _ failure: inout Error?) {
+    if hasOwner(child) { return }
+    if child.status == .constructed {
+        do { try child.destruct() } catch { failure = failure ?? error }
+    }
+    child.dispose()
+}
+
 func beginParentTransfer(
     _ child: ComponentVMBase,
     to destination: OwnershipParentVM,

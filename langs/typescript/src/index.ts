@@ -187,6 +187,11 @@ export {
   CompositeVMOfBuilder,
 } from "./composites/compositeVMOf.js";
 export {
+  KeyedCompositeVM,
+  KeyedRetention,
+  type KeyedCompositeVMOptions,
+} from "./composites/keyedCompositeVM.js";
+export {
   FilteredCompositeVM,
   FilteredCursorPolicy,
   type FilteredCompositeOptions,

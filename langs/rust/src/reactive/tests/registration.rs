@@ -16,8 +16,8 @@ use crate::reactive::{
 use crate::{
     AggregateVm1, AggregateVm2, AggregateVm3, AggregateVm4, AggregateVm5, AggregateVm6,
     AsyncResourceVm, ComponentVm, CompositeVm, ForwardingComponentVm, ForwardingCompositeVm,
-    GroupVm, HierarchicalVm, Message, MessageHub, ModeledCompositeVm, NullDispatcher,
-    ReadonlyComponentVm, VmxError, VmxResult,
+    GroupVm, HierarchicalVm, KeyedCompositeVm, KeyedRetention, Message, MessageHub,
+    ModeledCompositeVm, NullDispatcher, ReadonlyComponentVm, VmxError, VmxResult,
 };
 
 fn on_hub(name: &str, hub: &MessageHub) -> ComponentVm {
@@ -133,6 +133,15 @@ fn each_library_member_name_of_each_view_model_type_is_refused() {
             |_| ComponentVm::new("child"),
         ),
         "ModeledCompositeVm",
+    );
+    refuses_the_library_names(
+        &KeyedCompositeVm::<u8, ComponentVm>::new(
+            "vm",
+            MessageHub::new(),
+            NullDispatcher::new(),
+            KeyedRetention::RetainAll,
+        ),
+        "KeyedCompositeVm",
     );
     refuses_the_library_names(&GroupVm::<ComponentVm>::new("vm"), "GroupVm");
     refuses_the_library_names(&AsyncResourceVm::new("vm", |_| Ok(0)), "AsyncResourceVm");

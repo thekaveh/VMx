@@ -53,6 +53,18 @@ private final class Item: ComponentVM {
     private var statusTextValue: String { query.state.status.rawValue }
 }
 
+/// A view-model that runs `read` in its construct hook.
+private final class Reading: ComponentVM {
+    private let read: () -> Void
+
+    init(_ name: String, hub: MessageHubProtocol, read: @escaping () -> Void) {
+        self.read = read
+        super.init(name: name, hub: hub, dispatcher: immediate)
+    }
+
+    override func _onConstruct() throws { read() }
+}
+
 /// Registered state that a hub observer copies into (fix-r2).
 private final class Mirror: ComponentVM {
     @Observed var copy = 0
@@ -432,6 +444,78 @@ final class ReactiveNativeNodeTests: ReactiveNativeTestCase {
             log.take().filter { $0.hasSuffix(":collection") || $0 == "w.names" },
             ["list:collection", "w.names"])
         XCTAssertEqual(names.peek(), "xyz")
+    }
+
+    func testTheKeysOfAKeyedCompositeFollowItsMembersAndItsCurrent() throws {
+        // R15.1: `activeKey` and `get(_:)` read `current` and the membership, once per change.
+        let pages = keep(
+            KeyedCompositeVM<String, ComponentVM>(
+                name: "pages", hub: hub, dispatcher: immediate, retention: .retainAll))
+        try pages.construct()
+        let watcher = ReactiveTestVM("w", hub: hub)
+        let active = watcher.computed("active") { pages.activeKey }
+        let bridged = watcher.computed("bridged") {
+            Reactive.read(pages, "activeKey") { pages.activeKey }
+        }
+        let found = watcher.computed("found") { pages.get("a")?.name }
+        watcher.activate()
+        let log = ReactiveLog<String>()
+        log.keep(
+            hub.messages.sink { message in
+                guard let change = message as? PropertyChangedMessage,
+                    change.senderObject === watcher
+                else { return }
+                let node = ["active": active, "bridged": bridged, "found": found]
+                log.append("\(change.propertyName) \(node[change.propertyName]!.peek() ?? "nil")")
+            })
+        let create = { component($0, self.hub) }
+
+        let a = try pages.open("a", create: create)
+        try pages.open("b", create: create)
+        XCTAssertTrue(pages.remove(a))
+        try pages.open("a", create: create)
+        pages.dispose()
+
+        let items = log.take()
+        let keys = ["a", "b", "a", "nil"]
+        XCTAssertEqual(items.filter { $0.hasPrefix("active") }, keys.map { "active \($0)" })
+        XCTAssertEqual(items.filter { $0.hasPrefix("bridged") }, keys.map { "bridged \($0)" })
+        XCTAssertEqual(
+            items.filter { $0.hasPrefix("found") }, ["a", "nil", "a", "nil"].map { "found \($0)" })
+    }
+
+    func testAComputedOverGetIsFreshAfterAReadBeforeTheKeyChanged() throws {
+        // R15.2: the key changes after the children, and a construct hook reads in between.
+        let pages = keep(
+            KeyedCompositeVM<String, ComponentVM>(
+                name: "pages", hub: hub, dispatcher: immediate, retention: .retainAll))
+        try pages.construct()
+        let other = keep(
+            CompositeVM<ComponentVM>(
+                name: "other", hub: hub, dispatcher: immediate, autoConstructOnAdd: true))
+        try other.construct()
+        let watcher = ReactiveTestVM("w", hub: hub)
+        let found = watcher.computed("found") {
+            ["a", "b"].map { pages.get($0)?.name ?? "-" }.joined()
+        }
+        _ = watcher.computed("size") { pages.count }
+        watcher.activate()
+        let log = reactiveMessageLog(hub)
+        let reading = { [hub] in Reading($0, hub: hub) { _ = found.peek() } }
+
+        try pages.open("a", create: reading)
+        XCTAssertEqual(found.peek(), "a-")
+        pages.replace(at: 0, with: reading("n"))
+        XCTAssertEqual(found.peek(), "--")
+        let moved = try pages.open("b", create: reading)
+        XCTAssertEqual(found.peek(), "-b")
+        try moved.destruct()
+        other.add(moved)  // constructs it again, before the transfer commits
+        XCTAssertEqual(found.peek(), "--")
+        let names = log.take()
+        XCTAssertEqual(names.filter { $0 == "w.found" }.count, 4)
+        // The commit of the keys announces no `count`: it is 1, 2 and 1.
+        XCTAssertEqual(names.filter { $0 == "w.size" }.count, 3)
     }
 
     func testAComputedOverAContainersCountIsAnnouncedWhenAChildIsAdded() {

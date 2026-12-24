@@ -1,5 +1,7 @@
 import type { ComponentVMBase, IOwningParentVM } from "./componentVMBase.js";
+import { disposeBestEffort } from "./disposal.js";
 import { memberOwnerOf } from "./memberOwners.js";
+import { ConstructionStatus } from "../lifecycle/status.js";
 
 /**
  * @internal Disposes the candidates that a failed population built and nobody
@@ -45,6 +47,24 @@ export function hasOwner(vm: ComponentVMBase): boolean {
   return (
     vm._parent !== null || identity._ownershipInProgress || memberOwnerOf(identity) !== null
   );
+}
+
+/**
+ * @internal Ends the life of a child that a library operation removed from its container:
+ * destructs it when it is Constructed, and then disposes it. A child that has an owner again
+ * is skipped (spec/06 §4.5 rule 9 and §10 rule 4). Both steps run; the first failure is
+ * rethrown.
+ */
+export function retire(child: ComponentVMBase): void {
+  if (hasOwner(child)) return;
+  disposeBestEffort([
+    () => {
+      if (child.status === ConstructionStatus.Constructed) child.destruct();
+    },
+    () => {
+      child.dispose();
+    },
+  ]);
 }
 
 function ownsOnChain(parent: IOwningParentVM, identity: ComponentVMBase): boolean {

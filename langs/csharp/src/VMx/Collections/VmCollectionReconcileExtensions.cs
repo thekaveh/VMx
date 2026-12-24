@@ -113,7 +113,7 @@ public static class VmCollectionReconcileExtensions
                 pass.Place(snapshot, itemKeys, kept, create, update);
             });
             FirstFailure.Capture(ref failure, batch.Dispose);
-            foreach (var child in pass.Removed) Retire(child, ref failure);
+            foreach (var child in pass.Removed) UnownedCandidates.Retire(child, ref failure);
             failure?.Throw();
         }
         finally
@@ -136,14 +136,6 @@ public static class VmCollectionReconcileExtensions
             keys.Add(key);
         }
         return keys;
-    }
-
-    /// <summary>Ends the life of a removed child, unless it has an owner again (rule 9).</summary>
-    private static void Retire(IComponentVM child, ref ExceptionDispatchInfo? failure)
-    {
-        if (UnownedCandidates.HasOwner(child)) return;
-        if (child.Status == ConstructionStatus.Constructed) FirstFailure.Capture(ref failure, child.Destruct);
-        FirstFailure.Capture(ref failure, child.Dispose);
     }
 
     private static void ThrowIfDisposed(IComponentVM collection)

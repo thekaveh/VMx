@@ -122,6 +122,10 @@ ALLOWLIST: dict[str, dict[str, str]] = {
             "batchUpdate(), so the owner is the wrapped composite"
         ),
         "_disposesRefusedPopulation": _SELF_ONLY,
+        "_memberAdmittedLocked": _SELF_ONLY,
+        "_memberLeftLocked": _SELF_ONLY,
+        "_currentCommittedLocked": _SELF_ONLY,
+        "_lostKeyLocked": _SELF_ONLY,
         "childDisposed": _OWNERSHIP_PARENT,
         "containsIdentity": _OWNERSHIP_PARENT,
         "detachForTransfer": _OWNERSHIP_PARENT,

@@ -16,7 +16,7 @@ from typing import Generic, TypeVar
 from vmx._first_failure import first_failure, run_every_step
 from vmx._reactive import native as _native
 from vmx.collections.protocols import VmCollectionProto
-from vmx.components._unowned_candidates import has_owner
+from vmx.components._unowned_candidates import retire
 from vmx.components.protocols import ComponentVMProto
 from vmx.lifecycle.status import ConstructionStatus
 
@@ -96,7 +96,7 @@ def _reconcile(
         failure = first_failure(
             apply,
             batch.dispose,
-            lambda: run_every_step(*(partial(_retire, child) for child in work.removed)),
+            lambda: run_every_step(*(partial(retire, child) for child in work.removed)),
         )
         if failure is not None:
             raise failure
@@ -200,18 +200,6 @@ def _by_key(values: Iterable[ItemT], key_of: Callable[[ItemT], K], kind: str) ->
             raise ValueError(f"reconcile: two {kind} have the key {key!r}")
         keyed[key] = value
     return keyed
-
-
-def _retire(child: ComponentVMProto) -> None:
-    """End the life of a removed child, unless it has an owner again (rule 9)."""
-    if has_owner(child):
-        return
-    destruct = child.destruct if child.status is ConstructionStatus.CONSTRUCTED else _nothing
-    run_every_step(destruct, child.dispose)
-
-
-def _nothing() -> None:
-    return None
 
 
 @contextmanager

@@ -147,3 +147,13 @@ static VMx.Capabilities.ChoiceOption<T>.operator ==(VMx.Capabilities.ChoiceOptio
 VMx.Properties.DerivedProperty<TValue>.Values.get -> System.IObservable<TValue>!
 VMx.Collections.VmCollectionReconcileExtensions
 static VMx.Collections.VmCollectionReconcileExtensions.Reconcile<VM, TItem, TKey>(this VMx.Collections.IVmCollection<VM!>! collection, System.Collections.Generic.IEnumerable<TItem>! items, System.Func<TItem, TKey>! itemKey, System.Func<VM!, TKey>! childKey, System.Func<TItem, VM!>! create, System.Action<VM!, TItem>? update = null) -> void
+VMx.Composites.KeyedCompositeVM<TKey, VM>
+VMx.Composites.KeyedCompositeVM<TKey, VM>.ActiveKey.get -> TKey?
+VMx.Composites.KeyedCompositeVM<TKey, VM>.Close(TKey key) -> bool
+VMx.Composites.KeyedCompositeVM<TKey, VM>.KeyedCompositeVM(string! name, VMx.Services.IMessageHub! hub, VMx.Services.IDispatcher! dispatcher, VMx.Composites.KeyedRetention retention = VMx.Composites.KeyedRetention.DisposeInactive) -> void
+VMx.Composites.KeyedCompositeVM<TKey, VM>.Open(TKey key, System.Func<TKey, VM!>! create) -> VM!
+VMx.Composites.KeyedCompositeVM<TKey, VM>.TryGet(TKey key) -> VM?
+VMx.Composites.KeyedCompositeVM<TKey, VM>.TryGetActiveKey(out TKey key) -> bool
+VMx.Composites.KeyedRetention
+VMx.Composites.KeyedRetention.DisposeInactive = 0 -> VMx.Composites.KeyedRetention
+VMx.Composites.KeyedRetention.RetainAll = 1 -> VMx.Composites.KeyedRetention

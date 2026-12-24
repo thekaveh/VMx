@@ -23,8 +23,12 @@ use crate::reconcile::{reconcile_collection, Callbacks};
 use crate::selection_inputs::membership_section;
 use crate::{Message, Subscription, ValueStream};
 use crate::{MessageStream, ReadOnlyValueStream};
+use std::any::Any;
 use std::hash::Hash;
 use std::thread::{self, ThreadId};
+
+mod keyed;
+pub use keyed::{KeyedCompositeVm, KeyedRetention};
 
 type CurrentChangedCallback<T> = Arc<dyn Fn(Option<T>) + Send + Sync>;
 type CurrentSelector<T> = Arc<dyn Fn(Vec<T>) -> Option<T> + Send + Sync>;
@@ -137,6 +141,23 @@ struct CurrentCommit<T: VmNode> {
     lease: PublicationLease,
 }
 
+/// The key of a child that left, if it had one. Its last handle may run a user
+/// `Drop`, so the caller holds it until the membership gate is released.
+type LeftKey = Option<Arc<dyn Any + Send + Sync>>;
+
+/// What a wrapper of a composite learns about its members and `current`, by
+/// child id. Each call runs under the membership gate, in the section that
+/// commits the change and before anything publishes it. It must not call back.
+trait MemberObserver: Send + Sync {
+    /// An add admitted the child.
+    fn admitted(&self, id: usize);
+    /// The child left for good. The rollback of a failed change is no leave.
+    fn left(&self, id: usize) -> LeftKey;
+    /// `current` changed to this child, or was cleared. The clear of a destruct
+    /// and of a leave is not reported.
+    fn selected(&self, id: Option<usize>);
+}
+
 /// The state every selection path of a composite shares (spec/06 §4.3,
 /// ADR-0173). No selection path opens, joins or waits for a membership
 /// transaction. Each one validates and commits `current` and both current
@@ -152,6 +173,7 @@ struct CompositeSelection<T: VmNode> {
     dispose_requested: Arc<AtomicBool>,
     control: Arc<MembershipTransactionControl>,
     uncommitted: Arc<Mutex<UncommittedMembership>>,
+    observer: Option<Arc<dyn MemberObserver>>,
 }
 
 impl<T: VmNode> Clone for CompositeSelection<T> {
@@ -165,11 +187,42 @@ impl<T: VmNode> Clone for CompositeSelection<T> {
             dispose_requested: Arc::clone(&self.dispose_requested),
             control: Arc::clone(&self.control),
             uncommitted: Arc::clone(&self.uncommitted),
+            observer: self.observer.clone(),
         }
     }
 }
 
 impl<T: VmNode> CompositeSelection<T> {
+    /// Reports that an add admitted `child`. Call under the gate.
+    fn admitted_locked(&self, child: &T) {
+        if let Some(observer) = &self.observer {
+            observer.admitted(child.id());
+        }
+    }
+
+    /// Reports that `child` left. Call under the gate, where the change commits.
+    #[must_use = "the key must drop after the gate is released"]
+    fn left_locked(&self, child: &T) -> LeftKey {
+        self.observer.as_ref()?.left(child.id())
+    }
+
+    /// Commits a selection path's `next` as [`Self::commit_locked`] does, and
+    /// reports it. Call under the gate.
+    fn select_locked<D: Dispatcher>(
+        &self,
+        core: &ComponentCore<D>,
+        next: Option<T>,
+    ) -> Option<CurrentCommit<T>> {
+        let commit = self.commit_locked(next)?;
+        // A clear while `Destructing` precedes the destruct clear, or is it.
+        if commit.value.is_some() || core.status() != ConstructionStatus::Destructing {
+            if let Some(observer) = &self.observer {
+                observer.selected(commit.value.as_ref().map(VmNode::id));
+            }
+        }
+        Some(commit)
+    }
+
     /// Requested or deferred disposal (spec/06 §4.3 rule 3).
     fn disposal_pending(&self) -> bool {
         self.dispose_requested.load(Ordering::Acquire) || self.control.disposal_deferred()
@@ -279,18 +332,16 @@ impl<T: VmNode> CompositeSelection<T> {
     /// The detach clear (spec/06 §4.3 rule 6): clears `current` only while
     /// `removed` is still current. Call under the gate.
     fn clear_if_current_locked(&self, removed: &T) -> Option<CurrentCommit<T>> {
-        self.clear_if_current_id_locked(removed.id())
-    }
-
-    fn clear_if_current_id_locked(&self, id: usize) -> Option<CurrentCommit<T>> {
-        let is_current = lock(&self.current)
-            .as_ref()
-            .is_some_and(|current| current.id() == id);
-        if is_current {
+        if self.is_current_id(removed.id()) {
             self.commit_locked(None)
         } else {
             None
         }
+    }
+
+    fn is_current_id(&self, id: usize) -> bool {
+        let current = lock(&self.current);
+        current.as_ref().is_some_and(|current| current.id() == id)
     }
 
     /// The dispose clear (spec/06 §4.3 rule 9, ADR-0189): after the child
@@ -316,10 +367,13 @@ impl<T: VmNode> CompositeSelection<T> {
     ) -> VmxResult<()> {
         let commit = {
             let _gate = lock(&self.gate);
-            if self.disposal_pending() || core.status() == ConstructionStatus::Disposed {
+            if self.disposal_pending()
+                || core.status() == ConstructionStatus::Disposed
+                || !self.is_current_id(child_id)
+            {
                 None
             } else {
-                self.clear_if_current_id_locked(child_id)
+                self.select_locked(core, None)
             }
         };
         commit.map_or(Ok(()), |commit| self.publish(core, commit))
@@ -391,7 +445,7 @@ impl<T: VmNode> CompositeSelection<T> {
             {
                 None
             } else {
-                self.commit_locked(Some(selected.clone()))
+                self.select_locked(core, Some(selected.clone()))
             }
         };
         commit.map_or(Ok(()), |commit| self.publish(core, commit))
@@ -427,7 +481,7 @@ impl<T: VmNode> CompositeSelection<T> {
             self.validate_locked(next.as_ref(), require_constructed, expected_current_id)
                 .ok()
                 .filter(|()| !Self::destructing_refuses_locked(core, next.as_ref()))
-                .and_then(|()| self.commit_locked(next.clone()))
+                .and_then(|()| self.select_locked(core, next.clone()))
         };
         if let Some(commit) = commit {
             // No caller awaits a delivered selection, so a failure of
@@ -483,13 +537,34 @@ impl<T: VmNode> CompositeSelection<T> {
             }));
             return Ok(());
         }
+        self.request_now(core, next, require_constructed, expected_current_id, || {
+            true
+        })
+    }
+
+    /// The synchronous form of [`Self::request`], also with async selection.
+    /// `still` runs under the gate, and `false` leaves `current` as it is.
+    fn request_now<D: Dispatcher>(
+        &self,
+        core: &ComponentCore<D>,
+        next: Option<T>,
+        require_constructed: bool,
+        expected_current_id: Option<usize>,
+        still: impl FnOnce() -> bool,
+    ) -> VmxResult<()> {
+        if core.status() == ConstructionStatus::Disposed {
+            return Err(VmxError::Disposed);
+        }
         let commit = {
             let _gate = lock(&self.gate);
+            if !still() {
+                return Ok(());
+            }
             self.validate_locked(next.as_ref(), require_constructed, expected_current_id)?;
             if Self::destructing_refuses_locked(core, next.as_ref()) {
                 return Ok(());
             }
-            self.commit_locked(next)
+            self.select_locked(core, next)
         };
         commit.map_or(Ok(()), |commit| self.publish(core, commit))
     }
@@ -730,6 +805,16 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         dispatcher: D,
         destruct_order: ChildOrder,
     ) -> Self {
+        Self::with_observer(name, hub, dispatcher, destruct_order, None)
+    }
+
+    fn with_observer(
+        name: impl Into<String>,
+        hub: MessageHub,
+        dispatcher: D,
+        destruct_order: ChildOrder,
+        observer: Option<Arc<dyn MemberObserver>>,
+    ) -> Self {
         let core = ComponentCore::new("CompositeVm", name, hub.clone(), dispatcher);
         let items: MemberList<T> = MemberList::new(
             ObservableList::with_owner_name(core.id(), core.name(), hub)
@@ -758,6 +843,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             dispose_requested: Arc::clone(&dispose_requested),
             control: Arc::clone(&membership_transaction_control),
             uncommitted: Arc::new(Mutex::new(UncommittedMembership::default())),
+            observer,
         };
         let ownership = ParentRegistration::new_selectable(
             core.id(),
@@ -818,10 +904,13 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                             // Clear `current` only while the moved child is
                             // still current: a selection made after the
                             // detach stays (spec/06 §4.3 rule 6).
-                            let cleared = {
+                            let (_key, cleared) = {
                                 let _gate = lock(&commit_selection.gate);
                                 lock(&commit_selection.uncommitted).end_detach();
-                                commit_selection.clear_if_current_locked(&commit_removed)
+                                (
+                                    commit_selection.left_locked(&commit_removed),
+                                    commit_selection.clear_if_current_locked(&commit_removed),
+                                )
                             };
                             let Some(cleared) = cleared else {
                                 commit_items.publish_remove(index);
@@ -1016,7 +1105,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             &item,
             Slot::Append,
             Some(&mut staged),
-            |_| (),
+            |_| self.selection.admitted_locked(&item),
             |placed, ()| {
                 self.items.publish_add(placed.index);
                 Ok(())
@@ -1083,10 +1172,23 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Removes a child, clearing ownership and current selection if needed.
     pub fn remove(&self, item: &T) -> VmxResult<()> {
-        mutation("CompositeVm::remove()", || self.remove_now(item))
+        self.remove_reporting(item, || true, &mut false)
     }
 
-    fn remove_now(&self, item: &T) -> VmxResult<()> {
+    /// [`Self::remove`], which sets `left` when the child leaves. `still` runs
+    /// under the gate, and `false` keeps the child.
+    fn remove_reporting(
+        &self,
+        item: &T,
+        still: impl FnOnce() -> bool,
+        left: &mut bool,
+    ) -> VmxResult<()> {
+        mutation("CompositeVm::remove()", || {
+            self.remove_now(item, still, left)
+        })
+    }
+
+    fn remove_now(&self, item: &T, still: impl FnOnce() -> bool, left: &mut bool) -> VmxResult<()> {
         self.reject_if_disposed()?;
         let transaction = begin_membership_transaction(
             &self.membership_transaction_active,
@@ -1096,13 +1198,16 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             let _gate = membership_section(&self.membership_gate);
             self.items
                 .position_where(|candidate| same_node(candidate, item))
+                .filter(|_| still())
                 .map(|index| {
                     let removed = self.items.remove_at_handle(index).expect("index checked");
+                    *left = true;
+                    let key = self.selection.left_locked(&removed);
                     let cleared = self.selection.clear_if_current_locked(&removed);
-                    (index, removed, cleared)
+                    (index, removed, cleared, key)
                 })
         };
-        let Some((index, removed, cleared)) = removed else {
+        let Some((index, removed, cleared, _key)) = removed else {
             return transaction.finish();
         };
         if removed
@@ -1131,14 +1236,15 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             &self.membership_transaction_active,
             &self.membership_transaction_control,
         )?;
-        let (removed, cleared) = {
+        let (removed, cleared, _key) = {
             let _gate = membership_section(&self.membership_gate);
             let removed = self
                 .items
                 .remove_at_handle(index)
                 .ok_or_else(|| VmxError::InvalidArgument("index out of range".to_string()))?;
+            let key = self.selection.left_locked(&removed);
             let cleared = self.selection.clear_if_current_locked(&removed);
-            (removed, cleared)
+            (removed, cleared, key)
         };
         if removed
             .parent_handle()
@@ -1166,12 +1272,13 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             Slot::Replace(index),
             Some(&mut staged),
             |placed| {
-                placed
-                    .replaced
-                    .as_deref()
-                    .and_then(|old| self.selection.clear_if_current_locked(old))
+                let old = placed.replaced.as_deref();
+                (
+                    old.and_then(|old| self.selection.left_locked(old)),
+                    old.and_then(|old| self.selection.clear_if_current_locked(old)),
+                )
             },
-            |placed, cleared| {
+            |placed, (_key, cleared)| {
                 // Free `old` only after the clear, as `remove_at` does: a container
                 // that adopts it can then select it without this clear resetting its
                 // flag (COMP-006, #1219).
@@ -1236,7 +1343,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             &self.membership_transaction_active,
             &self.membership_transaction_control,
         )?;
-        let (removed, cleared) = {
+        let (removed, cleared, _keys) = {
             let _gate = membership_section(&self.membership_gate);
             for item in self.items.handles() {
                 if item
@@ -1247,13 +1354,17 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                 }
             }
             let removed = self.items.take_silent();
+            let keys: Vec<_> = removed
+                .iter()
+                .filter_map(|item| self.selection.left_locked(item))
+                .collect();
             // The current child is matched by its id, so no copy of it runs
             // under the gate (#1925).
             let current_id = lock(&self.current).as_ref().map(|current| current.id());
             let cleared = current_id
                 .and_then(|id| removed.iter().find(|item| item.id() == id))
                 .and_then(|current| self.selection.clear_if_current_locked(current));
-            (removed, cleared)
+            (removed, cleared, keys)
         };
         // `is_current` is published after the membership gate is released: a
         // subscriber may dispose this composite, which takes the gate (#749).

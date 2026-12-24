@@ -9,6 +9,10 @@ plus selection" workflows belong here.
 Use the modeled composite when children are projected from models during
 construction instead of being provided directly.
 
+Use `KeyedCompositeVM<TKey, VM>` when each key, such as a tab, a mode or a
+selected kind, has its own child that the first use creates. See
+[Opening One Child Per Key](#62634-opening-one-child-per-key).
+
 <img src="../../../assets/diagrams/composite-family.svg" alt="Composite Family Deep Dive" class="vmx-diagram" />
 
 <p>
@@ -213,17 +217,89 @@ The other flavors use the same steps with the names in
 route has its own recipe:
 [Routes And Leave Guards](specialized/discriminator-vm.md#62936-routes-and-leave-guards).
 
+### 6.2.6.3.4. Opening One Child Per Key
+
+`KeyedCompositeVM<TKey, VM>` replaces a hand-written slot or page container.
+`Open(key, create)` selects the child of a key. For a new key, it calls `create`,
+adds the child, constructs it while the composite is `Constructed`, and selects it
+(spec/06 §10,
+[ADR-0452](../../../../spec/ADRs/0452-keyed-composite.md)). By default, the child
+that was active before then leaves:
+
+<!-- checked-snippet: langs/typescript/tests/unit/keyedCompositeRecipe.test.ts#keyed-inspector -->
+
+```typescript
+const inspector = new KeyedCompositeVM<string, ComponentVM>({ name: "inspector", hub, dispatcher });
+inspector.construct();
+
+const tank = inspector.open("tank", createInspector);
+inspector.open("tank", createInspector); // the same child: `create` does not run
+inspector.open("harvester", createInspector); // `tank` is destructed and disposed
+```
+
+With the retention `RetainAll`, every opened child stays until `Close(key)` ends
+it:
+
+<!-- checked-snippet: langs/typescript/tests/unit/keyedCompositeRecipe.test.ts#keyed-tabs -->
+
+```typescript
+const tabs = new KeyedCompositeVM<string, ComponentVM>({
+  name: "tabs",
+  hub,
+  dispatcher,
+  retention: KeyedRetention.RetainAll,
+});
+tabs.construct();
+
+const map = tabs.open("map", createPage);
+tabs.open("log", createPage); // `map` stays a constructed member
+tabs.open("map", createPage); // `map` is current again, with its state
+tabs.close("log"); // destructs and disposes the page
+```
+
+- **A failed open keeps the old child.** The new child is constructed before the
+  old one leaves, so both exist for a moment. When `create`, the add or the
+  construct fails, the old child stays current, and a new child that nobody owns
+  is disposed.
+- **A failure after the switch does not undo it.** When the destruct hook of the
+  old child fails, `Open` raises that failure, but the new child is already
+  current. `TryGet(key)` returns it.
+- **The old child is destructed and then disposed.** Its destruct hook runs, which
+  a dispose alone would skip. The composite does not wait for the hook of a
+  background child.
+- **Only `Open` and `Close` end a child.** Setting `Current` disposes nothing, so
+  an inactive child can stay also under `DisposeInactive`.
+- **Other operations stay available.** A child that `Add` adds has no key. A keyed
+  child that `Remove`, `Clear` or a move to another composite takes out loses its
+  key, and the caller owns it.
+- **A `Disposed` child keeps its key.** A child that disposed itself is still a
+  member, and `Open` of its key raises the refusal of the setter. Call `Close(key)`
+  first.
+- **One call at a time.** An `Open` or a `Close` from `create`, from a hook or from
+  another thread is refused while one runs.
+- **A reconstruct selects the active key again.** No selector is needed.
+
+Rust wraps a `CompositeVm`. Pass `as_composite().clone()` to a filter or a
+forwarding decorator. In C#, use `TryGetActiveKey` when the key is a value type,
+because `ActiveKey` then returns the default value when no key is active.
+`KEYED-001..KEYED-005` cover the type in all five flavors.
+
 ## 6.2.6.4. Cross-Language Surface
 
-| Concept               | C#                                  | Python                               | TypeScript                 | Swift                     | Rust                                  |
-| --------------------- | ----------------------------------- | ------------------------------------ | -------------------------- | ------------------------- | ------------------------------------- |
-| Type                  | `CompositeVM<VM>`                   | `CompositeVM[VM]`                    | `CompositeVM<VM>`          | `CompositeVM<VM>`         | `CompositeVm<VM>`                     |
-| Modeled type          | `CompositeVMOfM<M, VM>`             | `CompositeVMOf[M, VM]`               | `CompositeVMOf<M, VM>`     | `CompositeVMOf<M, VM>`    | `ModeledCompositeVm<M, VM>`           |
-| Selection slot        | `Current`                           | `current`                            | `current`                  | `current`                 | `current()`                           |
-| Select a child        | `SelectComponent(vm)`               | `select_component(vm)`               | `selectComponent(vm)`      | `selectComponent(vm)`     | `select_component(&vm)`               |
-| Can select a child    | `CanSelectComponent(vm)`            | `can_select_component(vm)`           | `canSelectComponent(vm)`   | `canSelectComponent(vm)`  | `can_select_component(&vm)`           |
-| Initial selector hook | `Current(selector)`                 | `current(selector)`                  | `current(selector)`        | `current(selector)`       | `current(selector)`                   |
-| Reverse teardown      | `DestructOrder(ChildOrder.Reverse)` | `destruct_order(ChildOrder.REVERSE)` | `destructOrder("reverse")` | `destructOrder(.reverse)` | `destruct_order(ChildOrder::Reverse)` |
+| Concept               | C#                                  | Python                               | TypeScript                 | Swift                       | Rust                                  |
+| --------------------- | ----------------------------------- | ------------------------------------ | -------------------------- | --------------------------- | ------------------------------------- |
+| Type                  | `CompositeVM<VM>`                   | `CompositeVM[VM]`                    | `CompositeVM<VM>`          | `CompositeVM<VM>`           | `CompositeVm<VM>`                     |
+| Modeled type          | `CompositeVMOfM<M, VM>`             | `CompositeVMOf[M, VM]`               | `CompositeVMOf<M, VM>`     | `CompositeVMOf<M, VM>`      | `ModeledCompositeVm<M, VM>`           |
+| Keyed type            | `KeyedCompositeVM<TKey, VM>`        | `KeyedCompositeVM[K, VM]`            | `KeyedCompositeVM<K, VM>`  | `KeyedCompositeVM<Key, VM>` | `KeyedCompositeVm<K, VM>`             |
+| Open a key            | `Open(key, create)`                 | `open(key, create)`                  | `open(key, create)`        | `open(key, create:)`        | `open(key, create)`                   |
+| Child of a key        | `TryGet(key)`                       | `get(key)`                           | `get(key)`                 | `get(key)`                  | `get_by_key(&key)`                    |
+| Key of `Current`      | `ActiveKey`, `TryGetActiveKey`      | `active_key`                         | `activeKey`                | `activeKey`                 | `active_key()`                        |
+| End a key             | `Close(key)`                        | `close(key)`                         | `close(key)`               | `close(key)`                | `close(&key)`                         |
+| Selection slot        | `Current`                           | `current`                            | `current`                  | `current`                   | `current()`                           |
+| Select a child        | `SelectComponent(vm)`               | `select_component(vm)`               | `selectComponent(vm)`      | `selectComponent(vm)`       | `select_component(&vm)`               |
+| Can select a child    | `CanSelectComponent(vm)`            | `can_select_component(vm)`           | `canSelectComponent(vm)`   | `canSelectComponent(vm)`    | `can_select_component(&vm)`           |
+| Initial selector hook | `Current(selector)`                 | `current(selector)`                  | `current(selector)`        | `current(selector)`         | `current(selector)`                   |
+| Reverse teardown      | `DestructOrder(ChildOrder.Reverse)` | `destruct_order(ChildOrder.REVERSE)` | `destructOrder("reverse")` | `destructOrder(.reverse)`   | `destruct_order(ChildOrder::Reverse)` |
 
 ## 6.2.6.5. Example
 

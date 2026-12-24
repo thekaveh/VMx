@@ -771,6 +771,61 @@ public sealed class ReactiveNativeNodeTests : NativeTrackingTests
     }
 
     [Fact]
+    public void The_Keys_Of_A_Keyed_Composite_Follow_Its_Members_And_Its_Current()
+    {
+        // R15.1: ActiveKey and TryGet read Current and the membership, once per change.
+        var hub = new MessageHub();
+        var pages = new KeyedCompositeVM<string, ComponentVM>("pages", hub, new TestDispatcher(), KeyedRetention.RetainAll);
+        pages.Construct();
+        var active = new Watch<string?>(hub, () => pages.ActiveKey, "active");
+        var found = new Watch<string?>(hub, () => pages.TryGet("a")?.Name, "found");
+
+        var a = pages.Open("a", key => Row(hub, key));
+        pages.Open("b", key => Row(hub, key));
+        pages.Remove(a);
+        pages.Open("a", key => Row(hub, key));
+        pages.Dispose();
+
+        active.Announced.Should().Equal("a", "b", "a", null);
+        found.Announced.Should().Equal("a", null, "a", null);
+    }
+
+    private sealed class ReadingRow(string name, IMessageHub hub, Action read)
+        : ComponentVMBase(name, hub, new TestDispatcher())
+    {
+        public override ViewModelType Type => ViewModelType.Component;
+
+        protected override void OnConstruct() => read();
+    }
+
+    [Fact]
+    public void A_Computed_Over_TryGet_Is_Fresh_After_A_Read_Before_The_Key_Changed()
+    {
+        // R15.2: the key changes after the children list, and a construct hook reads in between.
+        var hub = new MessageHub();
+        var pages = new KeyedCompositeVM<string, IComponentVM>("pages", hub, new TestDispatcher(), KeyedRetention.RetainAll);
+        pages.Construct();
+        var other = CompositeVM<IComponentVM>.Builder().Name("other").Services(hub, new TestDispatcher())
+            .Children(() => []).AutoConstructOnAdd(true).Build();
+        other.Construct();
+        var found = new Watch<string>(hub,
+            () => (pages.TryGet("a")?.Name ?? "-") + (pages.TryGet("b")?.Name ?? "-"), "found");
+        var size = new Watch<int>(hub, () => pages.Count, "size");
+        IComponentVM Reading(string name) => new ReadingRow(name, hub, () => _ = found.Value);
+
+        pages.Open("a", Reading);
+        found.Value.Should().Be("a-");
+        pages[0] = Reading("n");
+        found.Value.Should().Be("--");
+        var moved = pages.Open("b", Reading);
+        moved.Destruct();
+        other.Add(moved); // Constructs it again, before the transfer commits.
+        found.Value.Should().Be("--");
+        found.Announced.Should().Equal("a-", "--", "-b", "--");
+        size.Announced.Should().Equal(1, 2, 1); // The commit of the keys announces no Count.
+    }
+
+    [Fact]
     public void A_Write_That_User_Code_Makes_While_A_Batch_Is_Open_Settles_The_Batch_Commits_With_It()
     {
         // R15.2: a write of user code is its own write, together with the native commits made before it.

@@ -48,6 +48,7 @@ the THEME IDs.
 | `DISC-NNN`   | DiscriminatorVM (single active-key coordinator)        | `22-discriminator-vm.md`                      |
 | `ARES-NNN`   | AsyncResourceVM (single async value, spec v3.20)       | `23-async-resource-vm.md`                     |
 | `CHOICE-NNN` | ChoiceState (one value among N, spec v3.30)            | `14-capabilities.md`                          |
+| `KEYED-NNN`  | KeyedCompositeVM (one child per key, spec v3.30)       | `06-composite-vm.md`                          |
 | `THEME-NNN`  | Theme as a VM concern (scenario contract, v2.4)        | `proposals/2026-06-02-theme-vm-scenario.md`   |
 
 Each source chapter (e.g., `02-lifecycle.md`) has a Conformance section that
@@ -2893,7 +2894,7 @@ This section holds the `COMP` IDs added after §8 and the `SRCH` IDs. Their
 subjects are search and filtering, modeled CRUD commands, builder hooks,
 filtered views, ownership transfer, and hub publication. Others are construct
 walks, selection during membership changes, and `SearchableState` source
-changes and failures. Chapter 06 §10 maps each ID to its rule.
+changes and failures. Chapter 06 §11 maps each ID to its rule.
 
 ### COMP-014 — SearchableState defaults to empty search term
 
@@ -7694,3 +7695,132 @@ enabled
 command read after disposal is inert too
 
 > Spec: `14-capabilities.md` §5.5, ADR-0449.
+
+______________________________________________________________________
+
+## 35. Keyed composite (`KEYED-NNN`) — spec v3.30
+
+Chapter 06 §10 and ADR-0452 define `KeyedCompositeVM`, a composite that opens one
+child per key. In these entries a page is a child that records its construct,
+destruct and dispose hooks.
+
+### KEYED-001 — Open selects the child of a key, or creates, adds and selects a new one
+
+**Given** a `Constructed` `KeyedCompositeVM` with `RetainAll`, and a subscriber to
+its collection changes that reads `TryGet("a")` during the `Add`
+**When** `Open("a", create)` is called
+**Then** `create` ran once, with "a", and `Open` returned its page
+**And** the page is a `Constructed` member and is `Current`, `ActiveKey` is "a",
+and `TryGet("a")` returns the page, also in the subscriber
+**And** `TryGet("b")` is null
+**When** `Open("b", create)` and then `Open("a", create)` are called
+**Then** the last call returned the first page without a call of `create`, and
+`ActiveKey` is "a"
+**When** a page is added with `Add` and becomes `Current`
+**Then** `ActiveKey` is null
+**When** `Current` is set to null
+**Then** `ActiveKey` is null, and the composite still has the three children
+**When** a second composite that is not constructed opens "a" and is then
+constructed
+**Then** the page was `Current` and `Destructed` before the construct, and it is
+`Current` and `Constructed` after it
+
+> Spec: `06-composite-vm.md` §10, ADR-0452.
+
+### KEYED-002 — DisposeInactive ends the previous child after the switch, and RetainAll keeps it
+
+**Given** a `Constructed` `KeyedCompositeVM` with the default retention, whose page
+"a" is open, and one record of its hub messages and of the hooks of the pages
+**When** `Open("b", create)` is called
+**Then** the record is, in order: the construct of "b", the `Add`, one `Current`
+message, the `Remove`, the destruct of "a" and the dispose of "a"
+**And** "a" is `Disposed` and no member, `TryGet("a")` is null, and "b" is
+`Current`
+**When** `Current` is set to null, and then `Open("c", create)` is called
+**Then** "b" is still a `Constructed` member with its key
+**When** `Current` is set to the page "b"
+**Then** "c" is still a `Constructed` member with its key
+**When** `Open("c", create)` is called
+**Then** `create` did not run, and "b" is `Disposed` and no member
+**When** `Open("d", create)` is called, and a subscriber to the `Current` message
+makes "c" current again
+**Then** "c" stays `Current`, `Constructed` and keyed, and "d" is a member
+**When** a second composite with the default retention opens "a", is destructed,
+opens "b" and is constructed again
+**Then** "a" is `Disposed` and no member, `TryGet("a")` is null, and "b" is the only
+member, `Current` and `Constructed`
+**When** a composite with `RetainAll` opens "a" and then "b"
+**Then** "a" is a `Constructed` member that is not `Current`, and `TryGet("a")`
+returns it
+
+> Spec: `06-composite-vm.md` §10, ADR-0452.
+
+### KEYED-003 — A failed create or construct keeps the previous child
+
+**Given** a `Constructed` `KeyedCompositeVM` with the default retention, whose page
+"a" is open
+**When** `Open("b", create)` is called with a `create` that fails
+**Then** the call raises that failure
+**When** it is called with a `create` whose page fails in its construct hook
+**Then** the call raises the failure of the add, and the page is `Disposed` and has
+no parent
+**When** it is called with a `create` that returns the page "a"
+**Then** the call raises the duplicate-child error, and "a" is not disposed
+**When** it is called with a `create` that returns a child of another composite,
+and the construct hook of that child fails
+**Then** the call raises the failure of the add, and the child is back in the other
+composite and is not disposed
+**And** after each of these calls "a" is the only member, `Current`, `Constructed`
+and keyed, `TryGet("b")` is null, and the composite published nothing
+**When** a page "b" opens, and the destruct hook of "a" fails
+**Then** the call raises that failure, "b" is `Current` and keyed, and "a" is
+`Disposed` and no member
+
+> Spec: `06-composite-vm.md` §10, ADR-0452.
+
+### KEYED-004 — Close ends a child, and a child that leaves in another way loses its key
+
+**Given** a `Constructed` `KeyedCompositeVM` with `RetainAll` and the open pages "a"
+to "f", of which "f" is `Current`
+**When** `Close("x")`, `Close("a")` and `Close("f")` are called
+**Then** they return false, true and true
+**And** "a" and "f" are no members, and each was destructed and then disposed
+**And** `Current` and `ActiveKey` are null
+**When** "b" leaves through `Remove`, "c" through an index replacement, "d" through
+an `Add` to another composite, and "e" through `Clear`
+**Then** `TryGet` is null for each of these keys, and none of the pages was
+destructed or disposed
+**When** these four pages are added again with `Add`, and "d" becomes `Current`
+**Then** `TryGet` is still null for each of the keys, and `ActiveKey` is null
+**And** `Open("b", create)` calls `create`
+**When** the composite is disposed
+**Then** `TryGet("b")` and `ActiveKey` are null, and `Close("b")` returns false
+**And** `Open("b", create)` raises the refusal of an add after disposal, and the
+page that `create` returned is `Disposed`
+
+> Spec: `06-composite-vm.md` §4.4 and §10, ADR-0452.
+
+### KEYED-005 — One Open or Close at a time, and a reconstruct restores the active key
+
+**Given** a `Constructed` `KeyedCompositeVM` with `RetainAll`, whose page "a" is open
+**When** `Open("b", create)` is called with a `create` that calls `Open("c")` and
+`Close("a")`
+**Then** each inner call raises the re-entrant error, no page "c" was created, and
+"a" is still open
+**And** the outer call returns the page "b"
+**When** `Open("c", create)` runs on one thread, and another thread calls
+`Open("d")` and `Close("a")` before `create` returns
+**Then** each call of the other thread raises the re-entrant error and changes
+nothing
+**When** `Open("a", create)` and then `Reconstruct()` are called
+**Then** `Current` is the page "a", `ActiveKey` is "a", and every page is
+`Constructed`
+**When** `Current` is set to null, and `Reconstruct()` is called
+**Then** `Current` is null
+**When** `Open("a", create)` and `Destruct()` are called, "a" is removed, and
+`Construct()` is called
+**Then** `Current` is null
+
+> Spec: `06-composite-vm.md` §3.2 and §10, ADR-0452.
+
+> Exemptions: TypeScript single-thread.

@@ -1384,3 +1384,5 @@ v3.30.0 also adds `ChoiceState`, which holds one value among a fixed list, with 
 v3.30.0 also adds `Values` to `DerivedProperty`, which replays the current value to each new subscriber and then delivers each later value in the order in which the property stored it (chapter 15 §4.3, ADR-0450, #364, `DPROP-018`..`DPROP-020`).
 
 v3.30.0 also adds a keyed reconcile helper for the shared VM collection capability: it applies a snapshot of items to a composite or a group by key, in one batch, and disposes the children that it removed (chapter 06 §4.5, ADR-0451, #578, `COMP-067`..`COMP-069`).
+
+v3.30.0 also adds `KeyedCompositeVM`, a composite that opens one child per key and ends or keeps the previous one (chapter 06 §10, ADR-0452, #618, `KEYED-001`..`KEYED-005`).

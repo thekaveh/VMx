@@ -138,6 +138,7 @@ from vmx import ComponentVM, ConstructionStatus, MessageHub, RelayCommand, RxDis
 | `ComponentVMOf[M]`                                | Leaf viewmodel with a typed model                                                   |
 | `ReadonlyComponentVMOf[M]`                        | Leaf VM with read-only model                                                        |
 | `CompositeVM[VM]` / `CompositeVMOf[M,VM]`         | Ordered collection + current slot                                                   |
+| `KeyedCompositeVM[K, VM]` | Composite that opens one child per key (spec/06 §10) |
 | `FilteredCompositeVM[VM]` | Filtered, cursor-owning view over a source composite (spec/06) |
 | `GroupVM[VM]`                                     | Collection without current selection                                                |
 | `ChildOrder`                                      | Group/composite `destruct_order(...)` option: `INSERTION` (default) or `REVERSE`    |

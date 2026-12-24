@@ -6,10 +6,11 @@ selected one.
 
 ## 1. Variants
 
-| Variant                         | Children source                                      | `Current` |
-| ------------------------------- | ---------------------------------------------------- | --------- |
-| `CompositeVM<VM>` (non-modeled) | builder factory `() -> Iterable<VM>`                 | yes       |
-| `CompositeVM<M, VM>` (modeled)  | model factory `() -> Iterable<M>` + mapper `M -> VM` | yes       |
+| Variant                            | Children source                                      | `Current` |
+| ---------------------------------- | ---------------------------------------------------- | --------- |
+| `CompositeVM<VM>` (non-modeled)    | builder factory `() -> Iterable<VM>`                 | yes       |
+| `CompositeVM<M, VM>` (modeled)     | model factory `() -> Iterable<M>` + mapper `M -> VM` | yes       |
+| `KeyedCompositeVM<TKey, VM>` (§10) | `Open(key, create)`, one child per key               | yes       |
 
 The non-modeled builder factory is evaluated once, on the first `construct()`,
 as for `GroupVM` (chapter 07 §3). A built composite has no children before
@@ -1084,11 +1085,103 @@ runs neither the predicate nor the scorer of the unreachable view. A C#
 `ScoredFilteredCompositeVM` with a null scorer detaches the same way. Swift and
 Rust predicates and scorers return plain values and cannot fail.
 
-## 10. Conformance
+## 10. Keyed composite (spec v3.30, ADR-0452)
 
-Chapter 12 §8 and §20 hold the `COMP` and `SRCH` IDs, and §30 holds the `DISP`
-IDs. The table maps each ID to the rules of this chapter, and chapter 12 states
-the behavior of each ID.
+`KeyedCompositeVM<TKey, VM>` is a composite that opens one child per key, for example one page per tab or one
+inspector per selected kind:
+
+```
+KeyedCompositeVM<TKey, VM> : CompositeVM<VM>:
+    KeyedCompositeVM(name, hub, dispatcher, retention: KeyedRetention = DisposeInactive)
+    Open(key: TKey, create: TKey -> VM) : VM
+    TryGet(key: TKey) : VM?
+    ActiveKey : TKey?                     # the key of Current
+    Close(key: TKey) : bool
+
+KeyedRetention: DisposeInactive | RetainAll
+```
+
+| Flavor     | Open                            | Lookup             | Active key                          | Close            | `KeyedRetention`                 |
+| ---------- | ------------------------------- | ------------------ | ----------------------------------- | ---------------- | -------------------------------- |
+| C#         | `Open(key, create)`             | `TryGet(key)`      | `ActiveKey`, `TryGetActiveKey(out)` | `Close(key)`     | `DisposeInactive`, `RetainAll`   |
+| Python     | `open(key, create)`             | `get(key)`         | `active_key`                        | `close(key)`     | `DISPOSE_INACTIVE`, `RETAIN_ALL` |
+| TypeScript | `open(key, create)`             | `get(key)`         | `activeKey`                         | `close(key)`     | `DisposeInactive`, `RetainAll`   |
+| Swift      | `try open(key, create:)`        | `get(key)`         | `activeKey`                         | `try close(key)` | `.disposeInactive`, `.retainAll` |
+| Rust       | `open(key, \|key\| Ok(child))?` | `get_by_key(&key)` | `active_key()`                      | `close(&key)?`   | `DisposeInactive`, `RetainAll`   |
+
+It has no children factory, and it always works as with `AutoConstructOnAdd(true)` (§5.1) and `AsyncSelection(false)`
+(§3). The retention is fixed at construction. The keys are compared as in the flavor's hash map, and they need a stable
+equality and hash (chapter 21 §2.9). A Rust `KeyedCompositeVm` wraps a `CompositeVm`, as the modeled composite does.
+`as_composite()` returns it, and the keys follow every change that is made there. Its constructor takes the retention as
+a required argument, because Rust has no default arguments.
+
+1. **One call at a time.** While an `Open` or a `Close` of the container runs, another `Open` or `Close` of it raises
+   the re-entrant error and changes nothing. This covers a call from `create`, from a hook, from a subscriber and from
+   another thread.
+1. **Existing key.** `Open` of a key that has a child makes that child current and returns it. It does not call
+   `create`. A child that is `Disposed` is still a member, so it keeps its key. `Open` then raises the refusal of the
+   setter (§4.3 rule 2), until `Close` ends the key.
+   - The change of `Current` checks where it commits that the child still has its key. Another thread, or a callback, can
+     take the child out after `Open` found it, and can add it again without a key (rule 7). The key has no child then, so
+     `Open` selects nothing yet and goes on with rule 3.
+1. **New key, construct first.** `Open` calls `create(key)` and adds the result as `Add` does (§4.2, §5.1), so a
+   `Constructed` container constructs it. The child gets the key when the add admits it (§4.3 rule 2), so a subscriber
+   of the add finds it by the key. Then `Open` makes it current.
+   - When `create` fails, nothing changes. When the add fails, for example because the child's construct fails, the add
+     rolls back. `Open` then disposes the new child by the candidate-cleanup rule of chapter 08 §2, which skips a child
+     that belongs to someone else, and raises the failure. When the setter refuses the new child, for example because
+     it is `Disposed`, that child leaves again as in rule 4, and `Open` raises the refusal. In each case the previous
+     child stays current and keeps its key.
+   - A callback of the add can make the new child current and then dispose it. The setter refuses the child then too, but
+     the switch has happened. So the new child stays a member with its key, rule 4 applies, and `Open` raises the
+     refusal.
+   - `Open` does not wait for the construct of a background child. The child is current while it is `Constructing`, and
+     a later failure does not bring the previous child back.
+   - While the container is `Destructed`, the child is added without a construct and becomes current. While it is
+     `Constructing`, the add constructs the child (§5.1). While it is `Destructing`, the selection changes nothing
+     (§4.3 rule 8), so rule 4 does not apply, and the next construct selects the child of rule 8.
+1. **Leave.** Under `DisposeInactive`, once rule 2 or 3 has made a child current, the previous child leaves. It is the
+   active child that the container remembered when `Open` started (rule 8). So an `Open` after a destruct ends the child
+   that was active before the destruct, and an unkeyed `Current` never leaves. The previous child stays when it is the
+   opened child, or when a callback made it current again. A child that leaves is removed, loses its key, is destructed
+   when it is `Constructed`, and is then disposed, as in §4.5 rule 9. A child whose removal the container refuses (§4.2)
+   stays a member with its key. The removal checks where it commits that the child still has its key. A child that has
+   lost it belongs to the caller (rule 7): it is not removed and not disposed. No other child is touched. A failure of a
+   subscriber, of the removal, of the destruct or of the dispose stops no later step, and `Open` raises the first one
+   when the switch is complete.
+1. **`RetainAll`.** Nothing leaves. The previous child stays a member and keeps its key.
+1. **`Close(key)`.** It returns false for a key without a child. Otherwise that child leaves as in rule 4, under either
+   policy, and `Close` returns true. The removal clears `Current` when the child is current. When the child has lost its
+   key before the removal commits, nothing leaves, and `Close` returns false.
+1. **Other changes.** The other operations of a composite stay available. A child that `Add`, `Insert`, a replacement or
+   a keyed reconcile adds has no key. This includes a child that a callback adds during an `Open`, also the opened child
+   when the callback removed it first. A keyed child that `Remove`, `RemoveAt`, `Clear`, a replacement, a transfer to
+   another container or a keyed reconcile takes out loses its key where that change commits. The container does not
+   dispose it; only a reconcile does (§4.5 rule 9). A change that is rolled back keeps the key, and so does `Move`. A
+   selection through the setter, `select_component` or the child's `Select` disposes nothing, so an inactive child can
+   stay under both policies. `ActiveKey` is the key of `Current`, or null when `Current` is null or has no key.
+1. **Reconstruct.** The container remembers the active key. Each change of `Current` replaces it, and a null or unkeyed
+   `Current` forgets it, except the clear of a destruct (§5). At the time of §3.2, each construct makes the child of
+   that key current, if it is still a member.
+1. **Disposal.** Disposing the container follows §5. After `Disposed`, `TryGet` and `ActiveKey` are null, and `Close`
+   returns false. `Open` still calls `create`. The add then refuses the child (§4.4), and rule 3 applies.
+1. **Messages.** `Open` and `Close` publish what the add, the selection and the removal publish, in this order, and
+   nothing more. `ActiveKey` changes only together with `Current`, so the `Current` message announces it too. When the
+   caller has a batch open, the `Reset` follows the end of that batch (§4.1), after the previous child is disposed.
+
+The re-entrant error is `InvalidOperationException` in C#, `RuntimeError` in Python, `Error` in TypeScript,
+`KeyedCompositeError.operationInProgress` in Swift and `VmxError::OwnershipTransactionInProgress` in Rust. Every other
+failure keeps the error of the step that failed.
+
+Without an active key, C# `ActiveKey` returns the default value of `TKey`, which is a possible key when `TKey` is a value
+type. `TryGetActiveKey` tells the two apart. In every flavor, a key type that has a null-like value has the same
+ambiguity in `ActiveKey`.
+
+## 11. Conformance
+
+Chapter 12 §8 and §20 hold the `COMP` and `SRCH` IDs, §30 holds the `DISP` IDs,
+and §35 holds the `KEYED` IDs. The table maps each ID to the rules of this
+chapter, and chapter 12 states the behavior of each ID.
 
 | IDs                                            | Rules                                                                                           |
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -1120,6 +1213,11 @@ the behavior of each ID.
 | `COMP-062`..`COMP-065`                         | §9 first, last and wrap moves (ADR-0333)                                                        |
 | `COMP-066`                                     | §4.1 batch exit after a failed operation (ADR-0408)                                             |
 | `COMP-067`..`COMP-069`                         | §4.5 keyed reconcile (ADR-0451)                                                                 |
+| `KEYED-001`                                    | §10 rules 2, 3, 7 and 10: opening and finding a child by key                                    |
+| `KEYED-002`                                    | §10 rules 4, 5 and 10: the leave of the previous child                                          |
+| `KEYED-003`                                    | §10 rules 3 and 4: failures of an open                                                          |
+| `KEYED-004`                                    | §10 rules 6, 7 and 9: close, other changes and disposal                                         |
+| `KEYED-005`                                    | §10 rules 1 and 8: one call at a time, and reconstruct                                          |
 | `SRCH-001`..`SRCH-008`                         | §8, §8.1 and §8.2 source changes, timing and ownership (ADR-0198)                               |
 | `SRCH-009`                                     | §8.2 failing predicate or subscriber (ADR-0191)                                                 |
 | `SRCH-010`                                     | §8.2 failed post-subscribe reconcile releases the signal (ADR-0232)                             |

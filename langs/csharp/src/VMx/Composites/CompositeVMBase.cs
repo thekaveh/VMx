@@ -385,7 +385,11 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
             commit: () =>
             {
                 ExceptionDispatchInfo? firstError = null;
-                lock (_membershipGate) _transactionStaged = false;
+                lock (_membershipGate)
+                {
+                    _transactionStaged = false;
+                    OnMemberLeftLocked(child);
+                }
                 if (wasCurrent)
                 {
                     FirstFailure.Capture(ref firstError, () =>
@@ -527,7 +531,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                 lock (_membershipGate)
                 {
                     idx = _children.FindIndex(candidate => ReferenceEquals(candidate, item));
-                    found = idx >= 0;
+                    found = idx >= 0 && !LostKeyLocked(item);
                     if (found) (removed, wasCurrent) = RemoveAtLocked(idx);
                 }
                 if (wasCurrent) previousFlagChanged = removed.CommitIsCurrent(false);
@@ -670,8 +674,11 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                     _current = null;
                     removedAny = _children.Count > 0;
                     foreach (var child in _children)
+                    {
                         if (ReferenceEquals(child.GetParent(), this))
                             child.SetParent(null);
+                        OnMemberLeftLocked(child);
+                    }
                     _children.Clear();
                     _membership.IndexClear();
                 }
@@ -1049,10 +1056,41 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     /// </summary>
     private void AdmitLocked()
     {
+        var admitted = _pendingAdmission;
+        var population = _stagedPopulation;
         _pendingAdmission = null;
         _stagedPopulation = null;
         _transactionStaged = false;
+        if (admitted is not null) OnMemberAdmittedLocked(admitted);
+        if (population is not null)
+            foreach (var child in population) OnMemberAdmittedLocked(child);
     }
+
+    // ── Member hooks of KeyedCompositeVM ──────────────────────────────────────
+    //
+    // Each one runs under the membership gate, in the section that commits the
+    // change and before anything publishes it. It must not call back.
+
+    /// <summary>The gate that guards the members and <c>Current</c>, and that the member hooks run under.</summary>
+    private protected object MembershipGate => _membershipGate;
+
+    /// <summary>An add, insert, replacement or population admitted <paramref name="child"/>.</summary>
+    private protected virtual void OnMemberAdmittedLocked(VM child) { }
+
+    /// <summary><paramref name="child"/> left for good. The rollback of a failed change is no leave.</summary>
+    private protected virtual void OnMemberLeftLocked(VM child) { }
+
+    /// <summary>
+    /// A selection or a clear made <paramref name="value"/> current. The leave of a child reports itself.
+    /// </summary>
+    private protected virtual void OnCurrentCommittedLocked(VM? value) { }
+
+    /// <summary>
+    /// Whether the running call of a <see cref="KeyedCompositeVM{TKey, VM}"/> must not select or remove
+    /// <paramref name="child"/>, because the child lost its key after the call found it. The section that
+    /// commits the change asks first.
+    /// </summary>
+    private protected virtual bool LostKeyLocked(VM child) => false;
 
     /// <summary>
     /// Admits the staged child or population after the old parents' detach
@@ -1190,6 +1228,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
         {
             lock (_membershipGate)
             {
+                if (!clear && value is not null && LostKeyLocked(value)) return;
                 if (!clear &&
                     SelectionRefusalLocked(value, disposed, requireConstructed) is { } refusal)
                 {
@@ -1207,6 +1246,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                     (onlyReplacing is not null && !ReferenceEquals(previous, onlyReplacing)))
                     return;
                 _current = value;
+                OnCurrentCommittedLocked(value);
                 previousFlagChanged = previous?.CommitIsCurrent(false) ?? false;
                 valueFlagChanged = value?.CommitIsCurrent(true) ?? false;
                 _activeCurrentPublications++;
@@ -1260,6 +1300,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
             lock (_membershipGate)
             {
                 if (ReferenceEquals(detached.GetParent(), this)) detached.SetParent(null);
+                OnMemberLeftLocked(detached);
                 if (!ReferenceEquals(_current, detached)) return;
                 _current = null;
                 previousFlagChanged = detached.CommitIsCurrent(false);
@@ -1341,6 +1382,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
         _children.RemoveAt(index);
         _membership.IndexRemove(item);
         if (ReferenceEquals(item.GetParent(), this)) item.SetParent(null);
+        OnMemberLeftLocked(item);
         var wasCurrent = ReferenceEquals(_current, item);
         if (wasCurrent) _current = null;
         return (item, wasCurrent);
