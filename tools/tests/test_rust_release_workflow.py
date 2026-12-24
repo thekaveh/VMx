@@ -286,3 +286,35 @@ def test_release_polls_registry_docs_and_public_consumers_before_notes() -> None
     assert "needs: rust-verify-published" in jobs
     assert "langs/rust/CHANGELOG.md" in commands
     assert verify < notes < create
+
+
+def test_release_attaches_the_conformance_evidence_of_its_test_job() -> None:
+    # #1715: the test job records each matrix cell; the release job attaches the files and a matrix.
+    release = _workflow("release.yml")
+    test_job = workflow_job(release, "rust-test")
+    release_job = workflow_job(release, "rust-release-notes")
+    test = "\n".join(run_commands(test_job))
+    commands = "\n".join(run_commands(release_job))
+    name = "conformance-evidence-rust-${{ matrix.toolchain }}"
+
+    assert "--all-features 2>&1 | tee cargo-test.log" in test
+    assert "check-conformance-execution.py --flavor rust" in test
+    assert f'--evidence "{name}.json"' in test
+    assert '--commit "$GITHUB_SHA"' in test
+    assert (
+        f"          name: {name}\n          path: {name}.json\n          if-no-files-found: error\n"
+    ) in test_job
+    assert (
+        "          pattern: conformance-evidence-rust-*\n          merge-multiple: true\n"
+        "          path: /tmp/conformance-evidence\n"
+    ) in release_job
+    assert (
+        "render-conformance-matrix.py --flavor rust --evidence-dir /tmp/conformance-evidence"
+        ' --commit "$GITHUB_SHA"'
+        " --output /tmp/conformance-evidence/conformance-matrix-rust.md"
+    ) in commands
+    assert 'gh release create "$tag" /tmp/conformance-evidence/*' in commands
+    order = ("pattern: conformance-evidence", "render-conformance-matrix.py", "gh release create")
+    assert sorted(order, key=release_job.index) == list(order)
+    for job in (test_job, release_job):
+        assert "id-token: write" not in job

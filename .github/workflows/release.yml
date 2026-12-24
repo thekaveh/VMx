@@ -100,7 +100,23 @@ jobs:
       - name: Build
         run: dotnet build langs/csharp/VMx.sln -c Release --no-restore --nologo
       - name: Test
-        run: dotnet test langs/csharp/VMx.sln -c Release --no-build --nologo
+        run: dotnet test langs/csharp/VMx.sln -c Release --no-build --nologo --logger trx --results-directory langs/csharp/TestResults
+      - name: Check executed conformance evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          reports=()
+          for trx in langs/csharp/TestResults/*.trx; do reports+=(--report "$trx"); done
+          python3 tools/check-conformance-execution.py --flavor csharp "${reports[@]}" \
+            --evidence conformance-evidence-csharp-ubuntu-latest.json --commit "$GITHUB_SHA" \
+            --toolchain "dotnet $(dotnet --version)" \
+            --configuration "ubuntu-latest Release net8.0;net9.0;net10.0"
+      - name: Upload release conformance evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-evidence-csharp-ubuntu-latest
+          path: conformance-evidence-csharp-ubuntu-latest.json
+          if-no-files-found: error
       - name: Pack all public projects
         run: |
           set -euo pipefail
@@ -260,6 +276,14 @@ jobs:
           --manifest /tmp/release-nupkgs/manifest.json
           --changelog langs/csharp/CHANGELOG.md
           --output /tmp/csharp-release-notes.md
+      - name: Download release conformance evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: conformance-evidence-csharp-*
+          merge-multiple: true
+          path: /tmp/conformance-evidence
+      - name: Render the conformance matrix
+        run: python3 tools/render-conformance-matrix.py --flavor csharp --evidence-dir /tmp/conformance-evidence --commit "$GITHUB_SHA" --output /tmp/conformance-evidence/conformance-matrix-csharp.md
       - name: Create C# GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -276,7 +300,7 @@ jobs:
           print(f"{package['id']} {package['version']}")
           PY
           )"
-          gh release create "$tag" \
+          gh release create "$tag" /tmp/conformance-evidence/* \
             --title "C# NuGet ${release_title}" \
             --notes-file /tmp/csharp-release-notes.md \
             --target "$GITHUB_SHA"
@@ -365,7 +389,20 @@ jobs:
         run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m mypy --config-file mypy-tests.ini tests
       - name: pytest
         working-directory: langs/python
-        run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m pytest
+        run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m pytest --junitxml=conformance-results.xml -o junit_family=xunit1
+      - name: Check executed conformance evidence
+        working-directory: langs/python
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(uv run python ../../tools/check-python-interpreter.py --venv .venv -- -c 'import platform; print(platform.python_implementation(), platform.python_version())')"
+          uv run python ../../tools/check-python-interpreter.py --venv .venv -- ../../tools/check-conformance-execution.py --flavor python --report conformance-results.xml --evidence "conformance-evidence-python-py${{ matrix.python-version }}.json" --commit "$GITHUB_SHA" --toolchain "$version" --configuration "ubuntu-latest py${{ matrix.python-version }}"
+      - name: Upload release conformance evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-evidence-python-py${{ matrix.python-version }}
+          path: langs/python/conformance-evidence-python-py${{ matrix.python-version }}.json
+          if-no-files-found: error
 
   python-build:
     # Build and check the exact distributions without id-token: write, so no
@@ -564,6 +601,14 @@ jobs:
           fi
           echo "Extracted release notes ($(wc -l < /tmp/release-notes.md) lines):"
           head -20 /tmp/release-notes.md
+      - name: Download release conformance evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: conformance-evidence-python-*
+          merge-multiple: true
+          path: /tmp/conformance-evidence
+      - name: Render the conformance matrix
+        run: python3 tools/render-conformance-matrix.py --flavor python --evidence-dir /tmp/conformance-evidence --commit "$GITHUB_SHA" --output /tmp/conformance-evidence/conformance-matrix-python.md
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -571,7 +616,7 @@ jobs:
           set -euo pipefail
           tag="${GITHUB_REF#refs/tags/}"
           version="${tag#python-v}"
-          gh release create "$tag" \
+          gh release create "$tag" /tmp/conformance-evidence/* \
             --title "Python v${version} (PyPI)" \
             --notes-file /tmp/release-notes.md \
             --target "$GITHUB_SHA"
@@ -642,7 +687,21 @@ jobs:
         run: npm run build
       - name: Test
         working-directory: langs/typescript
-        run: npm test
+        run: npm test -- --reporter=default --reporter=junit --outputFile.junit=conformance-results.xml
+      - name: Check executed conformance evidence
+        working-directory: langs/typescript
+        shell: bash
+        run: >-
+          python3 ../../tools/check-conformance-execution.py --flavor typescript
+          --report conformance-results.xml --evidence conformance-evidence-typescript-node24.json
+          --commit "$GITHUB_SHA" --toolchain "node $(node --version)"
+          --configuration "ubuntu-latest node24"
+      - name: Upload release conformance evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-evidence-typescript-node24
+          path: langs/typescript/conformance-evidence-typescript-node24.json
+          if-no-files-found: error
       - name: Audit
         working-directory: langs/typescript
         run: node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm audit --package-lock-only --audit-level=low
@@ -770,13 +829,21 @@ jobs:
             echo "::error::No TypeScript CHANGELOG section found for ${tag_version}." >&2
             exit 1
           fi
+      - name: Download release conformance evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: conformance-evidence-typescript-*
+          merge-multiple: true
+          path: /tmp/conformance-evidence
+      - name: Render the conformance matrix
+        run: python3 tools/render-conformance-matrix.py --flavor typescript --evidence-dir /tmp/conformance-evidence --commit "$GITHUB_SHA" --output /tmp/conformance-evidence/conformance-matrix-typescript.md
       - name: Create TypeScript GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="${GITHUB_REF#refs/tags/}"
           version="${tag#typescript-v}"
-          gh release create "$tag" \
+          gh release create "$tag" /tmp/conformance-evidence/* \
             --title "TypeScript v${version} (npm)" \
             --notes-file /tmp/typescript-release-notes.md \
             --target "$GITHUB_SHA"
@@ -1001,7 +1068,23 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --manifest-path langs/rust/Cargo.toml --all-targets --all-features -- -D warnings
       - name: Test all features
-        run: cargo test --locked --manifest-path langs/rust/Cargo.toml --all-features
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path langs/rust/Cargo.toml --all-features 2>&1 | tee cargo-test.log
+      - name: Check executed conformance evidence
+        shell: bash
+        run: >-
+          python3 tools/check-conformance-execution.py --flavor rust
+          --report cargo-test.log --evidence "conformance-evidence-rust-${{ matrix.toolchain }}.json"
+          --commit "$GITHUB_SHA" --toolchain "$(rustc --version)"
+          --configuration "ubuntu-latest ${{ matrix.toolchain }} --all-features"
+      - name: Upload release conformance evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-evidence-rust-${{ matrix.toolchain }}
+          path: conformance-evidence-rust-${{ matrix.toolchain }}.json
+          if-no-files-found: error
       - name: Build documentation
         env:
           RUSTDOCFLAGS: -D warnings
@@ -1170,13 +1253,21 @@ jobs:
             echo "::error::No Rust CHANGELOG section found for ${tag_version}." >&2
             exit 1
           fi
+      - name: Download release conformance evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: conformance-evidence-rust-*
+          merge-multiple: true
+          path: /tmp/conformance-evidence
+      - name: Render the conformance matrix
+        run: python3 tools/render-conformance-matrix.py --flavor rust --evidence-dir /tmp/conformance-evidence --commit "$GITHUB_SHA" --output /tmp/conformance-evidence/conformance-matrix-rust.md
       - name: Create Rust GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="${GITHUB_REF#refs/tags/}"
           version="${tag#rust-v}"
-          gh release create "$tag" \
+          gh release create "$tag" /tmp/conformance-evidence/* \
             --title "Rust v${version} (crates.io)" \
             --notes-file /tmp/rust-release-notes.md \
             --target "$GITHUB_SHA"
@@ -1231,7 +1322,21 @@ jobs:
         run: swift build -c release && swift test --parallel
       - name: Build & test nested package
         working-directory: langs/swift
-        run: swift build -c release && swift test --parallel
+        run: swift build -c release && swift test --parallel --xunit-output conformance-results.xml
+      - name: Check executed conformance evidence
+        # `swift test` runs a debug build, so the configuration names the Xcode
+        # cell of swift.yml, not the release build above.
+        run: >-
+          python3 tools/check-conformance-execution.py --flavor swift
+          --report langs/swift/conformance-results.xml --evidence conformance-evidence-swift-macos-15.json
+          --commit "$GITHUB_SHA" --toolchain "$(swift --version 2>&1 | head -n 1)"
+          --configuration "macos-15 default-xcode"
+      - name: Upload release conformance evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-evidence-swift-macos-15
+          path: conformance-evidence-swift-macos-15.json
+          if-no-files-found: error
       - name: Verify fresh public SwiftPM consumer
         run: |
           set -euo pipefail
@@ -1260,6 +1365,14 @@ jobs:
             exit 1
           fi
           echo "Extracted Swift release notes ($(wc -l < /tmp/swift-release-notes.md) lines)."
+      - name: Download release conformance evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: conformance-evidence-swift-*
+          merge-multiple: true
+          path: /tmp/conformance-evidence
+      - name: Render the conformance matrix
+        run: python3 tools/render-conformance-matrix.py --flavor swift --evidence-dir /tmp/conformance-evidence --commit "$GITHUB_SHA" --output /tmp/conformance-evidence/conformance-matrix-swift.md
       - name: Create GitHub Release for SwiftPM consumers
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1268,7 +1381,7 @@ jobs:
           version="${tag#swift-v}"
           # Static release notes pointing at the CHANGELOG entry (deliberately
           # not `--generate-notes`, which would depend on prior-release history).
-          gh release create "$tag" \
+          gh release create "$tag" /tmp/conformance-evidence/* \
             --title "Swift v${version} (SwiftPM)" \
             --notes-file /tmp/swift-release-notes.md \
             --target "$GITHUB_SHA"

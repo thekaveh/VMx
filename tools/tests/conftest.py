@@ -66,6 +66,7 @@ def _preload_scripts() -> None:
     _preload("check-conformance-catalog.py", "check_conformance_catalog")
     _preload("check-python-interpreter.py", "check_python_interpreter")
     _preload("check-conformance-execution.py", "check_conformance_execution")
+    _preload("render-conformance-matrix.py", "render_conformance_matrix")
     _preload("check-fixture-contracts.py", "check_fixture_contracts")
     _preload("check-axaml-codebehind.py", "check_axaml_codebehind")
     _preload("check-textual-views.py", "check_textual_views")
