@@ -68,18 +68,18 @@ def test_main_exits_one_on_violation(tmp_path: Path, monkeypatch, capsys) -> Non
     assert "[FAIL]" in capsys.readouterr().err
 
 
-def test_check_flavor_accepts_adapter_exception_for_csharp(tmp_path: Path) -> None:
+def test_check_flavor_rejects_views_adapter_import_for_csharp(tmp_path: Path) -> None:
     cfg = cli.FLAVORS["csharp"]
     base = tmp_path / cfg["root"]
     _write(
         base / "ViewModels" / "Vm.cs",
         """\
-        using NotesShowcase.Views.Adapter;  // allowed adapter exception
+        using NotesShowcase.Views.Adapter;  // no adapter exception for C#
         public class Vm { }
         """,
     )
     violations = cli.check_flavor("csharp", cfg, tmp_path)
-    assert violations == []
+    assert len(violations) == 1
 
 
 # --- Python: relative imports, package-name imports, syntax errors -----------
@@ -171,17 +171,19 @@ def test_csharp_comments_and_strings_do_not_count(tmp_path: Path) -> None:
     assert cli.check_flavor("csharp", cfg, tmp_path) == []
 
 
-def test_csharp_adapter_exception_passes_alias_global_and_qualified(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "body",
+    [
+        "global using NotesShowcase.Views.Adapter;\n",
+        "using T = NotesShowcase.Views.Adapter.ThemeAdapter;\n",
+        "public class Vm { object A = new NotesShowcase.Views.Adapter.ThemeAdapter(); }\n",
+    ],
+    ids=["global-using", "alias", "qualified-name"],
+)
+def test_csharp_views_adapter_reference_is_a_violation(tmp_path: Path, body: str) -> None:
     cfg = cli.FLAVORS["csharp"]
-    _write(
-        tmp_path / cfg["root"] / "ViewModels" / "Vm.cs",
-        """\
-        global using NotesShowcase.Views.Adapter;
-        using B = NotesShowcase.Views.Adapter.BindableVm;
-        public class Vm { object A = new NotesShowcase.Views.Adapter.BindableVm(); }
-        """,
-    )
-    assert cli.check_flavor("csharp", cfg, tmp_path) == []
+    _write(tmp_path / cfg["root"] / "ViewModels" / "Vm.cs", body)
+    assert cli.check_flavor("csharp", cfg, tmp_path)
 
 
 # --- TypeScript: re-exports, dynamic imports, multi-line, comments ----------

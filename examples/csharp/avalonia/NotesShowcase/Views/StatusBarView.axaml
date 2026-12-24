@@ -4,20 +4,19 @@
              x:Class="NotesShowcase.Views.StatusBarView"
              x:DataType="vm:StatusBarVM">
     <!--
-      Bindings target the ``Bindable`` sidecars (BindableDerived<T>) so the
-      slots live-update on every recompute. The raw DerivedProperty<T> on the
-      VM does not raise INPC for ``.Value`` — see Phase 5.a binding gap #3.
+      Bindings target the value properties of the VM. The VM raises
+      PropertyChanged for each one when its derived value changes (ADR-0448).
     -->
     <StackPanel Orientation="Horizontal" Spacing="16">
         <TextBlock Foreground="{StaticResource SubtleTextBrush}"
-                   Text="{Binding NoteCountTextBindable.Value}" />
+                   Text="{Binding NoteCountTextValue}" />
         <TextBlock Foreground="{StaticResource SubtleTextBrush}"
                    Text="·" />
         <TextBlock Foreground="{StaticResource SubtleTextBrush}"
-                   Text="{Binding StarredTextBindable.Value}" />
+                   Text="{Binding StarredTextValue}" />
         <TextBlock Foreground="{StaticResource SubtleTextBrush}"
                    Text="·" />
         <TextBlock Foreground="{StaticResource TextBrush}"
-                   Text="{Binding EditingTextBindable.Value}" />
+                   Text="{Binding EditingTextValue}" />
     </StackPanel>
 </UserControl>

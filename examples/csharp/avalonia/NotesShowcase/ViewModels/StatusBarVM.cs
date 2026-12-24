@@ -5,7 +5,6 @@ using VMx.Components;
 using VMx.Messages;
 using VMx.Properties;
 using VMx.Services;
-using NotesShowcase.Views.Adapter;
 
 namespace NotesShowcase.ViewModels;
 
@@ -40,22 +39,14 @@ public sealed class StatusBarVM : ComponentVMBase
     /// <summary>"Editing: TITLE" / "No selection" — reflects the form's draft state.</summary>
     public DerivedProperty<string> EditingText { get; }
 
-    // Phase 5.a binding gap #3 (parity with Phase 5.b ``bind_derived_property``
-    // and Phase 5.c ``useDerivedProperty``): DerivedProperty does NOT raise
-    // INotifyPropertyChanged for its ``.Value`` getter, so Avalonia's binding
-    // engine cannot observe recomputes through ``{Binding Foo.Value}``. The
-    // ``Bindable*`` parallels below wrap each DP with a ``BindableDerived<T>``
-    // sidecar that raises ``PropertyChanged("Value")`` on every distinct
-    // emission. Views bind ``{Binding NoteCountTextBindable.Value}`` instead.
+    /// <summary>Current <see cref="NoteCountText"/> value for XAML bindings.</summary>
+    public string NoteCountTextValue => NoteCountText.Value;
 
-    /// <summary>INPC-aware sidecar for <see cref="NoteCountText"/>.</summary>
-    public BindableDerived<string> NoteCountTextBindable { get; }
+    /// <summary>Current <see cref="StarredText"/> value for XAML bindings.</summary>
+    public string StarredTextValue => StarredText.Value;
 
-    /// <summary>INPC-aware sidecar for <see cref="StarredText"/>.</summary>
-    public BindableDerived<string> StarredTextBindable { get; }
-
-    /// <summary>INPC-aware sidecar for <see cref="EditingText"/>.</summary>
-    public BindableDerived<string> EditingTextBindable { get; }
+    /// <summary>Current <see cref="EditingText"/> value for XAML bindings.</summary>
+    public string EditingTextValue => EditingText.Value;
 
     private StatusBarVM(
         string name,
@@ -75,9 +66,9 @@ public sealed class StatusBarVM : ComponentVMBase
         _noteFormSubject = new BehaviorSubject<NoteFormVM>(noteForm);
 
         // Re-emit each source whenever its hub publishes a relevant PropertyChanged.
-        // live binding: hub messages can arrive from background
-        // continuations; the subjects feed BindableDerived, which raises
-        // INPC on the caller's thread — marshal to the foreground.
+        // Hub messages can arrive from background continuations, and the value
+        // properties raise PropertyChanged on the thread that recomputes. So the
+        // subjects are fed on the foreground.
         _notesViewSub = notesView.Hub.Messages
             .OfType<PropertyChangedMessage<IComponentVM>>()
             .Where(m => ReferenceEquals(m.Sender, notesView))
@@ -107,9 +98,11 @@ public sealed class StatusBarVM : ComponentVMBase
                 ? $"Editing: {nf.Draft.Title}{(nf.IsDirty ? " *" : string.Empty)}"
                 : "No selection");
 
-        NoteCountTextBindable = new BindableDerived<string>(NoteCountText);
-        StarredTextBindable = new BindableDerived<string>(StarredText);
-        EditingTextBindable = new BindableDerived<string>(EditingText);
+        // DerivedProperty raises no PropertyChanged, so this VM raises it for the
+        // value properties that XAML binds (ADR-0448).
+        Own(NoteCountText.ValueChanged.Subscribe(_ => RaisePropertyChanged(nameof(NoteCountTextValue))));
+        Own(StarredText.ValueChanged.Subscribe(_ => RaisePropertyChanged(nameof(StarredTextValue))));
+        Own(EditingText.ValueChanged.Subscribe(_ => RaisePropertyChanged(nameof(EditingTextValue))));
     }
 
     /// <inheritdoc/>
@@ -117,11 +110,8 @@ public sealed class StatusBarVM : ComponentVMBase
     {
         if (_ownDisposed) { base.Dispose(); return; }
         _ownDisposed = true;
-        // kept in the hook: the bindable and derived texts dispose before the
-        // subjects that feed them complete and dispose, the order the observers rely on.
-        NoteCountTextBindable.Dispose();
-        StarredTextBindable.Dispose();
-        EditingTextBindable.Dispose();
+        // kept in the hook: the derived texts dispose before the subjects that
+        // feed them complete and dispose, the order the observers rely on.
         NoteCountText.Dispose();
         StarredText.Dispose();
         EditingText.Dispose();

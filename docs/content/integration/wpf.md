@@ -24,8 +24,15 @@ only their host-specific rows.
 | -------------------------- | ------------------------------------------------------------------- |
 | `INotifyPropertyChanged`   | `ComponentVMBase.PropertyChanged` (implemented by every VM)         |
 | `ICommand`                 | `RelayCommand` / `RelayCommand<T>` (implements `ICommand`)          |
+| `{Binding XValue}`         | a read-only VM property that returns `DerivedProperty<T>.Value`     |
 | `INotifyCollectionChanged` | `ServicedObservableCollection<T>` or wrap `ObservableList<T>`       |
 | WPF `Dispatcher` thread    | `SynchronizationContextScheduler` created on the UI thread (`host`) |
+
+`DerivedProperty<T>` does not implement `INotifyPropertyChanged`, so do not bind
+its `Value`. Expose the value as a property of the VM, and call
+`RaisePropertyChanged(nameof(XValue))` on each `ValueChanged` (ADR-0448). The
+event is raised on the thread that recomputes, so feed the sources on the
+foreground.
 
 View models take an `IDispatcher` as well. On all three hosts, build it with
 `RxDispatcher.CreateForCurrentContext()` on the UI thread, after the framework

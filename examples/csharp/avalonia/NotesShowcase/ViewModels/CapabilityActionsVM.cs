@@ -7,7 +7,6 @@ using VMx.Commands;
 using VMx.Components;
 using VMx.Properties;
 using VMx.Services;
-using NotesShowcase.Views.Adapter;
 
 namespace NotesShowcase.ViewModels;
 
@@ -36,12 +35,8 @@ public sealed class CapabilityActionsVM : ComponentVMBase
     /// <summary>The projected action list. Recomputes on <see cref="RecomputeActions"/>.</summary>
     public DerivedProperty<IReadOnlyList<ActionVM>> Actions { get; }
 
-    /// <summary>
-    /// INPC-aware sidecar for <see cref="Actions"/> (Phase 5.a binding gap #3).
-    /// Avalonia binds <c>{Binding ActionsBindable.Value}</c> so the action-bar
-    /// repopulates whenever focus changes — see <see cref="BindableDerived{T}"/>.
-    /// </summary>
-    public BindableDerived<IReadOnlyList<ActionVM>> ActionsBindable { get; }
+    /// <summary>Current <see cref="Actions"/> value for XAML bindings.</summary>
+    public IReadOnlyList<ActionVM> ActionsValue => Actions.Value;
 
     /// <summary>Host-driven Add Note command, gated by the selected notebook.</summary>
     public ICommand AddNoteCommand { get; }
@@ -157,7 +152,7 @@ public sealed class CapabilityActionsVM : ComponentVMBase
         _canAddNote = canAddNote;
         _focusSubject = new BehaviorSubject<object?>(focusedGetter());
         Actions = DerivedProperty.From(_focusSubject, Project);
-        ActionsBindable = new BindableDerived<IReadOnlyList<ActionVM>>(Actions);
+        Own(Actions.ValueChanged.Subscribe(_ => RaisePropertyChanged(nameof(ActionsValue))));
         var addNoteCommand = Own(AsyncRelayCommand.Builder()
             .Predicate(_canAddNote)
             .Task(_ => addNoteAction())
@@ -173,7 +168,6 @@ public sealed class CapabilityActionsVM : ComponentVMBase
         _ownDisposed = true;
         // kept in the hook: the derived projections of _focusSubject dispose
         // before the subject completes, the order the observers rely on.
-        ActionsBindable.Dispose();
         Actions.Dispose();
         _focusSubject.OnCompleted();
         _focusSubject.Dispose();

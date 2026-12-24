@@ -1,6 +1,9 @@
 using System.Reactive.Concurrency;
+using System.Reactive.Linq;
 using NotesShowcase.Models;
 using NotesShowcase.ViewModels;
+using VMx.Components;
+using VMx.Messages;
 using VMx.Services;
 using Xunit;
 
@@ -91,39 +94,61 @@ public sealed class StatusBarVMTests
         Assert.Equal(0, emits);
     }
 
-    // ── BindableDerived INPC adapter contract ─────────────────────────────
+    // ── Derived values on the view-model INPC surface ─────────────────────
 
     [Fact]
-    public async Task Bindable_sidecars_raise_PropertyChanged_for_Value_on_recompute()
+    public async Task Value_properties_raise_PropertyChanged_on_recompute()
     {
         var (bar, notes, _, _, _) = Build();
-        var observedCount = new System.Collections.Generic.List<string?>();
-        var observedStarred = new System.Collections.Generic.List<string?>();
-        bar.NoteCountTextBindable.PropertyChanged += (_, e) => observedCount.Add(e.PropertyName);
-        bar.StarredTextBindable.PropertyChanged += (_, e) => observedStarred.Add(e.PropertyName);
+        var observed = new List<string?>();
+        bar.PropertyChanged += (_, e) => observed.Add(e.PropertyName);
 
         await notes.BindToAsync("nb-reviews");
 
-        Assert.NotEmpty(observedCount);
-        Assert.All(observedCount, n => Assert.Equal("Value", n));
-        Assert.NotEmpty(observedStarred);
-        Assert.Equal(bar.NoteCountText.Value, bar.NoteCountTextBindable.Value);
-        Assert.Equal(bar.StarredText.Value, bar.StarredTextBindable.Value);
+        Assert.Contains(nameof(StatusBarVM.NoteCountTextValue), observed);
+        Assert.Contains(nameof(StatusBarVM.StarredTextValue), observed);
+        Assert.Equal(bar.NoteCountText.Value, bar.NoteCountTextValue);
+        Assert.Equal(bar.StarredText.Value, bar.StarredTextValue);
     }
 
     [Fact]
-    public void EditingTextBindable_PropertyChanged_fires_when_form_draft_mutates()
+    public void EditingTextValue_raises_PropertyChanged_when_form_draft_mutates()
     {
         var (bar, _, _, form, _) = Build();
-        var observed = new System.Collections.Generic.List<string?>();
-        bar.EditingTextBindable.PropertyChanged += (_, e) => observed.Add(e.PropertyName);
+        var observed = new List<string?>();
+        bar.PropertyChanged += (_, e) => observed.Add(e.PropertyName);
 
         form.BindTo(new NoteModel(
             "n1", "nb-reviews", "Hello", Array.Empty<string>(), "", false,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow));
         form.Title = "World";
 
-        Assert.NotEmpty(observed);
-        Assert.Equal(bar.EditingText.Value, bar.EditingTextBindable.Value);
+        Assert.Contains(nameof(StatusBarVM.EditingTextValue), observed);
+        Assert.Equal("Editing: World *", bar.EditingTextValue);
+    }
+
+    [Fact]
+    public void Value_properties_are_set_before_the_first_recompute()
+    {
+        var (bar, _, _, _, _) = Build();
+
+        Assert.Equal(bar.NoteCountText.Value, bar.NoteCountTextValue);
+        Assert.Equal(bar.StarredText.Value, bar.StarredTextValue);
+        Assert.Equal(bar.EditingText.Value, bar.EditingTextValue);
+    }
+
+    [Fact]
+    public async Task Value_properties_send_no_hub_message()
+    {
+        var (bar, notes, _, _, _) = Build();
+        var sent = new List<string>();
+        using var subscription = bar.Hub.Messages
+            .OfType<PropertyChangedMessage<IComponentVM>>()
+            .Where(message => ReferenceEquals(message.Sender, bar))
+            .Subscribe(message => sent.Add(message.PropertyName));
+
+        await notes.BindToAsync("nb-reviews");
+
+        Assert.Empty(sent);
     }
 }

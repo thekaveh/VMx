@@ -62,7 +62,7 @@
             <TextBlock VerticalAlignment="Center"
                        MinWidth="80"
                        TextAlignment="Center"
-                       Text="{Binding PageLabelBindable.Value}" />
+                       Text="{Binding PageLabel}" />
             <Button Content="▶"
                     AutomationProperties.Name="Next page"
                     Command="{Binding MoveToNextPageCommand}" />
