@@ -1346,3 +1346,5 @@ v3.30.0 also records that VMx ships no agent or script tool surface over the vie
 v3.30.0 also points awaited, confirmed Save and Delete commands on each item from chapter 06 §7 to an `AsyncRelayCommand` per item; `ModeledCrudCommands` stays synchronous (ADR-0431, #1652). No conformance ID is added.
 
 v3.30.0 also records that `HierarchicalVM` gains no insert or move member; a checked TypeScript recipe reorders siblings and keeps the selection (ADR-0432, #1655). No conformance ID is added.
+
+v3.30.0 also records that `HierarchicalVM` gets no structural batch scope and no membership source; a bulk load goes through the children factory and one `InvalidateChildren` (ADR-0433, #1656). No conformance ID is added.
