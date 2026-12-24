@@ -276,3 +276,36 @@ def test_python_run_commands_assert_one_explicit_environment_context() -> None:
             if "uv " in line and " run " in line and " python " in line:
                 assert line.count("check-python-interpreter.py") == 1, line
                 assert "--venv " in line or "--tool-context" in line, line
+
+
+def test_release_attaches_the_conformance_evidence_of_its_test_job() -> None:
+    # #1715: the test job records each matrix cell; the release job attaches the files and a matrix.
+    release = _workflow("release.yml")
+    test_job = workflow_job(release, "python-test")
+    release_job = workflow_job(release, "python-release-notes")
+    test = "\n".join(run_commands(test_job))
+    commands = "\n".join(run_commands(release_job))
+    name = "conformance-evidence-python-py${{ matrix.python-version }}"
+
+    assert "-m pytest --junitxml=conformance-results.xml -o junit_family=xunit1" in test
+    assert "check-conformance-execution.py --flavor python" in test
+    assert f'--evidence "{name}.json"' in test
+    assert '--commit "$GITHUB_SHA"' in test
+    assert (
+        f"          name: {name}\n          path: langs/python/{name}.json\n"
+        "          if-no-files-found: error\n"
+    ) in test_job
+    assert (
+        "          pattern: conformance-evidence-python-*\n          merge-multiple: true\n"
+        "          path: /tmp/conformance-evidence\n"
+    ) in release_job
+    assert (
+        "render-conformance-matrix.py --flavor python --evidence-dir /tmp/conformance-evidence"
+        ' --commit "$GITHUB_SHA"'
+        " --output /tmp/conformance-evidence/conformance-matrix-python.md"
+    ) in commands
+    assert 'gh release create "$tag" /tmp/conformance-evidence/*' in commands
+    order = ("pattern: conformance-evidence", "render-conformance-matrix.py", "gh release create")
+    assert sorted(order, key=release_job.index) == list(order)
+    for job in (test_job, release_job):
+        assert "id-token: write" not in job

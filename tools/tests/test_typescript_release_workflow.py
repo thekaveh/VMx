@@ -200,3 +200,36 @@ def test_release_notes_follow_public_verification() -> None:
     assert "needs: typescript-verify-published" in jobs
     assert "langs/typescript/CHANGELOG.md" in commands
     assert "--notes-file /tmp/typescript-release-notes.md" in commands
+
+
+def test_release_attaches_the_conformance_evidence_of_its_test_job() -> None:
+    # #1715: the test job records its one cell; the release job attaches the files and a matrix.
+    release = _workflow("release.yml")
+    test_job = workflow_job(release, "typescript-build")
+    release_job = workflow_job(release, "typescript-release-notes")
+    test = "\n".join(run_commands(test_job))
+    commands = "\n".join(run_commands(release_job))
+    name = "conformance-evidence-typescript-node24"
+
+    assert "--reporter=junit --outputFile.junit=conformance-results.xml" in test
+    assert "check-conformance-execution.py --flavor typescript" in test
+    assert f"--evidence {name}.json" in test
+    assert '--commit "$GITHUB_SHA"' in test
+    assert (
+        f"          name: {name}\n          path: langs/typescript/{name}.json\n"
+        "          if-no-files-found: error\n"
+    ) in test_job
+    assert (
+        "          pattern: conformance-evidence-typescript-*\n          merge-multiple: true\n"
+        "          path: /tmp/conformance-evidence\n"
+    ) in release_job
+    assert (
+        "render-conformance-matrix.py --flavor typescript --evidence-dir /tmp/conformance-evidence"
+        ' --commit "$GITHUB_SHA"'
+        " --output /tmp/conformance-evidence/conformance-matrix-typescript.md"
+    ) in commands
+    assert 'gh release create "$tag" /tmp/conformance-evidence/*' in commands
+    order = ("pattern: conformance-evidence", "render-conformance-matrix.py", "gh release create")
+    assert sorted(order, key=release_job.index) == list(order)
+    for job in (test_job, release_job):
+        assert "id-token: write" not in job

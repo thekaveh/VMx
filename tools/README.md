@@ -127,6 +127,7 @@ Cross-cutting scripts that operate across `spec/` and `langs/`.
 - `extract-release-notes.awk` — Extracts one changelog section for a flavor's GitHub Release (Python, TypeScript, React, Rust, Swift).
 - `mypy.ini` — mypy configuration for the type check of `tools/` and `scripts/docs`; the `coverage` job of `conformance.yml` passes it with `--config-file` (#2577).
 - `release-please-labels.py` — Moves a merged Python release PR to `autorelease: tagged` after its GitHub Release (`relabel`), and fails on one left at `autorelease: pending` (`check`).
+- `render-conformance-matrix.py` — Renders a flavor's release conformance evidence as one per-ID Markdown matrix.
 - `render-csharp-release-notes.py` — Renders C# GitHub Release notes from a selected-package manifest.
 - `smoke-npm-consumer.py` — Installs and verifies `@thekaveh/vmx` from a local tarball or the public npm registry.
 - `smoke-nuget-consumer.py` — Builds clean VMx consumers from local packages or the public NuGet feed.

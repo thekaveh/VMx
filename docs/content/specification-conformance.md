@@ -98,6 +98,14 @@ report does not mark XCTest skips, so the check also scans the Swift conformance
 sources. An `XCTSkip` call outside a comment fails the gate: inside a marked test
 it fails that ID, and anywhere else the check names the file and line.
 
+Each flavor's GitHub Release also carries the evidence of its release test job:
+one `conformance-evidence-<flavor>-<cell>.json` file for each matrix cell, and
+`conformance-matrix-<flavor>.md`, a table with one row for each library ID and
+one column for each cell. `tools/render-conformance-matrix.py` writes the table
+and fails unless every cell passed every ID at the tagged commit. Older releases
+carry no such files. A release that a maintainer creates by hand after a failed
+release step ([CONTRIBUTING.md](../../CONTRIBUTING.md) §4.6) has none either.
+
 ## 10.4. How The Repo Enforces It
 
 - Each language flavor carries a conformance suite under its own tree.

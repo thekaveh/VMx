@@ -190,3 +190,35 @@ def test_swift_single_process_runs_name_and_stop_a_hung_case() -> None:
     )
     # The helper's definition and the four COMP-026 deadlock guards.
     assert tests.count("waitForWorkersOrEndTheProcess(") == 1 + 4
+
+
+def test_release_attaches_the_conformance_evidence_of_its_test_job() -> None:
+    # #1715: the test job records its one cell; the release job attaches the files and a matrix.
+    release = _workflow("release.yml")
+    test_job = workflow_job(release, "swift-verify")
+    release_job = workflow_job(release, "swift-release")
+    test = "\n".join(run_commands(test_job))
+    commands = "\n".join(run_commands(release_job))
+    name = "conformance-evidence-swift-macos-15"
+
+    assert "swift test --parallel --xunit-output conformance-results.xml" in test
+    assert "check-conformance-execution.py --flavor swift" in test
+    assert f"--evidence {name}.json" in test
+    assert '--commit "$GITHUB_SHA"' in test
+    assert (
+        f"          name: {name}\n          path: {name}.json\n          if-no-files-found: error\n"
+    ) in test_job
+    assert (
+        "          pattern: conformance-evidence-swift-*\n          merge-multiple: true\n"
+        "          path: /tmp/conformance-evidence\n"
+    ) in release_job
+    assert (
+        "render-conformance-matrix.py --flavor swift --evidence-dir /tmp/conformance-evidence"
+        ' --commit "$GITHUB_SHA"'
+        " --output /tmp/conformance-evidence/conformance-matrix-swift.md"
+    ) in commands
+    assert 'gh release create "$tag" /tmp/conformance-evidence/*' in commands
+    order = ("pattern: conformance-evidence", "render-conformance-matrix.py", "gh release create")
+    assert sorted(order, key=release_job.index) == list(order)
+    for job in (test_job, release_job):
+        assert "id-token: write" not in job
