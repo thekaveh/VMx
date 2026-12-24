@@ -862,6 +862,21 @@ both directions. C# cannot declare variance on a class.
   order, so one stream gives chapter 15 §4.3 without a second copy of the value
   (ADR-0450, #364).
 
+### 2.50 TypeScript ComponentVMBase.type default (deferred source break)
+
+- **C#, Swift and Rust**: the component base reports `ViewModelType.Component`,
+  so a leaf declares no type member. In Rust the value comes from the
+  `ComponentVm` that a struct holds.
+- **Python**: `ComponentVM` and `ComponentVMOf`, the bases of a leaf, report it.
+  `ComponentVMBase`, which is exported as a type bound, keeps `type` abstract.
+- **TypeScript (3.x)**: `type` is an abstract getter, so every `ComponentVMBase`
+  subclass declares it.
+- **TypeScript (4.0)**: a concrete getter returns `ViewModelType.Component`.
+- **Reason**: a concrete getter fails a subclass that declares the getter without
+  `override` under `noImplicitOverride` (TS4114), and a subclass that declares
+  `type` as a property (TS2610). It waits for the TypeScript 4.0 major
+  (ADR-0465, #1654, #2789).
+
 ## 3. Rationale
 
 ADR-0006 already declares the principle; this ADR is its operational catalogue.

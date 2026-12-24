@@ -60,7 +60,8 @@ HierarchicalVM<TModel, TVM>:
 ```
 
 `Model` is the per-node domain model; the recursive-children factory function is
-supplied by the consumer at construction time.
+supplied by the consumer at construction time. A node reports `Type` `Component`
+(chapter 01 §1.3).
 
 Example tree (three levels):
 
@@ -578,3 +579,4 @@ this chapter, and chapter 12 states the behavior of each ID.
 | `HIER-045`                                                             | §3 eager construction uses the child walk (ADR-0258)       |
 | `HIER-046`                                                             | §10.3 subscriber failures (ADR-0191, ADR-0277)             |
 | `HIER-050`, `HIER-051`                                                 | §4.1 reading the materialized tree (ADR-0337)              |
+| `HIER-053`                                                             | §2 shape (chapter 01 §1.3, ADR-0465)                       |

@@ -724,7 +724,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     public IMessageHub Hub => _hub;
 
     /// <inheritdoc/>
-    public abstract ViewModelType Type { get; }
+    public virtual ViewModelType Type => ViewModelType.Component;
 
     // ── IComponentVM: status ────────────────────────────────────────────────
     // Status, IsConstructed and IsCurrent are native nodes of registered

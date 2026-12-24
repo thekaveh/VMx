@@ -9,6 +9,7 @@ import {
   MessageHub,
   NullDispatcher,
   PropertyChangedMessage,
+  ViewModelType,
   type AsyncResourceState,
   type IMessage,
 } from "../../src/index.js";
@@ -1887,4 +1888,18 @@ describe("AsyncResourceVM conformance", () => {
     });
   });
 
+  describe("ARES-022", () => {
+    it("reports the Component view-model type", () => {
+      const vm = new AsyncResourceVM<number>({
+        name: "resource",
+        hub: new MessageHub(),
+        dispatcher: NullDispatcher.INSTANCE,
+        loader: () => Promise.resolve(1),
+      });
+
+      expect(vm.type).toBe(ViewModelType.Component);
+
+      vm.dispose();
+    });
+  });
 });

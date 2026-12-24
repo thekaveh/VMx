@@ -7,8 +7,8 @@ use std::thread;
 use std::time::Duration;
 use vmx::{
     AsyncResourceRetention, AsyncResourceState, AsyncResourceStatus, AsyncResourceVm, CompositeVm,
-    ConstructionStatus, ManualDispatcher, Message, MessageHub, NullDispatcher, TreeNode, VmNode,
-    VmxError, VmxResult,
+    ConstructionStatus, ManualDispatcher, Message, MessageHub, NullDispatcher, TreeNode,
+    ViewModelType, VmNode, VmxError, VmxResult,
 };
 
 type ResultChannel = (Sender<VmxResult<i32>>, Receiver<VmxResult<i32>>);
@@ -2264,4 +2264,12 @@ fn async_resource_value_or_follows_the_state_shape() {
     assert_eq!(read(error(None)), Some("fallback"));
     assert_eq!(read(error(Some(Some("kept")))), Some("kept"));
     assert_eq!(read(error(Some(None))), None);
+}
+
+/// ARES-022 — An async resource reports the Component view-model type
+#[test]
+fn an_async_resource_reports_the_component_view_model_type() {
+    let vm = AsyncResourceVm::new("resource", |_| Ok::<_, VmxError>(1));
+    assert_eq!(vm.view_model_type(), ViewModelType::Component);
+    vm.dispose().unwrap();
 }

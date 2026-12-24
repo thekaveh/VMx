@@ -1047,7 +1047,6 @@ VMx.State.DiscriminatorVM<TKey>.ModalDepth.get -> int
 VMx.State.DiscriminatorVM<TKey>.ModalOpen(TKey modalKey) -> void
 VMx.State.DiscriminatorVM<TKey>.SetActiveKey(TKey key) -> void
 VMx.Tree.Tree
-abstract VMx.Components.ComponentVMBase.Type.get -> VMx.Components.ViewModelType
 override VMx.Aggregates.AggregateVM1<VM1>.Dispose() -> void
 override VMx.Aggregates.AggregateVM1<VM1>.Type.get -> VMx.Components.ViewModelType
 override VMx.Aggregates.AggregateVM2<VM1, VM2>.Dispose() -> void
@@ -1205,6 +1204,7 @@ virtual VMx.Components.ComponentVMBase.Dispose() -> void
 virtual VMx.Components.ComponentVMBase.OnConstruct() -> void
 virtual VMx.Components.ComponentVMBase.OnDestruct() -> void
 virtual VMx.Components.ComponentVMBase.OnDispose() -> void
+virtual VMx.Components.ComponentVMBase.Type.get -> VMx.Components.ViewModelType
 virtual VMx.Composites.CompositeVMBase<VM>.PopulateChildren() -> void
 virtual VMx.Composites.FilteredCompositeVM<VM>.OrderedVisible() -> System.Collections.Generic.IReadOnlyList<VM!>!
 virtual VMx.Forwarding.ForwardingComponentVM<M>.CanConstruct() -> bool

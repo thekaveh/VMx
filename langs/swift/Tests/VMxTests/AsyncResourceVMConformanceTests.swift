@@ -1746,4 +1746,11 @@ class AsyncResourceVMConformanceTests: XCTestCase {
         }
     }
 
+    /// ARES-022 — An async resource reports the component view-model type.
+    func testAres022ReportsTheComponentType() {
+        let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(loader: { 1 })
+        XCTAssertEqual(vm.type, .component)
+        vm.dispose()
+    }
+
 }

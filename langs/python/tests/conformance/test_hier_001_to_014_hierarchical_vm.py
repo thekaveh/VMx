@@ -12,6 +12,7 @@ import pytest
 from vmx.capabilities.expandable_state import ExpandableState
 from vmx.capabilities.expansion import IExpandable
 from vmx.commands.modeled_crud_commands import ModeledCrudCommands
+from vmx.components.protocols import ViewModelType
 from vmx.hierarchical import HierarchicalVM
 from vmx.messages import TreeStructureChange, TreeStructureChangedMessage
 from vmx.messages.property_changed import PropertyChangedMessage
@@ -823,3 +824,15 @@ def test_hier_049_add_case_with_the_child_on_a_second_hub() -> None:
     _apply_structure(mirror, structure)
     assert mirror == [n.name for n in root.children]
     assert len(parents) == 2, "two structural calls, each with one Parent message"
+
+
+# ---------------------------------------------------------------------------
+# HIER-053 — A node reports the Component view-model type
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("HIER-053")
+def test_hier_053_a_node_class_without_a_type_reports_component() -> None:
+    """HIER-053: a node whose class declares no type reports COMPONENT."""
+    assert "type" not in vars(MyNode)
+    assert leaf_node().type is ViewModelType.COMPONENT

@@ -41,6 +41,8 @@ binding property. Every effective visible transition publishes exactly one
 ordinary component property-change pair for that property. There is no second
 resource event or mutable status/value/error channel.
 
+An `AsyncResourceVM` reports `Type` `Component` (chapter 01 §1.3).
+
 `ValueOr(fallback)` returns the value when the snapshot carries one (`Ready`, or a retained value
 in `Loading` or `Error`) and `fallback` otherwise. Presence follows the snapshot's shape, not the
 value: a carried value that is the host's null value is returned. It is a pure function of one
@@ -299,3 +301,4 @@ this chapter, and chapter 12 states the behavior of each ID.
 | `ARES-018`, `ARES-019`             | §3 construction, §8 previous-value policy, §9 optional value ownership    |
 | `ARES-020`                         | §2 value-or accessor                                                      |
 | `ARES-021`                         | §4 reset intent, §6 latest-start-wins                                     |
+| `ARES-022`                         | §2 state (chapter 01 §1.3, ADR-0465)                                      |

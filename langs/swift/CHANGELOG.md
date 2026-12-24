@@ -148,6 +148,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `CMDD-020` conformance test: the composite runs its children in order; a Swift child cannot throw (ADR-0269).
 
+- `HIER-053` and `ARES-022` conformance tests: a `HierarchicalVM` node and an `AsyncResourceVM` report `ViewModelType.component` (ADR-0465, #1654). No source change: Swift already reported it.
+
 - `ARES-021` conformance test: a `reset()` whose cleanup callback starts a load publishes one `state` change, the load's own (ADR-0410, #2747).
 
 - `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).

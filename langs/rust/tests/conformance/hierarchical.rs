@@ -5,7 +5,7 @@ use std::time::Duration;
 use vmx::{
     walk_expanded, Command, CompositeVm, ConstructionStatus, ExpandableState, HierarchicalVm,
     Message, MessageHub, ModeledCrudCommands, NullDispatcher, Reconstructable, SearchableState,
-    TreeStructureChange, VmNode, VmxError,
+    TreeStructureChange, ViewModelType, VmNode, VmxError,
 };
 
 fn leaf(name: &str) -> HierarchicalVm<String> {
@@ -2225,4 +2225,10 @@ fn node_reconstruct_command_is_disabled_once_the_node_is_gone() {
     };
 
     assert!(!command.can_execute());
+}
+
+/// HIER-053 — A node reports the Component view-model type
+#[test]
+fn a_tree_node_reports_the_component_view_model_type() {
+    assert_eq!(leaf("node").view_model_type(), ViewModelType::Component);
 }

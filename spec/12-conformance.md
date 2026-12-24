@@ -5888,6 +5888,14 @@ ones included, and neither read throws
 
 > Exemptions: Rust structural.
 
+### HIER-053 — A node reports the Component view-model type
+
+**Given** a `HierarchicalVM` node whose class declares no `Type`
+**When** its `Type` is read
+**Then** it is `Component`
+
+> Spec: `18-hierarchical-vm.md` §2, ADR-0465.
+
 ## 26. DIA — IDialogService (chapter 19) — spec v2.1
 
 ### DIA-001 — `PickFileToOpen` contract
@@ -7596,6 +7604,14 @@ that load's change
 **When** `Reset` is called
 **Then** the counter holds exactly one `State` change since the call
 **And** `State` is `Loading`
+
+### ARES-022 — An async resource reports the Component view-model type
+
+**Given** an async resource VM
+**When** its `Type` is read
+**Then** it is `Component`
+
+> Spec: `23-async-resource-vm.md` §2, ADR-0465.
 
 ______________________________________________________________________
 
