@@ -342,9 +342,10 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
     /// if they are for the latest request. A failed load leaves the previous
     /// notes in place and sets `notesLoadStatus` to `.error`.
     ///
-    /// With `ImmediateDispatcher` (used in tests) the foreground marshal runs
-    /// inline, so `await bindTo(notebookId:)` returns only after `replaceItems`
-    /// has finished — same deterministic guarantee as C#'s `ImmediateScheduler`.
+    /// It returns only after `replaceItems` has finished. Binds that overlap need
+    /// a dispatcher with one foreground thread, as an app has.
+    /// `ImmediateDispatcher` runs foreground work on the calling thread, so two
+    /// binds could change the notes at once, which the list refuses (#3035).
     public func bindTo(notebookId: String) async {
         await runOnForeground { [weak self] in
             self?._requestedNotebookId = notebookId

@@ -8,7 +8,9 @@ import VMx
 //
 // Determinism strategy:
 //   • Repo delays are zero except where a test proves awaited completion.
-//   • ImmediateDispatcher.shared → scheduleForeground runs inline.
+//   • MainThreadDispatcher → foreground work runs on the main thread, where the
+//     tests run too, so a fire-and-forget Task never changes a view-model while
+//     a test does.
 //   • `waitUntil` drains the few intentionally fire-and-forget observation Tasks
 //     by yielding until the condition holds or a retry cap is hit.
 //
@@ -18,35 +20,43 @@ import XCTest
 
 // MARK: - Test dispatcher
 
-/// Runs foreground work inline like `ImmediateDispatcher`. A test can queue
-/// one action that runs right after the `count`-th next foreground work item,
-/// before the code that scheduled that item resumes.
+/// Runs foreground work on the main thread and returns after it. A test can
+/// queue one action that runs right after the `count`-th next foreground work
+/// item, before the code that scheduled that item resumes. Only the main thread
+/// reads and writes the stored state.
 private final class InterleavingDispatcher: Dispatcher, @unchecked Sendable {
-    private let lock = NSLock()
     private var remaining = 0
     private var pending: (() -> Void)?
 
+    @MainActor
     func afterForeground(count: Int, _ action: @escaping () -> Void) {
-        lock.withLock {
-            remaining = count
-            pending = action
-        }
+        remaining = count
+        pending = action
     }
 
     func scheduleForeground(_ work: @escaping () -> Void) {
-        let action = lock.withLock { () -> (() -> Void)? in
-            guard pending != nil else { return nil }
-            remaining -= 1
-            guard remaining == 0 else { return nil }
-            defer { pending = nil }
-            return pending
+        if Thread.isMainThread {
+            run(work)
+        } else {
+            DispatchQueue.main.sync { run(work) }
         }
-        work()
-        action?()
     }
 
     func scheduleBackground(_ work: @escaping () -> Void) {
         work()
+    }
+
+    private func run(_ work: () -> Void) {
+        var action: (() -> Void)?
+        if pending != nil {
+            remaining -= 1
+            if remaining == 0 {
+                action = pending
+                pending = nil
+            }
+        }
+        work()
+        action?()
     }
 }
 
@@ -216,6 +226,7 @@ private final class ConstructFailingThemeVM: ThemeVM {
 
 // MARK: - WorkspaceVMTests
 
+@MainActor
 final class WorkspaceVMTests: XCTestCase {
 
     // MARK: - Helpers
@@ -235,7 +246,7 @@ final class WorkspaceVMTests: XCTestCase {
             addNotebookDelay: addNotebookDelay,
             exportDelay: 0
         )
-        var b = WorkspaceVM.builder().repository(repo)
+        var b = WorkspaceVM.mainThreadBuilder().repository(repo)
         if let ds = dialogService { b = b.dialogService(ds) }
         if let tf = themeFactory { b = b.themeFactory(tf) }
         return try b.build()
@@ -297,6 +308,30 @@ final class WorkspaceVMTests: XCTestCase {
 
     // MARK: - Notebook selection rebinds notes view
 
+    /// #3035: selecting a notebook starts a Task that loads its notes. The Task
+    /// installs them on the main thread, so no test can change the list meanwhile.
+    func testSelectingAnotherNotebook_installsItsNotesOnTheMainThread() async throws {
+        let ws = try buildWorkspace()
+        try await ws.constructAsync()
+        defer { ws.dispose() }
+        let other = try XCTUnwrap(
+            ws.notebooksRoot.roots.first { $0.model.id != ws.notesView.boundNotebookId })
+        var changes = 0
+        var changesOffMain = 0
+        let subscription = ws.notesView.inner.collectionChanged.sink { _ in
+            changes += 1
+            if !Thread.isMainThread { changesOffMain += 1 }
+        }
+        defer { subscription.cancel() }
+
+        ws.notebooksRoot.current = other
+        await waitUntil { ws.notesView.boundNotebookId == other.model.id }
+
+        XCTAssertEqual(other.model.id, ws.notesView.boundNotebookId)
+        XCTAssertGreaterThan(changes, 0)
+        XCTAssertEqual(0, changesOffMain)
+    }
+
     func testSelectingAnotherNotebook_rebindsNotesView() async throws {
         let ws = try buildWorkspace()
         try await ws.constructAsync()
@@ -325,7 +360,7 @@ final class WorkspaceVMTests: XCTestCase {
 
     func testFailedNotebookBind_staysSelectable_andLoadsOnReselect() async throws {
         let repo = FlakyNotesRepository()
-        let ws = try WorkspaceVM.builder().repository(repo).build()
+        let ws = try WorkspaceVM.mainThreadBuilder().repository(repo).build()
         try await ws.constructAsync()
         defer { ws.dispose() }
 
@@ -494,7 +529,7 @@ final class WorkspaceVMTests: XCTestCase {
             loadNotesDelay: 0,
             saveNoteDelay: 0
         )
-        let ws = try WorkspaceVM.builder().repository(repo).build()
+        let ws = try WorkspaceVM.mainThreadBuilder().repository(repo).build()
         try await ws.constructAsync()
         defer { ws.dispose() }
 
@@ -514,7 +549,7 @@ final class WorkspaceVMTests: XCTestCase {
             loadNotesDelay: 0,
             saveNoteDelay: 0
         )
-        let ws = try WorkspaceVM.builder().repository(repo).build()
+        let ws = try WorkspaceVM.mainThreadBuilder().repository(repo).build()
         try await ws.constructAsync()
         defer { ws.dispose() }
 
@@ -529,7 +564,7 @@ final class WorkspaceVMTests: XCTestCase {
             loadNotesDelay: 0,
             saveNoteDelay: 0
         )
-        let ws = try WorkspaceVM.builder().repository(repo).build()
+        let ws = try WorkspaceVM.mainThreadBuilder().repository(repo).build()
         try await ws.constructAsync()
         defer { ws.dispose() }
 
@@ -616,7 +651,7 @@ final class WorkspaceVMTests: XCTestCase {
     }
 
     private func buildPolicyFixture(
-        dispatcher: Dispatcher = ImmediateDispatcher.shared
+        dispatcher: Dispatcher = MainThreadDispatcher()
     ) async throws -> PolicyFixture {
         let repo = CountingRepository(
             InMemoryNoteRepository(
@@ -654,7 +689,6 @@ final class WorkspaceVMTests: XCTestCase {
 
     /// ADR-0201 §2.1 — a search that hides the current note keeps it current
     /// and keeps the editor draft; clearing the search shows the note again.
-    @MainActor
     func testHidingTheSelectedNote_keepsCurrentAndTheDraft() async throws {
         let f = try await buildPolicyFixture()
         defer {
@@ -903,7 +937,7 @@ final class WorkspaceVMTests: XCTestCase {
     func testExportCommand_writesWorkspaceThroughDialogPath() async throws {
         let path = (NSTemporaryDirectory() as NSString)
             .appendingPathComponent("vmx-export-\(UUID().uuidString).json")
-        let ws = try WorkspaceVM.builder()
+        let ws = try WorkspaceVM.mainThreadBuilder()
             .repository(
                 InMemoryNoteRepository(
                     seed: SeedData.build(),
@@ -938,7 +972,7 @@ final class WorkspaceVMTests: XCTestCase {
         notificationHub.pending
             .sink { [recorder] snapshot in recorder.record(snapshot) }
             .store(in: &recorder.cancellables)
-        let ws = try WorkspaceVM.builder()
+        let ws = try WorkspaceVM.mainThreadBuilder()
             .repository(
                 InMemoryNoteRepository(
                     seed: SeedData.build(),
@@ -981,7 +1015,7 @@ final class WorkspaceVMTests: XCTestCase {
                 saveNoteDelay: 0,
                 exportDelay: 0
             ))
-        let ws = try WorkspaceVM.builder()
+        let ws = try WorkspaceVM.mainThreadBuilder()
             .repository(repo)
             .dialogService(SaveDialogService(path: nil))
             .notificationHub(notificationHub)
@@ -1007,7 +1041,8 @@ final class WorkspaceVMTests: XCTestCase {
         over repository: any NoteRepository
     ) throws -> (WorkspaceVM, () -> [VMx.Notification], AnyCancellable) {
         let hub = NotificationHub()
-        let ws = try WorkspaceVM.builder().repository(repository).notificationHub(hub).build()
+        let ws = try WorkspaceVM.mainThreadBuilder()
+            .repository(repository).notificationHub(hub).build()
         var pending: [VMx.Notification] = []
         let sub = hub.pending.sink { pending = $0 }
         return (ws, { pending }, sub)
@@ -1076,7 +1111,7 @@ final class WorkspaceVMTests: XCTestCase {
             loadNotesDelay: 0,
             saveNoteDelay: 0
         )
-        let ws = try WorkspaceVM.builder().repository(repo).build()
+        let ws = try WorkspaceVM.mainThreadBuilder().repository(repo).build()
         // No crash when built with only the required field.
         XCTAssertNotNil(ws)
         ws.dispose()

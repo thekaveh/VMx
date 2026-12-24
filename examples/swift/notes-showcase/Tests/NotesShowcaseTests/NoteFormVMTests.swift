@@ -186,6 +186,7 @@ private final class SavedRecorder: @unchecked Sendable {
 
 // MARK: - NoteFormVMTests
 
+@MainActor
 final class NoteFormVMTests: XCTestCase {
 
     // MARK: - Helpers
@@ -436,7 +437,7 @@ final class NoteFormVMTests: XCTestCase {
     private func renameAndReturnMidSave(
         _ repo: PendingSaveRepository
     ) async throws -> (WorkspaceVM, NoteVM, Task<Void, Error>) {
-        let ws = try WorkspaceVM.builder().repository(repo).build()
+        let ws = try WorkspaceVM.mainThreadBuilder().repository(repo).build()
         try await ws.constructAsync()
         let note = try XCTUnwrap(
             ws.notesView.visibleItems.first { $0.model.title == "Standup notes" })
@@ -495,7 +496,7 @@ final class NoteFormVMTests: XCTestCase {
 
     func testAnOlderSaveThatSettlesLast_keepsTheNewerValues() async throws {
         let repo = WriteFirstRepository()
-        let ws = try WorkspaceVM.builder().repository(repo).build()
+        let ws = try WorkspaceVM.mainThreadBuilder().repository(repo).build()
         try await ws.constructAsync()
         defer { ws.dispose() }
         let note = try XCTUnwrap(ws.notesView.visibleItems.first)
@@ -552,7 +553,7 @@ final class NoteFormVMTests: XCTestCase {
     private func assertAnOlderSaveShowsWhenTheNewerSaveFails(olderSettlesFirst: Bool) async throws {
         let repo = WriteFirstRepository()
         await repo.fail(1)
-        let ws = try WorkspaceVM.builder().repository(repo).build()
+        let ws = try WorkspaceVM.mainThreadBuilder().repository(repo).build()
         try await ws.constructAsync()
         defer { ws.dispose() }
         let note = try XCTUnwrap(ws.notesView.visibleItems.first)
