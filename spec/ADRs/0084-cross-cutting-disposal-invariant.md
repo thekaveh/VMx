@@ -1,6 +1,6 @@
 # ADR 0084 — Make disposal a cross-cutting idempotency invariant
 
-**Status:** Accepted (2026-07-10)
+**Status:** Accepted (2026-07-10; clarified by ADR-0466)
 **Spec version:** introduced in 3.4.0
 
 ## 1. Context
