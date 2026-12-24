@@ -462,6 +462,14 @@ TreeSelection<TVM>:                     # constructed on a root node
 Swift's `select(_:)` throws (ADR-0053), and Rust's `select` returns a
 `VmxResult<()>`.
 
+A `TreeSelection` has exactly one root; there is no forest scope (ADR-0447). A
+consumer that needs one current node across several top-level nodes adds them as
+children of one hidden root node and constructs the helper on that root. Its
+owning VM refuses the hidden root as a current value and lists the children of the
+hidden root as its roots. `Path` and `Depth` of each node then count the hidden
+root. When the top-level nodes cannot share a parent, the consumer composes one
+helper per root and calls `Clear()` on the others when one of them selects.
+
 ### 10.1 Members of the selectable tree
 
 `CanSelect(node)` is true iff all of these hold:

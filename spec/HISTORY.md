@@ -1374,3 +1374,5 @@ v3.30.0 also makes each `FileFilter.extensions` element a wildcard pattern such 
 v3.30.0 also records that an aggregate slot factory returns a new instance on every construct, and that VMx adds no held-member aggregate path (ADR-0445, #1904). No behavior changes, and no conformance ID is added.
 
 v3.30.0 also records that conformance clauses stay reviewer-checked: the pull-request template asks for a test that asserts each new or changed `**Then**` or `**And**` clause in every flavor, and the gates stay at the level of IDs (ADR-0446, #1970). No conformance ID is added.
+
+v3.30.0 also records that `TreeSelection` keeps one root; several top-level nodes share a hidden root node (ADR-0447, #2283). No conformance ID is added.
