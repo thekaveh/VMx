@@ -116,6 +116,40 @@ describe("NoteVM", () => {
     expect(messages.length).toBe(0);
   });
 
+  it("a nested assignment from a model subscriber publishes each change once", () => {
+    const { vm, hub } = makeVM();
+    const names: string[] = [];
+    let nested = false;
+    hub.messages.subscribe((m) => {
+      if (!(m instanceof PropertyChangedMessage)) return;
+      names.push(m.propertyName);
+      if (m.propertyName !== "model" || nested) return;
+      nested = true;
+      vm.model = { ...vm.model, body: "trimmed" };
+    });
+
+    vm.model = model({ title: "Updated", starred: true });
+
+    expect(vm.title).toBe("Updated");
+    expect(vm.body).toBe("trimmed");
+    expect(names).toEqual(["model", "model", "title", "starred"]);
+  });
+
+  it("after dispose, a model assignment is ignored", () => {
+    const { vm, hub } = makeVM();
+    const before = vm.model;
+    vm.dispose();
+    const messages: PropertyChangedMessage<unknown>[] = [];
+    hub.messages.subscribe((m) => {
+      if (m instanceof PropertyChangedMessage) messages.push(m);
+    });
+
+    vm.model = model({ title: "Updated", starred: true });
+
+    expect(vm.model).toBe(before);
+    expect(messages).toEqual([]);
+  });
+
   it("close / save / delete are no-ops when no host callback is wired", () => {
     const { vm } = makeVM();
     expect(() => vm.closeCommand.execute()).not.toThrow();

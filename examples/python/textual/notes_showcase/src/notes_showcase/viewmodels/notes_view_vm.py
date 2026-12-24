@@ -226,10 +226,6 @@ class NotesViewVM(
 
     # ── Convenience hub accessor ───────────────────────────────────────────
     @property
-    def hub(self) -> MessageHubProto[Message]:
-        return self._hub
-
-    @property
     def inner(self) -> CompositeVM[NoteVM]:
         return self._inner
 

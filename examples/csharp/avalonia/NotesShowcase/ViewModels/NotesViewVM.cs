@@ -82,9 +82,6 @@ public sealed class NotesViewVM
     /// <inheritdoc/>
     public override ViewModelType Type => ViewModelType.Component;
 
-    /// <summary>Public hub accessor.</summary>
-    public new IMessageHub Hub => base.Hub;
-
     /// <summary>The inner composite storing all loaded notes (unfiltered).</summary>
     public CompositeVM<NoteVM> Inner => _inner;
 

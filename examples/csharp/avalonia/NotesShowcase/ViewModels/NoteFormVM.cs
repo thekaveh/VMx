@@ -68,9 +68,6 @@ public sealed class NoteFormVM : ComponentVMBase, IReconstructable
     /// <inheritdoc/>
     public override ViewModelType Type => ViewModelType.Component;
 
-    /// <summary>Public hub accessor.</summary>
-    public new IMessageHub Hub => base.Hub;
-
     /// <summary>True once a note is bound (form constructed).</summary>
     public bool HasBoundNote => _form is not null;
 

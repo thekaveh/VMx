@@ -80,10 +80,6 @@ class CapabilityActionsVM(ComponentVM):
 
     # ── Public surface ─────────────────────────────────────────────────────
     @property
-    def hub(self) -> MessageHubProto[Message]:
-        return self._hub
-
-    @property
     def focused_vm(self) -> object | None:
         return self._focused_getter()
 

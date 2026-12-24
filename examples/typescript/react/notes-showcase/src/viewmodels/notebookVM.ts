@@ -26,7 +26,6 @@ export type NotebookChildrenFactory = (parent: NotebookVM) => Iterable<NotebookV
 
 export class NotebookVM extends HierarchicalVM<NotebookModel, NotebookVM> {
   readonly #expansion: ExpandableState;
-  #model: NotebookModel;
 
   constructor(opts: {
     name: string;
@@ -45,7 +44,6 @@ export class NotebookVM extends HierarchicalVM<NotebookModel, NotebookVM> {
       model: opts.model,
       childrenFactory: opts.childrenFactory,
     });
-    this.#model = opts.model;
     this.#expansion = this.own(new ExpandableState(opts.initiallyExpanded));
     declareCapabilities(
       this,
@@ -57,29 +55,9 @@ export class NotebookVM extends HierarchicalVM<NotebookModel, NotebookVM> {
     );
   }
 
-  /** Public hub accessor — see C# `NotebookVM.Hub` for the rationale. */
-  get hub(): IMessageHub {
-    return this._hub;
-  }
-
-  /**
-   * Current notebook model. Equality-guarded setter emits hub messages. It
-   * overrides the read-only `HierarchicalVM.model` so a rename stays local.
-   */
-  override get model(): NotebookModel {
-    return this.#model;
-  }
-
-  override set model(value: NotebookModel) {
-    if (this.#model === value) return;
-    this.#model = value;
-    this._notifyPropertyChanged("model");
-    this._notifyPropertyChanged("notebookName");
-  }
-
   /** Notebook display name (proxy on `model`). */
   get notebookName(): string {
-    return this.#model.name;
+    return this.model.name;
   }
 
   // ── IExpandable / ICollapsible / IExpansionTogglable ──────────────────────

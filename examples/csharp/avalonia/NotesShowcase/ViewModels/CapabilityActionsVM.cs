@@ -29,9 +29,6 @@ public sealed class CapabilityActionsVM : ComponentVMBase
     /// <inheritdoc/>
     public override ViewModelType Type => ViewModelType.Component;
 
-    /// <summary>Public hub accessor.</summary>
-    public new IMessageHub Hub => base.Hub;
-
     /// <summary>The projected action list. Recomputes on <see cref="RecomputeActions"/>.</summary>
     public DerivedProperty<IReadOnlyList<ActionVM>> Actions { get; }
 

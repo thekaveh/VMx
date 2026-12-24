@@ -207,10 +207,6 @@ class NoteFormVM(ComponentVM, IReconstructable):
         self._on_saved: _Subject[NoteModel] = _Subject()
 
     # ── Convenience hub accessor ───────────────────────────────────────────
-    @property
-    def hub(self) -> MessageHubProto[Message]:
-        return self._hub
-
     # ── Bound state ────────────────────────────────────────────────────────
     @property
     def has_bound_note(self) -> bool:

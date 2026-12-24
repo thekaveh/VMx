@@ -203,10 +203,6 @@ export class NotesViewVM extends ComponentVMBase {
     return ViewModelType.Component;
   }
 
-  get hub(): IMessageHub {
-    return this._hub;
-  }
-
   get inner(): readonly NoteVM[] {
     return this.#inner.snapshot();
   }

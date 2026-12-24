@@ -60,10 +60,6 @@ export class NotificationsVM extends ComponentVMBase {
     return ViewModelType.Component;
   }
 
-  get hub(): IMessageHub {
-    return this._hub;
-  }
-
   /** Bounded list of currently-rendered notifications. */
   get visible(): readonly NotificationVM[] {
     return this.#visible;

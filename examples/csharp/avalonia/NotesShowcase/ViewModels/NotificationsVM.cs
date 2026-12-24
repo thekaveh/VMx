@@ -37,9 +37,6 @@ public sealed class NotificationsVM : ComponentVMBase
     /// <inheritdoc/>
     public override ViewModelType Type => ViewModelType.Component;
 
-    /// <summary>Public hub accessor.</summary>
-    public new IMessageHub Hub => base.Hub;
-
     /// <summary>Bounded list of currently-rendered notifications (oldest first).</summary>
     public ObservableCollection<NotificationVM> Visible => _visible;
 
