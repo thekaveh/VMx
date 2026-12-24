@@ -102,6 +102,204 @@ PACKAGE_README_SOURCES = (
     Path("langs/csharp/packaging/VMx.Notifications/README.md"),
     Path("langs/csharp/packaging/VMx.Extensions.DependencyInjection/README.md"),
 )
+# The manifest that holds the source version of each package, and the pattern that
+# reads it. docs/versions.yaml holds the published versions (CONTRIBUTING.md §4.7).
+VERSION_SOURCES = {
+    "python": ("langs/python/src/vmx/__about__.py", r'^__version__ = "([^"]+)"'),
+    "csharp": ("langs/csharp/src/VMx/VMx.csproj", r"<Version>([^<]+)</Version>"),
+    "csharp-notifications": (
+        "langs/csharp/src/VMx.Notifications/VMx.Notifications.csproj",
+        r"<Version>([^<]+)</Version>",
+    ),
+    "csharp-dependency-injection": (
+        "langs/csharp/src/VMx.Extensions.DependencyInjection/"
+        "VMx.Extensions.DependencyInjection.csproj",
+        r"<Version>([^<]+)</Version>",
+    ),
+    "typescript": ("langs/typescript/package.json", r'^  "version": "([^"]+)"'),
+    "swift": ("langs/swift/Sources/VMx/Version.swift", r'static let current = "([^"]+)"'),
+    "rust": ("langs/rust/Cargo.toml", r'^version = "([^"]+)"'),
+    "react": ("packages/react/package.json", r'^  "version": "([^"]+)"'),
+}
+PUBLISHED_VERSIONS = "docs/versions.yaml"
+VERSION_RE = re.compile(r"\d+\.\d+\.\d+(?:[-+.]?[0-9A-Za-z])*")
+# Every hand-written copy of a current package version: the page, a pattern with one
+# group per version, and the key of each group. A pattern matches the page text with
+# each run of whitespace read as one space, and it must match exactly once. A line that
+# records a past check or states a requirement is not a copy and has no row.
+VERSION_COPIES = (
+    ("README.md", r'thekaveh/VMx\.git", from: "(\S+)"', ("published.swift",)),
+    (
+        "docs/content/flavors/rust.md",
+        r"Version: `vmx-rs` (\S+) implements",
+        ("source.rust",),
+    ),
+    (
+        "docs/content/flavors/swift.md",
+        r"Current source: Swift (\S+) implementing",
+        ("source.swift",),
+    ),
+    (
+        "docs/content/flavors/typescript.md",
+        r"Current source: TypeScript (\S+) implementing",
+        ("source.typescript",),
+    ),
+    (
+        "docs/content/getting-started/python.md",
+        r"PyPI provides `vmx` (\S+)\. ",
+        ("published.python",),
+    ),
+    (
+        "docs/content/getting-started/rust.md",
+        r"Rust source line v(\S+) declares",
+        ("source.rust",),
+    ),
+    (
+        "docs/content/getting-started/swift.md",
+        r"Swift source line (\S+) covers",
+        ("source.swift",),
+    ),
+    (
+        "docs/content/getting-started/swift.md",
+        r"The SwiftPM tag (\S+) implements",
+        ("published.swift",),
+    ),
+    (
+        "docs/content/getting-started/upgrading-typescript.md",
+        r"\| `@thekaveh/vmx` \| (\S+) \| Published on npm",
+        ("published.typescript",),
+    ),
+    (
+        "docs/content/getting-started/upgrading-typescript.md",
+        r"\| `@thekaveh/vmx-react` \| (\S+) \| Published on npm",
+        ("published.react",),
+    ),
+    (
+        "docs/content/installation.md",
+        r"Pin `vmx==(\S+)` to reproduce",
+        ("published.python",),
+    ),
+    (
+        "docs/content/installation.md",
+        r'thekaveh/VMx\.git", from: "(\S+)"',
+        ("published.swift",),
+    ),
+    (
+        "docs/content/installation.md",
+        r"SwiftPM resolves the tag `v(\S+)`, which implements spec \S+ "
+        r"The matching `swift-v(\S+)` GitHub Release",
+        ("published.swift", "published.swift"),
+    ),
+    (
+        "docs/content/integration/react.md",
+        r"Version (\S+) is published on npm",
+        ("published.react",),
+    ),
+    (
+        "docs/content/integration/react.md",
+        r"describes the unreleased `@thekaveh/vmx-react` (\S+) source line\. npm serves (\S+), so",
+        ("source.react", "published.react"),
+    ),
+    (
+        "docs/content/integration/react.md",
+        r"not yet on npm; (\S+) does not contain ADR-0213",
+        ("published.typescript",),
+    ),
+    (
+        "docs/content/primitives/services-messages-dispatching.md",
+        r"PyPI (\S+) does not include this operation-loop behavior",
+        ("published.python",),
+    ),
+    ("langs/csharp/README.md", r"\*\*v(\S+)\*\* — implements spec", ("source.csharp",)),
+    (
+        "langs/csharp/README.md",
+        r"`VMx\.Extensions\.DependencyInjection` (\S+) adds",
+        ("source.csharp-dependency-injection",),
+    ),
+    (
+        "langs/csharp/README.md",
+        r"`VMx\.Notifications` (\S+) adds",
+        ("source.csharp-notifications",),
+    ),
+    (
+        "langs/csharp/README.md",
+        r"depends on `VMx` >= (\S+)\. `VMx\.Notifications` depends on `VMx` `\[(\S+), ",
+        ("source.csharp", "source.csharp"),
+    ),
+    ("langs/csharp/README.md", r"source tree implements v(\S+)\. ", ("source.csharp",)),
+    ("langs/python/README.md", r"\*\*v(\S+)\*\* — implements spec", ("source.python",)),
+    ("langs/python/README.md", r"PyPI serves `vmx` (\S+), which", ("published.python",)),
+    ("langs/python/README.md", r"the unpublished (\S+) line", ("source.python",)),
+    ("langs/python/README.md", r"`TreeSelection`, are not in (\S+)\. ", ("published.python",)),
+    ("langs/rust/README.md", r"\*\*v(\S+)\*\* implements spec", ("source.rust",)),
+    ("langs/rust/README.md", r'vmx-rs = "(\S+)"', ("source.rust",)),
+    ("langs/swift/README.md", r"\*\*v(\S+) source — total parity", ("source.swift",)),
+    (
+        "langs/swift/README.md",
+        r"VMx Swift (\S+) \(implements spec \S+ is publicly installable from the repository "
+        r"root\. SwiftPM resolves the immutable semantic tag `v(\S+)`; the matching operational "
+        r"tag `swift-v(\S+)` provides the \[GitHub Release\]\(\S+/swift-v(\S+)\)",
+        ("published.swift", "published.swift", "published.swift", "published.swift"),
+    ),
+    ("langs/swift/README.md", r'thekaveh/VMx\.git", from: "(\S+)"', ("published.swift",)),
+    ("langs/typescript/README.md", r"\*\*v(\S+) source\*\*", ("source.typescript",)),
+    ("langs/typescript/README.md", r"Version (\S+) is on npm", ("published.typescript",)),
+    (
+        "langs/typescript/README.md",
+        r"the (\S+) source line is not published",
+        ("source.typescript",),
+    ),
+    ("packages/react/README.md", r"npm serves (\S+), which", ("published.react",)),
+    ("packages/react/README.md", r"the unpublished (\S+) line", ("source.react",)),
+    ("packages/react/README.md", r"are not in (\S+)\. To use", ("published.react",)),
+    (
+        "compatibility-matrix.md",
+        r"\[\^current\]: C# (\S+), Python (\S+), TypeScript (\S+), and Swift (\S+) are",
+        ("source.csharp", "source.python", "source.typescript", "source.swift"),
+    ),
+    (
+        "compatibility-matrix.md",
+        r"Python (\S+) is publicly installable from PyPI, Swift (\S+) through SwiftPM, "
+        r"and TypeScript (\S+) from npm",
+        ("published.python", "published.swift", "published.typescript"),
+    ),
+    ("compatibility-matrix.md", r"the current one is (\S+), which declares", ("source.rust",)),
+    (
+        "compatibility-matrix.md",
+        r"PyPI's latest Python release is (\S+)\. ",
+        ("published.python",),
+    ),
+    # The newest row of the React adapter table is the source version.
+    ("compatibility-matrix.md", r"Registry status \|[ |-]+(\S+) \|", ("source.react",)),
+    (
+        "compatibility-matrix.md",
+        r"\| `VMx\.Extensions\.DependencyInjection` \| (\S+) \|",
+        ("source.csharp-dependency-injection",),
+    ),
+    (
+        "compatibility-matrix.md",
+        r"\| `VMx\.Notifications` \| (\S+) \|",
+        ("source.csharp-notifications",),
+    ),
+    (
+        "compatibility-matrix.md",
+        r"the `VMx` (\S+) core project\. `VMx\.Extensions\.DependencyInjection` packs with "
+        r"the minimum `VMx >= (\S+)`\. `VMx\.Notifications` calls `VMx` internals, so it "
+        r"packs with `VMx` `\[(\S+), ",
+        ("source.csharp", "source.csharp", "source.csharp"),
+    ),
+)
+# The two pages with an availability table, and the package key of each table row.
+AVAILABILITY_PAGES = ("README.md", "docs/content/index.md")
+AVAILABILITY_HEADER = ["Flavor", "Public package", "Source line"]
+AVAILABILITY_ROWS = {
+    "Python": "python",
+    "Swift": "swift",
+    "TypeScript": "typescript",
+    "React adapter": "react",
+    "C#": "csharp",
+    "Rust": "rust",
+}
 
 
 @dataclass(frozen=True)
@@ -262,6 +460,104 @@ def check_project_opening(repo_root: Path) -> list[Finding]:
                     f"{relative}: ordered centered hero differs from the canonical contract",
                 )
             )
+    return findings
+
+
+def _package_versions(repo_root: Path) -> dict[str, str | None]:
+    """Return the version of each `source.<package>` and `published.<package>` key.
+
+    A published version is None until the first registry release.
+    """
+    versions: dict[str, str | None] = {}
+    for package, (relative, pattern) in VERSION_SOURCES.items():
+        manifest = (repo_root / relative).read_text(encoding="utf-8")
+        found = re.findall(pattern, manifest, re.MULTILINE)
+        if len(found) != 1:
+            raise ValueError(f"{relative}: expected one source version, found {len(found)}")
+        versions[f"source.{package}"] = found[0]
+    data = yaml.safe_load((repo_root / PUBLISHED_VERSIONS).read_text(encoding="utf-8"))
+    published = data.get("published") if isinstance(data, dict) else None
+    if not isinstance(published, dict) or set(published) != set(VERSION_SOURCES):
+        raise ValueError(
+            f"{PUBLISHED_VERSIONS}: published must name exactly {', '.join(VERSION_SOURCES)}"
+        )
+    for package, version in published.items():
+        if version is not None and not VERSION_RE.fullmatch(str(version)):
+            raise ValueError(
+                f"{PUBLISHED_VERSIONS}: published.{package} is {version!r}, "
+                "not a quoted version or null"
+            )
+        versions[f"published.{package}"] = version
+    return versions
+
+
+def _availability_table(markdown: str) -> list[list[str]]:
+    """Return the cells of each body row of every availability table in the page."""
+    rows: list[list[str]] = []
+    inside = False
+    for line in markdown.splitlines():
+        if not line.startswith("|"):
+            inside = False
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if cells == AVAILABILITY_HEADER:
+            inside = True
+        elif inside and set("".join(cells)) != {"-"}:
+            rows.append(cells)
+    return rows
+
+
+def check_package_versions(repo_root: Path) -> list[Finding]:
+    """Compare every hand-written package version with its one source.
+
+    A source version comes from the package manifest and a published version from
+    docs/versions.yaml. A copy that a page reworded, repeated or removed is a finding
+    too, so no copy can leave the gate unnoticed.
+    """
+    try:
+        versions = _package_versions(repo_root)
+    except ValueError as error:
+        return [Finding("error", str(error))]
+
+    findings: list[Finding] = []
+
+    def compare(relative: str, key: str, found: str) -> None:
+        expected = versions[key] or "not published"
+        if found != expected:
+            findings.append(
+                Finding("error", f"{relative}: {key} is {expected}, the page says {found}")
+            )
+
+    for relative, pattern, keys in VERSION_COPIES:
+        text = " ".join((repo_root / relative).read_text(encoding="utf-8").split())
+        matches = list(re.finditer(pattern, text))
+        if len(matches) != 1:
+            problem = f"found {len(matches)} times" if matches else "not found"
+            findings.append(Finding("error", f"{relative}: version copy {problem}: {pattern}"))
+        for match in matches:
+            for key, found in zip(keys, match.groups(), strict=True):
+                compare(relative, key, found)
+
+    for relative in AVAILABILITY_PAGES:
+        rows = _availability_table((repo_root / relative).read_text(encoding="utf-8"))
+        labels = [row[0] for row in rows]
+        if sorted(labels) != sorted(AVAILABILITY_ROWS) or any(len(row) != 3 for row in rows):
+            findings.append(
+                Finding(
+                    "error",
+                    f"{relative}: the availability table must have one three-cell row for each of "
+                    f"{', '.join(AVAILABILITY_ROWS)}; found {', '.join(labels) or 'no table'}",
+                )
+            )
+            continue
+        for label, public, source in rows:
+            package = AVAILABILITY_ROWS[label]
+            compare(relative, f"source.{package}", source)
+            # The cell names the version in its text and in its link: report it once.
+            named = sorted(set(VERSION_RE.findall(public)))
+            if "Not yet published" in public:
+                named.append("not published")
+            compare(relative, f"published.{package}", ", ".join(named) or public)
     return findings
 
 
@@ -1070,6 +1366,7 @@ def check(repo_root: Path) -> list[Finding]:
     build_docs.build(site=True, wiki=True, check=True, repo_root=repo_root)
     findings: list[Finding] = []
     findings.extend(check_project_opening(repo_root))
+    findings.extend(check_package_versions(repo_root))
     findings.extend(check_self_containment(repo_root))
     findings.extend(check_canonical_links(repo_root))
     findings.extend(check_package_readme_links(repo_root))

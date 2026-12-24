@@ -61,6 +61,12 @@ fallback after this migration.
 1. Update `version` and, when required, `rust-version` in `Cargo.toml`,
    `MIN_SPEC_VERSION` in `src/lib.rs`, and the compatibility matrix.
 
+1. Update the version source
+   ([CONTRIBUTING §4.7](../../CONTRIBUTING.md#47-one-source-for-package-versions)):
+   `Cargo.toml` for the source version and, after the public package verifies
+   (§4), `rust` in `docs/versions.yaml` for the published version. Then run
+   `make docs-check PYTHON=python3` and fix each page it names.
+
 1. In the release-prep PR, correct the files that ship inside the package
    before the tag. crates.io keeps the README and CHANGELOG of each version and
    cannot replace them.

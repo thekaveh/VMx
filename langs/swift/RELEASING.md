@@ -45,6 +45,11 @@ lines cannot compete for the same generic tag.
 
 1. Land all intended changes on `main` through the normal develop-to-main PR
    flow. Confirm `origin/main` and `origin/develop` are content-identical.
+   Update the version source
+   ([CONTRIBUTING §4.7](../../CONTRIBUTING.md#47-one-source-for-package-versions)):
+   `Sources/VMx/Version.swift` for the source version and, after the public
+   package verifies (§4), `swift` in `docs/versions.yaml` for the published
+   version. Then run `make docs-check PYTHON=python3` and fix each page it names.
 2. Confirm manifest parity and the declared version:
 
    ```bash

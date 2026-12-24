@@ -1,0 +1,13 @@
+# Published versions of the VMx packages: the newest version on each public registry.
+# null means no registry release yet. Edit this file in the pull request that records
+# a release, after the public package verifies. Source versions come from the package
+# manifests, and `make docs-check` compares every copy with both (CONTRIBUTING.md §4.7).
+published:
+  python: "3.23.0"                   # PyPI vmx
+  csharp: null                       # NuGet VMx
+  csharp-notifications: null         # NuGet VMx.Notifications
+  csharp-dependency-injection: null  # NuGet VMx.Extensions.DependencyInjection
+  typescript: "3.30.0"               # npm @thekaveh/vmx
+  swift: "3.24.0"                    # SwiftPM tag v3.24.0
+  rust: null                         # crates.io vmx-rs
+  react: "0.1.1"                     # npm @thekaveh/vmx-react
