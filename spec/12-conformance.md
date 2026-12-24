@@ -15,39 +15,40 @@ the THEME IDs.
 
 ## 1. Identifier prefixes
 
-| Prefix      | Area                                                   | File                                          |
-| ----------- | ------------------------------------------------------ | --------------------------------------------- |
-| `LIFE-NNN`  | Lifecycle state machine                                | `02-lifecycle.md`                             |
-| `DISP-NNN`  | Cross-cutting disposal invariant                       | `01-concepts.md` and the owning chapters      |
-| `HUB-NNN`   | Message hub                                            | `03-messages.md`                              |
-| `PROP-NNN`  | Property change notifications                          | `03-messages.md`                              |
-| `SUBV-NNN`  | SubscribeValue selected-state subscription             | `03-messages.md`                              |
-| `CMD-NNN`   | Commands                                               | `04-commands.md`                              |
-| `CVM-NNN`   | ComponentVM (incl. modeled, readonly)                  | `05-component-vm.md`                          |
-| `COMP-NNN`  | CompositeVM                                            | `06-composite-vm.md`                          |
-| `GRP-NNN`   | GroupVM                                                | `07-group-vm.md`                              |
-| `AGG-NNN`   | AggregateVM                                            | `08-aggregate-vm.md`                          |
-| `FWD-NNN`   | Forwarding decorators                                  | `09-forwarding.md`                            |
-| `BLD-NNN`   | Builders                                               | `10-builders.md`                              |
-| `THR-NNN`   | Threading & schedulers                                 | `11-threading.md`                             |
-| `DLY-NNN`   | Delayed work: scheduler and `DelayedTask`              | `11-threading.md`                             |
-| `UTIL-NNN`  | Tree utilities (spec v1.1)                             | `13-tree-utilities.md`                        |
-| `CAP-NNN`   | Capability micro-interfaces                            | `14-capabilities.md`                          |
-| `NULL-NNN`  | Null-object service variants                           | `03-messages.md` + `11-threading.md`          |
-| `DPROP-NNN` | Derived properties                                     | `15-derived-properties.md`                    |
-| `CMDD-NNN`  | Command decorators (spec v2.0)                         | `04-commands.md`                              |
-| `NOTIF-NNN` | Notification sub-package (hub v2.0; render VMs v2.1)   | `16-notifications.md`                         |
-| `EXP-NNN`   | Expand / collapse state                                | `05-component-vm.md` + `13-tree-utilities.md` |
-| `LOC-NNN`   | Localization hooks                                     | `17-localization.md`                          |
-| `COL-NNN`   | Collection primitives (spec v2.1)                      | `21-collections.md`                           |
-| `AGCH-NNN`  | Dynamic aggregate change stream (spec v3.18)           | `21-collections.md`                           |
-| `SRCH-NNN`  | SearchableState source reactivity, timing and failures | `06-composite-vm.md`                          |
-| `HIER-NNN`  | HierarchicalVM (recursive tree VM, spec v2.1)          | `18-hierarchical-vm.md`                       |
-| `DIA-NNN`   | IDialogService (host modal interactions, v2.1)         | `19-dialogs.md`                               |
-| `FORM-NNN`  | FormVM (snapshot/revert lifecycle, v2.1)               | `20-form-vm.md`                               |
-| `DISC-NNN`  | DiscriminatorVM (single active-key coordinator)        | `22-discriminator-vm.md`                      |
-| `ARES-NNN`  | AsyncResourceVM (single async value, spec v3.20)       | `23-async-resource-vm.md`                     |
-| `THEME-NNN` | Theme as a VM concern (scenario contract, v2.4)        | `proposals/2026-06-02-theme-vm-scenario.md`   |
+| Prefix       | Area                                                   | File                                          |
+| ------------ | ------------------------------------------------------ | --------------------------------------------- |
+| `LIFE-NNN`   | Lifecycle state machine                                | `02-lifecycle.md`                             |
+| `DISP-NNN`   | Cross-cutting disposal invariant                       | `01-concepts.md` and the owning chapters      |
+| `HUB-NNN`    | Message hub                                            | `03-messages.md`                              |
+| `PROP-NNN`   | Property change notifications                          | `03-messages.md`                              |
+| `SUBV-NNN`   | SubscribeValue selected-state subscription             | `03-messages.md`                              |
+| `CMD-NNN`    | Commands                                               | `04-commands.md`                              |
+| `CVM-NNN`    | ComponentVM (incl. modeled, readonly)                  | `05-component-vm.md`                          |
+| `COMP-NNN`   | CompositeVM                                            | `06-composite-vm.md`                          |
+| `GRP-NNN`    | GroupVM                                                | `07-group-vm.md`                              |
+| `AGG-NNN`    | AggregateVM                                            | `08-aggregate-vm.md`                          |
+| `FWD-NNN`    | Forwarding decorators                                  | `09-forwarding.md`                            |
+| `BLD-NNN`    | Builders                                               | `10-builders.md`                              |
+| `THR-NNN`    | Threading & schedulers                                 | `11-threading.md`                             |
+| `DLY-NNN`    | Delayed work: scheduler and `DelayedTask`              | `11-threading.md`                             |
+| `UTIL-NNN`   | Tree utilities (spec v1.1)                             | `13-tree-utilities.md`                        |
+| `CAP-NNN`    | Capability micro-interfaces                            | `14-capabilities.md`                          |
+| `NULL-NNN`   | Null-object service variants                           | `03-messages.md` + `11-threading.md`          |
+| `DPROP-NNN`  | Derived properties                                     | `15-derived-properties.md`                    |
+| `CMDD-NNN`   | Command decorators (spec v2.0)                         | `04-commands.md`                              |
+| `NOTIF-NNN`  | Notification sub-package (hub v2.0; render VMs v2.1)   | `16-notifications.md`                         |
+| `EXP-NNN`    | Expand / collapse state                                | `05-component-vm.md` + `13-tree-utilities.md` |
+| `LOC-NNN`    | Localization hooks                                     | `17-localization.md`                          |
+| `COL-NNN`    | Collection primitives (spec v2.1)                      | `21-collections.md`                           |
+| `AGCH-NNN`   | Dynamic aggregate change stream (spec v3.18)           | `21-collections.md`                           |
+| `SRCH-NNN`   | SearchableState source reactivity, timing and failures | `06-composite-vm.md`                          |
+| `HIER-NNN`   | HierarchicalVM (recursive tree VM, spec v2.1)          | `18-hierarchical-vm.md`                       |
+| `DIA-NNN`    | IDialogService (host modal interactions, v2.1)         | `19-dialogs.md`                               |
+| `FORM-NNN`   | FormVM (snapshot/revert lifecycle, v2.1)               | `20-form-vm.md`                               |
+| `DISC-NNN`   | DiscriminatorVM (single active-key coordinator)        | `22-discriminator-vm.md`                      |
+| `ARES-NNN`   | AsyncResourceVM (single async value, spec v3.20)       | `23-async-resource-vm.md`                     |
+| `CHOICE-NNN` | ChoiceState (one value among N, spec v3.30)            | `14-capabilities.md`                          |
+| `THEME-NNN`  | Theme as a VM concern (scenario contract, v2.4)        | `proposals/2026-06-02-theme-vm-scenario.md`   |
 
 Each source chapter (e.g., `02-lifecycle.md`) has a Conformance section that
 maps its IDs to the sections that state the rules. The Given/When/Then behavior
@@ -7482,3 +7483,98 @@ Swift actions cannot fail. The Swift test shows that the action type is a
 non-throwing closure and that a second schedule after a run still runs.
 
 > Exemptions: Swift structural.
+
+______________________________________________________________________
+
+## 34. Choice state (`CHOICE-NNN`) — spec v3.30
+
+Chapter 14 §5 and ADR-0449 define `ChoiceState`, which holds one value among a
+fixed list of values. It implements no capability interface, so its IDs do not
+use the `CAP` prefix.
+
+### CHOICE-001 — ChoiceState starts at the first value or at a valid initial value
+
+**Given** the values a, b and c
+**When** one `ChoiceState` is created without `initial`, and one with `initial` b
+and an `enabled` that is false for b
+**Then** `Current` is a in the first and b in the second, and `Values` is a, b, c
+in both
+**And** `Values` stays a, b, c when the caller then changes the list that it
+passed. Rust takes ownership of the list, so its caller has none to change
+**When** a `ChoiceState` is created with an empty list, with a, b, a, and with
+`initial` z
+**Then** each construction fails with the error that ADR-0449 names for the flavor
+
+> Spec: `14-capabilities.md` §5.1, ADR-0449.
+
+> Exemptions: Rust structural.
+
+### CHOICE-002 — ChoiceState emits once per effective selection, in order
+
+**Given** a `ChoiceState` over a, b, c and d with `enabled` false for d, and two
+subscribers to `CurrentChanged`
+**Then** no subscriber has received a value
+**And** `CanSelect` is true for a, b and c, and false for d and for z
+**When** `Select` is called with b, b, z and d
+**Then** `Current` is b, and each subscriber received only b
+**When** `Select(c)` is called, and the subscriber that receives c first calls
+`Select(a)` during that delivery
+**Then** each subscriber received b, c, a, and `Current` is a
+
+> Spec: `14-capabilities.md` §5.2, ADR-0449.
+
+### CHOICE-003 — ChoiceState option rows describe the values around the current one
+
+**Given** a `ChoiceState` over a, b and c with `initial` b, a `label` that gives
+A, B and C, and `enabled` false for c
+**When** `Options` is read
+**Then** the rows are a, b and c with the labels A, B and C
+**And** `IsCurrent` is true only for b, `IsEnabled` only for a and b,
+`IsBeforeCurrent` only for a, and `IsAfterCurrent` only for c
+**When** a is selected
+**Then** `IsCurrent` is true only for a, `IsAfterCurrent` only for b, and
+`IsBeforeCurrent` for no row
+**When** c becomes enabled and is selected
+**Then** `IsCurrent` is true only for c, `IsBeforeCurrent` only for b, and
+`IsAfterCurrent` for no row
+**When** c becomes disabled
+**Then** `Current` stays c, and the row of c is current and not enabled
+**And** without `label`, the label of a string value is that string
+
+> Spec: `14-capabilities.md` §5.1, §5.2 and §5.3, ADR-0449.
+
+### CHOICE-004 — The ChoiceState select command selects its parameter
+
+**Given** a `ChoiceState` over a, b and c with `enabled` false for c, a subscriber
+to `CurrentChanged` that fails on every value, and then a subscriber to
+`CanExecuteChanged` of the `SelectCommand`
+**Then** `SelectCommand.CanExecute(p)` equals `CanSelect(p)` for a, b, c and z
+**When** `SelectCommand.Execute` is called with c, z and a
+**Then** `Current` stays a, and no `CanExecuteChanged` was raised
+**When** `SelectCommand.Execute(b)` is called
+**Then** `Current` is b, and `CanExecuteChanged` was raised once
+**When** `Select(a)` is called
+**Then** it returns normally, and `CanExecuteChanged` was raised once more
+**And** each failure takes the stream-fed route of chapter 03 §3.6; Swift
+subscribers cannot fail, so Swift attaches an ordinary one
+**And** every read of `SelectCommand` returns the same command
+
+> Spec: `14-capabilities.md` §5.2 and §5.4, `03-messages.md` §3.6, ADR-0449.
+
+> Exemptions: Swift structural.
+
+### CHOICE-005 — ChoiceState disposal completes the stream once and makes it inert
+
+**Given** a `ChoiceState` over a, b and c with `initial` b, whose `SelectCommand`
+was read, and a subscriber to `CurrentChanged`
+**When** `Dispose()` is called twice, and then `Select(c)` and
+`SelectCommand.Execute(c)`
+**Then** the subscriber received one completion and no value
+**And** `Current` is b and `Values` is a, b, c
+**And** `CanSelect(c)` and `SelectCommand.CanExecute(c)` are false, and no row is
+enabled
+**And** a subscriber attached after disposal receives only a completion
+**And** on a second helper that is disposed before its command is read, the
+command read after disposal is inert too
+
+> Spec: `14-capabilities.md` §5.5, ADR-0449.

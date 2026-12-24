@@ -10,11 +10,12 @@ use super::native::on_hub;
 use super::operations::{assert_refused, case, Case};
 use super::support::Log;
 use crate::{
-    ChangeSet, ComponentVm, CompositeVm, DerivedProperty, DiscriminatorVm, ExpandableState,
-    FilteredCompositeVm, FormVm, HierarchicalVm, KeyedServicedObservableCollection, MessageHub,
-    ModalVm, NullDispatcher, ObservableDictionary, ObservableList, ObservableMultiDictionary,
-    PagedComposition, SearchableState, SelectionSet, ServicedObservableCollection,
-    TokenPagedComposition, TreeSelection, ValueSubscription, VmxResult,
+    ChangeSet, ChoiceState, ComponentVm, CompositeVm, DerivedProperty, DiscriminatorVm,
+    ExpandableState, FilteredCompositeVm, FormVm, HierarchicalVm,
+    KeyedServicedObservableCollection, MessageHub, ModalVm, NullDispatcher, ObservableDictionary,
+    ObservableList, ObservableMultiDictionary, PagedComposition, SearchableState, SelectionSet,
+    ServicedObservableCollection, TokenPagedComposition, TreeSelection, ValueSubscription,
+    VmxResult,
 };
 
 use super::support::serial;
@@ -536,7 +537,7 @@ fn collection_changes_inside_a_computed_are_refused() {
 
 #[test]
 fn selection_and_change_set_changes_inside_a_computed_are_refused() {
-    // R5.7, R16.7: `SelectionSet`, `ChangeSet` and `TreeSelection`.
+    // R5.7, R16.7: `SelectionSet`, `ChangeSet`, `ChoiceState` and `TreeSelection`.
     let _serial = serial();
     let selection = cases::<SelectionSet<i32>>(
         || {
@@ -610,6 +611,20 @@ fn selection_and_change_set_changes_inside_a_computed_are_refused() {
             }),
         ],
     );
+    let choice = cases::<ChoiceState<i32>>(
+        || ChoiceState::new(vec![1, 2]).unwrap(),
+        |choice| format!("{} {}", choice.current(), choice.can_select(&2)),
+        &[
+            ("ChoiceState::select", |choice| {
+                choice.select(2);
+                None
+            }),
+            ("ChoiceState::dispose", |choice| {
+                choice.dispose();
+                None
+            }),
+        ],
+    );
     let tree = cases::<TreeSelection<i32>>(
         || {
             let root = HierarchicalVm::new("root", 0);
@@ -635,7 +650,7 @@ fn selection_and_change_set_changes_inside_a_computed_are_refused() {
             }),
         ],
     );
-    assert_refused([selection, changes, tree].into_iter().flatten());
+    assert_refused([selection, changes, choice, tree].into_iter().flatten());
 }
 
 /// A view of the source's items above 1, on its first visible item, with a

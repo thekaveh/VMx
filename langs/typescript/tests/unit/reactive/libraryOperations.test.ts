@@ -5,6 +5,7 @@ import { Subject } from "rxjs";
 import { describe, expect, it } from "vitest";
 import {
   ChangeSet,
+  ChoiceState,
   DerivedProperty,
   DiscriminatorVM,
   ExpandableState,
@@ -238,6 +239,17 @@ const FAMILIES: Readonly<Record<string, () => Family>> = {
       },
     };
   },
+  ChoiceState: () => {
+    const choice = new ChoiceState(["a", "b"]);
+    const completed = completions(choice.currentChanged);
+    return {
+      state: () => `${choice.current} ${String(completed.count)}`,
+      mutations: {
+        select: () => choice.select("b"),
+        dispose: () => choice.dispose(),
+      },
+    };
+  },
   ChangeSet: () => {
     const changes = new ChangeSet<string>();
     changes.markAdded("a");
@@ -386,6 +398,7 @@ describe("R5.7, R5.8 a mutation runs untracked", () => {
     const list = new ObservableList<string>();
     const pages = new PagedComposition(source, 1);
     const tabs = new DiscriminatorVM("a");
+    const choice = new ChoiceState(["a", "b"], { enabled: () => other.n >= 0 });
     const form = new FormVM<number>({ initial: 0, persister: () => Promise.resolve(void other.n), equals: (a, b) => a + other.n === b + other.n });
     const property = new DerivedProperty<number>(new Subject<number>(), () => other.n > 0, () => void other.n);
     const pulse = new Subject<void>();
@@ -397,6 +410,7 @@ describe("R5.7, R5.8 a mutation runs untracked", () => {
       toggle: () => void selection.toggle("a"),
       addRange: () => selection.addRange(source),
       retain: () => selection.retain(() => other.n > 1),
+      "choice.select": () => choice.select("b"),
       "selection.replace": () => selection.replace(source),
       "keyed.push": () => keyed.push("a"),
       "keyed.upsert": () => void keyed.upsert("bb"),

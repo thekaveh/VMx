@@ -334,6 +334,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `ARES-020` conformance test for the value-or accessor (ADR-0362, #378). No source change.
 
+- `ChoiceState<T>` holds one value among a fixed list, for a segmented control or a group of option cards. `select(_:)` changes `current` and emits it on `currentChanged`, `selectCommand` selects its parameter, and `options` gives one `ChoiceOption<T>` for each value, with its label, its state and its place beside the current value. An `enabled` closure can block values. An invalid list or initial value throws `ChoiceStateError`. The helper publishes nothing on a hub; its owner forwards `currentChanged`. `CHOICE-001` to `CHOICE-005` cover it (spec/14 §5, ADR-0449, #2181).
+
 ### Changed
 
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). Swift subscribers cannot fail, and the tests check that the failed add delivers the `Reset` once; no source change.

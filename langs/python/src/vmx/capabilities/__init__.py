@@ -11,6 +11,7 @@ by every VM.
 
 from __future__ import annotations
 
+from vmx.capabilities.choice_state import ChoiceOption, ChoiceState
 from vmx.capabilities.crud import IDeletable, INewCreatable, ISavable, IUpdatable
 from vmx.capabilities.current_crud import ICurrentDeletable, ICurrentUpdatable
 from vmx.capabilities.dialog import IApprovable, ICancelable, IClosable
@@ -29,6 +30,8 @@ from vmx.capabilities.searchable_state import SearchableState
 from vmx.capabilities.selection import IDeselectable, ISelectable, ISelectionTogglable
 
 __all__ = [
+    "ChoiceOption",
+    "ChoiceState",
     "ExpandableState",
     "Filterable",
     "IApprovable",

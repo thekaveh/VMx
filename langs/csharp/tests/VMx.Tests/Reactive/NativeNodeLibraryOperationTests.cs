@@ -168,6 +168,12 @@ public sealed class NativeNodeLibraryOperationTests : NativeTrackingTests
                 ("Retain", () => set.Retain(_ => false)), ("Clear", set.Clear), ("Dispose", set.Dispose),
             ]);
         },
+        ["ChoiceState"] = () =>
+        {
+            var choice = new ChoiceState<string>(["a", "b"]);
+            var completions = new Completions<string>(choice.CurrentChanged);
+            return new(() => $"{choice.Current} {completions.Count}", [("Select", () => choice.Select("b")), ("Dispose", choice.Dispose)]);
+        },
         ["ChangeSet"] = () =>
         {
             var changes = new ChangeSet<string>();
@@ -250,6 +256,7 @@ public sealed class NativeNodeLibraryOperationTests : NativeTrackingTests
         var source = new ObservableList<string>();
         source.Add("a");
         var selection = new SelectionSet<string>();
+        var choice = new ChoiceState<string>(["a", "b"], enabled: _ => other.N >= 0);
         var list = new ObservableList<string>();
         var serviced = new ServicedObservableCollection<string>(hub);
         var keyed = new KeyedServicedObservableCollection<int, string>(item => other.N * item.Length);
@@ -266,6 +273,7 @@ public sealed class NativeNodeLibraryOperationTests : NativeTrackingTests
             ["selection.Toggle"] = () => selection.Toggle("a"),
             ["selection.Replace"] = () => selection.Replace(source),
             ["selection.Retain"] = () => selection.Retain(_ => other.N < 0),
+            ["choice.Select"] = () => choice.Select("b"),
             ["list.ReplaceAll"] = () => list.ReplaceAll(source),
             ["serviced.ReplaceAll"] = () => serviced.ReplaceAll(source),
             ["serviced.Add"] = () => serviced.Add("b"),

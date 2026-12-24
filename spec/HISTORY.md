@@ -1378,3 +1378,5 @@ v3.30.0 also records that conformance clauses stay reviewer-checked: the pull-re
 v3.30.0 also records that `TreeSelection` keeps one root; several top-level nodes share a hidden root node (ADR-0447, #2283). No conformance ID is added.
 
 v3.30.0 also records that C# derived values bind through the `INotifyPropertyChanged` of the view-model; `DerivedProperty<T>` gains none (ADR-0448, #1672). No conformance ID is added.
+
+v3.30.0 also adds `ChoiceState`, which holds one value among a fixed list, with a change stream, a select command and one row per option, in every flavor (chapter 14 §5, ADR-0449, #2181, `CHOICE-001`..`CHOICE-005`).

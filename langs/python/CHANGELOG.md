@@ -264,6 +264,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - `value_or(fallback)` on each async resource state class returns the carried value or the fallback (spec/23 §2, ADR-0362, `ARES-020`, #378).
 
+- `ChoiceState(values, initial=..., label=..., enabled=...)` holds one value among a fixed list, for a segmented control or a group of option cards. `select(value)` changes `current` and emits it on `current_changed`, `select_command` selects its parameter, and `options` gives one `ChoiceOption` for each value, with its label, its state and its place beside the current value. An `enabled` function can block values. The helper publishes nothing on a hub; its owner forwards `current_changed`. `CHOICE-001` to `CHOICE-005` cover it (spec/14 §5, ADR-0449, #2181).
+
 ### Changed
 
 - **BREAKING:** the tree walks read `components()` only from VMx aggregates; define `__iter__` to list a view-model's children (ADR-0402, #1612). Before, `walk`, `walk_expanded` and `find` also read a `components()` method from any view-model without `__iter__`; such a view-model that is not an aggregate is now a leaf (spec/13 §2).

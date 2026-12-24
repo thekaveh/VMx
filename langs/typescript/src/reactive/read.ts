@@ -12,6 +12,7 @@ import { AggregateVM3 } from "../aggregates/aggregateVM3.js";
 import { AggregateVM4 } from "../aggregates/aggregateVM4.js";
 import { AggregateVM5 } from "../aggregates/aggregateVM5.js";
 import { AggregateVM6 } from "../aggregates/aggregateVM6.js";
+import { ChoiceState } from "../capabilities/choiceState.js";
 import { ExpandableState } from "../capabilities/expandableState.js";
 import { SearchableState } from "../capabilities/searchableState.js";
 import { ChangeSet } from "../collections/changeSet.js";
@@ -63,6 +64,7 @@ const NATIVE_NAMES: readonly Row[] = [
   row(AggregateVM6, "component1", "component2", "component3", "component4", "component5", "component6"),
   row(AsyncResourceVM, "state"),
   row(ExpandableState, "isExpanded"),
+  row(ChoiceState, "current", "options"),
   row(DiscriminatorVM, "activeKey", "modalDepth"),
   row(FormVM, "model", "snapshot", "isDirty", "errors", "isValid", "isApproving"),
   row(DerivedProperty, "value"),

@@ -274,6 +274,9 @@ pub use change_set::{ChangeSet, ChangeSetDiff};
 mod selection_set;
 pub use selection_set::SelectionSet;
 
+mod choice_state;
+pub use choice_state::{ChoiceOption, ChoiceState};
+
 /// Returns the embedded language-neutral lifecycle transition fixture.
 ///
 /// The runtime does not read this text: lifecycle methods decide legality in

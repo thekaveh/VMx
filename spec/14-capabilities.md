@@ -7,7 +7,8 @@ chooses (or its consumer chooses, via a wrapper) to additionally implement one
 or more capabilities.
 
 This chapter lists the 22 capability interfaces, their members, and the rules
-that govern how they compose with the existing VM hierarchy.
+that govern how they compose with the existing VM hierarchy. §5 adds the
+`ChoiceState` helper, which holds one value among several.
 
 ## 1. Why capability interfaces
 
@@ -312,13 +313,129 @@ if vm is ICurrentDeletable:     actions.append("Delete current")
 Each branch is independent. The consumer needs no knowledge of the VM's
 concrete type.
 
-## 5. Conformance
+## 5. ChoiceState helper
 
-Chapter 12 §15 holds the `CAP` IDs, and §30 holds the `DISP` IDs. Each `CAP`
-test checks that the interface is in the flavor's public surface and that its
-members have the documented signatures. Where a semantic contract applies, a
-fixture class must satisfy it. The table maps each ID to the rules of this
-chapter, and chapter 12 states the behavior of each ID.
+`ChoiceState<T>` holds one current value among a fixed list of values, as a
+segmented control or a group of option cards shows it (ADR-0449). It is a state
+helper like `ExpandableState` (chapter 05 §8): a view-model owns it and
+delegates to it. It implements no capability interface, owns no view-model and
+publishes nothing on a message hub. The owning view-model forwards
+`CurrentChanged` to its own property notification (§3 rule 6).
+
+```
+ChoiceState<T>:
+    Values : list of T                      # the constructor list, in order; read-only
+    Current : T                             # the selected value; read-only
+    CurrentChanged : Observable<T>          # emits the new value on every effective change
+    CanSelect(value) : bool
+    Select(value)
+    Options : list of ChoiceOption<T>       # one row per value, computed on read
+    SelectCommand : Command<T>              # CanSelect(p) / Select(p)
+    Dispose()
+
+ChoiceOption<T>:
+    Value : T
+    Label : string
+    IsCurrent, IsEnabled, IsBeforeCurrent, IsAfterCurrent : bool
+```
+
+### 5.1 Construction
+
+1. Construction takes the values, and optionally `initial`, `label` and
+   `enabled`. `Current` starts at `initial`, or at the first value.
+1. Construction fails for an empty list, for a list that holds a value twice,
+   and for an `initial` that is not in the list. ADR-0449 names the error of each
+   flavor.
+1. The helper keeps its own copy of the list. `Values` never changes.
+1. `label(value)` gives the text of a value. The default is the flavor's text form
+   of the value, and the text form of a string is the string itself. The core
+   never localizes a label (chapter 17).
+1. `enabled(value)` tells whether a value can be selected. By default every value
+   can. Construction does not call it, so `initial` can be a disabled value.
+1. The helper does not observe what `enabled` reads. When that changes, the owner
+   calls `SelectCommand.RaiseCanExecuteChanged()` (chapter 04 §4.3) and
+   republishes its options property.
+1. Values are compared with the flavor's default equality. A value that this
+   equality does not hold equal to itself, such as a NaN in Swift and Rust, is
+   never found in `Values`, so nothing can select it.
+
+### 5.2 Selection and change notification
+
+1. `CanSelect(value)` is true when the helper is not disposed, `value` is in
+   `Values`, and `enabled(value)` is true. It is true for the current value too,
+   when that value is enabled.
+1. `Select(value)` does nothing when `CanSelect(value)` is false or when `value`
+   is current. Otherwise it changes `Current` and emits the new value once.
+1. `Current` and each emitted value are elements of `Values`, also when the caller
+   passed another value that equals the element.
+1. A current value that becomes disabled stays current.
+1. `CurrentChanged` is a hot stream without replay. A subscriber may call
+   `Select` while it receives a value: `Current` changes at once, and the helper
+   finishes delivering the first value to every subscriber before it delivers the
+   new one. Every subscriber receives the changes in order, and the last value it
+   receives is `Current`.
+1. A subscriber that fails does not stop the delivery to the other subscribers
+   or to the trigger of §5.4, and the `Select` call returns normally. The stream
+   is stream-fed (chapter 03 §3.6).
+1. `Select` compares values and calls `enabled` before it changes anything. A
+   failure there reaches the caller, and nothing changes.
+
+### 5.3 Option rows
+
+`Options` gives one `ChoiceOption` for each value, in the order of `Values`. The
+rows of one read describe one current value:
+
+| Field             | Value                                                     |
+| ----------------- | --------------------------------------------------------- |
+| `Value`           | the value                                                 |
+| `Label`           | `label(value)`                                            |
+| `IsCurrent`       | true for the row of `Current`                             |
+| `IsEnabled`       | `CanSelect(value)`                                        |
+| `IsBeforeCurrent` | true for the row directly before the current row; no wrap |
+| `IsAfterCurrent`  | true for the row directly after the current row; no wrap  |
+
+When the first row is current, no row has `IsBeforeCurrent`. When the last row is
+current, no row has `IsAfterCurrent`.
+
+### 5.4 Select command
+
+`SelectCommand` is a parameterized relay command (chapter 04). It follows the
+rules of the expansion commands (chapter 05 §8.1):
+
+1. Its predicate is `CanSelect(p)`, and its task calls `Select(p)`.
+1. It raises `CanExecuteChanged` once for every effective change. A `Select` that
+   changes nothing raises nothing.
+1. Every read returns the same command. In Rust, every call returns a clone of the
+   same command, and clones of the helper share it.
+1. The command is built on its first read. A helper whose command is never read
+   holds no trigger subscription, and its disposal builds no command.
+1. The helper owns the command. Callers do not dispose it.
+1. The parameter rules of chapter 04 apply. In C#, the command of a helper over a
+   reference type refuses a null parameter (ADR-0312). `Select(null)` accepts it
+   when null is one of the values.
+
+### 5.5 Threading and disposal
+
+1. The Rust helper is `Send + Sync`. Under concurrent changes there, an older value
+   is skipped when a newer change commits before it publishes, so the stream ends
+   on the current value. In the other flavors the helper is used from one thread.
+1. `Dispose()` disposes the select command if it was read, then completes
+   `CurrentChanged`. It runs both steps and rethrows the first failure. A second
+   call does nothing.
+1. After disposal `Values` and `Current` keep their value, `CanSelect` is false for
+   every value, no row is enabled, and `Select` does nothing. The command is inert
+   (ADR-0068), also when it is first read after disposal.
+1. A subscriber may dispose the helper while it receives a value. The stream
+   completes once. A subscriber that has not yet received the value in progress may
+   miss it.
+
+## 6. Conformance
+
+Chapter 12 §15 holds the `CAP` IDs, §34 holds the `CHOICE` IDs, and §30 holds the
+`DISP` IDs. Each `CAP` test checks that the interface is in the flavor's public
+surface and that its members have the documented signatures. Where a semantic
+contract applies, a fixture class must satisfy it. The table maps each ID to the
+rules of this chapter, and chapter 12 states the behavior of each ID.
 
 | IDs                             | Rules                                                                      |
 | ------------------------------- | -------------------------------------------------------------------------- |
@@ -334,4 +451,5 @@ chapter, and chapter 12 states the behavior of each ID.
 | `CAP-020`                       | §3 rule 2, no implicit implementation                                      |
 | `CAP-021`                       | §2.6 filter capability                                                     |
 | `CAP-022`                       | §2.10 paging capability                                                    |
+| `CHOICE-001`..`CHOICE-005`      | §5 `ChoiceState` helper                                                    |
 | `DISP-005`                      | state helpers that implement capability behavior (chapter 01 §4, ADR-0084) |

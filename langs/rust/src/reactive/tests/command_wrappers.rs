@@ -12,10 +12,10 @@ use super::native::Watch;
 use super::support::{observers, serial, Names};
 use crate::reactive::activate;
 use crate::{
-    AsyncRelayCommand, AsyncResourceStatus, AsyncResourceVm, AsyncValue, Command, CommandExt,
-    ComponentVm, CompositeCommand, CompositeVm, ConfirmationDecoratorCommand, ExpandableState,
-    FormVm, MessageHub, ModeledCrudCommands, PagedComposition, RelayCommand, RelayCommandOf,
-    TokenPagedComposition, NO_HOOK, NO_PREDICATE,
+    AsyncRelayCommand, AsyncResourceStatus, AsyncResourceVm, AsyncValue, ChoiceState, Command,
+    CommandExt, ComponentVm, CompositeCommand, CompositeVm, ConfirmationDecoratorCommand,
+    ExpandableState, FormVm, MessageHub, ModeledCrudCommands, PagedComposition, RelayCommand,
+    RelayCommandOf, TokenPagedComposition, NO_HOOK, NO_PREDICATE,
 };
 
 // ── R10.8: the combinators ───────────────────────────────────────────────────
@@ -433,6 +433,14 @@ fn the_commands_of_expandable_state_run_their_predicates_untracked() {
     assert!(!state.expand_command().is_predicate_tracked());
     assert!(!state.collapse_command().is_predicate_tracked());
     assert!(!state.toggle_expansion_command().is_predicate_tracked());
+}
+
+#[test]
+fn the_select_command_of_choice_state_runs_its_predicate_untracked() {
+    // R10.10
+    let _serial = serial();
+    let choice = ChoiceState::new(vec![1, 2]).unwrap();
+    assert!(!choice.select_command().is_predicate_tracked());
 }
 
 #[test]

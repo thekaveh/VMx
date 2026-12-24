@@ -2,8 +2,8 @@
 // ReactiveObjectNodes — the native nodes of the library classes that are not
 // view-models (phase 3b, internal): `ExpandableState`, `DiscriminatorVM`,
 // `FormVM`, `DerivedProperty`, `SearchableState`, the paged compositions,
-// the collections, `SelectionSet`, `ChangeSet` and `AsyncRelayCommand`. The
-// view-model classes keep theirs in NativeNodes.swift.
+// the collections, `SelectionSet`, `ChangeSet`, `ChoiceState` and
+// `AsyncRelayCommand`. The view-model classes keep theirs in NativeNodes.swift.
 //
 // Rules of spec/proposals/2026-11-15-registered-reactive-state.md §3: R15.1
 // (native nodes and their table; a library object that is not a view-model
@@ -174,6 +174,7 @@ enum ReactiveNatives {
     static let counted = names("count")
     static let selection = ["items": "items", "count": "items"]
     static let changes = ["count": "count", "isEmpty": "count"]
+    static let choice = names("current", "options")
     static let command = names("isExecuting")
 
     /// Names that are their own nodes.

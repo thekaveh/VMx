@@ -353,6 +353,7 @@ public sealed class ReadInteropTests : NativeTrackingTests
             (map.Keys1, ["Count"]),
             (new SelectionSet<string>(), ["Items", "Count"]),
             (new ChangeSet<string>(), ["Count", "IsEmpty"]),
+            (new ChoiceState<string>(["a", "b"]), ["Current", "Options"]),
             (AsyncRelayCommand.Builder().Build(), ["IsExecuting"]),
         };
         var hub = new MessageHub();

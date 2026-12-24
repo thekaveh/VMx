@@ -259,6 +259,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `AsyncResourceState<T>.ValueOr(fallback)` returns the carried value or the fallback (spec/23 §2, ADR-0362, `ARES-020`, #378).
 
+- `ChoiceState<T>` holds one value among a fixed list, for a segmented control or a group of option cards. `Select(value)` changes `Current` and emits it on `CurrentChanged`, `SelectCommand` selects its parameter, and `Options` gives one `ChoiceOption<T>` for each value, with its label, its state and its place beside the current value. An `enabled` delegate can block values. The helper publishes nothing on a hub; its owner forwards `CurrentChanged`. `CHOICE-001` to `CHOICE-005` cover it (spec/14 §5, ADR-0449, #2181).
+
 ### Changed
 
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). C# already discards the `Reset` failure on that path, its stream-fed route; no source change.

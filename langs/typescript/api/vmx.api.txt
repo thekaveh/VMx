@@ -379,8 +379,8 @@ export { c as ITypedMessage, M as MessageHub, d as MessageHubOptions } from './m
 import { I as IDispatcher, C as CollectionChangedEvent, a as CollectionChangedMessage, R as ReadOnlyObservableList, P as PropertyChangedMessage, b as CollectionMutationAction } from './formVM.js';
 export { c as CollectionChangedAction, F as FieldValidator, d as FormVM, e as FormVMBuilder, f as FormVMOptions, g as ICollectionChangedMessage, h as ItemAddedEvent, i as ItemRemovedEvent, j as ItemReplacedEvent, M as ModelEquals, k as ModelValidator, O as ObservableList, l as Persister, m as ResetOnApproved, n as RxDispatcher, S as Snapshotter, o as makeCollectionChangedEvent } from './formVM.js';
 import { Observable, Subscription, SchedulerLike } from 'rxjs';
-import { I as ICommand, R as RelayCommand, a as IAsyncCommand, b as ICommandOf } from './relayCommand.js';
-export { c as RelayCommandBuilder, d as RelayCommandOf, e as RelayCommandOfBuilder } from './relayCommand.js';
+import { I as ICommand, R as RelayCommand, a as IAsyncCommand, b as ICommandOf, c as RelayCommandOf } from './relayCommand.js';
+export { d as RelayCommandBuilder, e as RelayCommandOfBuilder } from './relayCommand.js';
 
 declare const __version__ = "3.31.0";
 declare const __minSpecVersion__ = "3.30.0";
@@ -1963,6 +1963,33 @@ declare class ExpandableState implements IExpandable, ICollapsible, IExpansionTo
     dispose(): void;
 }
 
+
+interface ChoiceOption<T> {
+    readonly value: T;
+    readonly label: string;
+    readonly isCurrent: boolean;
+    readonly isEnabled: boolean;
+    readonly isBeforeCurrent: boolean;
+    readonly isAfterCurrent: boolean;
+}
+interface ChoiceStateOptions<T> {
+    readonly initial?: T;
+    readonly label?: (value: T) => string;
+    readonly enabled?: (value: T) => boolean;
+}
+declare class ChoiceState<T> {
+    #private;
+    constructor(values: readonly T[], options?: ChoiceStateOptions<T>);
+    get values(): readonly T[];
+    get current(): T;
+    get currentChanged(): Observable<T>;
+    get options(): readonly ChoiceOption<T>[];
+    get selectCommand(): RelayCommandOf<T>;
+    canSelect(value: T): boolean;
+    select(value: T): void;
+    dispose(): void;
+}
+
 interface ISearchable {
     searchTerm: string;
     canSearch(): boolean;
@@ -2123,7 +2150,7 @@ declare function declareCapabilities(obj: object, ...caps: CapabilityName[]): vo
 declare function hasCapability(obj: unknown, cap: CapabilityName): boolean;
 declare function asCapability<K extends CapabilityName>(obj: unknown, cap: K): CapabilityMap[K] | undefined;
 
-export { type AggregateChange, AggregateChangeReason, AggregateChangeStream, type AggregateObserveOptions, AggregateVM1, AggregateVM1Builder, AggregateVM2, AggregateVM2Builder, AggregateVM3, AggregateVM3Builder, AggregateVM4, AggregateVM4Builder, AggregateVM5, AggregateVM5Builder, AggregateVM6, AggregateVM6Builder, type AggregateVMInit, AsyncRelayCommand, AsyncRelayCommandBuilder, AsyncResourceRetention, type AsyncResourceState, AsyncResourceStatus, AsyncResourceVM, type AsyncResourceVMOptions, type AsyncTask, type BatchAttachOptions, type BatchAttachRejection, BatchAttachRejectionReason, type BatchAttachResult, BatchUpdateHandle, BuilderValidationError, CAPABILITIES, type CapabilityMap, type CapabilityName, ChangeSet, type ChangeSetDiff, type ChildOrder, CollectionChangedEvent, CollectionChangedMessage, CollectionMutationAction, ComponentVM, ComponentVMBase, ComponentVMBuilder, ComponentVMOf, ComponentVMOfBuilder, type ComponentVMOfInit, type ComponentVMOfOptions, type ComponentVMOptions, CompositeCommand, CompositeVM, CompositeVMBase, CompositeVMBuilder, type CompositeVMInit, CompositeVMOf, CompositeVMOfBuilder, type CompositeVMOfInit, type CompositeVMOptions, type ConfirmDelegate, ConfirmationDecoratorCommand, ConstructionStatus, ConstructionStatusChangedMessage, ContainerRollbackError, DecoratorCommand, type DecoratorCommandOptions, DelayedTask, type DerivedFromSourcesOptions, DerivedProperty, type DictionaryEntry, type DictionaryItemAddedEvent, type DictionaryItemRemovedEvent, type DictionaryItemReplacedEvent, DiscriminatorVM, type DisposableResource, ExpandableState, type FileFilter, type FilteredCompositeOptions, FilteredCompositeVM, FilteredCursorPolicy, FormRevertedMessage, ForwardingComponentVM, ForwardingCompositeVM, ForwardingVMBase, GroupVM, GroupVMBuilder, type GroupVMInit, type GroupVMOptions, HierarchicalVM, HierarchicalVMBuilder, type HierarchicalVMConstructionContext, type HierarchicalVMOptions, type IApprovable, IAsyncCommand, type IBatchable, type ICancelable, type IClosable, type ICollapsible, ICommand, ICommandOf, type IComponentVM, type IComponentVMOf, type IConstructable, type ICurrentDeletable, type ICurrentUpdatable, type IDeletable, type IDeselectable, type IDestructable, type IDialogService, IDispatcher, type IExpandable, type IExpansionTogglable, type IFilterable, type ILocalizer, type IManagable, IMessage, IMessageHub, type IModalDialogService, type INewCreatable, type IPageable, type IParentVM, type IReconstructable, type ISavable, type ISearchable, type ISelectable, type ISelectableVmCollection, type ISelectionTogglable, ITransactionalMessageHub, type IUpdatable, type IVmCollection, KeyedServicedObservableCollection, type KeyedServicedObservableCollectionOptions, MissingParentPolicy, ModalVM, ModeledCrudCommands, type ModeledCrudCommandsOptions, type NotificationSeverity, NullDialogService, NullDispatcher, NullLocalizer, NullMessageHub, ObservableDictionary, type ObservableMembershipSource, type OwnedResource, PagedComposition, type PagedCompositionSource, PropertyChangedMessage, ReadOnlyObservableList, ReadonlyComponentVMOf, ReadonlyComponentVMOfBuilder, RelayCommand, type ScoredFilteredCompositeOptions, ScoredFilteredCompositeVM, SearchableState, type SearchableStateOptions, SelectionSet, ServicedObservableCollection, StatusTransitionError, type SubscribeValueOptions, type TokenPage, TokenPagedComposition, type TokenPagedCompositionOptions, TreeSelection, type TreeStructureChange, TreeStructureChangedMessage, type UnsubscribableResource, ViewModelType, __minSpecVersion__, __version__, asCapability, asyncResourceValueOr, confirm, confirmWithDialogService, declareCapabilities, finalState, find, fromFive, fromFour, fromMany, fromOne, fromSources, fromThree, fromTwo, hasCapability, isCollectionChanged, isConstructionStatusChanged, isLegal, isPropertyChanged, isTreeStructureChanged, markSchedulerCancelled, observeProperty, precedeWith, propertyValueChangedMessagesFor, requireTransition, subscribeValue, succeedWith, walk, walkExpanded, whenPropertyChanged, withParameter, wrapWith };
+export { type AggregateChange, AggregateChangeReason, AggregateChangeStream, type AggregateObserveOptions, AggregateVM1, AggregateVM1Builder, AggregateVM2, AggregateVM2Builder, AggregateVM3, AggregateVM3Builder, AggregateVM4, AggregateVM4Builder, AggregateVM5, AggregateVM5Builder, AggregateVM6, AggregateVM6Builder, type AggregateVMInit, AsyncRelayCommand, AsyncRelayCommandBuilder, AsyncResourceRetention, type AsyncResourceState, AsyncResourceStatus, AsyncResourceVM, type AsyncResourceVMOptions, type AsyncTask, type BatchAttachOptions, type BatchAttachRejection, BatchAttachRejectionReason, type BatchAttachResult, BatchUpdateHandle, BuilderValidationError, CAPABILITIES, type CapabilityMap, type CapabilityName, ChangeSet, type ChangeSetDiff, type ChildOrder, type ChoiceOption, ChoiceState, type ChoiceStateOptions, CollectionChangedEvent, CollectionChangedMessage, CollectionMutationAction, ComponentVM, ComponentVMBase, ComponentVMBuilder, ComponentVMOf, ComponentVMOfBuilder, type ComponentVMOfInit, type ComponentVMOfOptions, type ComponentVMOptions, CompositeCommand, CompositeVM, CompositeVMBase, CompositeVMBuilder, type CompositeVMInit, CompositeVMOf, CompositeVMOfBuilder, type CompositeVMOfInit, type CompositeVMOptions, type ConfirmDelegate, ConfirmationDecoratorCommand, ConstructionStatus, ConstructionStatusChangedMessage, ContainerRollbackError, DecoratorCommand, type DecoratorCommandOptions, DelayedTask, type DerivedFromSourcesOptions, DerivedProperty, type DictionaryEntry, type DictionaryItemAddedEvent, type DictionaryItemRemovedEvent, type DictionaryItemReplacedEvent, DiscriminatorVM, type DisposableResource, ExpandableState, type FileFilter, type FilteredCompositeOptions, FilteredCompositeVM, FilteredCursorPolicy, FormRevertedMessage, ForwardingComponentVM, ForwardingCompositeVM, ForwardingVMBase, GroupVM, GroupVMBuilder, type GroupVMInit, type GroupVMOptions, HierarchicalVM, HierarchicalVMBuilder, type HierarchicalVMConstructionContext, type HierarchicalVMOptions, type IApprovable, IAsyncCommand, type IBatchable, type ICancelable, type IClosable, type ICollapsible, ICommand, ICommandOf, type IComponentVM, type IComponentVMOf, type IConstructable, type ICurrentDeletable, type ICurrentUpdatable, type IDeletable, type IDeselectable, type IDestructable, type IDialogService, IDispatcher, type IExpandable, type IExpansionTogglable, type IFilterable, type ILocalizer, type IManagable, IMessage, IMessageHub, type IModalDialogService, type INewCreatable, type IPageable, type IParentVM, type IReconstructable, type ISavable, type ISearchable, type ISelectable, type ISelectableVmCollection, type ISelectionTogglable, ITransactionalMessageHub, type IUpdatable, type IVmCollection, KeyedServicedObservableCollection, type KeyedServicedObservableCollectionOptions, MissingParentPolicy, ModalVM, ModeledCrudCommands, type ModeledCrudCommandsOptions, type NotificationSeverity, NullDialogService, NullDispatcher, NullLocalizer, NullMessageHub, ObservableDictionary, type ObservableMembershipSource, type OwnedResource, PagedComposition, type PagedCompositionSource, PropertyChangedMessage, ReadOnlyObservableList, ReadonlyComponentVMOf, ReadonlyComponentVMOfBuilder, RelayCommand, RelayCommandOf, type ScoredFilteredCompositeOptions, ScoredFilteredCompositeVM, SearchableState, type SearchableStateOptions, SelectionSet, ServicedObservableCollection, StatusTransitionError, type SubscribeValueOptions, type TokenPage, TokenPagedComposition, type TokenPagedCompositionOptions, TreeSelection, type TreeStructureChange, TreeStructureChangedMessage, type UnsubscribableResource, ViewModelType, __minSpecVersion__, __version__, asCapability, asyncResourceValueOr, confirm, confirmWithDialogService, declareCapabilities, finalState, find, fromFive, fromFour, fromMany, fromOne, fromSources, fromThree, fromTwo, hasCapability, isCollectionChanged, isConstructionStatusChanged, isLegal, isPropertyChanged, isTreeStructureChanged, markSchedulerCancelled, observeProperty, precedeWith, propertyValueChangedMessagesFor, requireTransition, subscribeValue, succeedWith, walk, walkExpanded, whenPropertyChanged, withParameter, wrapWith };
 
 // ==== messageHub.d.ts ====
 import { Observable } from 'rxjs';
@@ -2297,7 +2324,7 @@ declare class RelayCommandOfBuilder<T> {
     build(): RelayCommandOf<T>;
 }
 
-export { type ICommand as I, RelayCommand as R, type IAsyncCommand as a, type ICommandOf as b, RelayCommandBuilder as c, RelayCommandOf as d, RelayCommandOfBuilder as e };
+export { type ICommand as I, RelayCommand as R, type IAsyncCommand as a, type ICommandOf as b, RelayCommandOf as c, RelayCommandBuilder as d, RelayCommandOfBuilder as e };
 
 // ==== testing.d.ts ====
 import { Observable, SchedulerLike } from 'rxjs';
