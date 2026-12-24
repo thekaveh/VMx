@@ -338,6 +338,97 @@ publishes nothing. A `TreeSelection` follows a moved node and clears when its
 node is removed. To defer the messages of one reload, wrap `apply` in
 `hub.batch(...)`. The same steps apply in every flavor.
 
+### 6.2.7.5.1. Tool-Call Traces
+
+A trace of tool calls is a tree whose step records arrive in batches, often a
+child before its parent. Attach each batch with `attachMany` and the `Park`
+policy, so a step waits until its parent arrives. A later record for a known
+step id is an update: set a property such as `stepStatus` on the existing node.
+`attachMany` never replaces a node, and a second node for an id is a duplicate.
+Every view-model already has a lifecycle `status`, so the step's own state needs
+another name.
+
+Handle two cases yourself. A step in a cycle is rejected for good, so forget it
+and dispose it. A waiting step is not in the tree yet, so dispose it with the
+trace, together with the attached steps.
+
+<!-- checked-snippet: langs/typescript/tests/unit/conversationTraceRecipes.test.ts#tool-call-trace -->
+
+```typescript
+interface StepRecord {
+  readonly id: string;
+  readonly parentId: string | null;
+  readonly tool: string;
+  readonly status: "running" | "done" | "failed";
+}
+
+/** A tool-call step. A later record for its id updates `stepStatus`. */
+class StepVM extends HierarchicalVM<StepRecord, StepVM> {
+  #stepStatus: StepRecord["status"];
+
+  constructor(model: StepRecord, hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ model, hub, dispatcher, childrenFactory: () => [] });
+    this.#stepStatus = model.status;
+  }
+
+  get stepStatus(): StepRecord["status"] {
+    return this.#stepStatus;
+  }
+
+  set stepStatus(value: StepRecord["status"]) {
+    if (value === this.#stepStatus) return;
+    this.#stepStatus = value;
+    this._notifyPropertyChanged("stepStatus");
+  }
+}
+
+/** Builds the step tree from records that arrive in batches, in any order. */
+class TraceVM extends ComponentVMBase {
+  readonly root: StepVM;
+  readonly #steps = new Map<string, StepVM>();
+
+  constructor(hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ name: "trace", hub, dispatcher });
+    const record: StepRecord = { id: "trace", parentId: null, tool: "", status: "running" };
+    this.root = new StepVM(record, hub, dispatcher);
+    this.#steps.set(record.id, this.root);
+    // A node never disposes its children. The map holds every step, waiting ones too.
+    this.own(() => this.#steps.forEach((step) => step.dispose()));
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  ingest(records: readonly StepRecord[]): BatchAttachResult<StepVM> {
+    const fresh: StepVM[] = [];
+    for (const record of records) {
+      const known = this.#steps.get(record.id);
+      if (known !== undefined) {
+        known.stepStatus = record.status; // Never attach a second node for an id.
+        continue;
+      }
+      const step = new StepVM(record, this.hub, this._dispatcher);
+      this.#steps.set(record.id, step);
+      fresh.push(step);
+    }
+    const result = this.root.attachMany(fresh, {
+      keyOf: (step) => step.model.id,
+      parentKeyOf: (step) => step.model.parentId,
+      onMissingParent: MissingParentPolicy.Park,
+    });
+    for (const { item, reason } of result.rejections) {
+      // A step whose parent has not arrived waits for a later batch.
+      if (reason === BatchAttachRejectionReason.MissingParent) continue;
+      // Any other rejection is final. Forget the step, so a corrected record can attach.
+      this.#steps.delete(item.model.id);
+      item.dispose();
+    }
+    return result;
+  }
+}
+```
+
 ## 6.2.7.6. Tracking A Current Node
 
 A node that only a tree holds has no container, so its inherited `select()`
@@ -375,6 +466,88 @@ root.removeChild(reportsFolder); // report leaves the tree: current is null
 The helper watches the hubs of the nodes between the current node and the
 root. Every leave-tree event is published by a node on that path, on its own
 hub. So a transfer to a tree on another hub also clears the selection.
+
+### 6.2.7.6.1. Branching Conversations
+
+A conversation with edits and regenerated replies is a tree of messages. A reply
+is a child of the message it answers. An edit or a regenerated reply is a new
+child of the same parent, so the earlier branch stays. A `TreeSelection` holds
+the shown message, and the shown thread is its `path`.
+
+VMx has no active-path helper
+([ADR-0441](../../../../spec/ADRs/0441-no-active-path-helper.md)). `path` is a
+snapshot, so the owner publishes `thread` on each `currentChanged`. A map from
+each message to the last message shown below it lets a branch switch return to
+the place where the user left that branch.
+
+<!-- checked-snippet: langs/typescript/tests/unit/conversationTraceRecipes.test.ts#conversation-branches -->
+
+```typescript
+interface Message {
+  readonly role: "system" | "user" | "assistant";
+  readonly text: string;
+}
+
+/** A message. Its replies, and the edits of a reply, are its children. */
+class MessageVM extends HierarchicalVM<Message, MessageVM> {
+  constructor(model: Message, hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ model, hub, dispatcher, childrenFactory: () => [] });
+  }
+}
+
+/** A branching conversation and the thread it shows. */
+class ConversationVM extends ComponentVMBase {
+  readonly root: MessageVM;
+  readonly #selection: TreeSelection<MessageVM>;
+  /** The last message shown below each message, so a branch switch returns to it. */
+  readonly #lastShown = new Map<MessageVM, MessageVM>();
+
+  constructor(system: Message, hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ name: "conversation", hub, dispatcher });
+    this.root = new MessageVM(system, hub, dispatcher);
+    // A node never disposes its children, so this view-model disposes every message.
+    // Owned resources go last to first, so this runs after the selection ends.
+    this.own(() => this.root.materializedSubtree().forEach((node) => node.dispose()));
+    this.#selection = this.own(new TreeSelection<MessageVM>(this.root));
+    this.own(this.#selection.currentChanged.subscribe(() => this._notifyPropertyChanged("thread")));
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  /** The shown thread, from the root to the current message. */
+  get thread(): readonly MessageVM[] {
+    return this.#selection.current?.path ?? [this.root];
+  }
+
+  /** Adds a reply under `parent` and shows it. An edit is a reply to the same parent. */
+  reply(parent: MessageVM, message: Message): MessageVM {
+    const node = new MessageVM(message, this.hub, this._dispatcher);
+    parent.addChild(node);
+    this.show(node);
+    return node;
+  }
+
+  show(node: MessageVM): void {
+    this.#selection.select(node);
+    for (const above of node.path) this.#lastShown.set(above, node);
+  }
+
+  /** The zero-based index of `node` among its siblings, and their count. */
+  position(node: MessageVM): { index: number; count: number } {
+    const siblings = node.parent?.children ?? [node];
+    return { index: siblings.indexOf(node), count: siblings.length };
+  }
+
+  /** Shows the next (+1) or previous (-1) sibling branch, at its last shown message. */
+  switchBranch(node: MessageVM, step: 1 | -1): void {
+    const { index, count } = this.position(node);
+    const sibling = node.parent?.children[(index + step + count) % count];
+    if (sibling !== undefined) this.show(this.#lastShown.get(sibling) ?? sibling);
+  }
+}
+```
 
 ## 6.2.7.7. Cross-Language Surface
 
