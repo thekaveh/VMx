@@ -100,6 +100,51 @@ accepts a node without them, but that form is `@deprecated`, and
 `@thekaveh/vmx` 4.0 requires both. Rust's `HierarchicalVm::new` builds a private hub; use
 `with_children_factory` to pass the application hub (ADR-0009).
 
+**Reordering siblings.** A node only appends a child; it has no insert or
+move (ADR-0432). To move a child among its siblings, remove the siblings from
+the first changed position on and add them back in the new order:
+
+<!-- checked-snippet: langs/typescript/tests/unit/hierarchicalMoveChildRecipe.test.ts#move-child -->
+
+```typescript
+/**
+ * Moves `child` to `toIndex` among its siblings. A node only appends a child
+ * (ADR-0432), so the siblings from the first changed position on are removed
+ * and added back in the new order. A removal clears a selection at or below
+ * a removed node, so the node that was current is selected again.
+ */
+function moveChild<T extends HierarchicalVM<unknown, T>>(
+  parent: T,
+  child: T,
+  toIndex: number,
+  selection?: TreeSelection<T>,
+): void {
+  const before = [...parent.children];
+  const order = before.filter((node) => node !== child);
+  if (order.length === before.length) throw new Error("child is not a child of parent");
+  if (!Number.isInteger(toIndex) || toIndex < 0 || toIndex > order.length) {
+    throw new RangeError(`toIndex ${toIndex} is outside 0..${order.length}`);
+  }
+  order.splice(toIndex, 0, child);
+  const first = order.findIndex((node, index) => node !== before[index]);
+  if (first < 0) return;
+  const current = selection?.current ?? null;
+  const tail = order.slice(first);
+  for (const node of tail) parent.removeChild(node);
+  for (const node of tail) parent.addChild(node);
+  if (selection !== undefined && current !== null && selection.current === null &&
+    selection.canSelect(current)) {
+    selection.select(current);
+  }
+}
+```
+
+Each removed sibling publishes `Removed` and each re-added one `Added`, with
+a `Parent` change for both. The status of a moved node does not change. The
+removal clears a `TreeSelection` at or below a moved node, so the recipe
+selects that node again; `currentChanged` emits null and then the node. The
+same steps apply in every flavor.
+
 ## 6.2.7.4. Disposing A Subtree
 
 To dispose a node with its materialized descendants, walk the subtree
