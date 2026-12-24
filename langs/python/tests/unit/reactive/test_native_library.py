@@ -454,6 +454,20 @@ def test_derived_property_a_dependent_recovers_at_the_first_value() -> None:
     assert emitted == []
 
 
+def test_derived_property_values_delivers_after_the_commit_and_before_the_drain() -> None:
+    """R15.2: also for the first value, which value_changed does not emit."""
+    source: Subject[int] = Subject()
+    derived = from_one(source, lambda value: value * 2)
+    hub = MessageHub()
+    reader = probe(hub, lambda: derived.value)
+    log = messages(hub, "probe")
+    derived.values.subscribe(lambda value: log.append(f"{value}, reader {reader.value}"))
+
+    source.on_next(1)
+    source.on_next(2)
+    assert log == ["2, reader 2", "probe.value", "4, reader 4", "probe.value"]
+
+
 def test_derived_property_an_observer_failure_does_not_reach_the_source(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

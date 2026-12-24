@@ -1,11 +1,11 @@
-// Conformance tests: DPROP-001..014 — derived properties.
-// See spec/15-derived-properties.md, ADR-0011 and ADR-0191.
+// Conformance tests: DPROP-001..020 — derived properties.
+// See spec/15-derived-properties.md, ADR-0011, ADR-0191 and ADR-0450.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { BehaviorSubject, Subject } from "rxjs";
+import { BehaviorSubject, defer, type Observable, Subject } from "rxjs";
 import { describe, expect, it } from "vitest";
 
 import { type DerivedProperty, fromOne, fromSources } from "../../src/properties/index.js";
@@ -408,6 +408,139 @@ describe("DPROP-017", () => {
     s.next({ x: 1 });
 
     expect(changes).toHaveLength(1);
+    dp.dispose();
+  });
+});
+
+/** Records each value and the completion that `stream` delivers, in order. */
+function record<T>(stream: Observable<T>): (T | "done")[] {
+  const seen: (T | "done")[] = [];
+  stream.subscribe({ next: (v) => seen.push(v), complete: () => seen.push("done") });
+  return seen;
+}
+
+describe("DPROP-018", () => {
+  it("values replays the current value, then delivers each later value", async () => {
+    const s = new Subject<number>();
+    const dp = fromOne(s, (v) => v);
+    const a: number[] = [];
+    const log: [string, number, number][] = [];
+    dp.values.subscribe((v) => {
+      a.push(v);
+      log.push(["A", v, dp.value]);
+      throw new Error("subscriber A failed");
+    });
+    dp.valueChanged.subscribe((v) => log.push(["C", v, dp.value]));
+
+    const unhandled = await withUnhandledErrors(() => {
+      expect(() => s.next(1)).not.toThrow();
+      s.next(1);
+      const b = record(dp.values);
+      expect(b).toEqual([1]);
+      dp.values.subscribe((v) => log.push(["B", v, dp.value]));
+      expect(() => s.next(2)).not.toThrow();
+      expect(b).toEqual([1, 2]);
+    });
+
+    expect(a).toEqual([1, 2]);
+    expect(log).toEqual([
+      ["A", 1, 1],
+      ["B", 1, 1],
+      ["C", 2, 2],
+      ["A", 2, 2],
+      ["B", 2, 2],
+    ]);
+    expect(unhandled).toHaveLength(2);
+    dp.dispose();
+  });
+});
+
+describe("DPROP-019", () => {
+  it("values completes at disposal and adds no source subscription", () => {
+    const s = new BehaviorSubject<number>(7);
+    let subscriptions = 0;
+    const counted = defer(() => {
+      subscriptions += 1;
+      return s;
+    });
+    const dp = fromOne(counted, (v) => v);
+    const a = record(dp.values);
+    const b = record(dp.values);
+
+    s.complete();
+    expect(a).toEqual([7]);
+    expect(b).toEqual([7]);
+    expect(record(dp.values)).toEqual([7]);
+
+    dp.dispose();
+    dp.dispose();
+    expect(a).toEqual([7, "done"]);
+    expect(b).toEqual([7, "done"]);
+    expect(record(dp.values)).toEqual(["done"]);
+    expect(subscriptions).toBe(1);
+  });
+
+  it("a values subscriber that disposes the property ends every subscriber after the same value", () => {
+    const s = new BehaviorSubject<number>(1);
+    const dp = fromOne(s, (v) => v);
+    const a: (number | "done")[] = [];
+    dp.values.subscribe({
+      next: (v) => {
+        a.push(v);
+        if (v === 2) dp.dispose();
+      },
+      complete: () => a.push("done"),
+    });
+    const b = record(dp.values);
+
+    s.next(2);
+    expect(a).toEqual([1, 2, "done"]);
+    expect(b).toEqual([1, 2, "done"]);
+  });
+});
+
+describe("DPROP-020", () => {
+  it("values keeps the stored order when a subscriber changes a source", () => {
+    const s = new BehaviorSubject<number>(1);
+    const dp = fromOne(s, (v) => v);
+    const a: number[] = [];
+    const c: number[] = [];
+    let fromA: unknown[] = [];
+    let fromC: unknown[] = [];
+    // A records a value at the end of its callback, so a nested delivery would come first.
+    dp.values.subscribe((v) => {
+      if (v === 2) s.next(3);
+      if (v === 6) fromA = record(dp.values);
+      a.push(v);
+    });
+    const b = record(dp.values);
+    dp.valueChanged.subscribe((v) => {
+      c.push(v);
+      if (v === 4) s.next(5);
+      if (v === 6) fromC = record(dp.values);
+    });
+
+    s.next(2);
+    expect(a).toEqual([1, 2, 3]);
+    expect(b).toEqual([1, 2, 3]);
+    expect(c).toEqual([2, 3]);
+
+    s.next(4);
+    expect(a.slice(3)).toEqual([4, 5]);
+    expect(b.slice(3)).toEqual([4, 5]);
+
+    s.next(6);
+    expect(fromA).toEqual([6]);
+    expect(fromC).toEqual([6]);
+
+    const late: number[] = [];
+    dp.values.subscribe((v) => {
+      late.push(v);
+      if (v === 6) s.next(7);
+    });
+    expect(late).toEqual([6, 7]);
+    expect(a.slice(5)).toEqual([6, 7]);
+    expect(b.slice(5)).toEqual([6, 7]);
     dp.dispose();
   });
 });

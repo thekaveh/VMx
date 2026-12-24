@@ -245,6 +245,23 @@ final class ReactiveObjectNodeTests: ReactiveNativeTestCase {
         derived.dispose()
     }
 
+    func testValuesDeliversAfterTheCommitAndBeforeTheDrain() {
+        // R15.2, also at the seed, which `valueChanged` does not deliver.
+        let source = PassthroughSubject<Int, Never>()
+        let derived = DerivedProperty<Int>.from(source.eraseToAnyPublisher()) { $0 * 10 }
+        let watcher = ReactiveTestVM("w", hub: hub)
+        let value = watcher.computed("value") { (try? derived.value) ?? -1 }
+        watcher.activate()
+        let log = reactiveMessageLog(hub)
+        record(derived.values, in: log) { "values:\($0) fresh=\(value.peek())" }
+
+        source.send(1)
+        XCTAssertEqual(log.take(), ["values:10 fresh=10", "w.value"])
+        source.send(2)
+        XCTAssertEqual(log.take(), ["values:20 fresh=20", "w.value"])
+        derived.dispose()
+    }
+
     // ── SearchableState ─────────────────────────────────────────────────
 
     func testAComputedOverTheSearchTermIsAnnouncedOnceAfterEachTermChange() {

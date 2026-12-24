@@ -208,6 +208,23 @@ fn a_derived_property_commit_re_evaluates_a_computed_over_its_value() {
 }
 
 #[test]
+fn a_derived_property_commits_before_values_delivers() {
+    // R15.2: a `values()` subscriber reads a computed over the new value.
+    let _serial = serial();
+    let hub = MessageHub::new();
+    let source = ValueStream::new(1);
+    let property = DerivedProperty::from_one(source.clone(), |value: i32| value * 10);
+    let watch = Watch::new(&hub, with!(property => move || property.value()));
+    let log = Log::<String>::default();
+    let _values = property.values().subscribe({
+        let (log, computed) = (log.clone(), watch.c.clone());
+        move |value| log.push(format!("{value}, computed {}", computed.get()))
+    });
+    source.send(2);
+    assert_eq!(log.take(), ["10, computed 10", "20, computed 20"]);
+}
+
+#[test]
 fn a_term_change_re_evaluates_a_computed_over_the_search_term() {
     // R15.1, R15.2: `SearchableState::search_term`, before the debounced
     // recompute is scheduled; `filtered` reads it too.

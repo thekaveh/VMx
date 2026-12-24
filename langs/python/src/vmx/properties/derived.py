@@ -19,6 +19,7 @@ from vmx._late_subscription import completes_after_dispose
 from vmx._reactive import native as _native
 from vmx._reactive.graph import ReactiveNode, untracked
 from vmx._subscriber_failures import FanOutSubject, isolated, log_stream_fed_failure
+from vmx.properties._current_value_stream import CurrentValueStream
 
 _logger = logging.getLogger(__name__)
 
@@ -88,26 +89,34 @@ class DerivedProperty(Generic[TValue]):
         self._value: TValue
         self._has_value = False
         self._changes: FanOutSubject[TValue] = FanOutSubject()
+        self._values: CurrentValueStream[TValue] = CurrentValueStream(
+            _logger, "DerivedProperty.values"
+        )
         self._can_set = can_set
         self._set_action = set_action
         self._disposed = False
 
         def _store(v: TValue) -> None:
-            if not self._has_value:
-                self._value = v
-                self._has_value = True
-                # It emits nothing, but a reader of ``value`` that failed recovers.
-                if _native.active:
-                    _native.commit_object(self, "value")
-                return
-            if v == self._value:
+            first = not self._has_value
+            if not first and v == self._value:
                 return
             self._value = v
+            self._has_value = True
+            self._values.set(v)
             if _native.active:
+                # The first value too: a reader of ``value`` that failed recovers.
                 with _native.publication(self, "value"):
-                    self._changes.on_next(v)
+                    _publish(v, first)
                 return
-            self._changes.on_next(v)
+            _publish(v, first)
+
+        def _publish(v: TValue, first: bool) -> None:
+            try:
+                # The first value is not a value_changed emission (DPROP-009).
+                if not first:
+                    self._changes.on_next(v)
+            finally:
+                self._values.deliver()
 
         def _on_next(v: TValue) -> None:
             # value is a native node of registered reactive state (R15.1). The
@@ -136,6 +145,16 @@ class DerivedProperty(Generic[TValue]):
         return isolated(
             completes_after_dispose(self._changes), _logger, "DerivedProperty.value_changed"
         )
+
+    @property
+    def values(self) -> Observable[TValue]:
+        """Replay the current value to each new subscriber, then deliver each later value.
+
+        The first value is included, and each value arrives after its
+        ``value_changed`` emission. The stream completes on ``dispose()``, and a
+        later subscriber receives completion only (spec/15 §4.3, ADR-0450).
+        """
+        return self._values.observable()
 
     def can_set(self, value: TValue) -> bool:
         # A disposed property rejects writes (spec/15 §4).
@@ -171,6 +190,7 @@ class DerivedProperty(Generic[TValue]):
         _run_disposal_steps(
             self._subscription.dispose,
             self._changes.on_completed,
+            self._values.complete,
             self._changes.dispose,
         )
 

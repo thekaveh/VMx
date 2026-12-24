@@ -13,12 +13,14 @@ import Combine
 //   - `valueChanged` emits ONLY post-construction recomputes — never the
 //     initial computed value (DPROP-009) — and suppresses consecutive
 //     duplicates via distinct-until-changed (DPROP-010, `TValue: Equatable`).
+//   - `values` replays the current value to each new subscriber, then emits
+//     each later value, the first one included (DPROP-018).
 //   - Default-built (no validator) → `canSet` always false / read-only
 //     (DPROP-006). With a validator + write-back, `setValue` runs the
 //     write-back iff `canSet` is true, else throws `.cannotSet`
 //     (DPROP-007/008).
-//   - `dispose()` cancels all source subscriptions, completes `valueChanged`,
-//     and halts further recomputes; `value` retains its last reading
+//   - `dispose()` cancels all source subscriptions, completes `valueChanged`
+//     and `values`, and halts further recomputes; `value` retains its last reading
 //     (DPROP-011). A disposed property rejects writes: `canSet` is false and
 //     `setValue` throws `.cannotSet`. Idempotent.
 //
@@ -72,6 +74,7 @@ public final class DerivedProperty<TValue> {
     private var cachedValue: TValue?
     private var hasValue = false
     private let changesSubject = PassthroughSubject<TValue, Never>()
+    private let valueStream = CurrentValueStream<TValue>()
     private var cancellables: Set<AnyCancellable> = []
     private var disposed = false
     /// The native node `value` (R15.1, ReactiveObjectNodes.swift).
@@ -111,27 +114,25 @@ public final class DerivedProperty<TValue> {
     }
 
     /// One recompute: a library publication that commits the native node
-    /// `value` before `valueChanged` delivers (R15.1, R15.2). The seed
-    /// commits it too, with no delivery, so a computed that read `value`
-    /// before it had one evaluates again.
+    /// `value` before `valueChanged` and then `values` deliver (R15.1, R15.2).
+    /// The seed commits it too, so a computed that read `value` before it had
+    /// one evaluates again.
     private func receive(_ next: TValue) {
         ReactiveLibrary.run(.publication) {
-            if !hasValue {
-                // Initial compute — seed the cache; do NOT emit (DPROP-009).
-                cachedValue = next
-                hasValue = true
-                _commitNative(["value"])
-                return
-            }
+            let first = !hasValue
             // Distinct-until-changed: an equal recompute is a no-op — the
             // prior instance is kept, nothing is published (DPROP-010,
             // spec/15 §6).
-            if let current = cachedValue, valueEquals(next, current) {
+            if !first, let current = cachedValue, valueEquals(next, current) {
                 return
             }
             cachedValue = next
+            hasValue = true
+            valueStream.set(next)
             _commitNative(["value"])
-            changesSubject.send(next)
+            // The seed is not a `valueChanged` emission (DPROP-009).
+            if !first { changesSubject.send(next) }
+            valueStream.deliver()
         }
     }
 
@@ -152,6 +153,14 @@ public final class DerivedProperty<TValue> {
     /// (distinct). Never replays the initial value. Completes on `dispose()`.
     public var valueChanged: AnyPublisher<TValue, Never> {
         changesSubject.eraseToAnyPublisher()
+    }
+
+    /// Replays the current value to each new subscriber, then emits each later
+    /// value, the first one included. Each value arrives after its
+    /// `valueChanged` emission. Completes on `dispose()`; a later subscriber
+    /// receives completion only (spec/15 §4.3, ADR-0450).
+    public var values: AnyPublisher<TValue, Never> {
+        valueStream.eraseToAnyPublisher()
     }
 
     /// Whether `value` may be written. False after disposal and for
@@ -176,8 +185,8 @@ public final class DerivedProperty<TValue> {
         }
     }
 
-    /// Cancel all source subscriptions, complete `valueChanged`, and halt
-    /// further recomputes. `value` retains its last reading. A disposed
+    /// Cancel all source subscriptions, complete `valueChanged` and `values`,
+    /// and halt further recomputes. `value` retains its last reading. A disposed
     /// property rejects writes (`setValue` throws `.cannotSet`). Idempotent.
     /// Inside an evaluation frame it traps (R5.7); the native node is
     /// dropped (R15.1).
@@ -187,6 +196,7 @@ public final class DerivedProperty<TValue> {
             disposed = true
             cancellables.removeAll()
             changesSubject.send(completion: .finished)
+            valueStream.complete()
             _releaseNativeNodes()
         }
     }

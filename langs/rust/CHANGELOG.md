@@ -16,6 +16,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Added
 
+- `DerivedProperty` gains `values()`, a stream that replays the current value to each new subscriber and then delivers each later value. Each value arrives after its `value_changes()` emission, in the order in which the property stored it, also when a subscriber changes a source during a delivery. The stream completes on `dispose()`, and a later subscriber receives completion only (spec/15 §4.3, ADR-0450, #364). It is a replaying view of the `value_changes()` stream. A subscriber that changes the value several times while it handles its replayed value receives only the last of those values. `DPROP-018` to `DPROP-020` conformance tests cover it.
+
 Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
 
 Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).

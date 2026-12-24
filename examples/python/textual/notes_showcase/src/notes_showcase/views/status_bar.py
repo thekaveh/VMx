@@ -2,7 +2,7 @@
 
 Each slot is a ``Static`` whose ``renderable`` is bound to a
 :class:`DerivedProperty[str]` exposed by :class:`StatusBarVM`. The bridge
-subscribes directly to ``value_changed`` (Phase 5.b binding-gap #3 fix), so
+subscribes directly to ``values`` (Phase 5.b binding-gap #3 fix), so
 status text updates as soon as the upstream VM emits.
 
 Subscription hygiene (subscription ownership): every ``bind_*`` returns a

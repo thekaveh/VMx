@@ -1,6 +1,7 @@
 import { combineLatest, Observable, OperatorFunction, Subject, Subscription } from "rxjs";
 import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
 import { reportUnhandled } from "../services/reportUnhandled.js";
+import { CurrentValueStream } from "./currentValueStream.js";
 
 const VALUE: readonly string[] = ["value"];
 
@@ -47,6 +48,7 @@ export class DerivedProperty<TValue> {
   #value: TValue | undefined;
   #hasValue = false;
   readonly #changes = new Subject<TValue>();
+  readonly #values = new CurrentValueStream<TValue>();
   /** Signals the first value and every later change; carries no value. */
   readonly #states = new Subject<void>();
   readonly #subscription: Subscription;
@@ -67,6 +69,7 @@ export class DerivedProperty<TValue> {
         if (!first && Object.is(v, this.#value)) return;
         this.#value = v;
         this.#hasValue = true;
+        this.#values.set(v);
         const native = nativeTracking;
         if (native === null) DerivedProperty.#publish(this, v, first);
         // R15.2: the native node commits before the delivery.
@@ -84,6 +87,7 @@ export class DerivedProperty<TValue> {
   static #publish<T>(property: DerivedProperty<T>, value: T, first: boolean): void {
     // The first value is not a ValueChanged emission (DPROP-009).
     if (!first) property.#changes.next(value);
+    property.#values.deliver();
     property.#states.next();
   }
 
@@ -115,6 +119,15 @@ export class DerivedProperty<TValue> {
     return this.#changes.asObservable();
   }
 
+  /**
+   * Replays the current value to each new subscriber, then delivers each later value, the first one included. Each
+   * value arrives after its `valueChanged` emission. Completes on `dispose()`; a later subscriber receives completion
+   * only (spec/15 §4.3, ADR-0450).
+   */
+  get values(): Observable<TValue> {
+    return this.#values.asObservable();
+  }
+
   canSet(value: TValue): boolean {
     // A disposed property rejects writes (spec/15 §4).
     if (this.#disposed) return false;
@@ -143,6 +156,7 @@ export class DerivedProperty<TValue> {
     nativeTracking?.release(property);
     property.#subscription.unsubscribe();
     property.#changes.complete();
+    property.#values.complete();
     property.#states.complete();
   }
 }

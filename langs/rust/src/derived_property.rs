@@ -553,6 +553,36 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
         self.value_changes.clone().into()
     }
 
+    /// Returns a typed stream that replays the current value to each new
+    /// subscriber and then delivers each later value (spec/15 §4.3, ADR-0450).
+    ///
+    /// It is the stream of [`value_changes`](Self::value_changes) with a
+    /// replay, so both deliver the same values in the same order, and the
+    /// `value_changes` subscribers receive each value first. A subscriber that
+    /// changes a source while it handles a value receives the new value next.
+    /// When a new subscriber changes a source more than once while it handles
+    /// the replayed value, it receives only the last of those values. A
+    /// subscription made after [`dispose`](Self::dispose) receives completion
+    /// only.
+    ///
+    /// ```
+    /// use std::sync::{Arc, Mutex};
+    /// use vmx::{DerivedProperty, ValueStream};
+    ///
+    /// let source = ValueStream::new(1);
+    /// let property = DerivedProperty::from_one(source.clone(), |v| v * 10);
+    /// let seen = Arc::new(Mutex::new(Vec::new()));
+    /// let sink = seen.clone();
+    /// let _subscription = property
+    ///     .values()
+    ///     .subscribe(move |value| sink.lock().unwrap().push(value));
+    /// source.send(2);
+    /// assert_eq!(*seen.lock().unwrap(), vec![10, 20]);
+    /// ```
+    pub fn values(&self) -> ReadOnlyValueStream<T> {
+        ReadOnlyValueStream::replaying(self.value_changes.clone())
+    }
+
     /// Reports whether `value` is accepted for write-back in the current state.
     pub fn can_set(&self, value: &T) -> bool {
         // Read the flag first: the validator runs without the lock held.
@@ -610,6 +640,9 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
         }
         self.natives.release();
         lock(&self.source_subscriptions).clear();
+        // A replaying subscription made from now on gets completion only
+        // (ADR-0310), not a replay before it.
+        self.value_changes.refuse_new_subscriptions();
         self.value_changes.dispose();
         self.value_changed.dispose();
     }

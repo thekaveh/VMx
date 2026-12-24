@@ -1155,12 +1155,18 @@ its owner. That matters especially for `DerivedProperty`, `SearchableState`,
 initialization-token patterns: subscribe once, multicast value changes, and tear
 down cleanly on disposal.
 
-In C#, Python, Swift, and TypeScript, a `DerivedProperty` stores its first value
-without a value-changed emission (DPROP-009). A binding that subscribes before
-that value arrives must therefore also observe initialization, or it shows the
-unseeded state until a later, different value. The TypeScript React adapter's
-`useDerivedProperty` does this through an internal core seam. Rust constructs
-derived properties with their initial value, so it has no unseeded state.
+A `DerivedProperty` has two streams (chapter 15 §4.3,
+[ADR-0450](../../../spec/ADRs/0450-derived-property-values-stream.md)):
+
+- **`Values`** (`values` in Python, TypeScript and Swift, `values()` in Rust)
+  replays the current value to each new subscriber and then delivers each later
+  value. Bind a view or another derived property to it.
+- **`ValueChanged`** delivers changes only. It does not emit the first value
+  (`DPROP-009`), so a binding that uses it can miss a first value that arrives
+  later. Use it to count or forward changes.
+
+The `useDerivedProperty` hook of the React adapter follows the first value and
+each change by itself. A Rust derived property always has a value.
 
 The [Disposal Contract](disposal-contract.md) inventories which helpers expose
 disposal, which last values remain readable, and which streams complete.
@@ -1696,7 +1702,7 @@ modal frames, use
 | `SearchableState<TItem>`  | search term, filtered view, force-search                               |
 | `ExpandableState`         | expanded flag, expand/collapse/toggle/set + commands                   |
 | `ChoiceState<T>`          | values, current value, option rows, select + command                   |
-| `DerivedProperty<TValue>` | value, value-changed, optional write-back                              |
+| `DerivedProperty<TValue>` | value, value-changed, replaying values stream, optional write-back     |
 | `DiscriminatorVM<TKey>`   | active key, modal depth, clear/open/close helpers                      |
 | `FormVM<TM>`              | model, snapshot, dirty/valid state, approve/deny                       |
 | `AsyncResourceVM<T>`      | state, load/reload/cancel commands, refresh/ensureLoaded/reset intents |

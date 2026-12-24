@@ -176,6 +176,7 @@ public sealed class PostDisposeInertnessTests
         "FormVM.ApproveErrors",
         "FormVM.ErrorsChanged",
         "DerivedProperty.ValueChanged",
+        "DerivedProperty.Values",
         "SearchableState.Filtered",
         "MessageHub.Messages",
     };
@@ -205,6 +206,7 @@ public sealed class PostDisposeInertnessTests
         "FormVM.ApproveErrors" => AfterDispose(NewForm(), o => o.ApproveErrors),
         "FormVM.ErrorsChanged" => AfterDispose(NewForm(), o => o.ErrorsChanged),
         "DerivedProperty.ValueChanged" => AfterDispose(DerivedProperty.From(new Subject<int>(), v => v), o => o.ValueChanged),
+        "DerivedProperty.Values" => AfterDispose(DerivedProperty.From(new BehaviorSubject<int>(1), v => v), o => o.Values),
         "SearchableState.Filtered" => AfterDispose(
             new SearchableState<string>(() => ["a"], (_, _) => true, TimeSpan.Zero), o => o.Filtered),
         "MessageHub.Messages" => AfterDispose(new MessageHub(), o => o.Messages),

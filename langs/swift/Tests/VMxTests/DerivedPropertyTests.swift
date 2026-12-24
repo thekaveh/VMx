@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 //
-// DerivedProperty conformance tests — DPROP-001..017.
+// DerivedProperty conformance tests — DPROP-001..020.
 //
 // Ports langs/typescript/tests/conformance/derivedProperties.test.ts. See
 // spec/15-derived-properties.md and spec/ADRs/0011-derived-properties.md.
@@ -211,6 +211,106 @@ final class DerivedPropertyTests: XCTestCase {
         XCTAssertTrue(observed[1].isNaN)
         XCTAssertEqual(observed[2], 0.0)
         cancel.cancel()
+        dp.dispose()
+    }
+
+    /// DPROP-018 — `values` replays the current value, then delivers each later
+    /// value. Its failure type is `Never`, so subscriber A cannot fail.
+    func testDprop018ValuesReplaysThenDeliversEachLaterValue() throws {
+        let source = PassthroughSubject<Int, Never>()
+        let dp = DerivedProperty<Int>.from(source.eraseToAnyPublisher()) { $0 }
+        let values: AnyPublisher<Int, Never> = dp.values
+        var log: [String] = []
+        var cancellables: Set<AnyCancellable> = []
+        func note(_ name: String, _ value: Int) {
+            log.append("\(name)\(value), value \((try? dp.value) ?? -1)")
+        }
+        values.sink { note("A", $0) }.store(in: &cancellables)
+        dp.valueChanged.sink { note("C", $0) }.store(in: &cancellables)
+
+        source.send(1)
+        source.send(1)
+        values.sink { note("B", $0) }.store(in: &cancellables)
+        XCTAssertEqual(log, ["A1, value 1", "B1, value 1"])
+        source.send(2)
+        XCTAssertEqual(
+            Array(log.dropFirst(2)), ["C2, value 2", "A2, value 2", "B2, value 2"])
+        dp.dispose()
+    }
+
+    /// DPROP-019 — `values` completes at disposal and adds no source subscription.
+    func testDprop019ValuesCompletesAtDisposalAndSharesTheSourceSubscription() throws {
+        let source = CurrentValueSubject<Int, Never>(7)
+        var subscriptions = 0
+        let counted = source.handleEvents(receiveSubscription: { _ in subscriptions += 1 })
+        let dp = DerivedProperty<Int>.from(counted.eraseToAnyPublisher()) { $0 }
+        let a = ValueLog(dp.values)
+        let b = ValueLog(dp.values)
+
+        source.send(completion: .finished)
+        XCTAssertEqual(a.seen, [7])
+        XCTAssertEqual(b.seen, [7])
+        XCTAssertEqual(ValueLog(dp.values).seen, [7])
+
+        dp.dispose()
+        dp.dispose()
+        XCTAssertEqual(a.seen, [7, ValueLog.done])
+        XCTAssertEqual(b.seen, [7, ValueLog.done])
+        XCTAssertEqual(ValueLog(dp.values).seen, [ValueLog.done])
+        XCTAssertEqual(subscriptions, 1)
+    }
+
+    /// DPROP-019 — a `values` subscriber that disposes the property ends every
+    /// subscriber after the same value.
+    func testDprop019ASubscriberThatDisposesEndsEverySubscriberAfterTheSameValue() {
+        let source = CurrentValueSubject<Int, Never>(1)
+        let dp = DerivedProperty<Int>.from(source.eraseToAnyPublisher()) { $0 }
+        let a = ValueLog(dp.values) { if $0 == 2 { dp.dispose() } }
+        let b = ValueLog(dp.values)
+
+        source.send(2)
+        XCTAssertEqual(a.seen, [1, 2, ValueLog.done])
+        XCTAssertEqual(b.seen, [1, 2, ValueLog.done])
+    }
+
+    /// DPROP-020 — `values` keeps the stored order when a subscriber changes a source.
+    func testDprop020ValuesKeepsTheStoredOrderWhenASubscriberChangesASource() {
+        let source = CurrentValueSubject<Int, Never>(1)
+        let dp = DerivedProperty<Int>.from(source.eraseToAnyPublisher()) { $0 }
+        var fromA: ValueLog?
+        var fromC: ValueLog?
+        // The log records a value at the end of the callback, so a nested
+        // delivery would come first.
+        let a = ValueLog(dp.values) {
+            if $0 == 2 { source.send(3) }
+            if $0 == 6 { fromA = ValueLog(dp.values) }
+        }
+        let b = ValueLog(dp.values)
+        var c: [Int] = []
+        let changes = dp.valueChanged.sink {
+            c.append($0)
+            if $0 == 4 { source.send(5) }
+            if $0 == 6 { fromC = ValueLog(dp.values) }
+        }
+
+        source.send(2)
+        XCTAssertEqual(a.seen, [1, 2, 3])
+        XCTAssertEqual(b.seen, [1, 2, 3])
+        XCTAssertEqual(c, [2, 3])
+
+        source.send(4)
+        XCTAssertEqual(a.seen.dropFirst(3), [4, 5])
+        XCTAssertEqual(b.seen.dropFirst(3), [4, 5])
+
+        source.send(6)
+        XCTAssertEqual(fromA?.seen, [6])
+        XCTAssertEqual(fromC?.seen, [6])
+
+        let late = ValueLog(dp.values) { if $0 == 6 { source.send(7) } }
+        XCTAssertEqual(late.seen, [6, 7])
+        XCTAssertEqual(a.seen.dropFirst(5), [6, 7])
+        XCTAssertEqual(b.seen.dropFirst(5), [6, 7])
+        changes.cancel()
         dp.dispose()
     }
 

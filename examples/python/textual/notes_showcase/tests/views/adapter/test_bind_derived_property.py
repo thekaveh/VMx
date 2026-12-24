@@ -65,12 +65,29 @@ def test_on_derived_change_fires_callback_immediately_and_on_change() -> None:
         src.dispose()
 
 
-def test_bind_derived_property_does_not_raise_when_no_value_yet() -> None:
+def test_on_derived_change_fires_callback_for_a_first_value_after_binding() -> None:
+    from reactivex.subject import Subject
+
+    src: Subject[str] = Subject()
+    derived = from_sources(src, transform=lambda v: v.upper())
+    captured: list[str] = []
+
+    sub = on_derived_change(derived, captured.append)
+    try:
+        assert captured == []
+        src.on_next("a")
+        assert captured == ["A"]
+    finally:
+        sub.dispose()
+        derived.dispose()
+        src.on_completed()
+        src.dispose()
+
+
+def test_bind_derived_property_shows_a_first_value_after_binding() -> None:
     """A DerivedProperty fed by a plain ``Subject`` (no replay) has no value
-    at bind time. The bridge must swallow ``RuntimeError`` and leave the
-    widget attribute at its construction default; later changes propagate
-    once the second emission arrives (the first is consumed by the property
-    itself per spec ch. 15).
+    at bind time. The bridge leaves the widget attribute at its construction
+    default, and shows the first value when it arrives.
     """
     from reactivex.subject import Subject
 
@@ -85,9 +102,8 @@ def test_bind_derived_property_does_not_raise_when_no_value_yet() -> None:
     try:
         # No source emission → widget attr left at construction default.
         assert widget.text == "placeholder"
-        # Per spec ch. 15: first emission populates ``value`` silently; no
-        # ``value_changed`` tick. Second emission produces a real change.
         src.on_next("first")
+        assert widget.text == "!first!"
         src.on_next("second")
         assert widget.text == "!second!"
     finally:

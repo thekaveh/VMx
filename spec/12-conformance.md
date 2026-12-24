@@ -2200,6 +2200,64 @@ Rust, and `NaN`, `0`, `-0` in TypeScript
 
 ______________________________________________________________________
 
+### DPROP-018 — `Values` replays the current value, then delivers each later value
+
+**Given** a `DerivedProperty<int>` over one source that has not emitted (in Rust, a source that
+holds `0`), a `Values` subscriber A that fails after it records each value, and a
+`ValueChanged` subscriber C
+**When** the source emits `1` twice, a `Values` subscriber B attaches, and the source emits `2`
+**Then** B receives `1` during its subscribe call
+**And** A and B each receive `1` and then `2`, once each (in Rust, A first receives `0`)
+**And** C receives `2` only (in Rust, `1` and `2`)
+**And** C receives `2` before A and B do, and `Value` is `2` in each of these callbacks
+**And** no failure reaches the code that made the source emit
+**And** Swift, whose `values` has the failure type `Never`, asserts that structure.
+
+> Spec: `15-derived-properties.md` §4.3, ADR-0450.
+
+> Exemptions: Swift structural.
+
+______________________________________________________________________
+
+### DPROP-019 — `Values` completes at disposal and adds no source subscription
+
+**Given** a `DerivedProperty<int>` over one source, whose `Value` is `7`, and two `Values`
+subscribers
+**When** the source completes
+**Then** neither subscriber has completed, and a new `Values` subscriber receives `7`
+**When** `Dispose()` is called twice
+**Then** each subscriber receives completion once, after its last value
+**And** a `Values` subscriber made after disposal receives completion only
+**And** the source was subscribed once in total. A Rust source does not report its
+subscriptions, so Rust asserts that the `values()` subscriptions ran no transform.
+**When** the first of two `Values` subscribers of another property disposes that property while
+it receives a value
+**Then** both subscribers receive that value and then completion, once each.
+
+> Spec: `15-derived-properties.md` §4.3, ADR-0450.
+
+> Exemptions: Rust variant.
+
+______________________________________________________________________
+
+### DPROP-020 — `Values` keeps the stored order when a subscriber changes a source
+
+**Given** a `DerivedProperty<int>` over one source, whose `Value` is `1`, two `Values`
+subscribers A and B, and a `ValueChanged` subscriber C
+**When** the source emits `2`, and A makes it emit `3` while A receives `2`
+**Then** A and B each receive `1`, `2` and `3` in that order, and C receives `2` and `3`
+**And** A receives `3` only after its callback for `2` has returned
+**When** the source emits `4`, and C makes it emit `5` while C receives `4`
+**Then** A and B each receive `4` and then `5`
+**When** the source emits `6`, and C and A each add a `Values` subscriber while they receive `6`
+**Then** each new subscriber receives `6` once
+**When** a new `Values` subscriber makes the source emit `7` while it receives the replayed `6`
+**Then** it receives `6` and then `7`, and A and B each receive `7` once.
+
+> Spec: `15-derived-properties.md` §4.3, ADR-0450.
+
+______________________________________________________________________
+
 ## 18. Command decorators (`CMDD-NNN`) — spec v2.0
 
 Each CMDD-NNN test verifies the behavior of the three decorators of

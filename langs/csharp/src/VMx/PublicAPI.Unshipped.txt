@@ -144,3 +144,4 @@ override VMx.Capabilities.ChoiceOption<T>.GetHashCode() -> int
 override VMx.Capabilities.ChoiceOption<T>.ToString() -> string!
 static VMx.Capabilities.ChoiceOption<T>.operator !=(VMx.Capabilities.ChoiceOption<T>? left, VMx.Capabilities.ChoiceOption<T>? right) -> bool
 static VMx.Capabilities.ChoiceOption<T>.operator ==(VMx.Capabilities.ChoiceOption<T>? left, VMx.Capabilities.ChoiceOption<T>? right) -> bool
+VMx.Properties.DerivedProperty<TValue>.Values.get -> System.IObservable<TValue>!
