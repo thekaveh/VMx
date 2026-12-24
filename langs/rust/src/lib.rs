@@ -219,7 +219,8 @@ pub use collections::{
 mod composites;
 pub use composites::{
     CompositeVm, CompositeVmBuilder, CompositeVmOptions, FilteredCompositeVm, FilteredCursorPolicy,
-    ModeledCompositeVm, ModeledCompositeVmBuilder, SelectableVmCollection, VmCollection,
+    KeyedCompositeVm, KeyedRetention, ModeledCompositeVm, ModeledCompositeVmBuilder,
+    SelectableVmCollection, VmCollection,
 };
 
 mod groups;

@@ -19,6 +19,7 @@ from tests.unit.reactive.support import RecordingFrame
 from tests.unit.reactive.vm_support import Source, hub_names, services
 from vmx._reactive.activation import activate
 from vmx._reactive.graph import run_frame
+from vmx._reactive.read import read
 from vmx.aggregates.aggregate_vm import (
     AggregateVM1,
     AggregateVM2,
@@ -30,6 +31,7 @@ from vmx.aggregates.aggregate_vm import (
 from vmx.components.component_vm import ComponentVM, ComponentVMOf
 from vmx.components.readonly_component_vm import ReadonlyComponentVMOf
 from vmx.composites.composite_vm import CompositeVM
+from vmx.composites.keyed_composite_vm import KeyedCompositeVM, KeyedRetention
 from vmx.groups.group_vm import GroupVM
 from vmx.hierarchical.hierarchical_vm import HierarchicalVM
 from vmx.lifecycle.status import ConstructionStatus
@@ -232,6 +234,72 @@ def test_r15_1_can_select_component_reads_the_membership() -> None:
     watcher = probe(hub, lambda: container.can_select_component(row))
     container.add(row)
     assert watcher.value is True
+
+
+def test_r15_1_the_keys_of_a_keyed_composite_follow_its_members_and_its_current() -> None:
+    """R15.1: ``active_key`` and ``get()`` follow each open, leave and disposal, once per change."""
+    hub = MessageHub()
+    pages: KeyedCompositeVM[str, ComponentVM] = KeyedCompositeVM(
+        "pages", retention=KeyedRetention.RETAIN_ALL, **services(hub)
+    )
+    pages.construct()
+    active = probe(hub, lambda: pages.active_key, "active")
+    bridged = probe(hub, lambda: read(pages, "active_key"), "bridged")
+    found = probe(hub, lambda: getattr(pages.get("a"), "name", None), "found")
+    seen: list[tuple[str, object]] = []
+
+    def record(message: object) -> None:
+        for watcher in (active, bridged, found):
+            if getattr(message, "sender", None) is watcher:
+                seen.append((watcher.name, watcher.value))
+
+    hub.messages.subscribe(record)
+
+    def create(name: str) -> ComponentVM:
+        return leaf(hub, name)
+
+    a = pages.open("a", create)
+    pages.open("b", create)
+    pages.remove(a)
+    pages.open("a", create)
+    pages.dispose()
+
+    keys = ["a", "b", "a", None]
+    assert [value for name, value in seen if name == "active"] == keys
+    assert [value for name, value in seen if name == "bridged"] == keys
+    assert [value for name, value in seen if name == "found"] == ["a", None, "a", None]
+
+
+def test_r15_2_a_computed_over_get_is_fresh_after_a_read_before_the_key_changed() -> None:
+    """R15.2: the key changes after the children list, and a construct hook reads in between."""
+    hub = MessageHub()
+    pages: KeyedCompositeVM[str, ComponentVM] = KeyedCompositeVM(
+        "pages", retention=KeyedRetention.RETAIN_ALL, **services(hub)
+    )
+    pages.construct()
+    other = CompositeVM[ComponentVM](name="other", auto_construct_on_add=True, **services(hub))
+    other.construct()
+    found = probe(hub, lambda: "".join(getattr(pages.get(key), "name", "-") for key in "ab"))
+    size = probe(hub, lambda: len(pages))
+    sizes: list[int] = []
+    size.property_changed.subscribe(lambda _: sizes.append(size.value))
+
+    def reading(name: str) -> ComponentVM:
+        return ComponentVM(name=name, on_construct=lambda: found.value, **services(hub))
+
+    announced: list[str] = []
+    found.property_changed.subscribe(lambda _: announced.append(found.value))
+    pages.open("a", reading)
+    assert found.value == "a-"
+    pages[0] = reading("n")
+    assert found.value == "--"
+    moved = pages.open("b", reading)
+    assert found.value == "-b"
+    moved.destruct()
+    other.add(moved)  # constructs it again, before the transfer commits
+    assert found.value == "--"
+    assert announced == ["a-", "--", "-b", "--"]
+    assert sizes == [1, 2, 1]  # the commit of the keys announces no count
 
 
 def test_fix_r1_r15_1_container_count_follows_collection_changes() -> None:

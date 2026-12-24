@@ -21,6 +21,8 @@ import {
   ForwardingComponentVM,
   GroupVM,
   HierarchicalVM,
+  KeyedCompositeVM,
+  KeyedRetention,
   PropertyChangedMessage,
   ReadonlyComponentVMOf,
   reconcile,
@@ -28,6 +30,7 @@ import {
 import { activate, viewModels } from "../../../src/reactive/activation.js";
 import { computed, observable } from "../../../src/reactive/helpers.js";
 import { isNativeTrackingEnabled, setNativeTrackingForTests } from "../../../src/reactive/native.js";
+import { read as readProperty } from "../../../src/reactive/read.js";
 import { base, hubLog, type Services, services, Source, useNativeTracking, watch } from "./vmSupport.js";
 
 useNativeTracking();
@@ -649,6 +652,49 @@ describe("one write per library mutation, and commits outside a settle (R15.2)",
     const settled = log.filter((entry) => entry === "names.value" || entry === "list:reset");
     expect(settled).toEqual(["list:reset", "names.value"]);
     expect(names.announced).toEqual(["xyz"]);
+  });
+
+  it("R15.1, R15.2 activeKey and get() of a keyed composite follow each open, close, leave and disposal", () => {
+    const s = services();
+    const pages = new KeyedCompositeVM<string, ComponentVM>({ ...base(s, "pages"), retention: KeyedRetention.RetainAll });
+    pages.construct();
+    const active = watch(s, () => pages.activeKey, "active");
+    const read = watch(s, () => readProperty(pages, "activeKey"), "read");
+    const found = watch(s, () => pages.get("a")?.name ?? null, "found");
+    const create = (key: string): ComponentVM => row(s, key);
+
+    const a = pages.open("a", create);
+    pages.open("b", create);
+    pages.open("a", create);
+    pages.remove(a);
+    pages.open("b", create);
+    pages.open("a", create);
+    pages.dispose();
+
+    expect(active.announced).toEqual(["a", "b", "a", null, "b", "a", null]);
+    expect(read.announced).toEqual(active.announced);
+    expect(found.announced).toEqual(["a", null, "a", null]);
+  });
+
+  it("R15.2 a computed over get() of a keyed composite is fresh when a construct hook read it before the key changed", () => {
+    const s = services();
+    const pages = new KeyedCompositeVM<string, ComponentVM>({ ...base(s, "pages"), retention: KeyedRetention.RetainAll });
+    pages.construct();
+    const other = new CompositeVM<ComponentVM>({ ...base(s, "other"), autoConstructOnAdd: true });
+    other.construct();
+    const found = watch(s, () => ["a", "b"].map((key) => pages.get(key)?.name ?? "-").join(""), "found");
+    const reading = (name: string): ComponentVM =>
+      new ComponentVM({ ...base(s, name), onConstruct: () => void found.vm.value });
+
+    pages.open("a", reading);
+    expect(found.vm.value).toBe("a-");
+    pages.setAt(0, reading("n"));
+    expect(found.vm.value).toBe("--");
+    const moved = pages.open("b", reading);
+    moved.destruct();
+    other.add(moved); // constructs it again, before the transfer commits
+    expect(found.vm.value).toBe("--");
+    expect(found.announced).toEqual(["a-", "--", "-b", "--"]);
   });
 
   it("R15.2 a write that user code makes while a batch is open settles the batch's commits with it", () => {

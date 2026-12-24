@@ -109,15 +109,6 @@ private func distinctKeys<Value, Key: Hashable>(
     return keys
 }
 
-/// Ends the life of a removed child, unless it has an owner again (rule 9).
-private func retire(_ child: ComponentVMBase, _ failure: inout Error?) {
-    if hasOwner(child) { return }
-    if child.status == .constructed {
-        do { try child.destruct() } catch { failure = failure ?? error }
-    }
-    child.dispose()
-}
-
 /// The structural changes of one reconcile, and what the collection must hold
 /// after each.
 private final class ReconcilePass<Collection: VMCollection & ComponentVMBase> {

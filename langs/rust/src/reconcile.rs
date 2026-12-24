@@ -88,8 +88,11 @@ where
     finish_with_first_failure(first)
 }
 
-/// Ends the life of a removed child, unless it has an owner again (rule 9).
-fn retire<T: VmNode>(child: &T, first: &mut Option<FirstFailure>) {
+/// Ends the life of a child that a library operation removed from its
+/// container: destructs it when it is Constructed, and then disposes it. A
+/// child that has an owner again is skipped (spec/06 §4.5 rule 9 and §10
+/// rule 4). `first` keeps the first failure.
+pub(crate) fn retire<T: VmNode>(child: &T, first: &mut Option<FirstFailure>) {
     if has_owner(child) {
         return;
     }

@@ -162,6 +162,7 @@ The public API lives under the `VMx.*` namespaces:
 | `ComponentVM` / `<M>`           | Leaf viewmodel (non-modeled / modeled)            |
 | `ReadonlyComponentVM<M>`        | Leaf VM with read-only model                      |
 | `CompositeVM<VM>` / `CompositeVMOfM<M, VM>` | Ordered collection of children + current slot |
+| `KeyedCompositeVM<TKey, VM>`     | Composite that opens one child per key (spec/06 §10) |
 | `FilteredCompositeVM<VM>`       | Filtered, cursor-owning view over a source composite (spec/06) |
 | `GroupVM<VM>`                   | Collection without current selection              |
 | `IVmCollection<VM>`            | Shared group/composite collection + atomic move   |

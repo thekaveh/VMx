@@ -4,7 +4,7 @@
  */
 import type { ComponentVMBase } from "../components/componentVMBase.js";
 import { disposeBestEffort } from "../components/disposal.js";
-import { hasOwner } from "../components/unownedCandidates.js";
+import { retire } from "../components/unownedCandidates.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
 import { nativeTracking } from "../reactive/nativeSwitch.js";
 import type { IVmCollection } from "./vmCollection.js";
@@ -213,19 +213,6 @@ function byKey<T, K>(values: readonly T[], keyOf: (value: T) => K, kind: string)
     keyed.set(key, value);
   }
   return keyed;
-}
-
-/** Ends the life of a removed child, unless it has an owner again (rule 9). */
-function retire(child: ComponentVMBase): void {
-  if (hasOwner(child)) return;
-  disposeBestEffort([
-    () => {
-      if (child.status === ConstructionStatus.Constructed) child.destruct();
-    },
-    () => {
-      child.dispose();
-    },
-  ]);
 }
 
 function requireNotDisposed(collection: ComponentVMBase): void {

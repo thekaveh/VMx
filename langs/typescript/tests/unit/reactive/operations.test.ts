@@ -14,6 +14,7 @@ import {
   FilteredCompositeVM,
   GroupVM,
   HierarchicalVM,
+  KeyedCompositeVM,
   PropertyChangedMessage,
   ReadonlyComponentVMOf,
   ScoredFilteredCompositeVM,
@@ -143,6 +144,24 @@ describe("R5.7, R16.7 a library operation inside an evaluation frame throws befo
     expect(group.snapshot()).toEqual([c, d]);
     expect(list.current).toBeNull();
     expect(spare._parent).toBeNull();
+  });
+
+  it("R5.7 a keyed composite: open and close, before create runs", () => {
+    const s = services();
+    const pages = new KeyedCompositeVM<string, ComponentVM>(base(s, "pages"));
+    const create = (name: string): ComponentVM => new ComponentVM(base(s, name));
+    const a = pages.open("a", create);
+    for (const operation of [
+      () => pages.open("a", create),
+      () => pages.open("b", () => {
+        throw new Error("create ran");
+      }),
+      () => pages.close("a"),
+    ]) {
+      expect(refusedInComputed(s, operation)).toBeInstanceOf(ReactiveWriteError);
+    }
+    expect([...pages]).toEqual([a]);
+    expect(pages.current).toBe(a);
   });
 
   it("R5.7 the hierarchical family: each structural call", () => {

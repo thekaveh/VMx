@@ -101,6 +101,9 @@ final class ReactiveLibraryOperationTests: ReactiveNativeTestCase {
         let group = keep(GroupVM<ComponentVM>(name: "group", hub: hub, dispatcher: immediate))
         group.add(ComponentVM(name: "g1", hub: hub, dispatcher: immediate))
         group.add(ComponentVM(name: "g2", hub: hub, dispatcher: immediate))
+        let pages = keep(
+            KeyedCompositeVM<String, ComponentVM>(name: "pages", hub: hub, dispatcher: immediate))
+        let page = try pages.open("a") { ComponentVM(name: $0, hub: hub, dispatcher: immediate) }
         let root = keep(Node("root", hub: hub))
         let child = keep(Node("child", hub: hub))
         func reconcile<Rows: VMCollection & ComponentVMBase>(_ rows: Rows, _ key: String) throws
@@ -118,6 +121,8 @@ final class ReactiveLibraryOperationTests: ReactiveNativeTestCase {
             ("group move", { try group.move(from: 0, to: 1) }),
             ("composite reconcile", { try reconcile(list, "b") }),
             ("group reconcile", { try reconcile(group, "g2") }),
+            ("keyed open", { try pages.open("b", create: { _ in fatalError("create ran") }) }),
+            ("keyed close", { try pages.close("a") }),
             ("reparentChild", { try root.reparentChild(child) }),
         ]
         let outcomes = ReactiveLog<String>()
@@ -146,6 +151,8 @@ final class ReactiveLibraryOperationTests: ReactiveNativeTestCase {
         XCTAssertIdentical(list.current, a)
         XCTAssertEqual(list.snapshot().map(\.name), ["a", "b"])
         XCTAssertEqual(group.snapshot().map(\.name), ["g1", "g2"])
+        XCTAssertIdentical(pages.current, page)
+        XCTAssertEqual(pages.count, 1)
         XCTAssertNil(child.parent)
     }
 

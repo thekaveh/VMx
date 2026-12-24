@@ -293,6 +293,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - `reconcile(collection, items, { itemKey, childKey, create, update })` makes the children of a `CompositeVM` or a `GroupVM` equal a snapshot of items, matched by key: it removes the children without an item, moves and updates the known ones, and creates the new ones. One batch covers all changes, so the collection publishes one `reset`, or nothing when its members and their order stay. A kept child keeps its instance and `current`. Each removed child is destructed when it is Constructed, and then disposed, after the `reset`. Duplicate keys, a disposed collection and a nested reconcile are refused before any change. `COMP-067` to `COMP-069` cover it (spec/06 §4.5, ADR-0451, #578).
 
+- `KeyedCompositeVM<K, VM>` is a composite that opens one child per key: a tab, a mode or a selected kind. `open(key, create)` selects the child of a key, or creates, adds, constructs and selects a new one. With the default `KeyedRetention.DisposeInactive`, the previous child is then removed, destructed when it is Constructed, and disposed; `RetainAll` keeps it. A failed create or construct keeps the previous child. `get(key)` and `activeKey` read the keys, and `close(key)` ends a child. A child that leaves in another way loses its key and is not disposed. A reconstruct selects the active key again. `KEYED-001` to `KEYED-005` cover it (spec/06 §10, ADR-0452, #618).
+
 ### Changed
 
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).

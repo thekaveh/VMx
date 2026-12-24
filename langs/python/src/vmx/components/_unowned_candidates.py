@@ -5,9 +5,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from contextlib import suppress
 
+from vmx._first_failure import run_every_step
 from vmx.components._ownership import _ParentCompositeVM
 from vmx.components.base import _ComponentVMBase
 from vmx.components.protocols import ComponentVMProto
+from vmx.lifecycle.status import ConstructionStatus
 
 
 def dispose_unowned_candidates(
@@ -57,6 +59,23 @@ def has_owner(vm: ComponentVMProto) -> bool:
         or identity._ownership_in_progress
         or identity._member_owner is not None
     )
+
+
+def retire(child: ComponentVMProto) -> None:
+    """End the life of a child that a library operation removed from its container.
+
+    It is destructed when it is Constructed, and then disposed. A child that has an owner
+    again is skipped (spec/06 §4.5 rule 9 and §10 rule 4). Both steps run; the first
+    failure is re-raised.
+    """
+    if has_owner(child):
+        return
+    destruct = child.destruct if child.status is ConstructionStatus.CONSTRUCTED else _nothing
+    run_every_step(destruct, child.dispose)
+
+
+def _nothing() -> None:
+    return None
 
 
 def _owns_on_chain(parent: _ParentCompositeVM, identity: object) -> bool:

@@ -11,7 +11,8 @@ use super::support::{is_write, serial, Log, TestVm};
 use crate::reactive::{activate, is_activated, take_reports, ReactiveError};
 use crate::{
     AggregateVm1, AsyncResourceVm, ComponentVm, CompositeVm, ForwardingComponentVm, GroupVm,
-    HierarchicalVm, Message, MessageHub, MissingParentPolicy, NullDispatcher, VmxResult,
+    HierarchicalVm, KeyedCompositeVm, KeyedRetention, Message, MessageHub, MissingParentPolicy,
+    NullDispatcher, VmxResult,
 };
 
 pub(super) type Call = Box<dyn Fn() -> Option<VmxResult<()>> + Send + Sync>;
@@ -125,6 +126,32 @@ fn composite_cases(hub: &MessageHub) -> Vec<Case> {
                     format!("{} {current:?}", names(list.items()))
                 },
             )
+        })
+        .collect()
+}
+
+fn keyed_cases(hub: &MessageHub) -> Vec<Case> {
+    type Op = fn(&KeyedCompositeVm<char, ComponentVm>) -> VmxResult<()>;
+    let ops: [(&'static str, Op); 2] = [
+        ("KeyedCompositeVm::open", |pages| {
+            pages.open('b', |_| panic!("create ran")).map(|_| ())
+        }),
+        ("KeyedCompositeVm::close", |pages| {
+            pages.close(&'a').map(|_| ())
+        }),
+    ];
+    ops.into_iter()
+        .map(|(name, op)| {
+            let pages = KeyedCompositeVm::new(
+                "pages",
+                hub.clone(),
+                NullDispatcher::new(),
+                KeyedRetention::DisposeInactive,
+            );
+            pages.open('a', |_| Ok(on_hub("a", hub))).unwrap();
+            case(name, with!(pages => move || Some(op(&pages))), move || {
+                format!("{} {:?}", names(pages.items()), pages.active_key())
+            })
         })
         .collect()
 }
@@ -387,6 +414,7 @@ fn every_library_operation_inside_a_computed_is_refused_and_changes_nothing() {
     let hub = MessageHub::new();
     let cases: Vec<Case> = [
         composite_cases(&hub),
+        keyed_cases(&hub),
         group_cases(&hub),
         tree_cases(&hub),
         model_cases(&hub),
@@ -396,7 +424,7 @@ fn every_library_operation_inside_a_computed_is_refused_and_changes_nothing() {
     .into_iter()
     .flatten()
     .collect();
-    assert_eq!(cases.len(), 46);
+    assert_eq!(cases.len(), 48);
     assert_refused(cases);
 }
 

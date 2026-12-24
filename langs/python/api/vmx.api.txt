@@ -872,6 +872,52 @@ module vmx
   class IUpdatable(ABC, typing.Generic[~T])
     def can_update(self, item: 'T') -> 'bool'
     def update(self, item: 'T') -> 'None'
+  class KeyedCompositeVM(vmx.composites.composite_vm.CompositeVM[~VM], typing.Generic[~K, ~VM])
+    def __contains__(self, item: 'object') -> 'bool'
+    def __delitem__(self, index: 'int') -> 'None'
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
+    def __getitem__(self, index: 'int | slice') -> 'VM | list[VM]'
+    def __init__(self, name: 'str', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', *, retention: 'KeyedRetention' = <KeyedRetention.DISPOSE_INACTIVE: 'dispose_inactive'>) -> 'None'
+    def __iter__(self) -> 'Iterator[VM]'
+    def __len__(self) -> 'int'
+    def __setitem__(self, index: 'int', value: 'VM') -> 'None'
+    property active_key [get] -> K | None
+    def add(self, item: 'VM') -> 'None'
+    def append(self, item: 'VM') -> 'None'
+    def batch_update(self) -> 'BatchUpdateHandle'
+    def can_select_component(self, vm: 'VM') -> 'bool'
+    def clear(self) -> 'None'
+    def close(self, key: 'K') -> 'bool'
+    def contains_child(self, vm: '_ComponentVMBase') -> 'bool'
+    def copy_to(self, target: 'list[VM]', array_index: 'int') -> 'None'
+    property count [get] -> int
+    property current [get/set] -> VM | None
+    property current_child [get] -> object | None
+    def deselect_child(self, vm: '_ComponentVMBase') -> 'None'
+    def deselect_component(self, vm: 'VM') -> 'None'
+    def detach_for_transfer(self, vm: '_ComponentVMBase') -> '_ParentTransfer'
+    def dispose(self) -> 'None'
+    def get(self, key: 'K') -> 'VM | None'
+    def index(self, value: 'VM', start: 'int' = 0, stop: 'int | None' = None) -> 'int'
+    def index_of(self, item: 'VM') -> 'int'
+    def insert(self, index: 'int', item: 'VM') -> 'None'
+    def move(self, from_index: 'int', to_index: 'int') -> 'None'
+    property on_collection_changed [get] -> rx.Observable[CollectionChangedEvent]
+    def open(self, key: 'K', create: 'Callable[[K], VM]') -> 'VM'
+    property owner [get] -> _ComponentVMBase
+    property owner_parent [get] -> _ParentCompositeVM | None
+    def remove(self, item: 'VM') -> 'bool'
+    def remove_at(self, index: 'int') -> 'None'
+    def select_child(self, vm: '_ComponentVMBase') -> 'None'
+    def select_component(self, vm: 'VM') -> 'None'
+    def snapshot(self) -> 'tuple[VM, ...]'
+    def subscribe_membership(self, callback: 'Callable[[], None]') -> 'DisposableBase'
+    property supports_child_selection [get] -> bool
+    property type [get] -> ViewModelType
+  class KeyedRetention(str, Enum)
+    member DISPOSE_INACTIVE = 'dispose_inactive'
+    member RETAIN_ALL = 'retain_all'
   class KeyedServicedObservableCollection(vmx.collections._serviced_base._ServicedCollectionBase[~T], typing.Generic[~TKey, ~T])
     def __delitem__(self, index: 'int | slice') -> 'None'
     def __getitem__(self, index: 'int | slice') -> 'T | list[T]'
@@ -1406,6 +1452,8 @@ module vmx.composites
   class CompositeVMProto(vmx.collections.protocols.SelectableVmCollectionProto[+VM_co], Protocol, typing.Generic[+VM_co])
   FilteredCompositeVM = vmx.FilteredCompositeVM
   FilteredCursorPolicy = vmx.FilteredCursorPolicy
+  KeyedCompositeVM = vmx.KeyedCompositeVM
+  KeyedRetention = vmx.KeyedRetention
   ScoredFilteredCompositeVM = vmx.ScoredFilteredCompositeVM
 
 module vmx.composites.builders

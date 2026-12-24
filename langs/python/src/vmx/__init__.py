@@ -116,6 +116,8 @@ from vmx.composites import (
     CompositeVMOfBuilder,
     FilteredCompositeVM,
     FilteredCursorPolicy,
+    KeyedCompositeVM,
+    KeyedRetention,
     ScoredFilteredCompositeVM,
 )
 from vmx.dialogs import (
@@ -291,6 +293,8 @@ __all__ = [
     "ISelectable",
     "ISelectionTogglable",
     "IUpdatable",
+    "KeyedCompositeVM",
+    "KeyedRetention",
     "KeyedServicedObservableCollection",
     "Message",
     "MessageHub",

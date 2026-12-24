@@ -265,6 +265,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `collection.Reconcile(items, itemKey, childKey, create, update)` in `VMx.Collections` makes the children of a `CompositeVM<VM>` or a `GroupVM<VM>` equal a snapshot of items, matched by key: it removes the children without an item, moves and updates the known ones, and creates the new ones. One batch covers all changes, so the collection publishes one `Reset`, or nothing when its members and their order stay. A kept child keeps its instance and `Current`. Each removed child is destructed when it is Constructed, and then disposed, after the `Reset`. Duplicate keys, a disposed collection and a nested reconcile are refused before any change. `COMP-067` to `COMP-069` cover it (spec/06 §4.5, ADR-0451, #578).
 
+- `KeyedCompositeVM<TKey, VM>` is a composite that opens one child per key: a tab, a mode or a selected kind. `Open(key, create)` selects the child of a key, or creates, adds, constructs and selects a new one. With the default `KeyedRetention.DisposeInactive`, the previous child is then removed, destructed when it is Constructed, and disposed; `RetainAll` keeps it. A failed create or construct keeps the previous child. `TryGet(key)`, `ActiveKey` and `TryGetActiveKey(out key)` read the keys, and `Close(key)` ends a child. A child that leaves in another way loses its key and is not disposed. A reconstruct selects the active key again. `KEYED-001` to `KEYED-005` cover it (spec/06 §10, ADR-0452, #618).
+
 ### Changed
 
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). C# already discards the `Reset` failure on that path, its stream-fed route; no source change.

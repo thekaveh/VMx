@@ -281,6 +281,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             first_error: BaseException | None = None
             with self._membership_gate:
                 self._transaction_staged = False
+                self._member_left_locked(child)
             try:
                 if was_current:
                     self._apply_current_change(None, kind=_CLEAR, only_replacing=child)
@@ -667,7 +668,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             with _current_change_coordinator:
                 with self._membership_gate:
                     idx = next((i for i, child in enumerate(self._children) if child is item), -1)
-                    if idx < 0:
+                    if idx < 0 or self._lost_key_locked(item):
                         succeeded = True
                         return False
                     removed, was_current = self._remove_at_locked(idx)
@@ -719,6 +720,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                     for child in self._children:
                         if child._parent is self:
                             child._set_parent(None)
+                        self._member_left_locked(child)
                     self._children.clear()
                     index_clear(self)
                 if previous is not None:
@@ -844,6 +846,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         index_remove(self, item)
         if item._parent is self:
             item._set_parent(None)
+        self._member_left_locked(item)
         was_current = self._current is item
         if was_current:
             self._current = None
@@ -1097,6 +1100,28 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             if dispose_refused and candidates and not hooks_started:
                 dispose_unowned_candidates(self, candidates)
 
+    # ── Member hooks (overridden by KeyedCompositeVM) ─────────────────────────
+    #
+    # Each one runs under the membership gate, in the section that commits the
+    # change and before anything publishes it. It must not call back.
+
+    def _member_admitted_locked(self, child: VM) -> None:
+        """An add, insert, replacement or population admitted *child*."""
+
+    def _member_left_locked(self, child: VM) -> None:
+        """*child* left for good. The rollback of a failed change is no leave."""
+
+    def _current_committed_locked(self, value: VM | None) -> None:
+        """A selection or a clear made *value* current. The leave of a child reports itself."""
+
+    def _lost_key_locked(self, child: VM) -> bool:
+        """Whether the running call of a ``KeyedCompositeVM`` must not select or remove *child*.
+
+        The child then lost its key after the call found it. The section that commits the
+        change asks first.
+        """
+        return False
+
     # ── Private helpers ───────────────────────────────────────────────────────
 
     def _stage_admission_locked(self, children: Sequence[VM]) -> None:
@@ -1114,8 +1139,11 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         It becomes a member for selection before collection-changed
         publishes, and the owner thread may select again.
         """
+        staged = self._staged_population
         self._staged_population = None
         self._transaction_staged = False
+        for child in staged or ():
+            self._member_admitted_locked(child)
 
     def _admit_after_transfer_commit(self) -> None:
         """Admit the staged child or population after the transfer commits.
@@ -1274,6 +1302,8 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 ):
                     return
                 if not clear:
+                    if value is not None and self._lost_key_locked(value):
+                        return
                     refusal = self._selection_refusal_locked(
                         value, disposed=disposed, require_constructed=require_constructed
                     )
@@ -1289,6 +1319,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 ):
                     return
                 self._current = value
+                self._current_committed_locked(value)
                 previous_flag_changed = (
                     previous._commit_is_current(False) if previous is not None else False
                 )
@@ -1327,6 +1358,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             with self._membership_gate:
                 if detached._parent is self:
                     detached._set_parent(None)
+                self._member_left_locked(detached)
                 if self._current is not detached:
                     return
                 self._current = None

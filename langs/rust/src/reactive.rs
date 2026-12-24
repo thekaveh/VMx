@@ -69,9 +69,9 @@ use crate::tree::{begin_ownership_claim, member_owners, MemberNode};
 use crate::{
     lock, AggregateVm1, AggregateVm2, AggregateVm3, AggregateVm4, AggregateVm5, AggregateVm6,
     AsyncResourceVm, ComponentVm, CompositeVm, ConstructionStatus, Dispatcher,
-    ForwardingComponentVm, ForwardingCompositeVm, GroupVm, HierarchicalVm, MessageHub,
-    ModeledCompositeVm, NullDispatcher, ReadonlyComponentVm, TreeNode, TreeNodeRef, VmNode,
-    VmxError, VmxResult,
+    ForwardingComponentVm, ForwardingCompositeVm, GroupVm, HierarchicalVm, KeyedCompositeVm,
+    MessageHub, ModeledCompositeVm, NullDispatcher, ReadonlyComponentVm, TreeNode, TreeNodeRef,
+    VmNode, VmxError, VmxResult,
 };
 
 mod commands;
@@ -3867,6 +3867,12 @@ const MODELED_COMPOSITE_VM: &[&str] = library_names!(
     on_current_changed parent_id remove remove_at replace select_component set_async_selection
     set_auto_construct_on_add set_current set_current_selector toggle_expansion
 );
+const KEYED_COMPOSITE_VM: &[&str] = library_names!(
+    active_key add as_composite batch_update can_select_component clear close collapse
+    collection_changed current deselect_component expand get get_by_key insert is_empty is_expanded
+    items len move_item on_current_changed open parent_id reconcile remove remove_at replace
+    select_component set_current toggle_expansion
+);
 const GROUP_VM: &[&str] = library_names!(
     add batch_update builder clear collapse collection_changed create expand get insert is_empty
     is_expanded is_selected items len move_item parent_id remove remove_at replace
@@ -3948,6 +3954,12 @@ vm_class!(CompositeVm<T, D> { T: VmNode, D: Dispatcher } D, COMPOSITE_VM, COMPOS
 vm_class!(
     ModeledCompositeVm<M, T, D> { M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher }
     D, MODELED_COMPOSITE_VM, COMPOSITE_NATIVES
+);
+vm_class!(
+    KeyedCompositeVm<K, T, D> {
+        K: Eq + std::hash::Hash + Clone + Send + Sync + 'static, T: VmNode, D: Dispatcher
+    }
+    D, KEYED_COMPOSITE_VM, COMPOSITE_NATIVES
 );
 vm_class!(GroupVm<T, D> { T: VmNode, D: Dispatcher } D, GROUP_VM, GROUP_NATIVES);
 vm_class!(

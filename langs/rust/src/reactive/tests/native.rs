@@ -11,8 +11,9 @@ use crate::reactive::{activate, list_owner, track_native, Computed, NodeValue, M
 use crate::{
     AggregateVm1, AggregateVm2, AggregateVm3, AggregateVm4, AggregateVm5, AggregateVm6,
     AsyncResourceVm, ComponentVm, CompositeVm, ConstructionStatus, ForwardingComponentVm,
-    ForwardingCompositeVm, GroupVm, HierarchicalVm, Message, MessageHub, ModeledCompositeVm,
-    NullDispatcher, NullMessageHub, ObservableList, ReadonlyComponentVm, TreeNodeRef, VmNode,
+    ForwardingCompositeVm, GroupVm, HierarchicalVm, KeyedCompositeVm, KeyedRetention, Message,
+    MessageHub, ModeledCompositeVm, NullDispatcher, NullMessageHub, ObservableList,
+    ReadonlyComponentVm, TreeNodeRef, VmNode,
 };
 
 pub(super) fn on_hub(name: &str, hub: &MessageHub) -> ComponentVm {
@@ -379,6 +380,15 @@ fn the_lifecycle_and_selection_getters_of_every_view_model_type_are_native_nodes
             d(),
             Vec::new,
             |_: i32| ComponentVm::new("projected"),
+        )
+    );
+    getters_follow!(
+        hub,
+        KeyedCompositeVm::<u8, ComponentVm>::new(
+            "keyed",
+            hub.clone(),
+            d(),
+            KeyedRetention::DisposeInactive,
         )
     );
     getters_follow!(
@@ -961,6 +971,101 @@ fn a_batch_is_one_write_announced_after_its_reset() {
         assert_eq!(order.take(), ["reset", "c"]);
         assert_eq!(watch.c.get(), 3);
     }
+}
+
+#[test]
+fn the_keys_of_a_keyed_composite_follow_its_members_and_its_current() {
+    // R15.1: `active_key` and `get_by_key` read `current` and the membership.
+    let _serial = serial();
+    let hub = MessageHub::new();
+    let pages = KeyedCompositeVm::new(
+        "pages",
+        hub.clone(),
+        NullDispatcher::new(),
+        KeyedRetention::RetainAll,
+    );
+    pages.construct().unwrap();
+    let active = Watch::new(&hub, with!(pages => move || pages.active_key()));
+    let found = Watch::new(
+        &hub,
+        with!(pages => move || pages.get_by_key(&'a').map(|page: ComponentVm| page.name())),
+    );
+    let (active_log, found_log) = (Log::new(), Log::new());
+    let _active = active.w.property_changed().subscribe(
+        with!(active, active_log => move |_| active_log.push(format!("{:?}", active.c.get()))),
+    );
+    let _found = found.w.property_changed().subscribe(
+        with!(found, found_log => move |_| found_log.push(format!("{:?}", found.c.get()))),
+    );
+    let open = |key: char| pages.open(key, |key| Ok(on_hub(&key.to_string(), &hub)));
+
+    let a = open('a').unwrap();
+    open('b').unwrap();
+    pages.remove(&a).unwrap();
+    open('a').unwrap();
+    pages.dispose().unwrap();
+
+    assert_eq!(
+        active_log.take(),
+        ["Some('a')", "Some('b')", "Some('a')", "None"]
+    );
+    assert_eq!(
+        found_log.take(),
+        ["Some(\"a\")", "None", "Some(\"a\")", "None"]
+    );
+}
+
+#[test]
+fn a_computed_over_get_by_key_is_fresh_after_a_read_before_the_key_changed() {
+    // R15.2: a construct hook reads between the change of the children and of the key.
+    let _serial = serial();
+    let hub = MessageHub::new();
+    let pages: KeyedCompositeVm<char, ComponentVm> = KeyedCompositeVm::new(
+        "pages",
+        hub.clone(),
+        NullDispatcher::new(),
+        KeyedRetention::RetainAll,
+    );
+    pages.construct().unwrap();
+    let other: CompositeVm<ComponentVm> =
+        CompositeVm::with_services("other", hub.clone(), NullDispatcher::new());
+    other.set_auto_construct_on_add(true);
+    other.construct().unwrap();
+    let found = Watch::new(
+        &hub,
+        with!(pages => move || {
+            let name = |key| pages.get_by_key(&key).map_or("-".to_string(), |page| page.name());
+            name('a') + &name('b')
+        }),
+    );
+    let announced = Log::new();
+    let _announced = found
+        .w
+        .property_changed()
+        .subscribe(with!(found, announced => move |_| announced.push(found.c.get())));
+    let reading = |name: &str| {
+        let page = on_hub(name, &hub);
+        page.on_construct(with!(found => move || {
+            found.c.get();
+            Ok(())
+        }));
+        page
+    };
+
+    pages
+        .open('a', |key| Ok(reading(&key.to_string())))
+        .unwrap();
+    assert_eq!(found.c.get(), "a-");
+    pages.replace(0, reading("n")).unwrap();
+    assert_eq!(found.c.get(), "--");
+    let moved = pages
+        .open('b', |key| Ok(reading(&key.to_string())))
+        .unwrap();
+    assert_eq!(found.c.get(), "-b");
+    moved.destruct().unwrap();
+    other.add(moved).unwrap(); // constructs it again, before the transfer commits
+    assert_eq!(found.c.get(), "--");
+    assert_eq!(announced.take(), ["a-", "--", "-b", "--"]);
 }
 
 #[test]

@@ -136,6 +136,22 @@ public sealed class ReactiveLibraryOperationTests : NativeTrackingTests
     }
 
     [Fact]
+    public void Open_And_Close_Of_A_Keyed_Composite_Are_Refused_Before_Create_Runs()
+    {
+        // R5.7.
+        var hub = new MessageHub();
+        var pages = new KeyedCompositeVM<string, ComponentVM>("pages", hub, new TestDispatcher());
+        var a = pages.Open("a", key => Row(hub, key));
+
+        AllRefused(hub,
+            () => pages.Open("a", key => Row(hub, key)),
+            () => pages.Open("b", _ => throw new NotSupportedException("create ran")),
+            () => pages.Close("a"));
+        pages.Should().Equal(a);
+        pages.Current.Should().BeSameAs(a);
+    }
+
+    [Fact]
     public void Each_Structural_Call_Of_A_Tree_Is_Refused()
     {
         // R5.7.

@@ -47,6 +47,7 @@ from vmx.collections import reconcile
 from vmx.components.component_vm import ComponentVM, ComponentVMOf
 from vmx.components.readonly_component_vm import ReadonlyComponentVMOf
 from vmx.composites.composite_vm import CompositeVM
+from vmx.composites.keyed_composite_vm import KeyedCompositeVM
 from vmx.forwarding.component import ForwardingComponentVM
 from vmx.forwarding.composite import ForwardingCompositeVM
 from vmx.groups.group_vm import GroupVM
@@ -166,6 +167,23 @@ def _decorated_composite(hub: MessageHub) -> Case:
     return lambda: decorator.add(leaf(hub, "row")), container.snapshot
 
 
+def _keyed_composite(hub: MessageHub, operation: str) -> Case:
+    pages = KeyedCompositeVM[str, ComponentVM]("pages", **services(hub))
+    pages.construct()
+    pages.open("a", lambda name: leaf(hub, name))
+    created: list[str] = []
+
+    def create(name: str) -> ComponentVM:
+        created.append(name)
+        return leaf(hub, name)
+
+    calls: dict[str, Callable[[], object]] = {
+        "open": lambda: pages.open("b", create),
+        "close": lambda: pages.close("a"),
+    }
+    return calls[operation], lambda: (pages.snapshot(), pages._current, tuple(created))
+
+
 def _model(hub: MessageHub, operation: str) -> Case:
     doc = ComponentVMOf[int](name="doc", model=1, **services(hub))
     readonly = ReadonlyComponentVMOf[int](name="ro", model=1, **services(hub))
@@ -264,6 +282,8 @@ for _name in ("select", "deselect"):
 for _name in (*_CONTAINER_OPERATIONS, *_SELECTION_OPERATIONS):
     CASES[f"composite {_name}"] = partial(_composite, operation=_name)
 CASES["decorator composite add"] = _decorated_composite
+for _name in ("open", "close"):
+    CASES[f"keyed composite {_name}"] = partial(_keyed_composite, operation=_name)
 for _name in _CONTAINER_OPERATIONS:
     CASES[f"group {_name}"] = partial(_composite, operation=_name, container_type=GroupVM)
 for _name in _MODEL_OPERATIONS:

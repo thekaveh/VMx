@@ -71,7 +71,8 @@ open class CompositeVM<Child: ComponentVMBase>:
     private let membership = MembershipTransaction<Child>(
         disposalRefusal: ContainerDisposalAdmissionError()
     )
-    private var membershipGate: NSRecursiveLock { membership.gate }
+    /// Guards the members and `current`. The member hooks run under it.
+    final var membershipGate: NSRecursiveLock { membership.gate }
     private var _current: Child?
     private let childrenFactory: (() -> [Child])?
     private let currentSelector: (([Child]) -> Child?)?
@@ -292,7 +293,10 @@ open class CompositeVM<Child: ComponentVMBase>:
         return ParentTransfer(
             commit: {
                 defer { self.endMembershipTransaction() }
-                self.membershipGate.withLock { self.pendingTransferDetaches -= 1 }
+                self.membershipGate.withLock {
+                    self.pendingTransferDetaches -= 1
+                    self._memberLeftLocked(child)
+                }
                 child._unlinkParent(ifOwnedBy: self)
                 // Clear only while the detached child is still current: a
                 // selection made after the detach stays (spec/06 §4.3 rule 6).
@@ -492,7 +496,7 @@ open class CompositeVM<Child: ComponentVMBase>:
             undoLocked: { removeAttachedLocked($0) },
             stageLocked: { _ = self.pendingAdmissions.insert(ObjectIdentifier($0)) },
             unstageLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
-            admitLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
+            admitLocked: { self.admitMemberLocked($0) },
             publish: { appendedIndex in
                 // Emit AFTER the child is appended, parent is wired, and (if
                 // autoConstructOnAdd) the child has been constructed. The
@@ -549,7 +553,7 @@ open class CompositeVM<Child: ComponentVMBase>:
             undoLocked: { removeAttachedLocked($0) },
             stageLocked: { _ = self.pendingAdmissions.insert(ObjectIdentifier($0)) },
             unstageLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
-            admitLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
+            admitLocked: { self.admitMemberLocked($0) },
             publish: { placed in
                 emit(.added(child, at: placed))
             }
@@ -558,17 +562,25 @@ open class CompositeVM<Child: ComponentVMBase>:
 
     public func remove(_ child: Child) -> Bool {
         ReactiveLibrary.trap("remove(_:)")
-        return ReactiveLibrary.run(membershipMutation) { removeMember(child) }
+        return (try? _removeReporting(child)) ?? false
     }
 
-    private func removeMember(_ child: Child) -> Bool {
-        guard (try? beginMembershipTransaction()) != nil else { return false }
+    /// `remove(_:)` that throws the `ContainerOwnershipError` of a refusal.
+    final func _removeReporting(_ child: Child) throws -> Bool {
+        try ReactiveLibrary.run(membershipMutation) { try removeMember(child) }
+    }
+
+    private func removeMember(_ child: Child) throws -> Bool {
+        _ = try beginMembershipTransaction()
         defer { endMembershipTransaction() }
         let removed = _detachClearingCurrent { () -> ((Child, Int), Child?)? in
-            guard let index = children.firstIndex(where: { $0 === child }) else { return nil }
+            guard let index = children.firstIndex(where: { $0 === child }),
+                !_lostKeyLocked(child)
+            else { return nil }
             let item = children.remove(at: index)
             membership.indexRemove(item)
             item._unlinkParent(ifOwnedBy: self)
+            _memberLeftLocked(item)
             return ((item, index), item)
         }
         guard let ((item, index), clear) = removed else { return false }
@@ -610,6 +622,7 @@ open class CompositeVM<Child: ComponentVMBase>:
             let removed = children.remove(at: index)
             membership.indexRemove(removed)
             removed._unlinkParent(ifOwnedBy: self)
+            _memberLeftLocked(removed)
             return (removed, removed)
         }
         guard let (item, clear) = removal else { return .success(()) }
@@ -678,12 +691,13 @@ open class CompositeVM<Child: ComponentVMBase>:
             },
             stageLocked: { _ = self.pendingAdmissions.insert(ObjectIdentifier($0)) },
             unstageLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
-            admitLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
+            admitLocked: { self.admitMemberLocked($0) },
             publish: { placed in
                 if let old = replaced {
                     // Free `old` and clear `current` in one section, as removeAt does.
                     let detached = _detachClearingCurrent { () -> (Void, Child?)? in
                         old._unlinkParent(ifOwnedBy: self)
+                        _memberLeftLocked(old)
                         return ((), old)
                     }
                     if let (_, clear) = detached { _publishSelection(clear, to: nil) }
@@ -707,6 +721,7 @@ open class CompositeVM<Child: ComponentVMBase>:
             let removedAny = !children.isEmpty
             for child in children {
                 child._unlinkParent(ifOwnedBy: self)
+                _memberLeftLocked(child)
             }
             children.removeAll()
             membership.indexClear()
@@ -907,7 +922,7 @@ open class CompositeVM<Child: ComponentVMBase>:
             },
             undoLocked: { removeAttachedLocked($0) },
             unstageLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
-            admitLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
+            admitLocked: { self.admitMemberLocked($0) },
             constructChild: { child in
                 if _autoConstructOnAdd && isConstructed { try child.construct() }
                 if status == .constructing && child.status != .constructed {
@@ -1235,6 +1250,7 @@ open class CompositeVM<Child: ComponentVMBase>:
         let selectionCall = request.isSelectionCall
         let requireConstructed = request.requiresConstructed
         let validateOnly = request.validatesOnly
+        if selectionCall, let value, _lostKeyLocked(value) { return .ignored }
         if selectionCall && ownsUncommittedTransactionLocked(caller) {
             return .refused(.transactionInProgress)
         }
@@ -1261,6 +1277,7 @@ open class CompositeVM<Child: ComponentVMBase>:
         if validateOnly || _current === value { return .unchanged }
         let previous = _current
         _current = value
+        _currentCommittedLocked(value)
         // R15.2: `current` and both `isCurrent` nodes commit here, together;
         // `_finishCurrentChange` only delivers.
         _commitNative(["current"])
@@ -1319,6 +1336,31 @@ open class CompositeVM<Child: ComponentVMBase>:
         membership.memberLocked(identicalTo: value) != nil
             && !pendingAdmissions.contains(ObjectIdentifier(value))
     }
+
+    /// Admits an attached child (spec/06 §4.3 rule 2). Call under
+    /// `membershipGate`.
+    private func admitMemberLocked(_ child: Child) {
+        pendingAdmissions.remove(ObjectIdentifier(child))
+        _memberAdmittedLocked(child)
+    }
+
+    // The member hooks of `KeyedCompositeVM`. Each one runs under
+    // `membershipGate`, in the section that commits the change and before
+    // anything publishes it. It must not call back.
+
+    /// An add, insert, replacement or population admitted `child`.
+    func _memberAdmittedLocked(_ child: Child) {}
+
+    /// `child` left for good. The rollback of a failed change is no leave.
+    func _memberLeftLocked(_ child: Child) {}
+
+    /// `current` is now `value`.
+    func _currentCommittedLocked(_ value: Child?) {}
+
+    /// Whether the running call of a `KeyedCompositeVM` must not select or
+    /// remove `child`, because the child lost its key after the call found it.
+    /// The section that commits the change asks first.
+    func _lostKeyLocked(_ child: Child) -> Bool { false }
 
     /// The undo of an add or an insert: removes `child` from the children, if it
     /// is still attached. Call under `membershipGate`.
