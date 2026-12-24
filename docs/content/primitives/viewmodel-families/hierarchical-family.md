@@ -467,6 +467,15 @@ The helper watches the hubs of the nodes between the current node and the
 root. Every leave-tree event is published by a node on that path, on its own
 hub. So a transfer to a tree on another hub also clears the selection.
 
+A `TreeSelection` has one root (ADR-0447). For several top-level nodes, such as
+the windows of a canvas, add them as children of one hidden root node and
+construct the selection on that root. The owning VM refuses the hidden root as a
+current value, as the TypeScript notes showcase does in
+`examples/typescript/react/notes-showcase/src/viewmodels/notebooksRootVM.ts`.
+`path` and `depth` then count the hidden root, so a breadcrumb or an indentation
+skips it. When the top-level nodes cannot share a parent, keep one selection per
+root and clear the others when one of them selects.
+
 ### 6.2.7.6.1. Branching Conversations
 
 A conversation with edits and regenerated replies is a tree of messages. A reply
