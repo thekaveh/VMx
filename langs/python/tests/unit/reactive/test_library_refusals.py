@@ -173,6 +173,8 @@ def _token_paged_composition() -> Case:
     return lambda: (token_state(pager), pager._disposed), {
         "load_more_command": pager.load_more_command.execute,
         "refresh_command": pager.refresh_command.execute,
+        "restore": lambda: pager.restore(["z"], 9),
+        "reset": pager.reset,
         "dispose": pager.dispose,
     }
 

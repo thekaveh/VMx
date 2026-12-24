@@ -28,6 +28,8 @@ enum Call {
     LoadMore,
     LoadNext,
     Refresh,
+    Restore,
+    Reset,
     Dispose,
 }
 
@@ -58,6 +60,8 @@ fn call_from_drainer(pages: &Pages, call: Call) {
         Call::LoadMore => pages.load_more(|_| Ok((vec![2], Some(2)))).unwrap(),
         Call::LoadNext => pages.load_next().unwrap(),
         Call::Refresh => pages.refresh().unwrap(),
+        Call::Restore => pages.restore(vec![7], Some(7)),
+        Call::Reset => pages.reset(),
         Call::Dispose => pages.dispose(),
     }
 }
@@ -126,6 +130,20 @@ fn load_more_from_a_drainer_whose_commit_wait_closes_a_cycle_returns() {
     assert_eq!(
         call_from_the_drainer_during_a_commit(Call::LoadMore),
         vec![1]
+    );
+}
+
+/// A `restore` or `reset` from the drainer whose commit wait closes a cycle is
+/// not lost: it joins A's commit, so its state stands (ADR-0454).
+#[test]
+fn restore_and_reset_from_a_drainer_whose_commit_wait_closes_a_cycle_commit() {
+    assert_eq!(
+        call_from_the_drainer_during_a_commit(Call::Restore),
+        vec![7]
+    );
+    assert_eq!(
+        call_from_the_drainer_during_a_commit(Call::Reset),
+        Vec::<i32>::new()
     );
 }
 
@@ -228,10 +246,10 @@ fn a_refresh_join_without_a_cycle_returns_the_refreshed_items() {
     assert_eq!(items, vec![9]);
 }
 
-/// A load that waits for another thread's commit, with no cycle, records its
-/// wait and still waits. Its page follows the committed one.
-#[test]
-fn a_load_without_a_cycle_waits_for_the_commit() {
+/// Thread A holds a commit that publishes on the pager's hub, and the test holds
+/// that publish until thread B records its wait. B's `call` waits for A's commit
+/// with no cycle, so it blocks. Returns the items afterwards.
+fn call_that_waits_for_the_commit(call: fn(&Pages)) -> Vec<i32> {
     let hub = MessageHub::new();
     let pages = Pages::with_loader_and_hub(None, |_| Ok((vec![9], Some(9))), hub.clone());
     let pages_id = pages.id();
@@ -264,7 +282,7 @@ fn a_load_without_a_cycle_waits_for_the_commit() {
         thread::spawn(move || {
             assert!(eventually(BOUND, || !pages.items().is_empty()));
             b_thread.set(thread::current().id());
-            pages.load_more(|_| Ok((vec![2], Some(2)))).unwrap();
+            call(&pages);
         })
     };
 
@@ -274,5 +292,23 @@ fn a_load_without_a_cycle_waits_for_the_commit() {
         b_waited.load(Ordering::SeqCst),
         "B did not record its wait for A's commit"
     );
-    assert_eq!(pages.items(), vec![1, 2]);
+    pages.items()
+}
+
+/// A load that waits for another thread's commit, with no cycle, records its
+/// wait and still waits. Its page follows the committed one.
+#[test]
+fn a_load_without_a_cycle_waits_for_the_commit() {
+    let items = call_that_waits_for_the_commit(|pages| {
+        pages.load_more(|_| Ok((vec![2], Some(2)))).unwrap();
+    });
+    assert_eq!(items, vec![1, 2]);
+}
+
+/// A `restore` waits as a load does, and then replaces the committed page
+/// (ADR-0454).
+#[test]
+fn a_restore_without_a_cycle_waits_for_the_commit() {
+    let items = call_that_waits_for_the_commit(|pages| pages.restore(vec![7], None));
+    assert_eq!(items, vec![7]);
 }

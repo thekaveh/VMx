@@ -148,6 +148,36 @@ public sealed class TokenPagedComposition<TVM, TToken> :
     /// <summary>Refetches the first page, then replaces the accumulator or keeps it with a matching continuation (spec 21 §6.2).</summary>
     public AsyncRelayCommand RefreshCommand { get; }
 
+    /// <summary>
+    /// Replaces <see cref="Items"/> with a copy of <paramref name="items"/> and
+    /// <see cref="CurrentToken"/> with <paramref name="nextToken"/>. It fetches nothing. The
+    /// composition then counts as loaded, so <see cref="HasMore"/> tells whether
+    /// <paramref name="nextToken"/> is a token. A load or refresh in flight is superseded: its
+    /// page is not committed. The items are not auto-constructed. With a <c>cleanupItem</c>
+    /// callback, the composition owns each given item as it owns a fetched one, so do not pass
+    /// an item that it still holds. After <see cref="Dispose"/> nothing changes and the given
+    /// items are only released (spec 21 §6.2, ADR-0454).
+    /// </summary>
+    public void Restore(IEnumerable<TVM> items, TToken? nextToken)
+    {
+        ThrowHelper.ThrowIfNull(items, nameof(items));
+        // The copy comes first and outside the lock, so an enumerable that throws changes
+        // nothing and runs under no lock.
+        ReactiveGraph.LibraryOperation("Restore()", LibraryOperationKind.Publication,
+            (Self: this, Items: items, NextToken: nextToken),
+            static s => s.Self.Replace(s.Items.ToArray(), s.NextToken, loaded: true));
+    }
+
+    /// <summary>
+    /// Returns to the never-loaded state: no items, no token, and <see cref="HasMore"/> is
+    /// true. It fetches nothing, and it supersedes a load or refresh in flight as
+    /// <see cref="Restore"/> does. After <see cref="Dispose"/> it does nothing (spec 21 §6.2,
+    /// ADR-0454).
+    /// </summary>
+    public void Reset()
+        => ReactiveGraph.LibraryOperation("Reset()", LibraryOperationKind.Publication, this,
+            static self => self.Replace([], default, loaded: false));
+
     /// <inheritdoc/>
     public event NotifyCollectionChangedEventHandler? CollectionChanged;
 
@@ -303,6 +333,38 @@ public sealed class TokenPagedComposition<TVM, TToken> :
         }
     }
 
+    // The commit of Restore and Reset. The operation start and the state change are one step
+    // under the lock, so no other operation comes between them.
+    private void Replace(TVM[] items, TToken? nextToken, bool loaded)
+    {
+        // Released at the end: the displaced accumulator, or the given items when the
+        // composition is disposed and holds none of them (ADR-0454).
+        TVM[] released;
+        bool committed;
+        lock (_gate)
+        {
+            committed = !_disposed;
+            released = committed ? _items.ToArray() : items;
+            if (committed)
+            {
+                ++_operationGeneration;
+                _items.Clear();
+                _items.AddRange(items);
+                _currentToken = nextToken;
+                _loadedOnce = loaded;
+            }
+        }
+        try
+        {
+            // An accumulator that was empty and stays empty is not mutated (ADR-0287).
+            if (committed) Publish(reset: released.Length > 0 || items.Length > 0);
+        }
+        finally
+        {
+            CleanupItems(released);
+        }
+    }
+
     private void ConstructIfNeeded(IReadOnlyList<TVM> items, long generation)
     {
         if (!_autoConstructOnAdd) return;
@@ -343,8 +405,8 @@ public sealed class TokenPagedComposition<TVM, TToken> :
         }
     }
 
-    // Publishes a committed page as one library operation (R15.2): the native
-    // nodes commit outside the lock and before the first delivery. The load
+    // Publishes a committed operation as one library operation (R15.2): the native
+    // nodes commit outside the lock and before the first delivery. A load
     // reports through its command's task, so a failure of an observer of a
     // dependent does not fail it.
     private void Publish(bool reset)

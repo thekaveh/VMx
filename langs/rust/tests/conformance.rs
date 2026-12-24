@@ -146,6 +146,7 @@ mod conformance {
     mod token_paging_cleanup_item;
     mod token_paging_failing_subscriber_steps;
     mod token_refresh_cursor;
+    mod token_restore_reset;
     mod tree_selection;
     mod tree_utils;
     mod user_equality_reentry;

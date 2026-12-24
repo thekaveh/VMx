@@ -715,6 +715,28 @@ async def test_token_paged_composition_commits_first() -> None:
         assert all(computed == direct for computed, direct in seen)
 
 
+async def test_token_paged_composition_restore_and_reset_commit_once_and_first() -> None:
+    """R15.1, R15.2: each call is one write, and its observers read the committed state."""
+    pager = make_token_pager(make_pages())
+    hub = MessageHub()
+    reader = probe(hub, lambda: token_state(pager))
+    log = messages(hub, "probe")
+    seen: list[tuple[Any, Any]] = []
+    for stream in (pager.on_collection_changed, pager.on_property_changed):
+        stream.subscribe(lambda _value: seen.append((reader.value, token_state(pager))))
+    steps: list[tuple[Callable[[], None], tuple[Any, ...], int]] = [
+        (lambda: pager.restore(["z"], 9), (["z"], 9, True), 4),
+        (pager.reset, ([], None, True), 4),
+        (lambda: pager.restore([], None), ([], None, False), 3),
+    ]
+    for step, expected, deliveries in steps:
+        log.clear()
+        seen.clear()
+        step()
+        assert log == ["probe.value"]
+        assert seen == [(expected, expected)] * deliveries
+
+
 async def test_token_paged_composition_an_observer_failure_does_not_fail_the_load(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

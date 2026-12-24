@@ -251,8 +251,8 @@ Only these deliveries are *call-fed*:
 - a `NotificationHub` `Post`, `Resolve` or `Dispose` call (chapter 16 §2.3);
 - a `ChangeSet` mark or disposal, and a `SelectionSet` operation or disposal
   (chapter 21 §10.3, §11.2, ADR-0398);
-- a token-paging load or refresh, with all of its notification steps (chapter
-  21 §6.2).
+- a token-paging load, refresh, `Restore` or `Reset`, with all of its notification
+  steps (chapter 21 §6.2).
 
 `ExpandableState` and `ChoiceState` disposal follow their own rules (chapter 05
 §8.1, chapter 14 §5.5).
@@ -412,6 +412,7 @@ column instead of blocking.
 | A Rust `DerivedProperty::recompute` waits for another thread's recompute gate           | The thread that holds the gate               | The call runs its transform at once, without the gate. Its result is discarded if another commit lands after its snapshot (ADR-0209)                                                                             |
 | A Rust serviced collection mutation waits for another thread's delivery                 | The thread that delivers the changes         | The mutation commits and queues its change for that thread, which delivers it in commit order (chapter 21 §2.13, ADR-0260). A panic that escapes the drain can leave the change unnotified.                      |
 | A Rust `TokenPagedComposition` load or refresh waits for another commit                 | The thread that holds the commit             | The commit is discarded: nothing is stored or published, and the call returns (chapter 21 §6, ADR-0260)                                                                                                          |
+| A Rust `TokenPagedComposition` `restore` or `reset` waits for another commit            | The thread that holds the commit             | The call commits and publishes at once, beside the other commit, and a `dispose()` waits for both (chapter 21 §6.2, ADR-0454)                                                                                    |
 | A Rust `TokenPagedComposition` `dispose()` waits for another commit or disposal         | The thread that holds the commit             | The call records the dispose request and returns, and the commit ends the pager and publishes nothing further (ADR-0260)                                                                                         |
 | A Rust `TokenPagedComposition` `load_next()` or `refresh()` joins its worker            | The worker that the join's edge names        | The call returns without joining. The worker runs on, and its commit follows the row above (ADR-0260)                                                                                                            |
 | A Rust `HierarchicalVm` children materialization waits for another thread               | The thread that runs the children factory    | `try_children` returns the structural overlap error, and `children` panics with it (ADR-0260)                                                                                                                    |

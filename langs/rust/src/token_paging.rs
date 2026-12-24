@@ -27,11 +27,19 @@ struct TokenPagerLifecycleState {
     disposed: bool,
     /// The threads that wait for the commit or dispose state to change.
     waiters: usize,
+    /// The thread of each `restore` or `reset` commit that joined another
+    /// thread's active commit (ADR-0454).
+    guests: Vec<ThreadId>,
 }
 
 impl TokenPagerLifecycleState {
     fn waiters(&mut self) -> &mut usize {
         &mut self.waiters
+    }
+
+    /// Whether `thread` runs a commit now, as the owner or as a guest.
+    fn commits_on(&self, thread: ThreadId) -> bool {
+        self.active_owner == Some(thread) || self.guests.contains(&thread)
     }
 }
 
@@ -54,6 +62,7 @@ impl TokenPagerLifecycle {
                 cancel_active: false,
                 disposed: false,
                 waiters: 0,
+                guests: Vec::new(),
             }),
             ready: Condvar::new(),
         }
@@ -84,7 +93,20 @@ impl TokenPagerLifecycle {
         lock(&self.state).disposed
     }
 
+    /// Begins the commit of a load or refresh. Its page is discarded when the
+    /// wait for another thread's commit is refused (ADR-0260).
     fn begin_commit(self: &Arc<Self>) -> Option<TokenPagerCommit> {
+        self.begin(false)
+    }
+
+    /// Begins the commit of a `restore` or `reset`. Its caller gets no result
+    /// and does not call again, so the call must not be lost: when the wait for
+    /// another thread's commit is refused, it joins that commit (ADR-0454).
+    fn begin_replacement(self: &Arc<Self>) -> Option<TokenPagerCommit> {
+        self.begin(true)
+    }
+
+    fn begin(self: &Arc<Self>, joins: bool) -> Option<TokenPagerCommit> {
         let current = thread::current().id();
         let mut state = lock(&self.state);
         while let Some(owner) = state.active_owner.filter(|owner| *owner != current) {
@@ -98,9 +120,14 @@ impl TokenPagerLifecycle {
                 owner,
             );
             if refused {
-                // The wait would close a wait-for cycle. The commit is
-                // discarded, so nothing is committed or published (ADR-0260).
-                return None;
+                // The wait would close a wait-for cycle.
+                if !joins || state.dispose_requested {
+                    return None;
+                }
+                state.guests.push(current);
+                return Some(TokenPagerCommit {
+                    lifecycle: self.clone(),
+                });
             }
         }
         if state.dispose_requested || state.disposed {
@@ -124,7 +151,7 @@ impl TokenPagerLifecycle {
             return;
         }
         if state.dispose_requested {
-            if state.active_owner == Some(current)
+            if state.commits_on(current)
                 || (state.active_owner.is_some() && self.hub.is_delivering_from(self.sender_id))
             {
                 state.cancel_active = true;
@@ -156,7 +183,7 @@ impl TokenPagerLifecycle {
             state.cancel_active = true;
             return;
         }
-        if state.active_owner == Some(current) {
+        if state.commits_on(current) {
             state.dispose_requested = true;
             state.cancel_active = true;
             return;
@@ -190,20 +217,33 @@ impl TokenPagerLifecycle {
 
     fn is_reentrant_context(&self) -> bool {
         let state = lock(&self.state);
-        state.active_owner == Some(thread::current().id())
+        state.commits_on(thread::current().id())
             || (state.active_owner.is_some() && self.hub.is_delivering_from(self.sender_id))
     }
 
     fn finish_commit(&self) {
+        let current = thread::current().id();
         let mut state = lock(&self.state);
-        debug_assert_eq!(state.active_owner, Some(thread::current().id()));
+        if state.active_owner != Some(current) {
+            let guest = state.guests.iter().position(|thread| *thread == current);
+            debug_assert!(guest.is_some());
+            if let Some(guest) = guest {
+                state.guests.swap_remove(guest);
+            }
+            return;
+        }
         debug_assert!(state.active_depth > 0);
         state.active_depth -= 1;
         if state.active_depth > 0 {
             return;
         }
-        state.active_owner = None;
-        if state.dispose_requested {
+        // A guest that still commits becomes the owner, so a disposal waits for it too.
+        state.active_owner = state.guests.first().copied();
+        if let Some(owner) = state.active_owner {
+            let guests = state.guests.len();
+            state.guests.retain(|thread| *thread != owner);
+            state.active_depth = guests - state.guests.len();
+        } else if state.dispose_requested {
             state.disposed = true;
         }
         self.release(&mut state);
@@ -218,7 +258,7 @@ struct TokenPagerCommit {
 const ITEMS: &str = "items";
 const NATIVES: &[&str] = &[ITEMS, "current_token", "has_more"];
 
-/// Publishes a committed load or refresh. Its native nodes commit first, as
+/// Publishes a committed operation. Its native nodes commit first, as
 /// one write: `items` when the items changed, and the cursor (R15.2).
 fn publish_pager_changes(
     natives: &Natives,
@@ -467,14 +507,25 @@ fn read_cursor<Token: Clone>(cursor: &Cursor<Token>) -> Option<Token> {
 /// commit, so `Token::drop` runs outside every pager lock.
 type CursorWrite<Token> = (Option<Arc<Token>>, Option<Token>);
 
-/// Stores `next` and its `has_more`, and returns the displaced token. No user
-/// code runs here: the slot swap moves an `Arc` and allocates a new one.
+/// Stores the `next` token of a page and its `has_more`, and returns the
+/// displaced token.
 fn write_cursor<Token>(
     cursor: &Cursor<Token>,
     has_more: &Mutex<bool>,
     next: Option<Token>,
 ) -> CursorWrite<Token> {
     let more = next.is_some();
+    store_cursor(cursor, has_more, next, more)
+}
+
+/// Stores `next` and `more`, and returns the displaced token. No user code runs
+/// here: the slot swap moves an `Arc` and allocates a new one.
+fn store_cursor<Token>(
+    cursor: &Cursor<Token>,
+    has_more: &Mutex<bool>,
+    next: Option<Token>,
+    more: bool,
+) -> CursorWrite<Token> {
     let stored = next.map(Arc::new);
     let displaced = std::mem::replace(&mut *lock(cursor), stored);
     *lock(has_more) = more;
@@ -551,6 +602,25 @@ fn lock_current<'a, T>(
     let gate = lock(gate);
     (commit.is_allowed() && is_current_operation(generation, operation))
         .then_some(CurrentCommit { items, gate })
+}
+
+/// Starts a `restore` or `reset` and takes its commit locks in one step, when
+/// `commit` is allowed. The call has its values before it starts, so no other
+/// operation can start between its start and its writes and make it stale
+/// (ADR-0454). The lock order is that of [`lock_current`].
+fn lock_started<'a, T>(
+    items: &'a Mutex<Vec<T>>,
+    gate: &'a Mutex<()>,
+    generation: &AtomicUsize,
+    commit: &TokenPagerCommit,
+) -> Option<CurrentCommit<'a, T>> {
+    let items = lock(items);
+    let gate = lock(gate);
+    if !commit.is_allowed() {
+        return None;
+    }
+    generation.fetch_add(1, Ordering::SeqCst);
+    Some(CurrentCommit { items, gate })
 }
 
 fn is_current_operation(generation: &AtomicUsize, operation: usize) -> bool {
@@ -1124,6 +1194,83 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
         Ok(())
     }
 
+    /// Replaces the items with `items` and the continuation token with
+    /// `next_token`, without a call to the loader.
+    ///
+    /// The pager then counts as loaded, so [`has_more()`](Self::has_more) tells
+    /// whether `next_token` is a token. A load or refresh in flight is
+    /// superseded: its page is not committed. The items are not constructed.
+    /// With [`with_cleanup_item`](Self::with_cleanup_item), the pager owns each
+    /// given item as it owns a loaded one.
+    ///
+    /// The call clones each item once, for the refresh comparison, and holds no
+    /// pager lock then. It waits for another thread's commit to finish its
+    /// notifications. When the wait-for graph refuses that wait, the call
+    /// commits and publishes at once (spec 21 §6.2, ADR-0454).
+    ///
+    /// After [`dispose()`](Self::dispose), nothing changes, and the given items
+    /// are only released. Inside an evaluation frame, the call is refused and
+    /// the given items are dropped.
+    pub fn restore(&self, items: Vec<T>, next_token: Option<Token>) {
+        mutation_or("TokenPagedComposition::restore", (), || {
+            let more = next_token.is_some();
+            self.replace_now(items, next_token, more);
+        });
+    }
+
+    /// Returns to the never-loaded state: no items, no token, and
+    /// [`has_more()`](Self::has_more) is true.
+    ///
+    /// It makes no call to the loader. It supersedes a load or refresh in
+    /// flight, and it waits for another thread's commit, as
+    /// [`restore`](Self::restore) does. After [`dispose()`](Self::dispose) it
+    /// does nothing (spec 21 §6.2, ADR-0454).
+    pub fn reset(&self) {
+        mutation_or("TokenPagedComposition::reset", (), || {
+            self.replace_now(Vec::new(), None, true);
+        });
+    }
+
+    /// The commit of `restore` and `reset`.
+    fn replace_now(&self, items: Vec<T>, next_token: Option<Token>, more: bool) {
+        let _held = self.held_items();
+        if self.lifecycle.is_terminal() {
+            release_values(&self.item_release, || items);
+            return;
+        }
+        let compare = compare_copies(&items);
+        let Some(commit) = self.lifecycle.begin_replacement() else {
+            release_values(&self.item_release, || items);
+            return;
+        };
+        let page = store_page(items, compare);
+        let filled = !page.is_empty();
+        let Some(current) = lock_started(
+            &self.items,
+            &self.operation_gate,
+            &self.operation_generation,
+            &commit,
+        ) else {
+            drop(commit);
+            release_stored(&self.item_release, page);
+            return;
+        };
+        let (displaced, previous_token) = current.write(
+            |stored| std::mem::replace(stored, page),
+            || store_cursor(&self.next_token, &self.has_more, next_token, more),
+        );
+        // Items that were empty and stay empty are not mutated (ADR-0287).
+        let changed = filled || !displaced.is_empty();
+        publish_pager_changes(&self.natives, &self.hub, self.id, changed, &commit);
+        let publish_command = commit.is_allowed();
+        drop(commit);
+        if publish_command {
+            publish_command_change(&self.command_change_trigger, self.id);
+        }
+        release_stored(&self.item_release, displaced);
+        drop(previous_token);
+    }
+
     /// Executes the configured next-page command.
     ///
     /// Outside a reentrant context, this call waits for the command and returns
@@ -1195,7 +1342,7 @@ impl<T: VmNode, Token: Clone + Send + Sync + 'static> TokenPagedComposition<T, T
 
 #[cfg(test)]
 mod lifecycle_tests {
-    use super::{MessageHub, TokenPagedComposition, TokenPagerLifecycle};
+    use super::{waits, MessageHub, Resource, TokenPagedComposition, TokenPagerLifecycle};
     use std::{
         sync::{
             atomic::{AtomicUsize, Ordering},
@@ -1267,6 +1414,59 @@ mod lifecycle_tests {
         first_disposer.join().expect("first disposer thread");
         second_disposer.join().expect("second disposer thread");
         assert!(lifecycle.is_terminal());
+    }
+
+    /// ADR-0454 — a `restore` or `reset` whose wait for another thread's commit
+    /// is refused joins that commit. A disposal waits for both commits, also
+    /// when the commit that was joined ends first.
+    #[test]
+    fn a_disposer_waits_for_a_commit_that_joined_the_active_one() {
+        let lifecycle = Arc::new(TokenPagerLifecycle::new(1, MessageHub::new()));
+        let owner = lifecycle.begin_commit().expect("active commit");
+        let (joined_tx, joined_rx) = mpsc::channel();
+        let (end_tx, end_rx) = mpsc::channel::<()>();
+        let (disposed_tx, disposed_rx) = mpsc::channel();
+        let guest = {
+            let lifecycle = lifecycle.clone();
+            let owner_thread = thread::current().id();
+            thread::spawn(move || {
+                // The owner waits for this thread, so a wait for the owner closes a cycle.
+                assert!(waits().try_begin_wait_for(
+                    Resource::CommandExecution(1),
+                    thread::current().id(),
+                    owner_thread,
+                ));
+                assert!(lifecycle.begin_commit().is_none(), "a load is discarded");
+                let commit = lifecycle.begin_replacement().expect("joined commit");
+                let nested = lifecycle.begin_replacement().expect("nested joined commit");
+                assert!(lifecycle.is_reentrant_context());
+                waits().end_wait(owner_thread);
+                joined_tx.send(()).expect("signal joined");
+                end_rx.recv().expect("end the joined commit");
+                assert!(commit.is_allowed() && nested.is_allowed());
+                drop(nested);
+                assert!(!lifecycle.is_disposed());
+                drop(commit);
+            })
+        };
+        joined_rx.recv().expect("the guest joined");
+        drop(owner);
+        let disposer = {
+            let lifecycle = lifecycle.clone();
+            thread::spawn(move || {
+                lifecycle.request_dispose();
+                disposed_tx.send(()).expect("signal disposed");
+            })
+        };
+        assert!(disposed_rx.recv_timeout(Duration::from_millis(50)).is_err());
+        end_tx.send(()).expect("end the guest");
+        disposed_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("the disposal ends after the joined commit");
+        guest.join().expect("guest thread");
+        disposer.join().expect("disposer thread");
+        assert!(lifecycle.is_disposed());
+        assert!(lifecycle.begin_replacement().is_none());
     }
 
     #[test]

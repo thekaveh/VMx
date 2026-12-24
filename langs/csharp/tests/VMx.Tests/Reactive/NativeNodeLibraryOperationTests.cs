@@ -100,7 +100,10 @@ public sealed class NativeNodeLibraryOperationTests : NativeTrackingTests
         ["TokenPagedComposition"] = () =>
         {
             var pages = new TokenPagedComposition<string, string>(_ => Task.FromResult(new TokenPage<string, string>([], null)));
-            return new(() => $"{pages.LoadMoreCommand.CanExecute(null)}", [("Dispose", pages.Dispose)]);
+            return new(() => $"{pages.LoadMoreCommand.CanExecute(null)} {pages.Items.Count} {pages.CurrentToken} {pages.HasMore}",
+            [
+                ("Restore", () => pages.Restore(["z"], "9")), ("Reset", pages.Reset), ("Dispose", pages.Dispose),
+            ]);
         },
         ["ServicedObservableCollection"] = () =>
         {

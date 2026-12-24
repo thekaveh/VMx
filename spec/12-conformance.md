@@ -5225,6 +5225,64 @@ each signal and value.
 
 > Exemptions: Swift structural.
 
+### COL-099 — restore installs a saved prefix without a fetch
+
+**Given** a token-paged composition that has loaded a page, and recorders on its
+collection, property and command signals
+**When** `Restore([x1, x2], "t2")` is called
+**Then** `fetch_next` is not called, `Items` is `[x1, x2]`, `CurrentToken` is
+`"t2"` and `HasMore` is true
+**And** one `Reset` is published, then the `Items`, `CurrentToken` and `HasMore`
+property notifications in that order, and then both commands re-signal
+`CanExecuteChanged`; a second call with equal values publishes the same sequence
+**And** the next load calls `fetch_next("t2")` and appends its page
+**And** after `Restore([x1], null)`, `HasMore` is false and
+`LoadMoreCommand.CanExecute` is false
+**And** on an empty accumulator, `Restore([], "t5")` publishes that sequence
+without the `Reset`, and the next load calls `fetch_next("t5")`
+**And** a refresh compares its first page with the restored items, as `COL-065`
+states for loaded items
+**And** with auto-construct-on-add enabled, a restored component VM keeps its status
+**And** in C#, Python and TypeScript, a collection that fails while it is copied
+changes nothing and publishes nothing, and a load in flight still commits
+
+> Spec: `21-collections.md` §6.2 and §8, ADR-0454.
+
+### COL-100 — reset returns to the never-loaded state
+
+**Given** a token-paged composition that has loaded its terminal page
+**When** `Reset()` is called
+**Then** `Items` is empty, `CurrentToken` is terminal/null, `HasMore` is true and
+`LoadMoreCommand.CanExecute` is true
+**And** one `Reset` is published, then the `Items`, `CurrentToken` and `HasMore`
+property notifications in that order, and then both commands re-signal
+`CanExecuteChanged`
+**And** the next load calls `fetch_next(null)` and commits its page
+**And** `Reset()` on a composition that never loaded publishes that sequence
+without the `Reset`
+
+> Spec: `21-collections.md` §6.2 and §8, ADR-0454.
+
+### COL-101 — restore and reset supersede work in flight and are inert after disposal
+
+**Given** a token-paged composition with items, a `cleanupItem` callback, and a load
+or a refresh in flight whose fetch is held
+**When** `Restore([x1], "t2")` is called, or in a second case `Reset()`, and then the
+fetch returns a page or fails
+**Then** `Items`, `CurrentToken` and `HasMore` keep the values that the call set, and
+the composition publishes nothing after the steps of the call
+**And** the superseded command stays in flight until its fetch ends, and a failed
+fetch takes the failure route that `COL-094` states
+**And** the callback receives each displaced item once, after the re-signal step, and
+then each item of the superseded page once
+**And** a call from inside `fetch_next` supersedes the load that runs it
+**And** a call from inside a notification of another `Restore` commits, and its state
+stands
+**And** after `dispose()`, both calls change nothing and publish nothing, and the
+callback receives each item given to `Restore` once
+
+> Spec: `21-collections.md` §6.2 and §8, ADR-0454.
+
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
 
 ### HIER-001 — Recursive generic constraint compiles

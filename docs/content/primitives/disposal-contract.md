@@ -265,6 +265,9 @@ flavor unless the exceptions below say otherwise.
   `page_size` and `current_page_index` writes and the four move calls change no
   state and emit nothing (ADR-0214). After disposal, `refresh()` also changes
   nothing and publishes nothing (`COL-087`, ADR-0308).
+- `restore` and `reset` on a disposed `TokenPagedComposition` change nothing and
+  publish nothing. With `cleanup_item`, the pager releases the items given to
+  `restore`, because it does not hold them (`COL-101`, ADR-0454).
 - `ChangeSet` clears its marks and completes `Pending` on disposal; a later mark
   or take changes nothing (`COL-092`, ADR-0309).
 - `SelectionSet` empties its keys and completes `Changed` on disposal; a later

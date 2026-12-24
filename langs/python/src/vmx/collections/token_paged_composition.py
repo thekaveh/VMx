@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from functools import partial
 from typing import Generic, TypeVar
 
 import reactivex as rx
@@ -102,6 +103,32 @@ class TokenPagedComposition(Generic[TVM, TToken]):
     def refresh_command(self) -> AsyncRelayCommand:
         return self._refresh_command
 
+    def restore(self, items: Iterable[TVM], next_token: TToken | None) -> None:
+        """Replace the accumulator with a copy of *items*, and the token with *next_token*.
+
+        It fetches nothing. The pager then counts as loaded, so ``has_more`` tells whether
+        *next_token* is a token. A load or refresh in flight is superseded: its page is not
+        committed. The items are not auto-constructed. With `cleanup_item`, the pager owns each
+        given item as it owns a fetched one, so do not pass an item that it still holds. After
+        ``dispose()`` nothing changes and the given items are only released (spec 21 §6.2,
+        ADR-0454).
+        """
+        if _native.active:
+            _native.mutate("restore()", partial(self.__restore, items, next_token))
+            return
+        self.__restore(items, next_token)
+
+    def reset(self) -> None:
+        """Return to the never-loaded state: no items, no token, and ``has_more`` is true.
+
+        It fetches nothing, and it supersedes a load or refresh in flight as :meth:`restore`
+        does. After ``dispose()`` it does nothing (spec 21 §6.2, ADR-0454).
+        """
+        if _native.active:
+            _native.mutate("reset()", partial(self.__replace, [], None, loaded=False))
+            return
+        self.__replace([], None, loaded=False)
+
     @property
     def on_collection_changed(self) -> rx.Observable[CollectionChangedEvent]:
         return completes_after_dispose(self._collection_changed)
@@ -171,6 +198,26 @@ class TokenPagedComposition(Generic[TVM, TToken]):
                 self._current_token = next_token
             self._loaded_once = True
             self.__publish(self._notify_properties if retain else self._notify_reset)
+        finally:
+            self._cleanup(released)
+
+    def __restore(self, items: Iterable[TVM], next_token: TToken | None) -> None:
+        # The copy comes first, so an iterable that raises changes nothing.
+        self.__replace(list(items), next_token, loaded=True)
+
+    def __replace(self, items: list[TVM], next_token: TToken | None, *, loaded: bool) -> None:
+        # The items this operation releases: the displaced accumulator, or the given items
+        # when the pager is disposed and holds none of them (ADR-0454).
+        released = items
+        try:
+            if self._disposed:
+                return
+            self._operation_generation += 1
+            released, self._items = self._items, items
+            self._current_token = next_token
+            self._loaded_once = loaded
+            # An accumulator that was empty and stays empty is not mutated (ADR-0287).
+            self.__publish(self._notify_reset if released or items else self._notify_properties)
         finally:
             self._cleanup(released)
 

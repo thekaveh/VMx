@@ -347,6 +347,14 @@ fn searches_and_page_changes_inside_a_computed_are_refused() {
             ("TokenPagedComposition::load_next", |pages| {
                 Some(pages.load_next())
             }),
+            ("TokenPagedComposition::restore", |pages| {
+                pages.restore(vec![5], None);
+                None
+            }),
+            ("TokenPagedComposition::reset", |pages| {
+                pages.reset();
+                None
+            }),
             ("TokenPagedComposition::dispose", |pages| {
                 pages.dispose();
                 None
