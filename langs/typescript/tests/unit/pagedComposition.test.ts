@@ -219,6 +219,28 @@ describe("PagedComposition – propertyChanged", () => {
     expect(changed).toContain("pageCount");
     sut.dispose();
   });
+
+  // An ObservableList exposes the any-change stream and the granular streams.
+  // The pager follows the any-change stream only (ADR-0304).
+  it.each<[string, (source: ObservableList<number>) => void]>([
+    ["push", (source) => source.push(9)],
+    ["replace", (source) => source.replace(0, 9)],
+    ["clear", (source) => source.clear()],
+    ["replaceAll", (source) => source.replaceAll([9, 8])],
+  ])("refreshes the items once for one %s", (_name, mutate) => {
+    const source = new ObservableList<number>();
+    for (let i = 0; i < 3; i++) source.push(i);
+    const sut = new PagedComposition(source, 2);
+    const refreshes: string[] = [];
+    sut.propertyChanged.subscribe((name) => {
+      if (name === "items") refreshes.push(name);
+    });
+
+    mutate(source);
+
+    expect(refreshes).toEqual(["items"]);
+    sut.dispose();
+  });
 });
 
 // ── source property ───────────────────────────────────────────────────────────
