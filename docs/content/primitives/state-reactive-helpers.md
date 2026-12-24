@@ -946,6 +946,158 @@ class RunActivationsVM extends ComponentVMBase {
 
 These recipes run as `langs/typescript/tests/unit/llmRuntimeViewRecipes.test.ts`.
 
+### 6.5.3.11. High-Rate Series
+
+A live series, such as a training loss, can gain thousands of points a second.
+Bound the work in three places:
+
+- **Ingestion.** Append each chunk in one batch scope. The batch sends one
+  `Reset` and no `ItemAdded` (spec 21 §3.5), so sample the reset signal.
+- **Drawing.** Draw at most once per interval, after a change, with the operator
+  of the flavor's reactive library. Rust streams have no time operators, so a
+  `DelayedTask` schedules the draw, and only when none is pending
+  ([ADR-0440](../../../spec/ADRs/0440-rust-streams-sample-with-delayed-task.md)).
+  The draw runs on the scheduler that you pass.
+- **Reading.** Draw a fixed number of buckets. Each bucket keeps its minimum,
+  maximum and last value, so a spike stays visible. The bucket function is
+  application code.
+
+The list keeps every point. To bound its memory, use a
+[bounded tail](builders-collections-tree-utilities.md#6791-appending-chunks-and-bounded-tails),
+which also sends one `Reset` per chunk.
+
+| Flavor     | Batch scope                    | Reset signal                                         | Draw at most once per interval                        |
+| ---------- | ------------------------------ | ---------------------------------------------------- | ----------------------------------------------------- |
+| C#         | `using (points.BatchUpdate())` | `Reset` event, through `Observable.FromEventPattern` | `Sample(interval, scheduler)`                         |
+| Python     | `with points.batch_update():`  | `on_reset`                                           | `ops.sample(interval, scheduler=scheduler)`           |
+| TypeScript | `points.withBatch(...)`        | `reset`                                              | `auditTime(interval, scheduler)`                      |
+| Swift      | `points.withBatch { ... }`     | `reset`                                              | `throttle(for:scheduler:latest:)` with `latest: true` |
+| Rust       | `points.batch_update(...)`     | `reset()`                                            | `DelayedTask`, scheduled when not pending             |
+
+The TypeScript recipe:
+
+<!-- checked-snippet: langs/typescript/tests/unit/highRateSeriesRecipe.test.ts#high-rate-series -->
+
+```typescript
+interface Point {
+  readonly step: number;
+  readonly value: number;
+}
+
+interface Bucket {
+  readonly step: number;
+  readonly min: number;
+  readonly max: number;
+  readonly last: number;
+}
+
+/** Appends one arriving chunk in one batch: one reset, at most one Count. */
+function ingest(points: ObservableList<Point>, chunk: readonly Point[]): void {
+  points.withBatch(() => {
+    for (const point of chunk) points.push(point);
+  });
+}
+
+/** At most `count` buckets, each with the minimum, maximum and last value. */
+function bucketSeries(points: readonly Point[], count: number): Bucket[] {
+  const size = Math.max(1, Math.ceil(points.length / count));
+  const buckets: Bucket[] = [];
+  points.forEach(({ step, value }, index) => {
+    const open = buckets.at(-1);
+    if (open === undefined || index % size === 0) {
+      buckets.push({ step, min: value, max: value, last: value });
+    } else {
+      buckets[buckets.length - 1] = {
+        step: open.step,
+        min: Math.min(open.min, value),
+        max: Math.max(open.max, value),
+        last: value,
+      };
+    }
+  });
+  return buckets;
+}
+
+/** Draws at most once per interval, from the latest list, after a change. */
+function drawSampled(
+  points: ObservableList<Point>,
+  intervalMs: number,
+  buckets: number,
+  scheduler: SchedulerLike,
+  draw: (view: Bucket[]) => void,
+): Subscription {
+  return points.reset
+    .pipe(auditTime(intervalMs, scheduler))
+    .subscribe(() => draw(bucketSeries(points.toArray(), buckets)));
+}
+```
+
+The Rust recipe:
+
+<!-- checked-snippet: langs/rust/tests/high_rate_series_recipe.rs#rust-high-rate-series -->
+
+```rust
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Point {
+    step: u64,
+    value: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Bucket {
+    step: u64,
+    min: f64,
+    max: f64,
+    last: f64,
+}
+
+/// Appends one arriving chunk in one batch: one reset, at most one `Count`.
+fn ingest(points: &ObservableList<Point>, chunk: &[Point]) {
+    points.batch_update(|| chunk.iter().for_each(|point| points.push(*point)));
+}
+
+/// At most `count` buckets, each with the minimum, maximum and last value.
+fn bucket_series(points: &[Point], count: usize) -> Vec<Bucket> {
+    let size = points.len().div_ceil(count.max(1)).max(1);
+    points
+        .chunks(size)
+        .map(|chunk| Bucket {
+            step: chunk[0].step,
+            min: chunk.iter().map(|p| p.value).fold(f64::INFINITY, f64::min),
+            max: chunk
+                .iter()
+                .map(|p| p.value)
+                .fold(f64::NEG_INFINITY, f64::max),
+            last: chunk[chunk.len() - 1].value,
+        })
+        .collect()
+}
+
+/// Draws at most once per interval, from the latest list, after a change.
+/// Rust streams have no time operators, so a `DelayedTask` samples the
+/// reset signal. Keep both returned values for the life of the view.
+fn draw_sampled(
+    points: &ObservableList<Point>,
+    interval: Duration,
+    buckets: usize,
+    scheduler: impl Scheduler,
+    draw: impl Fn(Vec<Bucket>) + Send + Sync + 'static,
+) -> (DelayedTask, EventSubscription) {
+    let task = DelayedTask::new(scheduler);
+    let (sampler, list, draw) = (task.clone(), points.clone(), Arc::new(draw));
+    let subscription = points.reset().subscribe(move |_| {
+        // A second `schedule` restarts the delay (DLY-002): schedule only when idle.
+        if !sampler.is_pending() {
+            let (list, draw) = (list.clone(), Arc::clone(&draw));
+            sampler.schedule(interval, move || {
+                draw(bucket_series(&list.to_vec(), buckets))
+            });
+        }
+    });
+    (task, subscription)
+}
+```
+
 ## 6.5.4. Reactive Search Sources
 
 `SearchableState<TItem>` always keeps its existing lazy item supplier. Add the
