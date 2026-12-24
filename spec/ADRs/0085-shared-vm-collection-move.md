@@ -1,6 +1,6 @@
 # ADR 0085 — Share the VM collection contract and preserve identity on move
 
-**Status:** Accepted (2026-07-10)
+**Status:** Accepted (2026-07-10; extended by ADR-0451)
 **Spec version:** introduced in 3.5.0
 
 ## 1. Context

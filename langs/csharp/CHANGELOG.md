@@ -263,6 +263,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `ChoiceState<T>` holds one value among a fixed list, for a segmented control or a group of option cards. `Select(value)` changes `Current` and emits it on `CurrentChanged`, `SelectCommand` selects its parameter, and `Options` gives one `ChoiceOption<T>` for each value, with its label, its state and its place beside the current value. An `enabled` delegate can block values. The helper publishes nothing on a hub; its owner forwards `CurrentChanged`. `CHOICE-001` to `CHOICE-005` cover it (spec/14 §5, ADR-0449, #2181).
 
+- `collection.Reconcile(items, itemKey, childKey, create, update)` in `VMx.Collections` makes the children of a `CompositeVM<VM>` or a `GroupVM<VM>` equal a snapshot of items, matched by key: it removes the children without an item, moves and updates the known ones, and creates the new ones. One batch covers all changes, so the collection publishes one `Reset`, or nothing when its members and their order stay. A kept child keeps its instance and `Current`. Each removed child is destructed when it is Constructed, and then disposed, after the `Reset`. Duplicate keys, a disposed collection and a nested reconcile are refused before any change. `COMP-067` to `COMP-069` cover it (spec/06 §4.5, ADR-0451, #578).
+
 ### Changed
 
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). C# already discards the `Reset` failure on that path, its stream-fed route; no source change.

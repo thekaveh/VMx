@@ -1,5 +1,6 @@
 using FluentAssertions;
 using VMx.Aggregates;
+using VMx.Collections;
 using VMx.Components;
 using VMx.Composites;
 using VMx.Groups;
@@ -751,6 +752,22 @@ public sealed class ReactiveNativeNodeTests : NativeTrackingTests
         outer.Dispose();
         log.Should().Equal("group:Reset", "count.Value", "list:Reset");
         count.Announced.Should().Equal(3);
+    }
+
+    [Fact]
+    public void A_Reconcile_Settles_Once_After_The_Reset()
+    {
+        // R15.2: its batch holds every change, and its reads are untracked (R5.7).
+        var hub = new MessageHub();
+        var list = List(hub);
+        list.Add(Row(hub, "a"));
+        var names = new Watch<string>(hub, () => string.Concat(list.Select(row => row.Name)), "names");
+        var log = hub.Log();
+
+        list.Reconcile(["x", "y", "z"], key => key, row => row.Name, key => Row(hub, key));
+
+        log.Where(entry => entry is "names.Value" or "list:Reset").Should().Equal("list:Reset", "names.Value");
+        names.Announced.Should().Equal("xyz");
     }
 
     [Fact]

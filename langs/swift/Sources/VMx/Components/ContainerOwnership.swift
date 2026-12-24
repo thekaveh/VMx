@@ -220,6 +220,13 @@ func isOwnershipTransactionInProgress(_ child: ComponentVMBase) -> Bool {
     return identity.ownershipInProgress
 }
 
+/// Whether `vm` has a parent or a member owner, or an ownership transaction
+/// holds it.
+func hasOwner(_ vm: ComponentVMBase) -> Bool {
+    vm._transferOwnershipParent != nil || vm._ownershipIdentity._memberOwner != nil
+        || isOwnershipTransactionInProgress(vm)
+}
+
 func beginParentTransfer(
     _ child: ComponentVMBase,
     to destination: OwnershipParentVM,

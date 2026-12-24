@@ -26,8 +26,7 @@ export function disposeUnownedCandidates(
     const identity = candidate._ownershipIdentity;
     if (seen.has(identity)) continue;
     seen.add(identity);
-    if (candidate._parent !== null || identity._ownershipInProgress) continue;
-    if (memberOwnerOf(identity) !== null) continue;
+    if (hasOwner(candidate)) continue;
     if (ownsOnChain(parent, identity)) continue;
     try {
       candidate.dispose();
@@ -35,6 +34,17 @@ export function disposeUnownedCandidates(
       // Best-effort: the population's own failure propagates.
     }
   }
+}
+
+/**
+ * @internal Whether `vm` has a parent or a member owner, or an ownership
+ * transaction holds it.
+ */
+export function hasOwner(vm: ComponentVMBase): boolean {
+  const identity = vm._ownershipIdentity;
+  return (
+    vm._parent !== null || identity._ownershipInProgress || memberOwnerOf(identity) !== null
+  );
 }
 
 function ownsOnChain(parent: IOwningParentVM, identity: ComponentVMBase): boolean {

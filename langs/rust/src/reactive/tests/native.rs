@@ -962,3 +962,35 @@ fn a_batch_is_one_write_announced_after_its_reset() {
         assert_eq!(watch.c.get(), 3);
     }
 }
+
+#[test]
+fn a_reconcile_is_one_write_announced_after_its_reset() {
+    // R15.2, R5.7: its batch holds every change, and its reads are untracked.
+    let _serial = serial();
+    let hub = MessageHub::new();
+    let order = Log::new();
+    let list =
+        CompositeVm::<ComponentVm>::with_services("list", hub.clone(), NullDispatcher::new());
+    list.add(on_hub("a", &hub)).unwrap();
+    let watch = Watch::new(&hub, with!(list => move || list.len()));
+    let _reset = list
+        .collection_changed()
+        .subscribe(with!(order => move |_| order.push("reset")));
+    let _announced = watch
+        .w
+        .property_changed()
+        .subscribe(with!(order => move |name| order.push(name)));
+
+    list.reconcile(
+        &["x", "y", "z"],
+        |name| name.to_string(),
+        ComponentVm::name,
+        |name| Ok(on_hub(name, &hub)),
+        |_, _| Ok(()),
+    )
+    .unwrap();
+
+    assert_eq!(watch.runs(), 1);
+    assert_eq!(order.take(), ["reset", "c"]);
+    assert_eq!(watch.c.get(), 3);
+}

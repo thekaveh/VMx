@@ -145,3 +145,5 @@ override VMx.Capabilities.ChoiceOption<T>.ToString() -> string!
 static VMx.Capabilities.ChoiceOption<T>.operator !=(VMx.Capabilities.ChoiceOption<T>? left, VMx.Capabilities.ChoiceOption<T>? right) -> bool
 static VMx.Capabilities.ChoiceOption<T>.operator ==(VMx.Capabilities.ChoiceOption<T>? left, VMx.Capabilities.ChoiceOption<T>? right) -> bool
 VMx.Properties.DerivedProperty<TValue>.Values.get -> System.IObservable<TValue>!
+VMx.Collections.VmCollectionReconcileExtensions
+static VMx.Collections.VmCollectionReconcileExtensions.Reconcile<VM, TItem, TKey>(this VMx.Collections.IVmCollection<VM!>! collection, System.Collections.Generic.IEnumerable<TItem>! items, System.Func<TItem, TKey>! itemKey, System.Func<VM!, TKey>! childKey, System.Func<TItem, VM!>! create, System.Action<VM!, TItem>? update = null) -> void

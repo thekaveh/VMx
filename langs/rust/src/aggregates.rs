@@ -121,7 +121,7 @@ fn validate_fixed_aggregate_candidate<T: VmNode>(
 /// A fresh candidate that a failed population may dispose.
 pub(crate) struct PopulationCandidate {
     id: usize,
-    has_parent: Box<dyn Fn() -> bool>,
+    has_owner: Box<dyn Fn() -> bool>,
     dispose: Box<dyn FnOnce()>,
 }
 
@@ -131,9 +131,7 @@ impl PopulationCandidate {
         let target = child.clone();
         Self {
             id: child.id(),
-            has_parent: Box::new(move || {
-                probe.parent_handle().is_some() || probe.parent_id().is_some()
-            }),
+            has_owner: Box::new(move || has_owner(&probe)),
             // Best-effort: the population's own failure propagates.
             dispose: Box::new(move || {
                 let _ = target.dispose();
@@ -236,15 +234,22 @@ pub(crate) fn dispose_unowned_candidates(
     let mut seen = HashSet::new();
     for candidate in candidates {
         if !seen.insert(candidate.id)
-            || (candidate.has_parent)()
-            || ownership_claim_active(candidate.id)
-            || has_member_owner(candidate.id)
+            || (candidate.has_owner)()
             || owns_on_chain(owner, candidate.id)
         {
             continue;
         }
         (candidate.dispose)();
     }
+}
+
+/// Whether `vm` has a parent or a member owner, or an ownership transaction
+/// holds it.
+pub(crate) fn has_owner<T: VmNode>(vm: &T) -> bool {
+    vm.parent_handle().is_some()
+        || vm.parent_id().is_some()
+        || ownership_claim_active(vm.id())
+        || has_member_owner(vm.id())
 }
 
 fn owns_on_chain(owner: &ParentHandle, candidate_id: usize) -> bool {

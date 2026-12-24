@@ -17,6 +17,7 @@ import {
   PropertyChangedMessage,
   ReadonlyComponentVMOf,
   ScoredFilteredCompositeVM,
+  reconcile,
 } from "../../../src/index.js";
 import { activate } from "../../../src/reactive/activation.js";
 import { ReactiveWriteError } from "../../../src/reactive/errors.js";
@@ -120,6 +121,13 @@ describe("R5.7, R16.7 a library operation inside an evaluation frame throws befo
         () => container.clear(),
         () => container.move(0, 1),
         () => container.batchUpdate(),
+        () => {
+          reconcile(container, [first.name], {
+            itemKey: (name) => name,
+            childKey: (child: ComponentVM) => child.name,
+            create: () => spare,
+          });
+        },
       ]) {
         expect(refusedInComputed(s, operation)).toBeInstanceOf(ReactiveWriteError);
       }

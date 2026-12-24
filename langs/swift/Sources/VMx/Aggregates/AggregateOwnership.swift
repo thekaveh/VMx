@@ -88,9 +88,7 @@ func disposeUnownedCandidates(parent: OwnershipParentVM, _ candidates: [Componen
     for candidate in candidates {
         let identity = candidate._ownershipIdentity
         guard seen.insert(ObjectIdentifier(identity)).inserted else { continue }
-        if candidate._transferOwnershipParent != nil { continue }
-        if identity._memberOwner != nil { continue }
-        if isOwnershipTransactionInProgress(candidate) { continue }
+        if hasOwner(candidate) { continue }
         var ownsOnChain = false
         var cursor: OwnershipParentVM? = parent
         while let current = cursor {

@@ -6,6 +6,7 @@ use super::{
     Arc, ComponentVm, CompositeVm, ConstructionStatus, Dispatcher, NullDispatcher, RelayCommand,
     ViewModelType, VmNode, VmxResult,
 };
+use std::hash::Hash;
 
 #[derive(Clone)]
 enum ForwardingComponentInner<M: Clone + PartialEq + Send + 'static, D: Dispatcher = NullDispatcher>
@@ -550,6 +551,23 @@ impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
         F: FnOnce(),
     {
         self.inner.batch_update(action);
+    }
+
+    /// Makes the children equal a snapshot, matched by key; see
+    /// [`CompositeVm::reconcile`].
+    pub fn reconcile<I, K>(
+        &self,
+        items: &[I],
+        item_key: impl Fn(&I) -> K,
+        child_key: impl Fn(&T) -> K,
+        create: impl FnMut(&I) -> VmxResult<T>,
+        update: impl FnMut(&T, &I) -> VmxResult<()>,
+    ) -> VmxResult<()>
+    where
+        K: Eq + Hash,
+    {
+        self.inner
+            .reconcile(items, item_key, child_key, create, update)
     }
 
     /// Replaces the wrapped composite's construction hook (spec/02 §2.2,

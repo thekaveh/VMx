@@ -55,6 +55,9 @@ Lifecycle orchestration matches `CompositeVM`:
 - each local collection change is followed by one `CollectionChangedMessage` on
   the group's hub, and a batch that changes the collection sends one `Reset`
   (ADR-0142)
+- a [keyed reconcile](../vm-collection-contract.md#6910-keyed-reconcile) applies
+  a snapshot of items in one batch and disposes the children that it removes
+  (ADR-0451)
 
 Rust background-child settling follows the shared container rule in
 [ViewModel Families](index.md#6213-lifecycle-and-messaging).

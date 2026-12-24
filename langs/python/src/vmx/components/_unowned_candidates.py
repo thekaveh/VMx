@@ -35,11 +35,7 @@ def dispose_unowned_candidates(
         identity: object = candidate
         if isinstance(candidate, _ComponentVMBase):
             identity = candidate._ownership_identity
-            if (
-                candidate._ownership_parent is not None
-                or identity._ownership_in_progress
-                or identity._member_owner is not None
-            ):
+            if has_owner(candidate):
                 seen.add(id(identity))
                 continue
         if id(identity) in seen:
@@ -49,6 +45,18 @@ def dispose_unowned_candidates(
             continue
         with suppress(Exception):
             candidate.dispose()
+
+
+def has_owner(vm: ComponentVMProto) -> bool:
+    """Whether *vm* has a parent or a member owner, or an ownership transaction holds it."""
+    if not isinstance(vm, _ComponentVMBase):
+        return False
+    identity = vm._ownership_identity
+    return (
+        vm._ownership_parent is not None
+        or identity._ownership_in_progress
+        or identity._member_owner is not None
+    )
 
 
 def _owns_on_chain(parent: _ParentCompositeVM, identity: object) -> bool:

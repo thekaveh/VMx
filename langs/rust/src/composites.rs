@@ -16,11 +16,14 @@ use crate::aggregates::{dispose_unowned_candidates, PopulationCandidate};
 use crate::collections::{into_item, MemberList};
 use crate::components::{BuilderLifecycleHook, ComponentCommands, LazyCommands};
 use crate::reactive::{
-    library_operation, mutation, mutation_or, Natives, OperationKind, ReadSource, MEMBERSHIP,
+    library_operation, lifecycle, mutation, mutation_or, Natives, OperationKind, ReadSource,
+    MEMBERSHIP,
 };
+use crate::reconcile::{reconcile_collection, Callbacks};
 use crate::selection_inputs::membership_section;
 use crate::{Message, Subscription, ValueStream};
 use crate::{MessageStream, ReadOnlyValueStream};
+use std::hash::Hash;
 use std::thread::{self, ThreadId};
 
 type CurrentChangedCallback<T> = Arc<dyn Fn(Option<T>) + Send + Sync>;
@@ -640,6 +643,8 @@ pub struct CompositeVm<T: VmNode, D: Dispatcher = NullDispatcher> {
     /// Set by a modeled projection: a refused projection disposes its unowned
     /// candidates (spec/06 §6, ADR-0224, ADR-0286).
     projected: Arc<AtomicBool>,
+    /// Set while a reconcile runs (spec/06 §4.5 rule 2).
+    reconciling: Arc<AtomicBool>,
 }
 
 impl<T: VmNode> CompositeVm<T, NullDispatcher> {
@@ -664,6 +669,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         };
         let population = Arc::clone(&self.population);
         let projected = Arc::clone(&self.projected);
+        let reconciling = Arc::clone(&self.reconciling);
         let current = Arc::clone(&self.current);
         let auto_construct_on_add = Arc::clone(&self.auto_construct_on_add);
         let late_starts = self.late_starts.clone();
@@ -699,6 +705,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                 selection: selection.clone(),
                 population: Arc::clone(&population),
                 projected: Arc::clone(&projected),
+                reconciling: Arc::clone(&reconciling),
             };
             composite.reconstruct()
         })
@@ -909,6 +916,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             selection,
             population,
             projected,
+            reconciling: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -1414,6 +1422,92 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                 );
             });
         });
+    }
+
+    /// Makes the children equal the snapshot `items`, matched by key (spec/06
+    /// §4.5, ADR-0451).
+    ///
+    /// A child whose key is missing from `items` is removed. A child whose key
+    /// is in `items` keeps its instance, moves to the place of its item, and
+    /// `update` receives both. `create` makes the child of a new key.
+    /// Everything runs in one batch, so this composite publishes one `Reset` when
+    /// its members or their order changed, and nothing otherwise. `current`
+    /// stays, unless its child is removed. After the batch,
+    /// each removed child is destructed when it is Constructed, and then
+    /// disposed.
+    ///
+    /// Every key is read once, before the first change. When `create`, `update`
+    /// or a change of the composite fails, the call stops there and keeps the
+    /// changes that it made. It publishes them, disposes the removed children,
+    /// and then returns that failure. A child that `create` returned and the
+    /// composite refused stays the caller's. A panic in a callback resumes after
+    /// the same steps.
+    ///
+    /// # Errors
+    ///
+    /// Before any change: [`VmxError::Disposed`] when the composite is disposed,
+    /// [`VmxError::OwnershipTransactionInProgress`] when a reconcile of it
+    /// already runs, and [`VmxError::InvalidArgument`] when two items or two
+    /// children have one key. Later, `Disposed` when a callback disposed the
+    /// composite, and `OwnershipTransactionInProgress` when something else changed
+    /// its children during the call.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vmx::{ComponentVm, CompositeVm, MessageHub, NullDispatcher};
+    ///
+    /// # fn main() -> vmx::VmxResult<()> {
+    /// let hub = MessageHub::new();
+    /// let palette: CompositeVm<ComponentVm<(u32, &str)>> = CompositeVm::new("palette");
+    /// let show = |items: &[(u32, &'static str)]| {
+    ///     palette.reconcile(
+    ///         items,
+    ///         |item| item.0,
+    ///         |child| child.model().0,
+    ///         |item| Ok(ComponentVm::with_model(item.1, *item, hub.clone(), NullDispatcher::new())),
+    ///         |child, item| {
+    ///             child.set_model(*item);
+    ///             Ok(())
+    ///         },
+    ///     )
+    /// };
+    /// show(&[(1, "barracks"), (2, "refinery")])?;
+    /// let refinery = palette.get(1).expect("a child for key 2");
+    /// show(&[(2, "refinery II"), (3, "radar")])?;
+    ///
+    /// assert_eq!(palette.get(0), Some(refinery.clone()));
+    /// assert_eq!(refinery.model(), (2, "refinery II"));
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn reconcile<I, K>(
+        &self,
+        items: &[I],
+        item_key: impl Fn(&I) -> K,
+        child_key: impl Fn(&T) -> K,
+        create: impl FnMut(&I) -> VmxResult<T>,
+        update: impl FnMut(&T, &I) -> VmxResult<()>,
+    ) -> VmxResult<()>
+    where
+        K: Eq + Hash,
+    {
+        // R5.7: refused inside an evaluation frame, else untracked. Each change of the children
+        // is a library mutation of its own open batch (R15.2).
+        lifecycle("CompositeVm::reconcile()", || {
+            reconcile_collection(
+                self,
+                &self.reconciling,
+                || self.status(),
+                items,
+                Callbacks {
+                    item_key,
+                    child_key,
+                    create,
+                    update,
+                },
+            )
+        })
     }
 
     /// Constructs children before completing the composite transition.
@@ -3084,6 +3178,23 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         F: FnOnce(),
     {
         self.inner.batch_update(action);
+    }
+
+    /// Makes the children equal a snapshot, matched by key; see
+    /// [`CompositeVm::reconcile`].
+    pub fn reconcile<I, K>(
+        &self,
+        items: &[I],
+        item_key: impl Fn(&I) -> K,
+        child_key: impl Fn(&T) -> K,
+        create: impl FnMut(&I) -> VmxResult<T>,
+        update: impl FnMut(&T, &I) -> VmxResult<()>,
+    ) -> VmxResult<()>
+    where
+        K: Eq + Hash,
+    {
+        self.inner
+            .reconcile(items, item_key, child_key, create, update)
     }
 
     /// Selects this composite through its owning selectable parent.

@@ -415,6 +415,25 @@ final class ReactiveNativeNodeTests: ReactiveNativeTestCase {
         XCTAssertEqual(log.take(), ["list:collection", "w.count"], file: file, line: line)
     }
 
+    func testAReconcileIsOneWriteAnnouncedAfterItsReset() throws {
+        // R15.2, R5.7: its batch holds every change, and its reads are untracked.
+        let list = keep(CompositeVM<ComponentVM>(name: "list", hub: hub, dispatcher: immediate))
+        list.add(component("a", hub))
+        let watcher = ReactiveTestVM("w", hub: hub)
+        let names = watcher.computed("names") { list.map(\.name).joined() }
+        watcher.activate()
+        let log = reactiveMessageLog(hub)
+
+        try list.reconcile(
+            ["x", "y", "z"], itemKey: { $0 }, childKey: \.name,
+            create: { component($0, self.hub) })
+
+        XCTAssertEqual(
+            log.take().filter { $0.hasSuffix(":collection") || $0 == "w.names" },
+            ["list:collection", "w.names"])
+        XCTAssertEqual(names.peek(), "xyz")
+    }
+
     func testAComputedOverAContainersCountIsAnnouncedWhenAChildIsAdded() {
         // fix-r1 "R15.1 container membership": `count` is read directly.
         let list = keep(CompositeVM<ComponentVM>(name: "list", hub: hub, dispatcher: immediate))

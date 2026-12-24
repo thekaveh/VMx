@@ -43,6 +43,7 @@ from vmx.aggregates.aggregate_vm import (
     AggregateVM5,
     AggregateVM6,
 )
+from vmx.collections import reconcile
 from vmx.components.component_vm import ComponentVM, ComponentVMOf
 from vmx.components.readonly_component_vm import ReadonlyComponentVMOf
 from vmx.composites.composite_vm import CompositeVM
@@ -139,6 +140,13 @@ def _composite(hub: MessageHub, operation: str, container_type: type[Any] = Comp
         "clear": container.clear,
         "move": lambda: container.move(0, 1),
         "batch_update": container.batch_update,
+        "reconcile": lambda: reconcile(
+            container,
+            [b.name],
+            item_key=lambda name: name,
+            child_key=lambda row: row.name,
+            create=lambda name: leaf(hub, name),
+        ),
     }
     if container_type is CompositeVM:
         calls["current setter"] = lambda: setattr(container, "current", a)
@@ -219,6 +227,7 @@ _CONTAINER_OPERATIONS = (
     "clear",
     "move",
     "batch_update",
+    "reconcile",
 )
 _SELECTION_OPERATIONS = ("current setter", "select_component", "deselect_component")
 _MODEL_OPERATIONS = (
@@ -506,6 +515,27 @@ def test_r15_2_a_mutation_inside_an_open_batch_keeps_reads_fresh_and_settles_at_
             container.add(leaf(hub, "b"))
             assert watcher.value == 2, "a read inside the batch is fresh"
         assert names == []
+    assert names == ["probe.value"]
+
+
+def test_r15_2_a_reconcile_settles_once(native_tracking: None) -> None:
+    """The changes of the call settle when its batch closes, and its reads are untracked."""
+    hub = MessageHub()
+    container = CompositeVM[ComponentVM](name="list", **services(hub))
+    container.add(leaf(hub, "a"))
+    watcher = probe(hub, lambda: "".join(row.name for row in container))
+    assert watcher.value == "a"
+    names = hub_names(hub)
+
+    reconcile(
+        container,
+        "xyz",
+        item_key=lambda name: name,
+        child_key=lambda row: row.name,
+        create=lambda name: leaf(hub, name),
+    )
+
+    assert watcher.value == "xyz"
     assert names == ["probe.value"]
 
 
