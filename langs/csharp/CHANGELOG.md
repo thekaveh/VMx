@@ -271,6 +271,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `KeyedCompositeVM<TKey, VM>` is a composite that opens one child per key: a tab, a mode or a selected kind. `Open(key, create)` selects the child of a key, or creates, adds, constructs and selects a new one. With the default `KeyedRetention.DisposeInactive`, the previous child is then removed, destructed when it is Constructed, and disposed; `RetainAll` keeps it. A failed create or construct keeps the previous child. `TryGet(key)`, `ActiveKey` and `TryGetActiveKey(out key)` read the keys, and `Close(key)` ends a child. A child that leaves in another way loses its key and is not disposed. A reconstruct selects the active key again. `KEYED-001` to `KEYED-005` cover it (spec/06 §10, ADR-0452, #618).
 
+- `AsyncRelayCommand.WhenIdleAsync()` waits until the run in flight has settled: its body has ended, `IsExecuting` is false and the completion `CanExecuteChanged` was raised. It replaces a poll of `IsExecuting` before a restart or a disposal: call `Cancel()`, await `WhenIdleAsync()`, then `Dispose()`. The task never faults, and it is already complete on an idle or disposed idle command. The member is on the class only, not on `IAsyncCommand` (spec/04 §10.7, ADR-0468, `CMD-029`, `CMD-030`, #1617).
+
 ### Changed
 
 - `ComponentVMBase.Type` is virtual and returns `ViewModelType.Component`; a subclass no longer needs to override it (spec/01 §1.3, ADR-0465, #1654). It was abstract, and every existing override still compiles and wins. `HIER-053` and `ARES-022` conformance tests: a `HierarchicalVM` node and an `AsyncResourceVM` report `Component`.

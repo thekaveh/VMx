@@ -20,6 +20,8 @@ CMD-024  A raising predicate makes can_execute return False
 CMD-025  Disposing a live command sends one can_execute_changed after it is inert
 CMD-027  A reason function gates CanExecute and reports the reason
 CMD-028  Disposed and in-flight commands report no reason
+CMD-029  The settlement awaitable completes after the cancelled run has settled
+CMD-030  The settlement awaitable completes at once on an idle command
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from reactivex import operators as ops
 from reactivex.subject import Subject
 
 from tests.conformance.fixtures.loader import load
+from tests.coroutines import completes_without_suspending
 from tests.liveness import HANG_GUARD, wait_event
 from vmx.commands.async_relay_command import AsyncRelayCommand
 from vmx.commands.relay_command import RelayCommand, RelayCommandOf
@@ -772,3 +775,71 @@ async def test_CMD_028_in_flight_async_command_hides_a_reason_until_the_run_ends
     release.set()
     await asyncio.wait_for(run, HANG_GUARD)
     assert command.blocked_reason() == "busy"
+
+
+# ---------------------------------------------------------------------------
+# CMD-029, CMD-030 — the settlement awaitable (spec/04-commands.md §10.7, ADR-0468)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("CMD-029")
+async def test_CMD_029_wait_completes_after_the_cancelled_run_has_settled() -> None:
+    started = asyncio.Event()
+    in_handler = asyncio.Event()
+    release = asyncio.Event()
+    log: list[str] = []
+
+    async def body() -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            in_handler.set()
+            await release.wait()
+            log.append("handler finished")
+            raise
+
+    command = AsyncRelayCommand.builder().task(body).build()
+    command.can_execute_changed.subscribe(
+        lambda _: log.append("started" if command.is_executing else "completed")
+    )
+    command.execute()
+    await asyncio.wait_for(started.wait(), HANG_GUARD)
+
+    async def wait_until_idle() -> None:
+        await command.when_idle()
+        log.append(f"idle, executing={command.is_executing}")
+
+    command.cancel()
+    waiter = asyncio.create_task(wait_until_idle())
+    await asyncio.wait_for(in_handler.wait(), HANG_GUARD)
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert command.is_executing is True
+    assert log == ["started"], "the wait must not complete while the handler runs"
+
+    release.set()
+    await asyncio.wait_for(waiter, HANG_GUARD)
+    assert log == ["started", "handler finished", "completed", "idle, executing=False"]
+    command.dispose()
+
+
+@pytest.mark.conformance("CMD-030")
+async def test_CMD_030_wait_completes_at_once_on_an_idle_command() -> None:
+    async def body() -> None:
+        return
+
+    fresh = AsyncRelayCommand.builder().task(body).build()
+    used = AsyncRelayCommand.builder().task(body).build()
+    await used.execute_async()
+    for command in (fresh, used):
+        notifications: list[None] = []
+        command.can_execute_changed.subscribe(notifications.append)
+
+        assert completes_without_suspending(command.when_idle())
+        assert notifications == []
+
+        command.dispose()
+        assert notifications == [None], "the one disposal notification"
+        assert completes_without_suspending(command.when_idle())
+        assert notifications == [None]

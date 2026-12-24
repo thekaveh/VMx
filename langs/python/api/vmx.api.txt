@@ -150,6 +150,7 @@ module vmx
     async def execute_async(self, parameter: 'object' = None) -> 'None'
     property is_executing [get] -> bool
     def raise_can_execute_changed(self) -> 'None'
+    async def when_idle(self) -> 'None'
   class AsyncRelayCommandBuilder(object)
     def __init__(self, _task: 'Callable[[], Awaitable[None]] | None' = None, _predicate: 'Callable[[], bool] | None' = None, _triggers: 'tuple[rx.Observable[object], ...]' = <factory>, _throw_on_cancel: 'bool' = False, _blocked_reason: 'Callable[[], str | None] | None' = None) -> None
     def blocked_reason(self, callable_: 'Callable[[], str | None]') -> 'AsyncRelayCommandBuilder'

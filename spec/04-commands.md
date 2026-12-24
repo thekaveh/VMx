@@ -612,6 +612,9 @@ IAsyncCommand : ICommand
     IsExecuting : bool
     ExecuteAsync(parameter?, cancellation?) : Task / awaitable
     Cancel() : void
+
+AsyncRelayCommand : IAsyncCommand
+    WhenIdleAsync() : Task / awaitable    # when_idle, whenIdle; the class only (§10.7)
 ```
 
 `AsyncRelayCommand` is the concrete implementation, built via the same immutable
@@ -726,7 +729,8 @@ Combine for the `canExecuteChanged` / `errors` channels (ADR-0076).
 Disposing an `AsyncRelayCommand` while an execution is in flight requests the
 cancellation of that execution once, through the command's own cancellation
 channel, as `Cancel()` does (§10.3). A second disposal has no effect. §10.2
-states the disposal notification and when the run leaves the in-flight state.
+states the disposal notification and when the run leaves the in-flight state,
+and §10.7 the wait for its end.
 
 - The awaited `ExecuteAsync` settles when the body ends, as it does after
   `Cancel()` (§10.3). A run that ends by the cancellation completes normally by
@@ -743,6 +747,64 @@ states the disposal notification and when the run leaves the in-flight state.
 - In Python, each request raises `CancelledError` in the body again. A disposal
   that follows an unfinished `cancel()` can therefore interrupt the body's
   cleanup. In the other flavors a second request changes nothing.
+
+### 10.7 Waiting for settlement (spec v3.30, ADR-0468)
+
+`AsyncRelayCommand` has one awaitable that waits for the end of a run:
+
+| Flavor     | Member                          |
+| ---------- | ------------------------------- |
+| C#         | `Task WhenIdleAsync()`          |
+| Python     | `async def when_idle() -> None` |
+| TypeScript | `whenIdle(): Promise<void>`     |
+| Swift      | `func whenIdle() async`         |
+| Rust       | `when_idle() -> AsyncValue<()>` |
+
+A run has **settled** when its body has ended, the in-flight state is clear
+(§10.2) and every subscriber has received the completion `CanExecuteChanged`. A
+run cancelled by the disposal sends no completion notification (§10.2), so it has
+settled when the in-flight state is clear. A command is **idle** when the run that
+it admitted last has settled, or when it has admitted none.
+
+1. **Settlement.** The awaitable MUST complete after the run has settled, and not
+   before. A failing `CanExecuteChanged` subscriber does not prevent it. In Rust,
+   the hub can queue the completion message for a thread that already waits for the
+   run (chapter 03 §4.1). The wait can then complete before that thread delivers it.
+1. **Idle.** On an idle command the awaitable completes at once. A wait never
+   raises a notification.
+1. **Which run.** A wait covers the run that was admitted last before the wait
+   starts. A run admitted later is not waited for, also when a subscriber of the
+   completion notification starts it. The command can therefore be executing again
+   when the wait completes. In C#, TypeScript and Rust the wait starts at the call.
+   In Python and Swift the member is an async function, and the wait starts when
+   that function begins to run.
+1. **No failure.** The awaitable MUST NOT raise or reject for the run. A body fault
+   keeps its routes (§10.4), and a cancellation keeps its rules (§10.3). A fault
+   that `Execute` routes to `errors` can arrive after the wait has completed, so a
+   caller that disposes the command at once can lose it. A caller that needs the
+   fault awaits `ExecuteAsync`.
+1. **Ignored cancellation.** A body that ignores the cancellation is waited for
+   until it ends. In Python, a run whose event loop closes before its body has
+   ended never settles, and `is_executing` stays true.
+1. **Disposal.** Disposal stays synchronous and does not wait (§10.6). After it, a
+   wait for the run that is still in flight completes when that run settles.
+1. **Cancel and wait** is `Cancel()` followed by the wait. No member combines them.
+1. **Waiters.** Any number of callers can wait, and no waiter affects the run or
+   another waiter. In Python, cancelling the awaiting task ends only its own wait.
+   In Swift, a cancelled waiting task keeps waiting, as it does for `Task.value`. In
+   Rust each call returns a handle of its own. A `map` or `and_then` continuation
+   that was added before its handle resolved runs on the thread that ends the run, after
+   every handle has resolved and after a fault has reached the error stream. It MUST NOT
+   block, because the next continuation and the `JoinHandle` of `execute_async` wait for
+   it. An `error_stream` subscriber runs on that thread too, before the continuations, so
+   it MUST NOT block on a handle that `map` or `and_then` made. A continuation that is
+   added later runs at once on the calling thread.
+1. **No self-wait.** The body of a run MUST NOT await the settlement of that run,
+   and a `CanExecuteChanged` subscriber MUST NOT block its thread on it. The run
+   cannot settle before both have returned.
+1. **Class only.** `IAsyncCommand` (C#, TypeScript) and `AsyncCommand` (Swift) do
+   not have the member, because a new required member would break their other
+   implementers.
 
 ## 11. Conformance
 
@@ -769,6 +831,7 @@ behavior of each ID.
 | `CMD-025`                                      | §5 and §10.2 disposal notification (ADR-0311)                     |
 | `CMD-026`                                      | §9.5 `WithParameter` (ADR-0329)                                   |
 | `CMD-027`, `CMD-028`                           | §5.1 blocked reason (ADR-0330)                                    |
+| `CMD-029`, `CMD-030`                           | §10.7 waiting for settlement (ADR-0468)                           |
 | `CMDD-001`..`CMDD-003`, `CMDD-020`             | §8.1 `CompositeCommand` (ADR-0269)                                |
 | `CMDD-004`..`CMDD-006`                         | §8.2 `DecoratorCommand`                                           |
 | `CMDD-007`..`CMDD-009`                         | §8.3 `ConfirmationDecoratorCommand`                               |

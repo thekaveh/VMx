@@ -22,6 +22,8 @@ import Combine
 // - Non-cancellation task faults propagate from `executeAsync()` to the awaiter;
 //   on the fire-and-forget `execute()` path they route to `errors`.
 // - `canExecuteChanged` fires when in-flight state flips (start and finish).
+// - `whenIdle()` waits until the run in flight has settled: its body has ended, the
+//   in-flight state is clear and the completion `canExecuteChanged` was sent (spec/04 §10.7).
 // - `dispose()` is idempotent.
 // - A reason function (builder `blockedReason(_:)`, spec/04 §5.1) makes `canExecute()` and the
 //   admission of an execution refuse while it returns text; `blockedReason()` reports that text
@@ -54,6 +56,13 @@ public protocol AsyncCommand: Command {
 
     /// Requests cancellation of the in-flight task. No-op when idle.
     func cancel()
+}
+
+/// The settlement of one admitted execution, and the callers that wait for it (spec/04 §10.7).
+/// Read and written on the command's `stateQueue`.
+private final class ExecutionSettlement {
+    var isSettled = false
+    var waiters: [CheckedContinuation<Void, Never>] = []
 }
 
 // MARK: - AsyncRelayCommand
@@ -148,6 +157,9 @@ public final class AsyncRelayCommand: AsyncCommand, ReasonedCommand {
     /// `_isExecuting` until its commit of the native node: a disposal then
     /// leaves the node to that commit (R15.1, R15.2).
     private var completing = false
+    /// The settlement of the execution that was admitted last. Each execution has its own: a
+    /// subscriber of the completion notification can start the next one.
+    private var settlement: ExecutionSettlement?
 
     /// A native node: a read inside a frame is tracked (R10.5, R15.1).
     public var isExecuting: Bool {
@@ -188,6 +200,7 @@ public final class AsyncRelayCommand: AsyncCommand, ReasonedCommand {
             guard allowed && !disposed && !_isExecuting else { return false }
             cancellationOrigin = nil
             _isExecuting = true
+            settlement = ExecutionSettlement()
             return true
         }
         guard began else {
@@ -235,14 +248,15 @@ public final class AsyncRelayCommand: AsyncCommand, ReasonedCommand {
 
         defer {
             let tracking = Reactive.nativeTracking
-            let shouldNotify = stateQueue.sync { () -> Bool in
+            let (shouldNotify, ended) = stateQueue.sync { () -> (Bool, ExecutionSettlement?) in
                 cancelHandle = nil
                 _isExecuting = false
                 completing = tracking
-                return !disposed
+                return (!disposed, settlement)
             }
             publishExecuting(raising: shouldNotify)
             if tracking { endCompletion() }
+            settle(ended)
         }
 
         let command = UncheckedSendableBox(self)
@@ -271,6 +285,43 @@ public final class AsyncRelayCommand: AsyncCommand, ReasonedCommand {
         }
         // Non-CancellationError faults propagate to the awaiter via implicit rethrow.
     }
+
+    /// Marks an execution as settled and resumes its waiters, outside `stateQueue`.
+    private func settle(_ ended: ExecutionSettlement?) {
+        guard let ended else { return }
+        let waiters = stateQueue.sync { () -> [CheckedContinuation<Void, Never>] in
+            defer { ended.waiters = [] }
+            ended.isSettled = true
+            return ended.waiters
+        }
+        for waiter in waiters { waiter.resume() }
+    }
+
+    /// Waits until the execution in flight has settled (spec/04 §10.7, ADR-0468).
+    ///
+    /// An execution has settled when its body has ended, `isExecuting` is false and the
+    /// completion `canExecuteChanged` was sent. The wait covers the execution that was admitted
+    /// last before this function starts to run; a later one is not waited for, so the command can
+    /// be executing again when the wait ends. On an idle command it returns at once, also after
+    /// `dispose()`.
+    ///
+    /// It cancels nothing. To stop an execution and wait for it, call `cancel()` first. Like
+    /// `Task.value`, it keeps waiting when the waiting task is cancelled. The body must not await
+    /// it, and a `canExecuteChanged` subscriber of the start or the completion must not block its
+    /// thread on it: the execution cannot settle before both have returned.
+    public func whenIdle() async {
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let waits = stateQueue.sync { () -> Bool in
+                guard let settlement, !settlement.isSettled else { return false }
+                settlement.waiters.append(waiter)
+                return true
+            }
+            if !waits { waiter.resume() }
+        }
+    }
+
+    /// The number of callers that `whenIdle()` holds now, for tests.
+    var idleWaiterCount: Int { stateQueue.sync { settlement?.waiters.count ?? 0 } }
 
     /// Fire-and-forget entry-point (the synchronous `Command.execute()` path).
     /// Non-cancellation faults from `executeAsync()` are routed to `errors`

@@ -8,6 +8,7 @@ use super::{
     Mutex, NullMessageHub, OnceLock, Ordering, Pin, Poll, Subscription, ThreadId, ValueStream,
     ValueSubscription, VmxError, VmxResult, Weak,
 };
+use crate::async_value::SettledContinuations;
 use crate::reactive::{
     execution, forwarded, note_caught_predicate, publish_raise, record_raise, Callback,
     CommandTracking, Natives, OwnedCommand, PredicateTracking, ReadSource, CAN_EXECUTE,
@@ -1503,6 +1504,9 @@ pub struct AsyncRelayCommand {
     error_stream: CommandErrorStream,
     throw_on_cancel: bool,
     trigger_subscriptions: Arc<Mutex<Vec<Subscription>>>,
+    /// The settlement of the execution that was admitted last (spec/04
+    /// §10.7); `None` before the first one.
+    settlement: Arc<Mutex<Option<Arc<Settlement>>>>,
     /// `is_executing` and the raise node (R10.5, R10.7, R15.1).
     natives: Natives,
     /// The frame of the predicate (R10.2); zero-sized while tracked
@@ -1522,6 +1526,69 @@ enum ExecutionReport {
     Completion(AsyncValue<VmxResult<()>>),
 }
 
+/// The handles that wait for one execution, or `None` once it has settled
+/// (spec/04 §10.7).
+struct Settlement(Mutex<Option<Vec<AsyncValue<()>>>>);
+
+impl Settlement {
+    /// Returns a new handle. Each caller gets its own, because
+    /// [`AsyncValue::resolve`] is public: with a shared handle, one caller
+    /// could release the others.
+    fn handle(&self) -> AsyncValue<()> {
+        let handle = AsyncValue::pending();
+        let mut waiting = lock(&self.0);
+        let Some(handles) = waiting.as_mut() else {
+            return AsyncValue::ready(());
+        };
+        // A full list first loses the handles that nobody holds any more. The
+        // room left is at least the length, so the cost per call stays constant.
+        let mut unobserved = Vec::new();
+        if handles.len() == handles.capacity() {
+            (unobserved, *handles) = std::mem::take(handles)
+                .into_iter()
+                .partition(AsyncValue::is_unobserved);
+            handles.reserve(handles.len().max(4));
+        }
+        handles.push(handle.clone());
+        // The wakers of a dropped handle can run user code when they drop.
+        drop(waiting);
+        drop(unobserved);
+        handle
+    }
+}
+
+/// Ends one execution for its waiters when it is dropped: it releases every
+/// handle of the settlement and leaves their continuations to `continuations`.
+struct ReleaseWaiters {
+    settlement: Arc<Settlement>,
+    continuations: Arc<WaiterContinuations>,
+}
+
+impl Drop for ReleaseWaiters {
+    fn drop(&mut self) {
+        let handles = lock(&self.settlement.0).take().unwrap_or_default();
+        let settled: Vec<_> = handles
+            .iter()
+            .filter_map(|handle| handle.resolve_waiters(()))
+            .collect();
+        lock(&self.continuations.0).extend(settled);
+    }
+}
+
+/// The continuations of the released handles. They run when the last owner is
+/// dropped: the worker, after it has reported the result of the execution.
+#[derive(Default)]
+struct WaiterContinuations(Mutex<Vec<SettledContinuations<()>>>);
+
+impl Drop for WaiterContinuations {
+    fn drop(&mut self) {
+        let settled = std::mem::take(&mut *lock(&self.0));
+        for continuations in settled {
+            continuations.run();
+        }
+    }
+}
+
 struct AsyncExecutionGuard {
     execution_epoch: Arc<AtomicU64>,
     active_token: Arc<Mutex<Option<CancellationToken>>>,
@@ -1529,6 +1596,9 @@ struct AsyncExecutionGuard {
     can_execute_changed: MessageHub,
     disposed: Arc<AtomicBool>,
     natives: Natives,
+    /// Dropped after `drop` below has run or panicked, so the waiters wake
+    /// after the completion notification.
+    _waiters: ReleaseWaiters,
 }
 
 impl Drop for AsyncExecutionGuard {
@@ -1593,6 +1663,7 @@ impl AsyncRelayCommand {
             error_stream: CommandErrorStream::new(),
             throw_on_cancel,
             trigger_subscriptions: Arc::new(Mutex::new(Vec::new())),
+            settlement: Arc::new(Mutex::new(None)),
             natives: Natives::default(),
             tracking: CommandTracking::new("AsyncRelayCommand", false, predicate),
             #[cfg(test)]
@@ -1828,15 +1899,28 @@ impl AsyncRelayCommand {
         }
         // R10.2: the check inside an execution runs in the command's frame.
         let allowed = self.gate.as_deref().is_none_or(|gate| self.admits(gate));
-        if !allowed
-            || self.disposed.load(Ordering::SeqCst)
-            || self
+        if !allowed || self.disposed.load(Ordering::SeqCst) {
+            return None;
+        }
+        // Installed under the lock that admits, so a caller that reads
+        // `is_executing` as true also finds this execution's settlement.
+        let waiters = {
+            let mut current = lock(&self.settlement);
+            if self
                 .execution_epoch
                 .compare_exchange(epoch, epoch + 1, Ordering::SeqCst, Ordering::SeqCst)
                 .is_err()
-        {
-            return None;
-        }
+            {
+                return None;
+            }
+            let settlement = Arc::new(Settlement(Mutex::new(Some(Vec::new()))));
+            *current = Some(settlement.clone());
+            ReleaseWaiters {
+                settlement,
+                continuations: Arc::default(),
+            }
+        };
+        let continuations = waiters.continuations.clone();
         let token = CancellationToken::new();
         {
             let mut active_token = lock(&self.active_token);
@@ -1866,6 +1950,7 @@ impl AsyncRelayCommand {
             can_execute_changed: self.can_execute_changed.clone(),
             disposed: self.disposed.clone(),
             natives: self.natives.clone(),
+            _waiters: waiters,
         };
         #[cfg(test)]
         let collector = lock(&self.test_executions).clone();
@@ -1916,16 +2001,21 @@ impl AsyncRelayCommand {
                 result
             }
         };
-        Some(spawn_worker(move || match completion {
-            None => run(),
-            // `run` drops the guard, releasing admission, before the awaiter
-            // observes the outcome; a panicking task settles it as panicked.
-            Some(completion) => {
-                match catch_unwind(AssertUnwindSafe(run)) {
-                    Ok(result) => completion.resolve(result),
-                    Err(payload) => completion.settle_panicked(payload),
-                };
-                Ok(())
+        Some(spawn_worker(move || {
+            // Dropped last, so the continuations of the `when_idle` handles run
+            // after the result has reached the error stream or the awaiter.
+            let _continuations = continuations;
+            match completion {
+                None => run(),
+                // `run` drops the guard, releasing admission, before the awaiter
+                // observes the outcome; a panicking task settles it as panicked.
+                Some(completion) => {
+                    match catch_unwind(AssertUnwindSafe(run)) {
+                        Ok(result) => completion.resolve(result),
+                        Err(payload) => completion.settle_panicked(payload),
+                    };
+                    Ok(())
+                }
             }
         }))
     }
@@ -1956,6 +2046,64 @@ impl AsyncRelayCommand {
         } else {
             self.cancel_pending.store(true, Ordering::SeqCst);
         }
+    }
+
+    /// Returns a handle that resolves when the execution in flight has settled
+    /// (spec/04 §10.7, ADR-0468).
+    ///
+    /// An execution has settled when its action has ended,
+    /// [`is_executing`](Self::is_executing) is `false` and the completion
+    /// `can_execute_changed` message was sent. The handle covers the execution
+    /// that was admitted last before this call; a later one is not waited for,
+    /// so the command can be executing again when the handle resolves. On an
+    /// idle command the handle is already resolved, also after
+    /// [`dispose`](Self::dispose).
+    ///
+    /// The call cancels nothing, and the handle carries no failure and no
+    /// panic of the action. To stop an execution and wait for it, call
+    /// [`cancel`](Self::cancel) first.
+    ///
+    /// The action must not block on the handle of its own execution, and
+    /// neither must a `can_execute_changed` subscriber, on the start message or
+    /// on the completion message: the execution cannot settle before both have
+    /// returned.
+    ///
+    /// Each call returns a handle of its own. A [`map`](AsyncValue::map) or
+    /// [`and_then`](AsyncValue::and_then) continuation that was added before the
+    /// handle resolved runs on the thread that ends the execution, as every
+    /// `AsyncValue` continuation runs on the thread that resolves its handle. It
+    /// runs after all handles have resolved and after a failure has reached
+    /// [`error_stream`](Self::error_stream), but the next continuation and the
+    /// `JoinHandle` of [`execute_async`](Self::execute_async) wait for it, so it
+    /// must not block. A subscriber of the error stream runs on that thread
+    /// before the continuations, so it must not block on a handle that `map` or
+    /// `and_then` made. A continuation that is added later runs at once on the
+    /// calling thread.
+    ///
+    /// The completion message can be delivered after the handle resolves in one
+    /// case: another thread that delivers a `can_execute_changed` message
+    /// already waits for this execution, as `TokenPagedComposition::refresh`
+    /// does when a subscriber calls it. The hub then queues the completion
+    /// message for that thread instead of waiting for it (spec/03 §4.1).
+    ///
+    /// ```
+    /// use vmx::AsyncRelayCommand;
+    ///
+    /// let listen = AsyncRelayCommand::new(|token| {
+    ///     while !token.is_cancelled() {
+    ///         std::thread::yield_now();
+    ///     }
+    ///     Ok(())
+    /// });
+    /// listen.execute();
+    /// listen.cancel();
+    /// listen.when_idle().wait();
+    /// assert!(!listen.is_executing());
+    /// listen.dispose();
+    /// ```
+    pub fn when_idle(&self) -> AsyncValue<()> {
+        let settlement = lock(&self.settlement).clone();
+        settlement.map_or_else(|| AsyncValue::ready(()), |settlement| settlement.handle())
     }
 
     /// Reports whether an execution is currently admitted.
@@ -3413,6 +3561,103 @@ mod worker_tests {
 
         assert_eq!(ran.recv_timeout(BOUND), Ok(settler));
         assert_eq!(workers, 0);
+    }
+}
+
+#[cfg(test)]
+mod settlement_tests {
+    use super::{lock, Arc, AsyncValue, Mutex, ReleaseWaiters, Settlement, WaiterContinuations};
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::task::{Context, Wake, Waker};
+    use std::time::Duration;
+
+    fn in_flight() -> Arc<Settlement> {
+        Arc::new(Settlement(Mutex::new(Some(Vec::new()))))
+    }
+
+    fn retained(settlement: &Settlement) -> usize {
+        lock(&settlement.0).as_ref().map_or(0, Vec::len)
+    }
+
+    #[test]
+    fn dropped_handles_are_not_retained_while_the_execution_runs() {
+        let settlement = in_flight();
+        let held: Vec<AsyncValue<()>> = (0..3).map(|_| settlement.handle()).collect();
+        for _ in 0..10_000 {
+            drop(settlement.handle());
+        }
+        assert!(retained(&settlement) < 32, "{}", retained(&settlement));
+
+        drop(ReleaseWaiters {
+            settlement,
+            continuations: Arc::default(),
+        });
+        assert!(held.iter().all(|handle| handle.try_get().is_some()));
+    }
+
+    /// A waker whose drop asks the settlement for a handle, as user code can.
+    struct AsksOnDrop(Arc<Settlement>, Arc<AtomicUsize>);
+
+    impl Wake for AsksOnDrop {
+        fn wake(self: Arc<Self>) {
+            unreachable!("the execution of this test does not end");
+        }
+    }
+
+    impl Drop for AsksOnDrop {
+        fn drop(&mut self) {
+            drop(self.0.handle());
+            self.1.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn the_waker_of_a_pruned_handle_drops_outside_the_lock() {
+        let (done, finished) = mpsc::channel();
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let counted = dropped.clone();
+        // On a thread of its own: with the lock held, the drop never returns.
+        std::thread::spawn(move || {
+            let settlement = in_flight();
+            for _ in 0..100 {
+                let mut handle = settlement.handle();
+                let waker = Waker::from(Arc::new(AsksOnDrop(settlement.clone(), counted.clone())));
+                let mut context = Context::from_waker(&waker);
+                assert!(Pin::new(&mut handle).poll(&mut context).is_pending());
+            }
+            done.send(()).unwrap();
+        });
+        finished
+            .recv_timeout(Duration::from_secs(30))
+            .expect("a pruned waker was dropped under the lock");
+        assert!(dropped.load(Ordering::SeqCst) > 0, "no handle was pruned");
+    }
+
+    #[test]
+    fn a_dropped_handle_with_a_continuation_is_retained() {
+        let settlement = in_flight();
+        let ran = Arc::new(AtomicUsize::new(0));
+        let counted = ran.clone();
+        drop(settlement.handle().map(move |()| {
+            counted.fetch_add(1, Ordering::SeqCst);
+        }));
+        for _ in 0..100 {
+            drop(settlement.handle());
+        }
+        let continuations = Arc::<WaiterContinuations>::default();
+        drop(ReleaseWaiters {
+            settlement: settlement.clone(),
+            continuations: continuations.clone(),
+        });
+
+        assert_eq!(retained(&settlement), 0);
+        assert_eq!(settlement.handle().try_get(), Some(()));
+        assert_eq!(ran.load(Ordering::SeqCst), 0, "left to the last owner");
+        drop(continuations);
+        assert_eq!(ran.load(Ordering::SeqCst), 1);
     }
 }
 

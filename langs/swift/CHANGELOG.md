@@ -348,6 +348,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `KeyedCompositeVM<Key, Child>` is a composite that opens one child per key: a tab, a mode or a selected kind. `open(_:create:)` selects the child of a key, or creates, adds, constructs and selects a new one. With the default `KeyedRetention.disposeInactive`, the previous child is then removed, destructed when it is Constructed, and disposed; `.retainAll` keeps it. A failed create or construct keeps the previous child. `get(_:)` and `activeKey` read the keys, and `close(_:)` ends a child. Both calls throw `KeyedCompositeError.operationInProgress` while another one runs. A child that leaves in another way loses its key and is not disposed. A reconstruct selects the active key again. `KEYED-001` to `KEYED-005` cover it (spec/06 §10, ADR-0452, #618).
 
+- `AsyncRelayCommand.whenIdle()` waits until the run in flight has settled: its body has ended, `isExecuting` is false and the completion `canExecuteChanged` was sent. It replaces a poll of `isExecuting` before a restart or a disposal: call `cancel()`, await `whenIdle()`, then `dispose()`. It never throws and returns at once on an idle or disposed idle command. A cancelled waiting task keeps waiting, as for `Task.value`. The member is on the class only, not on `AsyncCommand` (spec/04 §10.7, ADR-0468, `CMD-029`, `CMD-030`, #1617).
+
 ### Changed
 
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). Swift subscribers cannot fail, and the tests check that the failed add delivers the `Reset` once; no source change.

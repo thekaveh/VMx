@@ -113,6 +113,7 @@ VMx.Components.ComponentVMOptions<M>.ModelEquals.init -> void
 VMx.Components.ComponentVMBuilder<M>.ModelEquals(System.Func<M, M, bool>! equals) -> VMx.Components.ComponentVMBuilder<M>!
 VMx.Capabilities.ExpandableState.SetExpanded(bool expanded) -> void
 VMx.State.AsyncResourceState<T>.ValueOr(T fallback) -> T
+VMx.Commands.AsyncRelayCommand.WhenIdleAsync() -> System.Threading.Tasks.Task!
 VMx.Capabilities.ChoiceOption<T>
 VMx.Capabilities.ChoiceOption<T>.<Clone>$() -> VMx.Capabilities.ChoiceOption<T>!
 VMx.Capabilities.ChoiceOption<T>.ChoiceOption(T Value, string! Label, bool IsCurrent, bool IsEnabled, bool IsBeforeCurrent, bool IsAfterCurrent) -> void

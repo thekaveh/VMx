@@ -1070,3 +1070,65 @@ describe("CMD-028", () => {
     expect(cmd.blockedReason(), "a completed command reports its reason again").toBe("busy");
   });
 });
+
+// ---------------------------------------------------------------------------
+// CMD-029 and CMD-030: the settlement awaitable (spec 04 §10.7, ADR-0468)
+// ---------------------------------------------------------------------------
+
+describe("CMD-029", () => {
+  it("the wait completes after the cancelled run has settled", async () => {
+    const log: string[] = [];
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const command = AsyncRelayCommand.builder()
+      .task(async (signal) => {
+        await new Promise<void>((resolve) => {
+          signal.addEventListener("abort", () => resolve());
+        });
+        await released;
+        log.push("handler finished");
+        throw signal.reason;
+      })
+      .build();
+    command.canExecuteChanged.subscribe(() => log.push(command.isExecuting ? "started" : "completed"));
+    command.execute();
+
+    command.cancel();
+    const waited = command.whenIdle().then(() => log.push(`idle, executing=${String(command.isExecuting)}`));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(command.isExecuting).toBe(true);
+    expect(log).toEqual(["started"]);
+
+    release();
+    await waited;
+    expect(log).toEqual(["started", "handler finished", "completed", "idle, executing=false"]);
+  });
+});
+
+describe("CMD-030", () => {
+  it("the wait completes at once on an idle command, also after disposal", async () => {
+    const fresh = AsyncRelayCommand.builder().task(() => Promise.resolve()).build();
+    const used = AsyncRelayCommand.builder().task(() => Promise.resolve()).build();
+    await used.executeAsync();
+    for (const command of [fresh, used]) {
+      let notifications = 0;
+      command.canExecuteChanged.subscribe(() => (notifications += 1));
+      const completesAtOnce = async (): Promise<boolean> => {
+        let completed = false;
+        void command.whenIdle().then(() => (completed = true));
+        await Promise.resolve(); // one microtask: the promise was already resolved
+        return completed;
+      };
+
+      expect(await completesAtOnce()).toBe(true);
+      expect(notifications).toBe(0);
+
+      command.dispose();
+      expect(notifications).toBe(1); // the one disposal notification
+      expect(await completesAtOnce()).toBe(true);
+      expect(notifications).toBe(1);
+    }
+  });
+});
