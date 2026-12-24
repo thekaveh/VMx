@@ -1366,3 +1366,5 @@ v3.30.0 also records that the Rust streams get no time operators; a Rust view sa
 v3.30.0 also records that VMx adds no active-path helper beside `TreeSelection`; checked TypeScript recipes show a branching conversation and an out-of-order tool-call trace on `HierarchicalVM` (ADR-0441, #1712). No conformance ID is added.
 
 v3.30.0 also records that the flagship scenario format stays separate from the consumer-conformance schema, and that the in-repository flagships are not independent consumers for ADR-0102 §2.4 (ADR-0442, #1717). No conformance ID is added.
+
+v3.30.0 also makes the filtered cursor policy `PreserveIfVisible` a deprecated alias of `Clear`, which it already matched in every flavor, and states that `SnapToFirst` selects the first visible item at each recompute while current is null (ADR-0443, #1764, `COMP-033`).

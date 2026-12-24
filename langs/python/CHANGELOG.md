@@ -397,6 +397,7 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - `from_many` is deprecated; use `from_sources` (ADR-0327, #1586). It warns with `DeprecationWarning` and is removed in the major release after the one that ships this marker.
 - View-model constructors take the builder's option names: `model`, `children`, `current`, `child_model_to_child_view_model` and `component_1` to `component_6` (ADR-0325, #1593). The old keywords `initial_model`, `children_factory`, `current_selector`, `child_model_to_child_vm` and `factory1` to `factory6` still work and raise `DeprecationWarning`; the major release after the one that ships this warning removes them.
+- `FilteredCursorPolicy.PRESERVE_IF_VISIBLE` is deprecated: it behaves exactly like `CLEAR`, so use `CLEAR`. A filtered or scored view that takes it warns with `DeprecationWarning`. `COMP-033` now covers all three policies (ADR-0443, #1764).
 
 ### Fixed
 

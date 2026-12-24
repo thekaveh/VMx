@@ -215,6 +215,7 @@ fn lifecycle_is_inherent() {
 }
 
 #[test]
+#[allow(deprecated)]
 fn sources_accept_a_modeled_composite() {
     let model = modeled(vec![1, 2, 3]);
 

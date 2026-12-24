@@ -2913,11 +2913,17 @@ because `c` no longer has a `Parent` to delegate to
 
 ### COMP-033 — filtered cursor policies
 
-**Given** a filtered composite view whose current item becomes filtered out
-**When** the cursor policy is snap-to-first
-**Then** `Current` moves to the first visible item
-**And when** the cursor policy is clear
-**Then** `Current` becomes null
+**Given** a filtered composite view with a visible current item
+**When** a recompute keeps that item visible
+**Then** `Current` is unchanged under every cursor policy
+**When** a recompute filters that item out
+**Then** under snap-to-first `Current` moves to the first visible item
+**And** under clear and under preserve-if-visible (a deprecated alias of clear)
+`Current` becomes null
+**When** a snap-to-first view's `Current` is set to null and a recompute follows
+**Then** `Current` is the first visible item
+
+> Spec: `06-composite-vm.md` §9, ADR-0443.
 
 ### COMP-034 — visible navigation
 

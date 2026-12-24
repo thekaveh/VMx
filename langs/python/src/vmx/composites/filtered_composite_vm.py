@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+import warnings
 from collections.abc import Callable, Iterator
 from enum import Enum
 from functools import partial
@@ -23,9 +25,33 @@ VM = TypeVar("VM", bound=_ComponentVMBase)
 
 
 class FilteredCursorPolicy(str, Enum):
+    """Cursor policy of a filtered view (spec/06 §9).
+
+    ``PRESERVE_IF_VISIBLE`` is deprecated: it behaves exactly like ``CLEAR``
+    (ADR-0443). Passing it to a view emits a ``DeprecationWarning``.
+    """
+
     SNAP_TO_FIRST = "snap_to_first"
     CLEAR = "clear"
     PRESERVE_IF_VISIBLE = "preserve_if_visible"
+
+
+def _warn_preserve_if_visible() -> None:
+    # The warning names the first frame outside vmx and typing. A fixed
+    # stacklevel would name library code, which Python hides by default, when
+    # the scored view or an alias such as FilteredCompositeVM[ItemVM] runs the
+    # constructor.
+    level, frame = 1, inspect.currentframe()
+    while frame is not None:
+        if str(frame.f_globals.get("__name__")).partition(".")[0] not in ("vmx", "typing"):
+            break
+        level, frame = level + 1, frame.f_back
+    warnings.warn(
+        "FilteredCursorPolicy.PRESERVE_IF_VISIBLE behaves exactly like CLEAR "
+        "and is deprecated; use FilteredCursorPolicy.CLEAR (ADR-0443)",
+        DeprecationWarning,
+        stacklevel=level,
+    )
 
 
 class FilteredCompositeVM(Generic[VM]):
@@ -58,6 +84,8 @@ class FilteredCompositeVM(Generic[VM]):
         key: Callable[[VM], Any] | None = None,
         reverse: bool = False,
     ) -> None:
+        if cursor_policy == FilteredCursorPolicy.PRESERVE_IF_VISIBLE:
+            _warn_preserve_if_visible()
         self._source = source
         self._predicate = predicate or (lambda _: True)
         self._cursor_policy = cursor_policy

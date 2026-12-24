@@ -6,6 +6,7 @@ import Combine
 public enum FilteredCursorPolicy {
     case snapToFirst
     case clear
+    @available(*, deprecated, message: "Behaves exactly like .clear; use .clear (ADR-0443).")
     case preserveIfVisible
 }
 

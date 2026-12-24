@@ -1887,7 +1887,11 @@ pub enum FilteredCursorPolicy {
     Clear,
     /// Select the first remaining visible item.
     SnapToFirst,
-    /// Retain the current item only while it remains visible.
+    /// Deprecated alias of [`Clear`](Self::Clear), with the same behavior.
+    #[deprecated(
+        since = "0.37.0",
+        note = "behaves exactly like `Clear`; use `Clear` (ADR-0443)"
+    )]
     PreserveIfVisible,
 }
 
@@ -2536,6 +2540,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// reconciles `current` against it. Every recompute, the constructor,
     /// `with_order` and an unseen source change reach this method. Returns
     /// whether `current` changed.
+    #[allow(deprecated)] // PreserveIfVisible is a deprecated alias of Clear (ADR-0443).
     fn reconcile_current(&self) -> bool {
         replace_locked(&self.inner.source_ids, self.source_member_ids());
         let visible = self.compute_visible();

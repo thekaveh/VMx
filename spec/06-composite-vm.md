@@ -906,13 +906,17 @@ filtered view owns the visible projection and its own current slot in the visibl
 domain. When the source mutates or the predicate changes, the projection is
 recomputed and current is reconciled according to a cursor policy:
 
-- `SnapToFirst`: if current is filtered out, select the first visible item.
-- `Clear`: if current is filtered out, clear current.
-- `PreserveIfVisible`: keep current only if it remains visible, otherwise clear.
+- `SnapToFirst`: after each recompute, if current is null or filtered out,
+  select the first visible item (null when nothing is visible). A null current
+  set by `SetCurrent(null)` therefore lasts only until the next recompute.
+- `Clear`: if current is filtered out, clear current. A null current stays null.
+- `PreserveIfVisible`: a deprecated alias of `Clear` with the same behavior
+  (ADR-0443). Every flavor keeps the member and marks it deprecated.
 
-The policy is a construction argument, `SnapToFirst` by default. It also sets
-the start state: a `SnapToFirst` view starts on the first visible item, and a
-`Clear` or `PreserveIfVisible` view starts with no current item.
+Under every policy, a current item that stays visible stays current. The policy
+is a construction argument, `SnapToFirst` by default. It also sets the start
+state: a `SnapToFirst` view starts on the first visible item, and a `Clear` view
+starts with no current item.
 
 `Changed` fires once after each projection recompute (a source mutation, a
 predicate change, or a refresh), and once when `SetCurrent` or a visible move

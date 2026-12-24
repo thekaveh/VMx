@@ -441,6 +441,7 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
   removes. The option types `ComponentVMOfInit`, `CompositeVMInit`,
   `CompositeVMOfInit`, `GroupVMInit` and `AggregateVMInit` are exported (#2559).
 - The tree walks' `components()` route for view-models that are not VMx aggregates: `walk`, `walkExpanded` and `find` still read a `components()` function from a view-model that has no `[Symbol.iterator]`. Use `[Symbol.iterator]` to list a view-model's children; `@thekaveh/vmx` 4.0 removes the route (ADR-0009 §2.47, ADR-0402, #1612, #2788).
+- `FilteredCursorPolicy.PreserveIfVisible` is deprecated: it behaves exactly like `Clear`, so use `Clear`. `COMP-033` now covers all three policies (ADR-0443, #1764).
 
 ### Fixed
 

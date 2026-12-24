@@ -63,18 +63,34 @@ final class FilteredCompositeVMTests: XCTestCase {
         XCTAssertEqual(sut.visible.map(\.name), ["zulu"])
     }
 
-    /// COMP-033 — cursor policies.
+    /// COMP-033 — cursor policies; preserveIfVisible is a deprecated alias of clear.
     func testComp033CursorPolicies() throws {
         let src = try source("alpha", "bee")
         let snap = FilteredCompositeVM(src) { _ in true }
         snap.current = src.at(1)
+        snap.setPredicate { _ in true }
+        XCTAssertTrue(snap.current === src.at(1))
         snap.setPredicate { $0.name == "alpha" }
         XCTAssertTrue(snap.current === src.at(0))
 
         let clear = FilteredCompositeVM(src, cursorPolicy: .clear) { _ in true }
         clear.current = src.at(1)
+        clear.setPredicate { _ in true }
+        XCTAssertTrue(clear.current === src.at(1))
         clear.setPredicate { $0.name == "alpha" }
         XCTAssertNil(clear.current)
+
+        let preserve = FilteredCompositeVM(src, cursorPolicy: .preserveIfVisible) { _ in true }
+        preserve.current = src.at(1)
+        preserve.setPredicate { _ in true }
+        XCTAssertTrue(preserve.current === src.at(1))
+        preserve.setPredicate { $0.name == "alpha" }
+        XCTAssertNil(preserve.current)
+
+        snap.setPredicate { _ in true }
+        snap.current = nil
+        snap.setPredicate { _ in true }
+        XCTAssertTrue(snap.current === src.at(0))
     }
 
     /// COMP-034 — visible navigation.

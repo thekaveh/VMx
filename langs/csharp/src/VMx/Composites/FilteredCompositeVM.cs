@@ -16,7 +16,8 @@ public enum FilteredCursorPolicy
     /// <summary>Clear current to null.</summary>
     Clear,
 
-    /// <summary>Keep current only while it remains visible; otherwise clear it.</summary>
+    /// <summary>Deprecated alias of <see cref="Clear"/>; same behavior.</summary>
+    [Obsolete("Behaves exactly like Clear; use FilteredCursorPolicy.Clear (ADR-0443).")]
     PreserveIfVisible,
 }
 

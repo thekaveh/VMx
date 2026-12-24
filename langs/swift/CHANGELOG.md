@@ -485,6 +485,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `INSTANCE` on `NullMessageHub`, `NullDispatcher`, `ImmediateDispatcher`, `NullDialogService`, `NullLocalizer` and `NullNotificationHub`: use `shared` (ADR-0348, #1948).
 
+- `FilteredCursorPolicy.preserveIfVisible` is deprecated: it behaves exactly like `clear`, so use `clear`. `COMP-033` now covers all three policies (ADR-0443, #1764).
+
 ### Fixed
 
 - A container now waits for a forwarding-decorator child whose wrapped view-model runs its hooks in the background. Before, the container failed with `ChildTransitionError` (#2992).
