@@ -710,13 +710,16 @@ A task that faults for a non-cancellation reason is **not** swallowed:
 
 ### 10.5 Cross-flavor parity (ADR-0006 / ADR-0056)
 
-`AsyncRelayCommand` / `IAsyncCommand` is normative in C#, Python, TypeScript,
-Swift, and Rust; the cancellation channel is the
-idiomatic primitive per flavor (`CancellationToken` / asyncio cancellation /
-`AbortSignal` / Swift `Task` cancellation / VMx Rust `CancellationToken`) and
-the conceptual shape is identical. Swift's implementation uses Swift structured concurrency for the
-cancellable body and Combine for the `canExecuteChanged` / `errors` channels
-(ADR-0076).
+`AsyncRelayCommand` is normative in C#, Python, TypeScript, Swift, and Rust;
+the cancellation channel is the idiomatic primitive per flavor
+(`CancellationToken` / asyncio cancellation / `AbortSignal` / Swift `Task`
+cancellation / VMx Rust `CancellationToken`) and the conceptual shape is
+identical. The contract of §10.1 is a public type in C# and TypeScript
+(`IAsyncCommand`) and in Swift (`AsyncCommand`). Python and Rust have no public
+contract type: the concrete `AsyncRelayCommand` has the three members, and
+§8.3.2 states how each flavor detects an async command (ADR-0467). Swift's
+implementation uses Swift structured concurrency for the cancellable body and
+Combine for the `canExecuteChanged` / `errors` channels (ADR-0076).
 
 ### 10.6 Disposal of an in-flight command
 

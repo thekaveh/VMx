@@ -1414,3 +1414,5 @@ v3.30.0 also records that the conformance catalog gets no JSON export and no nam
 v3.30.0 also records four admission gates for a new flavor, a ranking of Dart, Kotlin and C++, and the maturity stages of a flavor, and declines a sixth flavor for now (ADR-0463, #1726, #414, #1727). No conformance ID is added.
 
 v3.30.0 also states hub disposal in chapter 03 §3.8 and the disposal of an in-flight `AsyncRelayCommand` in chapter 04 §10.6, and maps `DISP-003` and `DISP-002` to them (ADR-0466, #1756). No behavior changes, and no conformance ID is added.
+
+v3.30.0 also clarifies that the `IAsyncCommand` contract of chapter 04 §10.1 is a public type in C#, TypeScript and Swift only; Python and Rust ship the concrete `AsyncRelayCommand` (ADR-0467, #1844). No conformance ID is added.
