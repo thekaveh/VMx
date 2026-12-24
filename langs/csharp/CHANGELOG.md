@@ -432,6 +432,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - The public parameterless constructors of `RelayCommandBuilder`, `RelayCommandBuilder<T>` and `AsyncRelayCommandBuilder`: use `RelayCommand.Builder()`, `RelayCommand<T>.Builder()` and `AsyncRelayCommand.Builder()` (ADR-0327, #1586). The next C# major removes them.
 
+- `FilteredCursorPolicy.PreserveIfVisible` is deprecated: it behaves exactly like `Clear`, so use `Clear`. `COMP-033` now covers all three policies (ADR-0443, #1764).
+
 ### Fixed
 
 - `ChangeSet.Pending` reaches every subscriber when one throws, and a failing subscriber stays attached. The mark or `Dispose` call rethrows the first failure after every subscriber ran, as `SelectionSet` already did. Before, the first failure stopped the later subscribers, detached the failing one, and left a host's flush unscheduled (spec/03 §3.6, ADR-0398, `COL-098`, #2783).

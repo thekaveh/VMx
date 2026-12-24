@@ -75,6 +75,8 @@ def test_COMP_033_cursor_policies() -> None:
     src = source("alpha", "bee")
     snap = FilteredCompositeVM(src, predicate=lambda vm: True)
     snap.current = src[1]
+    snap.set_predicate(lambda vm: True)
+    assert snap.current is src[1]
     snap.set_predicate(lambda vm: vm.name == "alpha")
     assert snap.current is src[0]
 
@@ -84,8 +86,27 @@ def test_COMP_033_cursor_policies() -> None:
         cursor_policy=FilteredCursorPolicy.CLEAR,
     )
     clear.current = src[1]
+    clear.set_predicate(lambda vm: True)
+    assert clear.current is src[1]
     clear.set_predicate(lambda vm: vm.name == "alpha")
     assert clear.current is None
+
+    with pytest.warns(DeprecationWarning, match="use FilteredCursorPolicy.CLEAR"):
+        preserve = FilteredCompositeVM(
+            src,
+            predicate=lambda vm: True,
+            cursor_policy=FilteredCursorPolicy.PRESERVE_IF_VISIBLE,
+        )
+    preserve.current = src[1]
+    preserve.set_predicate(lambda vm: True)
+    assert preserve.current is src[1]
+    preserve.set_predicate(lambda vm: vm.name == "alpha")
+    assert preserve.current is None
+
+    snap.set_predicate(lambda vm: True)
+    snap.current = None
+    snap.set_predicate(lambda vm: True)
+    assert snap.current is src[0]
 
 
 @pytest.mark.conformance("COMP-034")

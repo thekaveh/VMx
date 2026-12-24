@@ -9,6 +9,7 @@ import { nativeTracking } from "../reactive/nativeSwitch.js";
 export enum FilteredCursorPolicy {
   SnapToFirst = "snapToFirst",
   Clear = "clear",
+  /** @deprecated Behaves exactly like {@link FilteredCursorPolicy.Clear}; use `Clear` (ADR-0443). */
   PreserveIfVisible = "preserveIfVisible",
 }
 

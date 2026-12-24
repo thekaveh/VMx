@@ -109,6 +109,8 @@ public class COMP_028_to_037_FilteredCompositeTests
         var src = Source("alpha", "bee");
         var snap = new FilteredCompositeVM<ComponentVM>(src, _ => true);
         snap.Current = src[1];
+        snap.SetPredicate(_ => true);
+        snap.Current.Should().BeSameAs(src[1]);
         snap.SetPredicate(vm => vm.Name == "alpha");
         snap.Current.Should().BeSameAs(src[0]);
 
@@ -117,8 +119,24 @@ public class COMP_028_to_037_FilteredCompositeTests
             _ => true,
             FilteredCursorPolicy.Clear);
         clear.Current = src[1];
+        clear.SetPredicate(_ => true);
+        clear.Current.Should().BeSameAs(src[1]);
         clear.SetPredicate(vm => vm.Name == "alpha");
         clear.Current.Should().BeNull();
+
+#pragma warning disable CS0618 // PreserveIfVisible is a deprecated alias of Clear (ADR-0443).
+        var preserve = new FilteredCompositeVM<ComponentVM>(src, _ => true, FilteredCursorPolicy.PreserveIfVisible);
+#pragma warning restore CS0618
+        preserve.Current = src[1];
+        preserve.SetPredicate(_ => true);
+        preserve.Current.Should().BeSameAs(src[1]);
+        preserve.SetPredicate(vm => vm.Name == "alpha");
+        preserve.Current.Should().BeNull();
+
+        snap.SetPredicate(_ => true);
+        snap.Current = null;
+        snap.SetPredicate(_ => true);
+        snap.Current.Should().BeSameAs(src[0]);
     }
 
     [Fact, Trait("Conformance", "COMP-034")]

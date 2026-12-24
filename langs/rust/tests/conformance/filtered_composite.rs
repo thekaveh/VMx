@@ -173,7 +173,8 @@ fn dispose_freezes_a_reconciled_current_item() {
 
 /// COMP-033 — filtered cursor policies
 #[test]
-fn cursor_policies_clear_or_snap_to_first() {
+#[allow(deprecated)]
+fn cursor_policies_snap_clear_and_preserve_alias() {
     let source = source_with(&[1, 2, 3]);
     let filtered =
         FilteredCompositeVm::new(source.clone(), |vm: &ComponentVm<i32>| vm.model() >= 2);
@@ -182,6 +183,8 @@ fn cursor_policies_clear_or_snap_to_first() {
         .unwrap();
 
     filtered.set_cursor_policy(FilteredCursorPolicy::Clear);
+    filtered.refresh();
+    assert_eq!(filtered.current().unwrap().model(), 2);
     filtered.set_predicate(|vm: &ComponentVm<i32>| vm.model() == 3);
     assert!(filtered.current().is_none());
 
@@ -193,11 +196,31 @@ fn cursor_policies_clear_or_snap_to_first() {
     filtered
         .set_current(Some(source.items()[2].clone()))
         .unwrap();
+    filtered.refresh();
+    assert_eq!(filtered.current().unwrap().model(), 3);
     filtered.set_predicate(|vm: &ComponentVm<i32>| vm.model() == 1);
+    assert_eq!(filtered.current().unwrap().model(), 1);
+
+    let preserve = FilteredCompositeVm::with_cursor_policy(
+        source.clone(),
+        |_: &ComponentVm<i32>| true,
+        FilteredCursorPolicy::PreserveIfVisible,
+    );
+    preserve
+        .set_current(Some(source.items()[1].clone()))
+        .unwrap();
+    preserve.refresh();
+    assert_eq!(preserve.current().unwrap().model(), 2);
+    preserve.set_predicate(|vm: &ComponentVm<i32>| vm.model() == 3);
+    assert!(preserve.current().is_none());
+
+    filtered.set_current(None).unwrap();
+    filtered.refresh();
     assert_eq!(filtered.current().unwrap().model(), 1);
 }
 
 #[test]
+#[allow(deprecated)]
 fn preserve_if_visible_keeps_only_a_visible_current_item() {
     let source = source_with(&[1, 2, 3]);
     let filtered = FilteredCompositeVm::new(source.clone(), |_| true);
@@ -324,6 +347,7 @@ fn dispose_freezes_the_last_projection_after_an_unrefreshed_predicate_change() {
 
 /// Spec/06 §9 cursor policy at construction: the policy sets the start state
 #[test]
+#[allow(deprecated)]
 fn constructor_cursor_policy_sets_the_initial_current_item() {
     let all = |_: &ComponentVm<i32>| true;
     let clear = FilteredCompositeVm::with_cursor_policy(
@@ -631,6 +655,7 @@ fn comp_061_refresh_reruns_predicate_after_an_external_flag_changes() {
 
 /// COMP-062 — A visible move with no current item starts at the first item
 #[test]
+#[allow(deprecated)]
 fn comp_062_a_visible_move_without_a_current_item_starts_at_the_first() {
     let source = source_with(&[1, 2, 3]);
     let filtered = FilteredCompositeVm::with_cursor_policy(
@@ -826,6 +851,7 @@ fn with_order_on_a_disposed_view_changes_nothing() {
 /// `with_order` on a live view is a projection recompute: it sends
 /// `visible_changed` and `changed`, and a `from_filtered` pager follows it.
 #[test]
+#[allow(deprecated)]
 fn with_order_on_a_live_view_notifies_the_reorder() {
     let source = source_with(&[1, 2, 3]);
     let view = FilteredCompositeVm::with_cursor_policy(

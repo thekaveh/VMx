@@ -76,13 +76,33 @@ describe("COMP-033", () => {
     const src = source("alpha", "bee");
     const snap = new FilteredCompositeVM(src, { predicate: () => true });
     snap.current = src.at(1);
+    snap.setPredicate(() => true);
+    expect(snap.current).toBe(src.at(1));
     snap.setPredicate((vm) => vm.name === "alpha");
     expect(snap.current).toBe(src.at(0));
 
     const clear = new FilteredCompositeVM(src, { predicate: () => true, cursorPolicy: FilteredCursorPolicy.Clear });
     clear.current = src.at(1);
+    clear.setPredicate(() => true);
+    expect(clear.current).toBe(src.at(1));
     clear.setPredicate((vm) => vm.name === "alpha");
     expect(clear.current).toBeNull();
+
+    // A deprecated alias of Clear (ADR-0443).
+    const preserve = new FilteredCompositeVM(src, {
+      predicate: () => true,
+      cursorPolicy: FilteredCursorPolicy.PreserveIfVisible,
+    });
+    preserve.current = src.at(1);
+    preserve.setPredicate(() => true);
+    expect(preserve.current).toBe(src.at(1));
+    preserve.setPredicate((vm) => vm.name === "alpha");
+    expect(preserve.current).toBeNull();
+
+    snap.setPredicate(() => true);
+    snap.current = null;
+    snap.setPredicate(() => true);
+    expect(snap.current).toBe(src.at(0));
   });
 });
 
