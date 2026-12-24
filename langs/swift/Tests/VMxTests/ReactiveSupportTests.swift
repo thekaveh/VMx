@@ -422,8 +422,14 @@ final class RaiseCounter {
 /// The base of the reactive tests: it captures the overflow reports, and
 /// afterwards resets the development override and the report sink (R19.12,
 /// R19.13), checks that the graph is idle and releases the test view-models.
+///
+/// The later task of the diagnostics does not run during a test. By default it
+/// runs on the main queue, where it reads nodes while an `async` test changes
+/// them on another thread. The reactive drain that prevents this comes with
+/// #2164. `ReactiveDiagnosticsTests` runs the task on its own scheduler.
 class ReactiveTestCase: XCTestCase {
     let overflows = ReactiveOverflowReports()
+    private let laterTasks = VirtualTimeScheduler()
     /// The objects that `keep(_:)` holds until the test ends.
     private var kept: [AnyObject] = []
 
@@ -439,9 +445,14 @@ class ReactiveTestCase: XCTestCase {
         super.setUp()
         let overflows = overflows
         Reactive.reportSink = { overflows.record($0) }
+        Reactive.setDiagnosticsScheduler(laterTasks)
     }
 
     override func tearDown() {
+        // With the switch off, the later task only drops the checks that wait.
+        Reactive.developmentDiagnostics = false
+        laterTasks.advance(by: .zero)
+        Reactive.resetDiagnosticsScheduler()
         Reactive.developmentDiagnostics = nil
         Reactive.reportSink = nil
         XCTAssertTrue(
@@ -452,7 +463,30 @@ class ReactiveTestCase: XCTestCase {
     }
 }
 
+/// A view-model with one registered computed over one registered state.
+private final class Doubled: ComponentVM {
+    @Observed var amount = 1
+    @Computed(\Doubled.twiceValue) var twice: Int
+
+    private var twiceValue: Int { amount * 2 }
+}
+
 final class ReactiveSupportTests: ReactiveTestCase {
+    func testTheLaterTaskOfTheDiagnosticsDoesNotRunOnTheMainQueue() {
+        Reactive.developmentDiagnostics = true
+        let vm = keep(
+            Doubled(name: "vm", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared))
+        Reactive.activate(vm)
+        _ = vm.twice
+        XCTAssertEqual(ReactiveDiagnostics.shared.waitingChecks, 1)
+
+        let passed = expectation(description: "a task of the main queue passed")
+        DispatchQueue.main.async { passed.fulfill() }
+        wait(for: [passed], timeout: 10)
+
+        XCTAssertEqual(ReactiveDiagnostics.shared.waitingChecks, 1)
+    }
+
     func testTheOverrideDecidesTheSwitchForEveryOwnerAndNilReturnsTheDecisionToEachOwner() {
         // R19.11, R19.13
         let quiet = ReactiveTestGate("Switch(quiet)", developmentDiagnostics: false)
