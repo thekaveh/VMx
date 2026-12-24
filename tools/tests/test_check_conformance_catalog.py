@@ -10,6 +10,7 @@ import textwrap
 from pathlib import Path
 
 import check_conformance_catalog as ccat
+import conformance_markers as cm
 import pytest
 
 CATALOG = textwrap.dedent(
@@ -532,6 +533,149 @@ def test_chapter_without_conformance_section_is_reported(
     assert "spec/07-group-vm.md:1: no `## N. Conformance` section" in out
 
 
+GRP_001_THEN = "**Then** the group lists the member\n"
+
+
+def _with_grp_001_line(line: str) -> str:
+    """Return the fixture catalog with `line` as the last text of the GRP-001 entry."""
+    return _replace(CATALOG, GRP_001_THEN, f"{GRP_001_THEN}\n{line}\n")
+
+
+def _with_primitive_row(ids: str) -> str:
+    """Return the fixture catalog with a one-row primitive table in section 1."""
+    table = (
+        "| Primitive    | Own prefix | IDs under other prefixes |\n"
+        "| ------------ | ---------- | ------------------------ |\n"
+        f"| `Resource`   | —          | {ids} |\n\n"
+    )
+    return _replace(CATALOG, "## 2. Reading entries\n", f"{table}## 2. Reading entries\n")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "> Exemptions: Swift structural; Rust variant, debug-only.",
+        "> Exemptions: C# structural; Python structural.",
+        "> Exemptions: TypeScript single-thread.  ",
+        "> Exemptions: Rust not-applicable.\n\n______________________________________\n",
+        "```\n> Exemptions: Kotlin structural.\n```",
+    ],
+    ids=["two-flavors", "same-kind", "trailing-spaces", "before-a-break", "in-a-fence"],
+)
+def test_well_formed_exemption_line_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], line: str
+) -> None:
+    code, out = _run(_repo(tmp_path, catalog=_with_grp_001_line(line)), capsys)
+
+    assert code == 0, out
+
+
+@pytest.mark.parametrize(
+    ("line", "offset", "message"),
+    [
+        ("> Exemptions: Kotlin structural.", 0, "unknown flavor 'Kotlin'"),
+        ("> Exemptions: Swift structral.", 0, "unknown exemption kind 'structral' for Swift"),
+        ("> Exemptions: Swift.", 0, "unknown exemption kind '' for Swift"),
+        ("> Exemptions: Rust variant; Swift variant.", 0, "Swift is repeated or out of order"),
+        ("> Exemptions: Swift variant; Swift variant.", 0, "Swift is repeated or out of order"),
+        ("> Exemptions: Swift variant, variant.", 0, "repeats a kind for Swift"),
+        ("> Exemptions: Swift structural", 0, "does not have the form"),
+        ("> exemptions: Swift structural.", 0, "does not have the form"),
+        ("Exemptions: Swift structural.", 0, "does not have the form"),
+        (
+            "> Exemptions: Swift structural.\n\n> Exemptions: Rust variant.",
+            2,
+            "GRP-001 has a second exemption line",
+        ),
+        (
+            "> Exemptions: Swift structural.\n\n> Spec: `07-group-vm.md` §1.",
+            2,
+            "GRP-001 has text after its exemption line",
+        ),
+    ],
+)
+def test_bad_exemption_line_is_reported(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    line: str,
+    offset: int,
+    message: str,
+) -> None:
+    root = _repo(tmp_path, catalog=_with_grp_001_line(line))
+
+    code, out = _run(root, capsys)
+
+    # The exemption line follows the clause and one blank line.
+    number = _catalog_line(GRP_001_THEN.strip()) + 2 + offset
+    assert code == 1
+    assert out.startswith(f"spec/12-conformance.md:{number}: ")
+    assert message in out
+
+
+def test_every_bad_exemption_line_is_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    catalog = _replace(
+        _with_grp_001_line("> Exemptions: Kotlin structural."),
+        "Notation text.\n",
+        "Notation text.\n\n> Exemptions: Swift structural.\n",
+    )
+
+    code, out = _run(_repo(tmp_path, catalog=catalog), capsys)
+
+    assert code == 1
+    assert "exemption line outside a catalog entry" in out
+    assert "GRP-001: unknown flavor 'Kotlin'" in out
+
+
+def test_exemption_line_is_read_from_a_crlf_catalog_with_no_final_newline(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _repo(tmp_path)
+    text = f"{CATALOG}\n> Exemptions: Swift structural."
+    path = root / "spec/12-conformance.md"
+    path.write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+
+    code, out = _run(root, capsys)
+
+    assert code == 0, out
+    assert cm.parse_catalog_exemptions(path) == {"THEME-001": {"swift": ("structural",)}}
+
+
+def test_primitive_table_naming_catalog_ids_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _repo(tmp_path, catalog=_with_primitive_row("`LIFE-001`..`LIFE-002`, `GRP-001`"))
+
+    code, out = _run(root, capsys)
+
+    assert code == 0, out
+
+
+@pytest.mark.parametrize(
+    ("ids", "message"),
+    [
+        ("`DISP-001`, `DISP-099`", "primitive table ID DISP-099 is not a catalog heading"),
+        ("`DISP-002`..`DISP-003`", "primitive table ID DISP-003 is not a catalog heading"),
+        ("`LIFE-001`..`GRP-001`", "malformed ID range `LIFE-001`..`GRP-001`"),
+        ("`DISP-002`..`DISP-001`", "malformed ID range `DISP-002`..`DISP-001`"),
+        ("`GRP-001`, `DISP-001a`", "is not a list of IDs"),
+        ("GRP-001", "is not a list of IDs"),
+        ("", "is not a list of IDs"),
+    ],
+)
+def test_bad_primitive_table_cell_is_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], ids: str, message: str
+) -> None:
+    root = _repo(tmp_path, catalog=_with_primitive_row(ids))
+
+    code, out = _run(root, capsys)
+
+    assert code == 1
+    assert out.startswith(f"spec/12-conformance.md:{_catalog_line('## 2. Reading') + 2}: ")
+    assert message in out
+
+
 def test_missing_catalog_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (tmp_path / "spec").mkdir()
 
@@ -543,3 +687,17 @@ def test_missing_catalog_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[s
 def test_repository_catalog_passes() -> None:
     # The checked-in catalog and chapters must satisfy the rules CI enforces.
     assert ccat.main([]) == 0
+
+
+def test_repository_primitive_table_is_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A renamed header would switch the table check off without a message.
+    spec = Path(ccat.__file__).resolve().parents[1] / "spec"
+    chapters = {path.name: path.read_text(encoding="utf-8") for path in spec.glob("[0-9]*.md")}
+    catalog = _replace(chapters.pop("12-conformance.md"), "`COL-032`..`COL-039`", "`COL-932`")
+
+    code, out = _run(_repo(tmp_path, catalog=catalog, chapters=chapters), capsys)
+
+    assert code == 1
+    assert "primitive table ID COL-932 is not a catalog heading" in out

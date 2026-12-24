@@ -773,6 +773,116 @@ def test_marker_without_a_test_function_is_rejected(tmp_path: Path) -> None:
 # ─── The real catalog ───────────────────────────────────────────────────────
 
 
+EXEMPTION_CATALOG = """\
+### FORM-043
+
+### FORM-044
+
+> Exemptions: Swift structural; Rust variant, debug-only.
+"""
+
+
+def _exemption_repo(tmp_path: Path, catalog: str = EXEMPTION_CATALOG) -> Path:
+    repo = _repo(tmp_path)
+    _write(repo / "spec/12-conformance.md", catalog)
+    return repo
+
+
+def test_swift_evidence_marks_an_exempt_id(tmp_path: Path, capsys) -> None:
+    repo = _exemption_repo(tmp_path)
+    _write(
+        repo / "langs/swift/Tests/VMxTests/FormTests.swift",
+        """\
+        final class FormTests: XCTestCase {
+            /// FORM-043 — a plain ID
+            func testForm043() {}
+
+            /// FORM-044 — an exempt ID
+            func testForm044() {}
+        }
+        """,
+    )
+    report = _write(
+        tmp_path / "xunit.xml",
+        """\
+        <testsuites>
+          <testsuite name="TestResults" errors="0" tests="2" failures="0" time="1.0">
+            <testcase classname="VMxTests.FormTests" name="testForm043" time="0.1"/>
+            <testcase classname="VMxTests.FormTests" name="testForm044" time="0.1"/>
+          </testsuite>
+        </testsuites>
+        """,
+    )
+
+    rc, data = _run(repo, "swift", report)
+
+    assert rc == 0
+    assert data["ids"]["FORM-044"]["status"] == "passed"
+    assert data["ids"]["FORM-044"]["exemption"] == ["structural"]
+    assert "exemption" not in data["ids"]["FORM-043"]
+    assert "2/2 passed, 0 failed, 0 skipped, 0 missing, 1 exempt (2 " in capsys.readouterr().out
+
+
+def test_rust_evidence_lists_each_exemption_kind_and_counts_a_failed_id(
+    tmp_path: Path, capsys
+) -> None:
+    repo = _exemption_repo(tmp_path)
+    _write(
+        repo / "langs/rust/tests/conformance/forms.rs",
+        """\
+        /// FORM-043 — a plain ID
+        #[test]
+        fn form_043() {}
+
+        /// FORM-044 — an exempt ID
+        #[test]
+        fn form_044() {}
+        """,
+    )
+    report = _write(
+        tmp_path / "cargo-test.log",
+        """\
+        running 2 tests
+        test conformance::forms::form_043 ... ok
+        test conformance::forms::form_044 ... FAILED
+
+        test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+        """,
+    )
+
+    rc, data = _run(repo, "rust", report)
+
+    # An exemption never turns a failed ID into a pass.
+    assert rc == 1
+    assert data["ids"]["FORM-044"]["status"] == "failed"
+    assert data["ids"]["FORM-044"]["exemption"] == ["variant", "debug-only"]
+    assert "1 failed, 0 skipped, 0 missing, 1 exempt (2 " in capsys.readouterr().out
+
+
+def test_flavor_that_no_line_names_has_no_exempt_id(tmp_path: Path, capsys) -> None:
+    repo = _exemption_repo(tmp_path)
+    report = _pytest_report(
+        tmp_path, _pytest_case("test_a", "FORM-043"), _pytest_case("test_b", "FORM-044")
+    )
+
+    rc, data = _run(repo, "python", report)
+
+    assert rc == 0
+    assert all("exemption" not in item for item in data["ids"].values())
+    assert "0 missing, 0 exempt (2 " in capsys.readouterr().out
+
+
+def test_unknown_exemption_kind_is_rejected(tmp_path: Path, capsys) -> None:
+    catalog = EXEMPTION_CATALOG.replace("structural", "structral")
+    repo = _exemption_repo(tmp_path, catalog)
+    report = _pytest_report(tmp_path, _pytest_case("test_a", "FORM-043"))
+
+    assert _run(repo, "python", report)[0] == 2
+    err = capsys.readouterr().err
+    assert err.startswith("ERROR: ")
+    assert "12-conformance.md:5: FORM-044: unknown exemption kind 'structral' for Swift" in err
+
+
 @pytest.mark.parametrize("skipped", [False, True], ids=["all-pass", "one-skipped"])
 def test_real_catalog_requires_every_library_id(tmp_path: Path, skipped: bool) -> None:
     required = sorted(cm.parse_catalog_ids(cce.REPO_ROOT / cce.CATALOG_REL))

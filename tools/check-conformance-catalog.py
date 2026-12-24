@@ -16,7 +16,11 @@ This check reads both and reports each break of the catalog rules:
 - an ID heading whose number is lower than an earlier ID of its prefix in the same
   `##` section;
 - an entry without **Given**, without **Then**, or without a **When** clause. The
-  setup-only marker `**When** (setup only)` counts as a **When** clause.
+  setup-only marker `**When** (setup only)` counts as a **When** clause;
+- a `> Exemptions:` line that is outside an entry, is not the only one or the last
+  text of its entry, or does not have the form that catalog §2.1 states;
+- an entry of the §1 primitive table that is not a list of IDs and ID ranges, that
+  has a malformed range, or that names an ID with no catalog heading.
 
 Exit codes:
     0  No structure problem.
@@ -53,6 +57,7 @@ _CONFORMANCE_HEADING = re.compile(r"^## \d+\. Conformance\s*$")
 _NUMBERED_HEADING = re.compile(r"^#{2,4} (\d+(?:\.\d+)*)\.? ")
 _PREFIX_ROW = re.compile(r"^\|\s*`([A-Z]{3,6})-NNN`")
 _TABLE_ID = re.compile(r"`([A-Z]{3,6})-(\d{3})`(?:\s*\.\.\s*`([A-Z]{3,6})-(\d{3})`)?")
+_PRIMITIVE_HEADER = re.compile(r"^\|\s*Primitive\s*\|")
 _TABLE_REF = re.compile(r"§(\d+(?:\.\d+)*)")
 _CHAPTER_REF_BEFORE = re.compile(r"chapter \d+ $", re.IGNORECASE)
 _CATALOG_SENTENCE = re.compile(r"Chapter 12 (§[^.]*)\.")
@@ -379,6 +384,40 @@ def _check_entries(rel: str, catalog: Catalog) -> list[Problem]:
     return problems
 
 
+def _check_primitive_table(rel: str, catalog: Catalog) -> list[Problem]:
+    """Check the last cell of each row of the §1 table that has a `Primitive` header."""
+    problems: list[Problem] = []
+    section: int | None = None
+    in_table = False
+    for number, text in enumerate(catalog.lines, start=1):
+        section_match = _SECTION_HEADING.match(text)
+        if section_match:
+            section = int(section_match.group(1))
+        if section != 1 or not text.startswith("|"):
+            in_table = False
+            continue
+        if _PRIMITIVE_HEADER.match(text):
+            in_table = True
+            continue
+        cell = text.strip().strip("|").rsplit("|", 1)[-1].strip()
+        is_separator = cell != "" and cell.strip("-: ") == ""
+        if not in_table or is_separator:
+            continue
+        ids, range_error = _table_ids(cell)
+        if range_error is not None:
+            problems.append(Problem(rel, number, range_error))
+        elif not ids or _TABLE_ID.sub("", cell).replace(",", "").strip():
+            problems.append(
+                Problem(rel, number, f"primitive table cell {cell!r} is not a list of IDs")
+            )
+        problems.extend(
+            Problem(rel, number, f"primitive table ID {catalog_id} is not a catalog heading")
+            for catalog_id in ids
+            if catalog_id not in catalog.all_ids
+        )
+    return problems
+
+
 def _sorted(problems: Iterable[Problem]) -> list[Problem]:
     return sorted(problems, key=lambda p: (p.path, p.line, p.message))
 
@@ -431,6 +470,9 @@ def main(argv: Iterable[str] | None = None) -> int:
             )
         )
     problems.extend(_check_entries(catalog_rel, catalog))
+    problems.extend(_check_primitive_table(catalog_rel, catalog))
+    _, exemption_problems = cm.scan_catalog_exemptions(catalog_lines)
+    problems.extend(Problem(catalog_rel, line, text) for line, text in exemption_problems)
 
     if problems:
         for problem in _sorted(problems):
