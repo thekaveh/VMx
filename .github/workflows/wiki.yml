@@ -60,7 +60,7 @@ jobs:
       - name: Validate diagrams
         run: |
           python docs/assets/diagrams/generate_diagrams.py --check
-          python -m scripts.docs.validate_diagrams
+          python tools/docs/validate_diagrams.py
       - name: Upload generated wiki
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

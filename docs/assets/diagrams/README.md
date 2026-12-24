@@ -29,7 +29,7 @@ Run these commands from the repository root. The renderer requires
 python3 docs/assets/diagrams/generate_diagrams.py          # regenerate
 python3 docs/assets/diagrams/generate_diagrams.py --check  # verify drift (CI)
 python3 tools/generate-doc-diagrams.py --check             # root diagrams
-python3 -m scripts.docs.validate_diagrams                  # links and assets
+python3 tools/docs/validate_diagrams.py                    # links and assets
 ```
 
 `make docs-check` runs all of these checks.

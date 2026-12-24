@@ -10,7 +10,7 @@ Cross-cutting scripts that operate across `spec/` and `langs/`.
 
 - `docs/validate_diagrams.py` — validates the diagram registry and every
   diagram link and PNG asset that the documentation references. Run it with
-  `python -m scripts.docs.validate_diagrams`; `make docs-check` includes it.
+  `python3 tools/docs/validate_diagrams.py`; `make docs-check` includes it.
 
 - `check-conformance-coverage.py` — parses `spec/12-conformance.md` for the catalog
   of `XXX-NNN` conformance IDs and walks each active language's registered conformance
