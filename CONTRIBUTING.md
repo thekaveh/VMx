@@ -763,6 +763,41 @@ For C#, build the notes with `tools/render-csharp-release-notes.py` instead: pas
 `--manifest` a file that holds `[{"id": "<package id>", "version": "<X.Y.Z>"}]`.
 `packages/react/RELEASING.md` §4 is a worked example with every check.
 
+### 4.7 One source for package versions
+
+Pages, package READMEs and `compatibility-matrix.md` quote package versions by
+hand. Each version has one source, and `make docs-check` compares every copy
+with it:
+
+- The **source version** is in the package manifest on this branch.
+- The **published version** is the newest version on the public registry. It is
+  in `docs/versions.yaml` under the package key, or `null` before the first
+  registry release. The gate reads that file and asks no registry.
+
+| Key | Package | Manifest | Registry |
+|---|---|---|---|
+| `python` | `vmx` | `langs/python/src/vmx/__about__.py` | PyPI |
+| `csharp` | `VMx` | `langs/csharp/src/VMx/VMx.csproj` | NuGet |
+| `csharp-notifications` | `VMx.Notifications` | `langs/csharp/src/VMx.Notifications/VMx.Notifications.csproj` | NuGet |
+| `csharp-dependency-injection` | `VMx.Extensions.DependencyInjection` | `langs/csharp/src/VMx.Extensions.DependencyInjection/VMx.Extensions.DependencyInjection.csproj` | NuGet |
+| `typescript` | `@thekaveh/vmx` | `langs/typescript/package.json` | npm |
+| `swift` | `VMx` | `langs/swift/Sources/VMx/Version.swift` | SwiftPM (the `vX.Y.Z` tag) |
+| `rust` | `vmx-rs` | `langs/rust/Cargo.toml` | crates.io |
+| `react` | `@thekaveh/vmx-react` | `packages/react/package.json` | npm |
+
+To change a version, edit its one source, run `make docs-check PYTHON=python3`
+(§5.1), and fix each page it names. Change a published version only after the
+public package verifies (**Publication claims** in §4.3).
+
+`VERSION_COPIES` in `scripts/docs/check_docs.py` lists each copy. The gate also
+fails when a listed copy is reworded, repeated or removed, so when you do that
+on purpose, or add a copy, change its row in the same PR. A line that records a
+past check ("verified against `vmx` X.Y.Z") or states a requirement ("requires
+X.Y.Z or later") is not a copy and gets no row.
+
+The package READMEs keep literal versions, because PyPI, npm and crates.io show
+them as the package page.
+
 ## 5. Documentation
 
 ### 5.1 Sources and publication

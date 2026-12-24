@@ -45,6 +45,11 @@ provenance for an eligible GitHub-hosted trusted-publishing run.
    PR flow.
 2. Confirm `langs/typescript/package.json` has the intended version and update
    `__minSpecVersion__` in `langs/typescript/src/version.ts` when required.
+   Update the version source
+   ([CONTRIBUTING §4.7](../../CONTRIBUTING.md#47-one-source-for-package-versions)):
+   `package.json` for the source version and, after the public package verifies
+   (§3), `typescript` in `docs/versions.yaml` for the published version. Then
+   run `make docs-check PYTHON=python3` and fix each page it names.
 3. In `langs/typescript/CHANGELOG.md`, replace `unreleased source version` in
    the matching `## [X.Y.Z]` heading with the release date, immediately before
    the tag (`CONTRIBUTING.md` §4.3).

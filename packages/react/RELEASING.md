@@ -50,6 +50,11 @@ the tarball's name and version against the tag, and publishes that tarball.
    heading with the release date, so the heading date equals the tag date
    (`CONTRIBUTING.md` §4.3). The same PR updates the npm status in
    `packages/react/README.md` §1, because that README becomes the npm page.
+   Update the version source
+   ([CONTRIBUTING §4.7](../../CONTRIBUTING.md#47-one-source-for-package-versions)):
+   `package.json` for the source version and, after the public package verifies,
+   `react` in `docs/versions.yaml` for the published version. Then run
+   `make docs-check PYTHON=python3` and fix each page it names.
 2. Run the package, React 18/19, packed-consumer, showcase, security, and docs
    gates from a clean checkout.
 3. Confirm `react-v<X.Y.Z>` and the npm version do not exist. On the verified

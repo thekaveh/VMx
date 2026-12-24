@@ -65,6 +65,12 @@ The link fields of the other registries are listed under **Registry metadata lin
 
 ## 2. Cutting a release
 
+In both paths, update the version source
+([CONTRIBUTING §4.7](../../CONTRIBUTING.md#47-one-source-for-package-versions)):
+`langs/python/src/vmx/__about__.py` for the source version and, after PyPI
+serves the package (§3), `python` in `docs/versions.yaml` for the published
+version. Then run `make docs-check PYTHON=python3` and fix each page it names.
+
 ### 2.1 Routine release (release-please-driven)
 
 release-please pauses while `.release-please-manifest.json` and the source
@@ -74,6 +80,11 @@ Until the manifest is reconciled, release through
 
 1. Land Conventional-Commit-style PRs on `develop` (`feat: …`, `fix: …`, `docs: …`, etc.), then promote `develop` to `main` through a separate PR.
 2. `release-please` opens a "chore(main): release python X.Y.Z" PR — review the version bump in `langs/python/src/vmx/__about__.py` and the matching `langs/python/CHANGELOG.md` entry. In the same PR, update the PyPI status in `langs/python/README.md` §2, because that README becomes the PyPI project page.
+   release-please changes only `__about__.py`, the CHANGELOG and the Python
+   cell of `compatibility-matrix.md`, so `make docs-check` fails on its PR and
+   names every other copy of the source version. Fix each one on the release
+   branch, as the last commit before the merge: a later push to `main` can make
+   release-please rewrite that branch and drop the commit.
 3. If `spec/VERSION` changed, update `__min_spec_version__` to equal it in the same PR. release-please does not update it (§6).
 4. Merge the release PR. release-please creates no tag, so push the annotated
    `python-v<X.Y.Z>` tag on the merge commit as in

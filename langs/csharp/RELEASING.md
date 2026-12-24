@@ -70,6 +70,11 @@ version or reuse that tag.
 
 1. Land the intended package version and matching core or package-qualified
    `langs/csharp/CHANGELOG.md` section on `main` through develop/main PRs.
+   Update the version source
+   ([CONTRIBUTING §4.7](../../CONTRIBUTING.md#47-one-source-for-package-versions)):
+   the package's `.csproj` for the source version and, after the public package
+   verifies (§4), `docs/versions.yaml` for the published version. Then run
+   `make docs-check PYTHON=python3` and fix each page it names.
    For each package you release, a release-prep PR replaces
    `unreleased source version` in that package's heading (`## [X.Y.Z]` for
    `VMx`, `## [<package> X.Y.Z]` for a companion) with the release date,
