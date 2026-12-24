@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+from vmx.aggregates import AggregateVM2, AggregateVM2Builder
 from vmx.components import ComponentVM, ComponentVMOf, ReadonlyComponentVMOf
 from vmx.composites import CompositeVM, CompositeVMOf
 from vmx.groups import GroupVM, GroupVMBuilder
@@ -26,7 +27,10 @@ def build_sample_tree() -> tuple[CompositeVM[Any], MessageHub[Message], RxDispat
         │   ├── form-vm (ComponentVMOf[str])
         │   ├── discriminator-vm (ComponentVMOf[str])
         │   └── token-paged-composition (ComponentVMOf[str])
-        └── sidebar (CompositeVMOf[str, ComponentVMOf[str]])
+        ├── sidebar (CompositeVMOf[str, ComponentVMOf[str]])
+        └── details (AggregateVM2)
+            ├── summary (ComponentVMOf[str])
+            └── metrics (ComponentVMOf[str])
     """
     hub: MessageHub[Message] = MessageHub()
     dispatcher = RxDispatcher.immediate()
@@ -109,12 +113,22 @@ def build_sample_tree() -> tuple[CompositeVM[Any], MessageHub[Message], RxDispat
         .build(),
     )
 
+    details = cast(
+        "AggregateVM2[ComponentVMOf[str], ComponentVMOf[str]]",
+        AggregateVM2Builder()
+        .name("details")
+        .services(hub, dispatcher)
+        .component_1(lambda: lab_node("summary", "Aggregate slot 1"))
+        .component_2(lambda: lab_node("metrics", "Aggregate slot 2"))
+        .build(),
+    )
+
     root = cast(
         "CompositeVM[Any]",
         CompositeVM.builder()
         .name("app")
         .services(hub, dispatcher)
-        .children(lambda: [header, workspace, state_lab, sidebar])
+        .children(lambda: [header, workspace, state_lab, sidebar, details])
         .build(),
     )
 

@@ -1,5 +1,5 @@
 //
-// Tree-utilities conformance tests — UTIL-001..003, UTIL-005 and UTIL-006
+// Tree-utilities conformance tests — UTIL-001..003 and UTIL-005..007
 // (spec/13-tree-utilities.md).
 // Ports langs/typescript/tests/conformance/treeUtilities.test.ts.
 //
@@ -193,5 +193,61 @@ final class TreeUtilitiesTests: XCTestCase {
         XCTAssertThrowsError(try walk(root)) { XCTAssertTrue($0 is HookFailure) }
         XCTAssertThrowsError(try walkExpanded(root)) { XCTAssertTrue($0 is HookFailure) }
         XCTAssertThrowsError(try find(root) { _ in false }) { XCTAssertTrue($0 is HookFailure) }
+        XCTAssertThrowsError(try childrenOf(root)) { XCTAssertTrue($0 is HookFailure) }
+    }
+
+    /// UTIL-007 — childrenOf lists the children that walk visits, for each kind
+    /// of node, and walk is its pre-order closure (spec/13 §2.1, ADR-0464).
+    func testUtil007ChildrenOfListsTheChildrenThatWalkVisits() throws {
+        let hub = MessageHub()
+        let dispatcher = ImmediateDispatcher.shared
+        func pathNode(_ name: String, _ children: @escaping () -> [PathNode]) -> PathNode {
+            PathNode(
+                model: name, childrenFactory: { _ in children() }, hub: hub,
+                dispatcher: dispatcher, name: name)
+        }
+        let a = makeLeaf("a")
+        let (g1, g2) = (makeLeaf("g1"), makeLeaf("g2"))
+        let (s1, s2, s3) = (makeLeaf("s1"), makeLeaf("s2"), makeLeaf("s3"))
+        let group = try GroupVM<ComponentVM>.builder()
+            .name("group").withNullServices()
+            .children { [g1, g2] }
+            .build()
+        let agg = try AggregateVM3<ComponentVM, ComponentVM, ComponentVM>.builder()
+            .name("agg").withNullServices()
+            .component1 { s1 }.component2 { s2 }.component3 { s3 }
+            .build()
+        let c = pathNode("c") { [] }
+        let t = pathNode("t") { [c] }
+        let panel = Panel("panel", [makeLeaf("p")])
+        let children: [ComponentVMBase] = [a, group, agg, t, panel]
+        let root = try CompositeVM<ComponentVMBase>.builder()
+            .name("root").withNullServices()
+            .children { children }
+            .build()
+
+        XCTAssertTrue(try childrenOf(agg).isEmpty, "not constructed: every slot is empty")
+        try root.construct()
+
+        XCTAssertEqual(try childrenOf(root).map(\.name), ["a", "group", "agg", "t", "panel"])
+        XCTAssertEqual(try childrenOf(group).map(\.name), ["g1", "g2"])
+        XCTAssertEqual(try childrenOf(agg).map(\.name), ["s1", "s2", "s3"])
+        XCTAssertEqual(try childrenOf(t).map(\.name), ["c"])
+        XCTAssertEqual(try childrenOf(panel).map(\.name), ["p"])
+        XCTAssertTrue(try childrenOf(a).isEmpty)
+
+        func closure(_ node: ComponentVMBase) throws -> [ComponentVMBase] {
+            try [node] + childrenOf(node).flatMap(closure)
+        }
+        XCTAssertEqual(
+            try closure(root).map(ObjectIdentifier.init), try walk(root).map(ObjectIdentifier.init))
+
+        let c2 = pathNode("c2") { [] }
+        let invalid = pathNode("invalid") { [c2, c2] }
+        XCTAssertThrowsError(try childrenOf(invalid)) { error in
+            guard case HierarchyError.invalidFactoryOutput = error else {
+                return XCTFail("unexpected error \(error)")
+            }
+        }
     }
 }

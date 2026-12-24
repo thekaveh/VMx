@@ -1,6 +1,6 @@
-"""Depth-first walk / find over a VMx hierarchy.
+"""Depth-first walk / find over a VMx hierarchy, and the child rule they share.
 
-See spec/13-tree-utilities.md (UTIL-001..004, UTIL-005 and UTIL-006).
+See spec/13-tree-utilities.md (UTIL-001..007).
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ def _pre_order(
     yield root
     if not should_descend(root):
         return
-    stack: list[Iterator[ComponentVMProto]] = [_children(root)]
+    stack: list[Iterator[ComponentVMProto]] = [children_of(root)]
     while stack:
         child = next(stack[-1], None)
         if child is None:
@@ -72,10 +72,23 @@ def _pre_order(
             continue
         yield child
         if should_descend(child):
-            stack.append(_children(child))
+            stack.append(children_of(child))
 
 
-def _children(node: ComponentVMProto) -> Iterator[ComponentVMProto]:
+def children_of(node: ComponentVMProto) -> Iterator[ComponentVMProto]:
+    """Yield the children that the walks visit below ``node``, in walk order.
+
+    They are the children of a ``CompositeVM``, ``GroupVM`` or
+    ``HierarchicalVM``, the non-``None`` slots of an ``AggregateVMN`` in slot
+    order, or the view-models that another node's ``__iter__``, its
+    tree-children hook, yields. A leaf yields nothing. ``walk``,
+    ``walk_expanded`` and ``find`` read children only through this function
+    (spec/13 §2.1).
+
+    The generator covers one level and reads ``node`` when it is first
+    advanced. An error from that read propagates (spec/13 §6.1). Copy the
+    result before a change to the children of ``node``.
+    """
     if hasattr(node, "__iter__"):
         # Any error from iter(node), including a TypeError, propagates. For a
         # HierarchicalVM, iter() reads ``children`` and runs the factory, so a

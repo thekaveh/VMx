@@ -20,6 +20,7 @@ enum Node {
     Group(GroupVm<Node>),
     Aggregate(AggregateVm3<Node, Node, Node>),
     Hierarchy(HierarchicalVm<String>),
+    Panel(Panel),
 }
 
 macro_rules! each {
@@ -30,6 +31,7 @@ macro_rules! each {
             Node::Group($vm) => $body,
             Node::Aggregate($vm) => $body,
             Node::Hierarchy($vm) => $body,
+            Node::Panel($vm) => $body,
         }
     };
 }
@@ -579,4 +581,85 @@ fn a_view_model_contributes_children_through_its_tree_children_hook() {
         vec!["Panel", "A", "C", "B"]
     );
     assert_eq!(names.of(&walk(&d).unwrap()), vec!["D"]);
+}
+
+/// Appends `node` and the pre-order closure of the child accessor below it.
+fn children_closure(node: TreeNodeRef, out: &mut Vec<TreeNodeRef>) {
+    out.push(node.clone());
+    for child in node.try_children_nodes().unwrap() {
+        children_closure(child, out);
+    }
+}
+
+/// UTIL-007 — the child accessor lists the children that walk visits, in walk order
+///
+/// `TreeNodeRef::try_children_nodes` is the accessor (spec/13 §2.1, ADR-0464).
+#[test]
+fn child_accessor_lists_the_children_that_walk_visits() {
+    let mut names = Names::default();
+    let a = names.leaf("a");
+    let group: GroupVm<Node> = names.name("group", GroupVm::new("group"));
+    group.add(Node::Leaf(names.leaf("g1"))).unwrap();
+    group.add(Node::Leaf(names.leaf("g2"))).unwrap();
+    let (s1, s2, s3) = (names.leaf("s1"), names.leaf("s2"), names.leaf("s3"));
+    let aggregate = names.name(
+        "agg",
+        AggregateVm3::new("agg", Node::Leaf(s1), Node::Leaf(s2), Node::Leaf(s3)),
+    );
+    let t = names.hierarchy("t");
+    t.add_child(names.hierarchy("c")).unwrap();
+    let p = names.panel("p", Vec::new());
+    let panel = names.panel("panel", vec![p]);
+    let root = names.composite("root");
+    root.add(Node::Leaf(a.clone())).unwrap();
+    root.add(Node::Group(group.clone())).unwrap();
+    root.add(Node::Aggregate(aggregate.clone())).unwrap();
+    root.add(Node::Hierarchy(t.clone())).unwrap();
+    root.add(Node::Panel(panel.clone())).unwrap();
+    root.construct().unwrap();
+
+    let children = |node: TreeNodeRef| names.of(&node.try_children_nodes().unwrap());
+    assert_eq!(
+        children(TreeNodeRef::new(root.clone())),
+        vec!["a", "group", "agg", "t", "panel"]
+    );
+    assert_eq!(children(TreeNodeRef::new(group)), vec!["g1", "g2"]);
+    assert_eq!(
+        children(TreeNodeRef::new(aggregate)),
+        vec!["s1", "s2", "s3"]
+    );
+    assert_eq!(children(TreeNodeRef::new(t)), vec!["c"]);
+    assert_eq!(children(TreeNodeRef::new(panel)), vec!["p"]);
+    assert!(children(TreeNodeRef::new(a)).is_empty());
+
+    let mut closure = Vec::new();
+    children_closure(TreeNodeRef::new(root.clone()), &mut closure);
+    assert_eq!(closure, walk(&root).unwrap());
+
+    // A builder-made aggregate fills its slots from its factories at construction.
+    let component = |name: &'static str| move || ComponentVm::new(name);
+    let empty = AggregateVm3::<ComponentVm, ComponentVm, ComponentVm>::builder()
+        .name("empty")
+        .services(MessageHub::new(), NullDispatcher::new())
+        .component_1(component("one"))
+        .component_2(component("two"))
+        .component_3(component("three"))
+        .build()
+        .unwrap();
+    assert!(TreeNodeRef::new(empty)
+        .try_children_nodes()
+        .unwrap()
+        .is_empty());
+
+    let c2 = leaf("c2");
+    let invalid = HierarchicalVm::with_children_factory(
+        "invalid",
+        "invalid".to_string(),
+        move |_| vec![c2.clone(), c2.clone()],
+        false,
+        MessageHub::new(),
+    );
+    assert!(TreeNodeRef::new(invalid).try_children_nodes().is_err_and(
+        |error| matches!(error, VmxError::InvalidArgument(message) if message.contains("factory"))
+    ));
 }

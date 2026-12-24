@@ -168,6 +168,7 @@ Key exports:
 | `walk(root)`                    | DFS pre-order tree traversal generator           |
 | `walkExpanded(root)`            | DFS walk gated on `IExpandable.isExpanded` |
 | `find(root, predicate)`         | Short-circuit tree search                        |
+| `childrenOf(node)`              | The children the walks visit below one node      |
 | `DerivedProperty<TValue>` / `fromSources` | N-source computed value   |
 | `ExpandableState`               | Expansion helper + expand/collapse/toggle commands |
 | `SearchableState<T>`            | Debounced filter + optional source signal |

@@ -2206,22 +2206,12 @@ where
         if predicate(&node) {
             return Ok(Some(node));
         }
-        let children = children_then_members(&node)?;
+        let children = node.try_children_nodes()?;
         if !children.is_empty() {
             frames.push((children, 0));
         }
     }
     Ok(None)
-}
-
-/// The nodes a walk visits below `node`: its [`TreeNode::try_children_nodes`]
-/// and then its registered members, in registration order, each once
-/// (registered reactive state R11.6). The members join the children's frame,
-/// so they stay depth-first on the explicit stack.
-fn children_then_members(node: &TreeNodeRef) -> VmxResult<Vec<TreeNodeRef>> {
-    let mut children = node.try_children_nodes()?;
-    crate::reactive::append_members(node.id(), &mut children);
-    Ok(children)
 }
 
 /// Returns a depth-first snapshot while skipping collapsed descendants.
@@ -2257,7 +2247,7 @@ fn walk_into(
         top.1 += 1;
         let descend = !expanded_only || node.expandable().is_none_or(Expandable::is_expanded);
         if descend {
-            let children = children_then_members(&node)?;
+            let children = node.try_children_nodes()?;
             if !children.is_empty() {
                 frames.push((children, 0));
             }

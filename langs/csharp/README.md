@@ -186,6 +186,7 @@ The public API lives under the `VMx.*` namespaces:
 | `Tree.Walk(root)`               | DFS pre-order tree traversal                      |
 | `Tree.WalkExpanded(root)`       | DFS walk gated on `IExpandable.IsExpanded` |
 | `Tree.Find(root, predicate)`    | Short-circuit tree search                         |
+| `Tree.ChildrenOf(node)`         | The children the walks visit below one node       |
 | `DerivedProperty<TValue>`       | N-source computed value               |
 | `ExpandableState`               | Expansion helper + expand/collapse/toggle commands |
 | `SearchableState<TItem>`        | Debounced filter + optional source signal |

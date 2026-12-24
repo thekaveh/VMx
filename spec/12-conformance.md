@@ -1796,6 +1796,25 @@ and `walk(D)` yields only `D`
 > `IEnumerable<IComponentVM>`, Python `__iter__`, TypeScript `[Symbol.iterator]`,
 > Swift `TreeChildrenProviding` and Rust `TreeNode::try_children_nodes`.
 
+### UTIL-007 — `children_of` lists the children that `walk` visits
+
+**Given** a `CompositeVM` `root` with children: leaf `a`, a `GroupVM` `group` (children `g1`, `g2`),
+an `AggregateVM3` `agg` (components `s1`, `s2`, `s3`), a `HierarchicalVM` node `t` (one child `c`)
+and a view-model `panel` whose tree-children hook (`UTIL-006`) yields leaf `p`
+**And** an `AggregateVM3` built with three component factories and not yet constructed
+**When** `children_of` is read for that aggregate
+**Then** it yields nothing
+**When** `root` is constructed and `children_of` is read for each node of `root`
+**Then** it yields `[a, group, agg, t, panel]` for `root`, `[g1, g2]` for `group`, `[s1, s2, s3]` for
+`agg`, `[c]` for `t`, `[p]` for `panel`, and nothing for `a`
+**And** `root` followed by the pre-order closure of `children_of` equals `walk(root)`
+**When** `children_of` is read for a `HierarchicalVM` node whose children factory returns `[c2, c2]`
+**Then** the read reports the hydration error that `UTIL-004` names
+
+> Spec: `13-tree-utilities.md` §2.1, ADR-0464. The accessor is C# `Tree.ChildrenOf`,
+> Python `children_of`, TypeScript and Swift `childrenOf`, and Rust
+> `TreeNodeRef::try_children_nodes`.
+
 ______________________________________________________________________
 
 ## 15. Capability micro-interfaces (`CAP-NNN`) — spec v2.0 / v2.1

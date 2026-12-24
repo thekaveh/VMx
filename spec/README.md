@@ -30,7 +30,8 @@ before any flavor releases a stable version.
 - `10-builders.md` — builder semantics (immutability, fluent flow).
 - `11-threading.md` — foreground/background and scheduler contract.
 - `12-conformance.md` — cross-language conformance test catalog.
-- `13-tree-utilities.md` — `walk` / `find` / `walk_expanded` tree introspection.
+- `13-tree-utilities.md` — `walk` / `find` / `walk_expanded` / `children_of`
+  tree introspection.
 - `14-capabilities.md` — 22 opt-in capability micro-interfaces.
 - `15-derived-properties.md` — `DerivedProperty<TValue>` N-source computed values.
 - `16-notifications.md` — opt-in `INotificationHub` sub-package and the

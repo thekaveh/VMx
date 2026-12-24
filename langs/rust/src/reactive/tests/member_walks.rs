@@ -83,6 +83,32 @@ fn a_member_that_the_child_hook_yields_is_visited_once() {
 }
 
 #[test]
+fn the_child_accessor_lists_the_members_that_the_walks_visit() {
+    // R11.6: the walks read children and members through
+    // `TreeNodeRef::try_children_nodes` (spec/13 §2.1, ADR-0464).
+    let _serial = serial();
+    let item = Item {
+        vm: ComponentVm::new("item"),
+        left: ComponentVm::new("left"),
+    };
+    let right = ComponentVm::new("right");
+    let nested = ComponentVm::new("nested");
+    item.vm.reactive().member(&item.left).unwrap();
+    item.vm.reactive().member(&right).unwrap();
+    right.reactive().member(&nested).unwrap();
+    let children = |node: TreeNodeRef| ids(&node.try_children_nodes().unwrap());
+    assert_eq!(
+        children(TreeNodeRef::new(item.clone())),
+        [item.left.id(), right.id()]
+    );
+    assert_eq!(children(TreeNodeRef::new(right.clone())), [nested.id()]);
+    assert_eq!(
+        ids(&walk(&item).unwrap()),
+        [item.id(), item.left.id(), right.id(), nested.id()]
+    );
+}
+
+#[test]
 fn walk_expanded_yields_a_collapsed_node_alone() {
     // R11.6: neither the children nor the members of a collapsed node.
     let _serial = serial();

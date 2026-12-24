@@ -1394,3 +1394,5 @@ v3.30.0 also adds `Restore(items, nextToken)` and `Reset()` to `TokenPagedCompos
 v3.30.0 also records the rejection of a token-pager status and error; the docs show a command-based recipe instead (ADR-0455, #1626). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no labelled command record such as `ActionVM`; the command families page shows the record that an application keeps for itself (ADR-0456, #1644). No conformance ID is added.
+
+v3.30.0 also makes the child rule of the tree walks a public accessor, which lists the children that `walk` visits below one node: C# `Tree.ChildrenOf`, Python `children_of`, TypeScript and Swift `childrenOf`, and Rust `TreeNodeRef::try_children_nodes` (chapter 13 §2.1, ADR-0464, #1653, `UTIL-007`).

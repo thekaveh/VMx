@@ -7,8 +7,10 @@ import {
   AggregateVM3,
   AggregateVM6,
   ComponentVMBase,
+  GroupVM,
   HierarchicalVM,
   ViewModelType,
+  childrenOf,
   walk,
   walkExpanded,
   find,
@@ -73,7 +75,7 @@ describe("UTIL-002", () => {
     // every slot non-optionally, so — unlike Python's settable `_component2` — a
     // single null *middle* slot cannot be forced from a test. Before `construct()`
     // ALL slots are null, which exercises the same declaration-order null-filter
-    // (`_children` skips null slots) the catalog scenario targets.
+    // (`childrenOf` skips null slots) the catalog scenario targets.
     const agg = AggregateVM3.builder<ComponentVM, ComponentVM, ComponentVM>()
       .name("agg")
       .services(hub, disp)
@@ -366,5 +368,70 @@ describe("UTIL-006", () => {
       "B",
     ]);
     expect([...walk(d)].map((node) => node.name)).toEqual(["D"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// UTIL-007
+// ---------------------------------------------------------------------------
+
+describe("UTIL-007", () => {
+  it("childrenOf lists the children that walk visits, in walk order", () => {
+    const hub = makeHub();
+    const disp = makeDispatcher();
+    const a = makeChild(hub, "a");
+    const g1 = makeChild(hub, "g1");
+    const g2 = makeChild(hub, "g2");
+    const s1 = makeChild(hub, "s1");
+    const s2 = makeChild(hub, "s2");
+    const s3 = makeChild(hub, "s3");
+    const group = GroupVM.builder<ComponentVM>()
+      .name("group")
+      .services(hub, disp)
+      .children(() => [g1, g2])
+      .build();
+    const agg = AggregateVM3.builder<ComponentVM, ComponentVM, ComponentVM>()
+      .name("agg")
+      .services(hub, disp)
+      .component1(() => s1)
+      .component2(() => s2)
+      .component3(() => s3)
+      .build();
+    const c = new WalkNode("c");
+    const t = new WalkNode("t", () => [c]);
+    const panel = new Panel("panel", hub, disp, [makeChild(hub, "p")]);
+    const root = CompositeVM.builder<ComponentVMBase>()
+      .name("root")
+      .services(hub, disp)
+      .children(() => [a, group, agg, t, panel])
+      .build();
+    const names = (node: ComponentVMBase): string[] =>
+      [...childrenOf(node)].map((child) => child.name);
+
+    expect(names(agg)).toEqual([]); // not constructed: every slot is empty
+    root.construct();
+
+    expect(names(root)).toEqual(["a", "group", "agg", "t", "panel"]);
+    expect(names(group)).toEqual(["g1", "g2"]);
+    expect(names(agg)).toEqual(["s1", "s2", "s3"]);
+    expect(names(t)).toEqual(["c"]);
+    expect(names(panel)).toEqual(["p"]);
+    expect(names(a)).toEqual([]);
+
+    const closure = (node: ComponentVMBase): ComponentVMBase[] => [
+      node,
+      ...[...childrenOf(node)].flatMap(closure),
+    ];
+    const listed = closure(root);
+    const walked = [...walk(root)];
+    // Identity checks only: a deep equality on a node iterates its children.
+    expect(listed).toHaveLength(walked.length);
+    expect(listed.every((node, index) => node === walked[index])).toBe(true);
+
+    const c2 = new WalkNode("c2");
+    const invalid = new WalkNode("invalid", () => [c2, c2]);
+    expect(() => [...childrenOf(invalid)]).toThrow(
+      "children factory returned duplicate child identity",
+    );
   });
 });
