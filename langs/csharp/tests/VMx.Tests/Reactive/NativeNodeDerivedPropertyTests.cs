@@ -47,6 +47,22 @@ public sealed class NativeNodeDerivedPropertyTests : NativeTrackingTests
     }
 
     [Fact]
+    public void Values_Delivers_After_The_Commit_And_Before_The_Drain()
+    {
+        // R15.2: also for the first value, which ValueChanged does not emit.
+        var hub = new MessageHub();
+        using var source = new Subject<int>();
+        var property = DerivedProperty.From(source, n => n * 10);
+        var reader = new Watch<int>(hub, () => property.Value, "reader");
+        var log = hub.Log();
+        property.Values.Subscribe(value => log.Add($"{value}, reader {reader.Value}"));
+
+        source.OnNext(1);
+        source.OnNext(2);
+        log.Should().Equal("10, reader 10", "reader.Value", "20, reader 20", "reader.Value");
+    }
+
+    [Fact]
     public void SetValue_Is_One_Write_And_The_Writes_Of_Its_Action_Deliver_As_They_Happen()
     {
         // R15.2.

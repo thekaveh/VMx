@@ -542,6 +542,7 @@ module vmx
     def set_value(self, value: 'TValue') -> 'None'
     property value [get] -> TValue
     property value_changed [get] -> Observable[TValue]
+    property values [get] -> Observable[TValue]
   class DialogService(ABC)
     async def confirm(self, message: 'str', title: 'str | None' = None) -> 'bool'
     async def notify(self, message: 'str', title: 'str | None' = None, severity: 'NotificationSeverity' = <NotificationSeverity.INFO: 'info'>) -> 'None'

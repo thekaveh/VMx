@@ -1380,3 +1380,5 @@ v3.30.0 also records that `TreeSelection` keeps one root; several top-level node
 v3.30.0 also records that C# derived values bind through the `INotifyPropertyChanged` of the view-model; `DerivedProperty<T>` gains none (ADR-0448, #1672). No conformance ID is added.
 
 v3.30.0 also adds `ChoiceState`, which holds one value among a fixed list, with a change stream, a select command and one row per option, in every flavor (chapter 14 §5, ADR-0449, #2181, `CHOICE-001`..`CHOICE-005`).
+
+v3.30.0 also adds `Values` to `DerivedProperty`, which replays the current value to each new subscriber and then delivers each later value in the order in which the property stored it (chapter 15 §4.3, ADR-0450, #364, `DPROP-018`..`DPROP-020`).

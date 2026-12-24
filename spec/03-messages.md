@@ -221,7 +221,7 @@ A subscriber can fail: it throws, raises or panics while it handles a delivery.
 These rules apply to the hub and to the library channels below (ADR-0191):
 
 - the hub `Messages` stream and the §7.1 and §7.2 helpers;
-- `DerivedProperty.ValueChanged` (chapter 15 §4.1);
+- `DerivedProperty.ValueChanged` and `DerivedProperty.Values` (chapter 15 §4.1, §4.3);
 - `SearchableState.Filtered` and its recompute (chapter 06 §8.2);
 - `ExpandableState.IsExpandedChanged` (chapter 05 §8);
 - command `CanExecuteChanged` and the trigger subscriptions (chapter 04 §4);

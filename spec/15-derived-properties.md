@@ -16,6 +16,7 @@ every flavor).
 DerivedProperty<TValue>:
     Value : TValue                              # current value; raises before the first value (§2.1)
     ValueChanged : Observable<TValue>           # emits each later distinct value; never the first value
+    Values : Observable<TValue>                 # replays the current value, then emits each later one (§4.3)
 
     CanSet(value: TValue) : bool                # validator; false without a validator or after Dispose
     SetValue(value: TValue) : void              # raises if CanSet returns false; else calls the write-back, if any (§5)
@@ -103,8 +104,9 @@ rule of chapter 02 §2.2 and §2.3 (ADR-0272):
 When `Dispose()` is called:
 
 - All source subscriptions are unsubscribed.
-- `ValueChanged` completes.
-- Subsequent reads of `Value` return the last-computed value.
+- `ValueChanged` completes, and then `Values` (§4.3).
+- Subsequent reads of `Value` return the last-computed value, or
+  raise the §2.1 no-value error when no value was computed.
 - `CanSet` returns false for every value, so `SetValue` raises the §5 rejection
   error (Rust `set_value` returns `VmxError::InvalidArgument`).
 
@@ -139,6 +141,32 @@ later recompute. The property keeps its last value, the failure takes the same r
 `ValueChanged` stays open until `Dispose()`. A source that completes changes nothing.
 Swift sources have the failure type `Never` and Swift transforms cannot throw; a Rust
 `ValueStream` carries no error.
+
+### 4.3 The `Values` stream (spec v3.30, ADR-0450)
+
+`Values` lets a consumer follow the property with one subscription. It is named
+`values` in Python, TypeScript and Swift, and `values()` in Rust.
+
+1. **Replay.** A new subscriber receives the current value during the subscribe call, when
+   the property has one. It then receives each value that the property stores later. That
+   includes the first value, which `ValueChanged` does not emit (`DPROP-009`).
+1. **Order in one recompute.** The property stores `Value`, delivers `ValueChanged`, and then
+   delivers `Values`.
+1. **Order for one subscriber.** A subscriber receives the stored values one at a time, in the
+   order in which the property stored them, and each value once. When a subscriber of either
+   stream changes a source during a delivery, the new value follows the one that is being
+   delivered. So a subscriber never receives an older value last, and a subscription made
+   during a delivery starts with the current `Value`.
+1. **Failures.** A failing `Values` subscriber follows §4.1. A failing or completing source
+   leaves `Values` open (§4.2).
+1. **Sources.** `Values` adds no subscription to a source.
+1. **Disposal.** `Dispose()` delivers the values that are already stored and then completes
+   each subscriber once. The stream then holds no value, and a later subscription receives
+   completion only (chapter 01 §4).
+
+A Rust property always has a value, so each subscriber receives one at once. The Rust
+`values()` and `value_changes()` share one stream. ADR-0009 §2.49 describes it and its
+differences.
 
 ## 5. Write-back
 
@@ -251,4 +279,5 @@ of each ID.
 | `DPROP-015`              | §4.2 failing transform                                                     |
 | `DPROP-016`              | §4.2 failing or completing source                                          |
 | `DPROP-017`              | §6 equality                                                                |
+| `DPROP-018`..`DPROP-020` | §4.3 the `Values` stream                                                   |
 | `DISP-005`               | §4 repeated disposal                                                       |

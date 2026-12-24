@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- `DerivedProperty` gains `values`, a stream that replays the current value to each new subscriber and then delivers each later value, the first one included. Each value arrives after its `value_changed` emission, in the order in which the property stored it, also when a subscriber changes a source during a delivery. The stream completes on `dispose()`, and a later subscriber receives completion only (spec/15 §4.3, ADR-0450, #364). Failures of its subscribers are logged on the channel `DerivedProperty.values`. `DPROP-018` to `DPROP-020` conformance tests cover it.
+
 - `vmx.submit_background(coroutine)` (also in `vmx.services`) schedules a coroutine on the VMx shared background loop, the daemon thread `vmx-asyncio-runner`, and returns a `concurrent.futures.Future` (ADR-0429, #574). The loop's lifetime does not change.
 
 Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).

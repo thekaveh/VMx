@@ -931,6 +931,20 @@ describe("class-specific commits (R15.2)", () => {
     expect(value.announced).toEqual([1]);
   });
 
+  it("R15.2 a derived property commits before `values` delivers, also its first value, and holds the drain until then", () => {
+    const s = services();
+    const source = new Subject<number>();
+    const property = fromOne(source, (n) => n);
+    const value = watch(s, () => property.value);
+    const log: unknown[] = [];
+    property.values.subscribe((n) => log.push([n, value.vm.value]));
+    s.hub.messages.subscribe(() => log.push("announced"));
+
+    source.next(1);
+    source.next(2);
+    expect(log).toEqual([[1, 1], "announced", [2, 2], "announced"]);
+  });
+
   it("R15.2 a derived property whose source emits inside an evaluation commits when the evaluation returns", () => {
     const s = services();
     const source = new Subject<number>();

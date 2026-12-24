@@ -841,3 +841,245 @@ fn value_equal_new_instance_is_not_republished() {
     assert_eq!(*values.lock().unwrap(), vec![Point { x: 1 }]);
     property.dispose();
 }
+
+const DONE: i32 = -1;
+
+/// Records each value that `stream` delivers, and `DONE` for the completion.
+fn record_until_done(stream: &ReadOnlyValueStream<i32>) -> (Recorded, vmx::ValueSubscription) {
+    let seen = Recorded::default();
+    let (values, completion) = (seen.clone(), seen.clone());
+    let subscription = stream.subscribe_with_completion(
+        move |value| values.lock().unwrap().push(value),
+        move || completion.lock().unwrap().push(DONE),
+    );
+    (seen, subscription)
+}
+
+/// DPROP-018 — `values` replays the current value, then delivers each later value
+#[test]
+fn values_replays_the_current_value_then_delivers_each_later_value() {
+    let source = ValueStream::new(0);
+    let property = DerivedProperty::from_one(source.clone(), |value| value);
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let note = |name: &'static str| {
+        let (log, property) = (log.clone(), property.clone());
+        move |value: i32| log.lock().unwrap().push((name, value, property.value()))
+    };
+    let on_a = note("A");
+    let _a = property.values().subscribe(move |value| {
+        on_a(value);
+        panic!("subscriber A failed");
+    });
+    let _c = property.value_changes().subscribe(note("C"));
+
+    source.send(1);
+    source.send(1);
+    let (b, _recorded) = record_until_done(&property.values());
+    assert_eq!(*b.lock().unwrap(), vec![1]);
+    let _b = property.values().subscribe(note("B"));
+    source.send(2);
+
+    assert_eq!(*b.lock().unwrap(), vec![1, 2]);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec![
+            ("A", 0, 0),
+            ("C", 1, 1),
+            ("A", 1, 1),
+            ("B", 1, 1),
+            ("C", 2, 2),
+            ("A", 2, 2),
+            ("B", 2, 2),
+        ]
+    );
+}
+
+/// DPROP-019 — `values` completes at disposal and runs no transform of its own
+#[test]
+fn values_completes_at_disposal_and_adds_no_source_subscription() {
+    let source = ValueStream::new(7);
+    let runs = Arc::new(Mutex::new(0));
+    let counted = runs.clone();
+    let property = DerivedProperty::from_one(source.clone(), move |value: i32| {
+        *counted.lock().unwrap() += 1;
+        value
+    });
+    let runs_before = *runs.lock().unwrap();
+    let (a, _a) = record_until_done(&property.values());
+    let (b, _b) = record_until_done(&property.values());
+    assert_eq!(*runs.lock().unwrap(), runs_before);
+
+    source.dispose();
+    let (late, _late) = record_until_done(&property.values());
+    for seen in [&a, &b, &late] {
+        assert_eq!(*seen.lock().unwrap(), vec![7]);
+    }
+
+    property.dispose();
+    property.dispose();
+    for seen in [&a, &b] {
+        assert_eq!(*seen.lock().unwrap(), vec![7, DONE]);
+    }
+    let (after, _after) = record_until_done(&property.values());
+    assert_eq!(*after.lock().unwrap(), vec![DONE]);
+}
+
+/// DPROP-019 — a `values` subscriber that disposes the property ends every
+/// subscriber after the same value
+#[test]
+fn a_values_subscriber_that_disposes_ends_every_subscriber_after_the_same_value() {
+    let source = ValueStream::new(1);
+    let property = DerivedProperty::from_one(source.clone(), |value| value);
+    let a = Recorded::default();
+    let (values, completion, target) = (a.clone(), a.clone(), property.clone());
+    let _a = property.values().subscribe_with_completion(
+        move |value| {
+            values.lock().unwrap().push(value);
+            if value == 2 {
+                target.dispose();
+            }
+        },
+        move || completion.lock().unwrap().push(DONE),
+    );
+    let (b, _b) = record_until_done(&property.values());
+
+    source.send(2);
+    assert_eq!(*a.lock().unwrap(), vec![1, 2, DONE]);
+    assert_eq!(*b.lock().unwrap(), vec![1, 2, DONE]);
+}
+
+/// DPROP-020 — `values` keeps the stored order when a subscriber changes a source
+#[test]
+fn values_keeps_the_stored_order_when_a_subscriber_changes_a_source() {
+    let source = ValueStream::new(1);
+    let property = DerivedProperty::from_one(source.clone(), |value| value);
+    let a = Recorded::default();
+    let c = Recorded::default();
+    let added = Arc::new(Mutex::new(Vec::new()));
+
+    // A records a value at the end of its callback, so a nested delivery
+    // would come first.
+    let (seen, writer, target, keep) = (a.clone(), source.clone(), property.clone(), added.clone());
+    let _a = property.values().subscribe(move |value| {
+        if value == 2 {
+            writer.send(3);
+        }
+        if value == 6 {
+            let new = record_until_done(&target.values());
+            keep.lock().unwrap().push(new);
+        }
+        seen.lock().unwrap().push(value);
+    });
+    let (b, _b) = record_until_done(&property.values());
+    let (seen, writer, target, keep) = (c.clone(), source.clone(), property.clone(), added.clone());
+    let _c = property.value_changes().subscribe(move |value| {
+        seen.lock().unwrap().push(value);
+        if value == 4 {
+            writer.send(5);
+        }
+        if value == 6 {
+            let new = record_until_done(&target.values());
+            keep.lock().unwrap().push(new);
+        }
+    });
+
+    source.send(2);
+    assert_eq!(*a.lock().unwrap(), vec![1, 2, 3]);
+    assert_eq!(*b.lock().unwrap(), vec![1, 2, 3]);
+    assert_eq!(*c.lock().unwrap(), vec![2, 3]);
+
+    source.send(4);
+    assert_eq!(a.lock().unwrap()[3..], [4, 5]);
+    assert_eq!(b.lock().unwrap()[3..], [4, 5]);
+
+    source.send(6);
+    {
+        let added = added.lock().unwrap();
+        assert_eq!(added.len(), 2);
+        for (seen, _) in added.iter() {
+            assert_eq!(*seen.lock().unwrap(), vec![6]);
+        }
+    }
+
+    let late = Recorded::default();
+    let (seen, writer) = (late.clone(), source.clone());
+    let _late = property.values().subscribe(move |value| {
+        seen.lock().unwrap().push(value);
+        if value == 6 {
+            writer.send(7);
+        }
+    });
+    assert_eq!(*late.lock().unwrap(), vec![6, 7]);
+    assert_eq!(a.lock().unwrap()[5..], [6, 7]);
+    assert_eq!(b.lock().unwrap()[5..], [6, 7]);
+}
+
+/// The first Rust difference of ADR-0009 §2.49: a subscriber that changes the
+/// value several times during its replay receives only the last one.
+#[test]
+fn a_values_replay_skips_to_the_last_value_that_its_subscriber_stores() {
+    let source = ValueStream::new(1);
+    let property = DerivedProperty::from_one(source.clone(), |value| value);
+    let seen = Recorded::default();
+    let (values, writer) = (seen.clone(), source.clone());
+    let _subscription = property.values().subscribe(move |value| {
+        values.lock().unwrap().push(value);
+        if value == 1 {
+            for later in [2, 3, 4] {
+                writer.send(later);
+            }
+        }
+    });
+
+    assert_eq!(*seen.lock().unwrap(), vec![1, 4]);
+}
+
+#[test]
+fn a_value_changes_subscriber_that_disposes_leaves_the_stored_value_to_values() {
+    let source = ValueStream::new(1);
+    let property = DerivedProperty::from_one(source.clone(), |value| value);
+    let target = property.clone();
+    let _changes = property
+        .value_changes()
+        .subscribe(move |_| target.dispose());
+    let (seen, _values) = record_until_done(&property.values());
+
+    source.send(2);
+    assert_eq!(*seen.lock().unwrap(), vec![1, 2, DONE]);
+    assert_eq!(
+        property.values().value(),
+        2,
+        "the handle keeps the last value"
+    );
+}
+
+#[test]
+fn values_seeds_and_follows_a_derived_property_over_another_one() {
+    let source = ValueStream::new(1);
+    let first = DerivedProperty::from_one(source.clone(), |value| value * 10);
+    let second = DerivedProperty::from_one(first.values(), |value| value + 1);
+
+    assert_eq!(second.value(), 11);
+    source.send(2);
+    assert_eq!(second.value(), 21);
+}
+
+#[test]
+fn a_values_subscription_that_races_a_source_on_another_thread_ends_with_the_last_value() {
+    const LAST: i32 = 5_000;
+    let source = ValueStream::new(0);
+    let property = DerivedProperty::from_one(source.clone(), |value| value);
+    let emitter = std::thread::spawn(move || (1..=LAST).for_each(|value| source.send(value)));
+    let mut records = Vec::new();
+    while !emitter.is_finished() && records.len() < 500 {
+        records.push(record_until_done(&property.values()));
+    }
+    emitter.join().unwrap();
+
+    assert!(!records.is_empty());
+    for (seen, _) in &records {
+        let seen = seen.lock().unwrap();
+        assert!(seen.windows(2).all(|pair| pair[0] < pair[1]), "{seen:?}");
+        assert_eq!(seen.last(), Some(&LAST));
+    }
+}

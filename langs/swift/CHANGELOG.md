@@ -18,6 +18,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `DerivedProperty` gains `values`, a stream that replays the current value to each new subscriber and then delivers each later value, the first one included. Each value arrives after its `valueChanged` emission, in the order in which the property stored it, also when a subscriber changes a source during a delivery. The stream completes on `dispose()`, and a later subscriber receives completion only (spec/15 §4.3, ADR-0450, #364). A Combine subscriber that has not asked for more values keeps only the newest one. `DPROP-018` to `DPROP-020` conformance tests cover it.
+
 Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
 
 Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).

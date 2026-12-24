@@ -845,6 +845,23 @@ both directions. C# cannot declare variance on a class.
 - **Reason**: the annotation breaks correct programs that widen a command, so
   it waits for the TypeScript 4.0 major (ADR-0413, #1985).
 
+### 2.49 `DerivedProperty` values stream (Rust)
+
+- **C#, Python, TypeScript and Swift**: the property has a separate stream for
+  `Values`. A subscriber that changes a source several times while it handles
+  its replayed value then receives each of the new values. After `Dispose()`,
+  the stream no longer holds a value.
+- **Rust**: `DerivedProperty::values()` and `value_changes()` are two views of
+  one stream, and only the first replays. The same subscriber receives only the
+  last of the new values, as it does on every replaying `ValueStream`. When
+  two threads change the value at the same time, both views can skip the value
+  that was replaced, as `value_changes()` already did (ADR-0209). A returned
+  handle can still read the last value with `value()` after `dispose()`, as a
+  `value_changes()` handle can.
+- **Reason**: the Rust stream already queues each value and delivers it in
+  order, so one stream gives chapter 15 §4.3 without a second copy of the value
+  (ADR-0450, #364).
+
 ## 3. Rationale
 
 ADR-0006 already declares the principle; this ADR is its operational catalogue.

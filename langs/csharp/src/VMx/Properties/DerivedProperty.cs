@@ -15,6 +15,8 @@ public sealed class DerivedProperty<TValue> : IDisposable, INativeNodeSource
 {
     private readonly Subject<TValue> _changes = new();
     private readonly IsolatedObservable<TValue> _valueChanged;
+    private readonly CurrentValueStream<TValue> _values = new();
+    private readonly IsolatedObservable<TValue> _valuesView;
     private readonly IDisposable _subscription;
     private readonly Func<TValue, bool>? _canSet;
     private readonly Action<TValue>? _setAction;
@@ -36,6 +38,7 @@ public sealed class DerivedProperty<TValue> : IDisposable, INativeNodeSource
         _canSet = canSet;
         _setAction = setAction;
         _valueChanged = new IsolatedObservable<TValue>(_changes.CompletesAfterDispose(), captureCompletionFailures: true);
+        _valuesView = new IsolatedObservable<TValue>(_values, captureCompletionFailures: true);
         _subscription = computations.Subscribe(Recompute, OnSourceError);
     }
 
@@ -72,21 +75,19 @@ public sealed class DerivedProperty<TValue> : IDisposable, INativeNodeSource
 
     private void OnNext(TValue v)
     {
-        if (!_hasValue)
-        {
-            _value = v;
-            _hasValue = true;
-            CommitValue();
-            return;
-        }
-        // _value is non-null here: _hasValue is true so OnNext has stored a prior emission.
-        if (EqualityComparer<TValue>.Default.Equals(v, _value!)) return;
+        var first = !_hasValue;
+        // _value is non-null when _hasValue is true: OnNext has stored a prior emission.
+        if (!first && EqualityComparer<TValue>.Default.Equals(v, _value!)) return;
         // Commit first, then deliver. The subscribers are isolated, so a
         // failing one never reaches the source or detaches this subscription
         // (spec/03 §3.6, ADR-0191).
         _value = v;
+        _hasValue = true;
+        _values.Set(v);
         CommitValue();
-        _changes.OnNext(v);
+        // The first value is not a ValueChanged emission (DPROP-009).
+        if (!first) _changes.OnNext(v);
+        _values.Deliver();
     }
 
     private void CommitValue()
@@ -124,6 +125,13 @@ public sealed class DerivedProperty<TValue> : IDisposable, INativeNodeSource
     /// (spec/03 §3.6, ADR-0191).</summary>
     public IObservable<TValue> ValueChanged => _valueChanged;
 
+    /// <summary>Replays the current value to each new subscriber, then emits each later value, the
+    /// first one included. Each value arrives after its <see cref="ValueChanged"/> emission. The
+    /// stream completes on <see cref="Dispose"/>, and a later subscriber receives completion only
+    /// (spec/15 §4.3, ADR-0450). A subscriber that throws stays attached, and its failure is
+    /// discarded.</summary>
+    public IObservable<TValue> Values => _valuesView;
+
     /// <summary>Returns true when <see cref="SetValue"/> may be called with <paramref name="value"/>.
     /// Always false after disposal, so a disposed property rejects writes (spec/15 §4).</summary>
     public bool CanSet(TValue value) => !_disposed && _canSet is not null && _canSet(value);
@@ -140,7 +148,8 @@ public sealed class DerivedProperty<TValue> : IDisposable, INativeNodeSource
                 s.Self._setAction?.Invoke(s.Value);
             });
 
-    /// <summary>Tears down source subscriptions and completes <see cref="ValueChanged"/>.</summary>
+    /// <summary>Tears down source subscriptions and completes <see cref="ValueChanged"/>
+    /// and <see cref="Values"/>.</summary>
     public void Dispose()
         => ReactiveGraph.LibraryOperation("Dispose()", LibraryOperationKind.Publication, this,
             static self => self.DisposeCore());
@@ -157,6 +166,8 @@ public sealed class DerivedProperty<TValue> : IDisposable, INativeNodeSource
         FirstFailure.Capture(ref firstError, _subscription.Dispose);
         FirstFailure.Capture(ref firstError, _changes.OnCompleted);
         firstError ??= _valueChanged.TakeCompletionFailure();
+        _values.Complete();
+        firstError ??= _valuesView.TakeCompletionFailure();
         FirstFailure.Capture(ref firstError, _changes.Dispose);
         firstError?.Throw();
     }

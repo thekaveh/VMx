@@ -127,7 +127,7 @@ def _wire_bindings(view: NoteFormView) -> CompositeDisposable:
         # ``remove_tag_command`` (see _render_tag_chips).
         on_vm_property_change(vm, {"tags"}, lambda _name: _render_tag_chips(view)),
         # Dirty marker ← DerivedProperty (binding-gap #3 fix). Uses the
-        # bridge that subscribes to ``DerivedProperty.value_changed`` rather
+        # bridge that subscribes to ``DerivedProperty.values`` rather
         # than the hub (DerivedProperty does not publish PropertyChangedMessage).
         on_derived_change(
             vm.is_dirty,

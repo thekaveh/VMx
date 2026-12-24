@@ -194,6 +194,9 @@ _CASES: tuple[_Case, ...] = (
         lambda o: o._changes,
     ),
     _Case(
+        "DerivedProperty.values", lambda: DerivedProperty(Subject[int]()), lambda o: o.values, None
+    ),
+    _Case(
         "SearchableState.filtered",
         _searchable_state,
         lambda o: o.filtered,

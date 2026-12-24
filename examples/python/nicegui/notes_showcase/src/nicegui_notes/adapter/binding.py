@@ -128,8 +128,9 @@ def bind_derived_property(
     """One-way: a :class:`DerivedProperty`'s value → ``element.<attr>``.
 
     A property whose source has not emitted has no value yet, so the element
-    stays unset. Its first value arrives without a ``value_changed`` emission,
-    so the element shows the next change after it (#364).
+    stays unset until the first value arrives. The ``values`` stream delivers
+    that value too, and it replays the current one, which sets the element to
+    the same value again.
     """
     delivery = ClientDelivery()
 
@@ -141,7 +142,7 @@ def bind_derived_property(
         setattr(element, attr, transform(value) if transform is not None else value)
 
     _show()
-    return derived.value_changed.subscribe(on_next=lambda _: delivery.run(_show))
+    return derived.values.subscribe(on_next=lambda _: delivery.run(_show))
 
 
 def bind_command(button: ui.button, command: Command) -> DisposableBase:

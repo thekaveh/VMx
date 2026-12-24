@@ -2019,6 +2019,7 @@ declare class DerivedProperty<TValue> {
     constructor(derivedStream: Observable<TValue>, canSet?: ((v: TValue) => boolean) | null, setAction?: ((v: TValue) => void) | null);
     get value(): TValue;
     get valueChanged(): Observable<TValue>;
+    get values(): Observable<TValue>;
     canSet(value: TValue): boolean;
     setValue(value: TValue): void;
     dispose(): void;

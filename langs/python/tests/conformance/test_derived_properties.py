@@ -1,6 +1,6 @@
-"""Conformance tests: DPROP-001..014 — derived properties.
+"""Conformance tests: DPROP-001..020 — derived properties.
 
-Per spec/15-derived-properties.md, ADR-0011 and ADR-0191.
+Per spec/15-derived-properties.md, ADR-0011, ADR-0191 and ADR-0450.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from functools import reduce
 from typing import Any
 
 import pytest
+import reactivex as rx
 from reactivex.subject import BehaviorSubject, Subject
 
 from tests.conformance.fixtures.loader import load
@@ -552,3 +553,146 @@ def test_DPROP_017_value_equal_new_instance_is_not_republished() -> None:
     source.on_next(Point(1))
 
     assert changes == []
+
+
+# ---------------------------------------------------------------------------
+# DPROP-018..020 — The values stream (spec/15 §4.3, ADR-0450)
+# ---------------------------------------------------------------------------
+
+
+def _record(stream: rx.Observable[int]) -> list[int | str]:
+    """Record each value and the completion that *stream* delivers, in order."""
+    seen: list[int | str] = []
+    stream.subscribe(on_next=seen.append, on_completed=lambda: seen.append("done"))
+    return seen
+
+
+@pytest.mark.conformance("DPROP-018")
+def test_DPROP_018_values_replays_the_current_value_then_delivers_each_later_value(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    source: Subject[int] = Subject()
+    dp = from_one(source, lambda v: v)
+    a: list[int] = []
+    log: list[tuple[str, int, int]] = []
+
+    def failing(value: int) -> None:
+        a.append(value)
+        log.append(("A", value, dp.value))
+        raise RuntimeError("subscriber A failed")
+
+    dp.values.subscribe(failing)
+    dp.value_changed.subscribe(lambda v: log.append(("C", v, dp.value)))
+
+    with caplog.at_level(logging.ERROR):
+        source.on_next(1)
+        source.on_next(1)
+        b = _record(dp.values)
+        assert b == [1]
+        dp.values.subscribe(lambda v: log.append(("B", v, dp.value)))
+        source.on_next(2)
+
+    assert a == [1, 2]
+    assert b == [1, 2]
+    assert log == [("A", 1, 1), ("B", 1, 1), ("C", 2, 2), ("A", 2, 2), ("B", 2, 2)]
+    assert [getattr(r, "vmx_channel", None) for r in caplog.records] == [
+        "DerivedProperty.values",
+        "DerivedProperty.values",
+    ]
+
+
+@pytest.mark.conformance("DPROP-019")
+def test_DPROP_019_values_completes_at_disposal_and_adds_no_source_subscription() -> None:
+    source: BehaviorSubject[int] = BehaviorSubject(7)
+    subscriptions: list[bool] = []
+
+    def counted(_scheduler: object) -> rx.Observable[int]:
+        subscriptions.append(True)
+        return source
+
+    dp = from_one(rx.defer(counted), lambda v: v)
+    a = _record(dp.values)
+    b = _record(dp.values)
+
+    source.on_completed()
+    assert a == [7]
+    assert b == [7]
+    assert _record(dp.values) == [7]
+
+    dp.dispose()
+    dp.dispose()
+    assert a == [7, "done"]
+    assert b == [7, "done"]
+    assert _record(dp.values) == ["done"]
+    assert len(subscriptions) == 1
+
+
+@pytest.mark.conformance("DPROP-019")
+def test_DPROP_019_a_subscriber_that_disposes_ends_every_subscriber_after_the_same_value() -> None:
+    source: BehaviorSubject[int] = BehaviorSubject(1)
+    dp = from_one(source, lambda v: v)
+    a: list[int | str] = []
+
+    def dispose_at_two(value: int) -> None:
+        a.append(value)
+        if value == 2:
+            dp.dispose()
+
+    dp.values.subscribe(dispose_at_two, on_completed=lambda: a.append("done"))
+    b = _record(dp.values)
+
+    source.on_next(2)
+    assert a == [1, 2, "done"]
+    assert b == [1, 2, "done"]
+
+
+@pytest.mark.conformance("DPROP-020")
+def test_DPROP_020_values_keeps_the_stored_order_when_a_subscriber_changes_a_source() -> None:
+    source: BehaviorSubject[int] = BehaviorSubject(1)
+    dp = from_one(source, lambda v: v)
+    a: list[int] = []
+    c: list[int] = []
+    added: dict[str, list[int | str]] = {}
+
+    def on_a(value: int) -> None:
+        # A records a value at the end of its callback, so a nested delivery would come first.
+        if value == 2:
+            source.on_next(3)
+        if value == 6:
+            added["A"] = _record(dp.values)
+        a.append(value)
+
+    def on_c(value: int) -> None:
+        c.append(value)
+        if value == 4:
+            source.on_next(5)
+        if value == 6:
+            added["C"] = _record(dp.values)
+
+    dp.values.subscribe(on_a)
+    b = _record(dp.values)
+    dp.value_changed.subscribe(on_c)
+
+    source.on_next(2)
+    assert a == [1, 2, 3]
+    assert b == [1, 2, 3]
+    assert c == [2, 3]
+
+    source.on_next(4)
+    assert a[3:] == [4, 5]
+    assert b[3:] == [4, 5]
+
+    source.on_next(6)
+    assert added == {"A": [6], "C": [6]}
+
+    late: list[int] = []
+
+    def on_late(value: int) -> None:
+        late.append(value)
+        if value == 6:
+            source.on_next(7)
+
+    dp.values.subscribe(on_late)
+    assert late == [6, 7]
+    assert a[5:] == [6, 7]
+    assert b[5:] == [6, 7]

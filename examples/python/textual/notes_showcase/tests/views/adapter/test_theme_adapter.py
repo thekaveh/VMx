@@ -99,10 +99,7 @@ async def test_bind_theme_registers_and_flips_app_theme() -> None:
 
 
 @pytest.mark.asyncio
-async def test_bind_theme_handles_unseeded_derived_property_gracefully() -> None:
-    # The Textual ``app.theme`` is only seeded if the VM's DerivedProperty has
-    # a value. In practice ``ComponentVMOf`` seeds its model on construction,
-    # so this exercises the defensive ``RuntimeError`` swallow.
+async def test_bind_theme_seeds_the_theme_from_the_initial_model() -> None:
     app = _SmokeApp()
     async with app.run_test() as pilot:
         vm = ThemeVM.builder().name("theme").initial(DARK_PRESET).build()

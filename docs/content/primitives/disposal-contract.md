@@ -38,7 +38,7 @@ resource cancellation.
 | Commands                      | Relay, async relay, composite/decorator, modeled CRUD                                                 | `DISP-002`       | `CMD-013`, `CMD-016`, `CMD-025`, `CMD-028`, `CMDD-011`..`CMDD-013`, `CMDD-017`, `CMDD-019`                                                                                                                                     |
 | Hubs and services             | Message hub, notification hub                                                                         | `DISP-003`       | `HUB-004`, `HUB-012`, `NOTIF-017`, `NOTIF-020`, `SUBV-003`                                                                                                                                                                     |
 | Interaction owners            | Form, modal, notification rendering VMs                                                               | `DISP-004`       | `DIA-011`, `FORM-014`, `FORM-028`, `FORM-034`, `FORM-048`, `FORM-038`, `FORM-042`, `NOTIF-017`, `NOTIF-018`, `NOTIF-019`                                                                                                       |
-| Reactive helpers              | Derived property, expansion/search state, discriminator, delayed task, `ChoiceState`, `TreeSelection` | `DISP-005`       | `CHOICE-005`, `DLY-004`, `DPROP-011`, `EXP-008`, `HIER-040`, `SRCH-006`                                                                                                                                                        |
+| Reactive helpers              | Derived property, expansion/search state, discriminator, delayed task, `ChoiceState`, `TreeSelection` | `DISP-005`       | `CHOICE-005`, `DLY-004`, `DPROP-011`, `DPROP-019`, `EXP-008`, `HIER-040`, `SRCH-006`                                                                                                                                           |
 | Collection/projection helpers | Batch handles, paging, filtered projections, disposable collections                                   | `DISP-006`       | `COMP-013`, `COMP-035`, `GRP-006`                                                                                                                                                                                              |
 | Async resource owners         | AsyncResourceVM loader, commands, and accepted value                                                  | `ARES-010..011`  | —                                                                                                                                                                                                                              |
 
@@ -171,7 +171,7 @@ flavor-specific difference.
 | Notification hub                                                               | Pending stream completes once with no final snapshot; waiters resolve `Pending` | Post resolves `Pending`; resolve is inert; a new `Pending` subscription only completes    | Pending queue and waiters                                                                                                                                                                          | —                         |
 | `NotificationVM`, `ConfirmationVM`                                             | Property-change stream completes once                                           | —                                                                                         | Timers, pending subscription, commands                                                                                                                                                             | Last render state         |
 | `ModalVM`                                                                      | Idempotent dismiss; completion resolves once                                    | —                                                                                         | Waiters                                                                                                                                                                                            | First result              |
-| `DerivedProperty`                                                              | Value-change stream completes once                                              | No recompute emission                                                                     | Source subscriptions                                                                                                                                                                               | Last value                |
+| `DerivedProperty`                                                              | Value-change and values streams complete once                                   | No recompute emission                                                                     | Source subscriptions                                                                                                                                                                               | Last value                |
 | `ExpandableState`                                                              | Expansion stream completes once                                                 | Mutations and commands are inert                                                          | Expansion subscribers; expand, collapse, and toggle commands that were read                                                                                                                        | Last expansion value      |
 | `ChoiceState`                                                                  | Change stream completes once                                                    | Select and the select command are inert                                                   | Change subscribers; the select command if it was read                                                                                                                                              | Last current value        |
 | `TreeSelection`                                                                | Change stream completes once, without a value                                   | `Current` is null; select and clear are inert                                             | Hub subscriptions on the watched path; never a node                                                                                                                                                | —                         |
@@ -226,8 +226,8 @@ flavor unless the exceptions below say otherwise.
   child that is already current, which changes nothing.
 - `RelayCommand`, `RelayCommand<T>` and `AsyncRelayCommand` raise one final
   `CanExecuteChanged` once they are inert (ADR-0311).
-- The message stream is `Messages`; the derived-property stream is
-  `ValueChanged`. Post-dispose `DerivedProperty<T>` writes follow the
+- The message stream is `Messages`; the derived-property streams are
+  `ValueChanged` and `Values`. Post-dispose `DerivedProperty<T>` writes follow the
   type-specific validator contract.
 - `NotificationVM` and `ConfirmationVM` stop their property-change surface.
   Later resolution paths are inert.
@@ -378,8 +378,9 @@ flavor unless the exceptions below say otherwise.
   error subscribers. Confirmation and execution are inert.
 - `DerivedProperty`, `ExpandableState`, `SearchableState`, and
   `DiscriminatorVm` dispose their hubs once instead of completing streams.
-  `DiscriminatorVm` also disposes its key stream. `DerivedProperty` recompute
-  is inert.
+  `DiscriminatorVm` also disposes its key stream. `DerivedProperty` also
+  completes the typed stream of `value_changes()` and `values()`, and its
+  recompute is inert.
 - `TreeSelection` disposes its `current_changed` value stream once. Clones
   share the disposed state.
 - `ChoiceState` disposes its `current_changed` value stream once. Clones share
