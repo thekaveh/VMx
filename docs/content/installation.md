@@ -74,6 +74,11 @@ uv add vmx
 
 Pin `vmx==3.23.0` to reproduce the released PyPI behavior.
 
+Import public names from `vmx`, for example `from vmx import ComponentVMOf, MessageHub`.
+A documented area such as `vmx.notifications` is public too. Other deep modules, such as
+`vmx.services.dispatcher`, are implementation modules and can move in any release. See
+[An Import From An Implementation Module](primitives/patterns-and-anti-patterns.md#61011-an-import-from-an-implementation-module).
+
 To use the source line, install the checkout in editable mode:
 
 ```bash
@@ -89,6 +94,14 @@ npm install @thekaveh/vmx rxjs
 
 # Official React bindings
 npm install @thekaveh/vmx-react react use-sync-external-store
+```
+
+Keep one copy of each package in the tree. With two copies of `@thekaveh/vmx`, an
+`instanceof` check in one copy fails for an object from the other, even when both have the
+same version. To check, list the copies:
+
+```bash
+npm ls @thekaveh/vmx rxjs   # expect one line per package without "deduped"
 ```
 
 Consumers upgrading an older VMx line should also read

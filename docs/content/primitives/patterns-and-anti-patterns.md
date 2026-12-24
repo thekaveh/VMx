@@ -453,8 +453,8 @@ function isLive(vm: ComponentVMBase): boolean {
 }
 ```
 
-**Detected by:** a text search for the flag names in the inspection command
-proposed in #1685. No flavor ships this check yet.
+**Detected by:** review, or a text search for the flag names. VMx ships no
+inspection command (ADR-0439).
 
 ## 6.10.10. A Request Property Used As A Signal
 
@@ -532,8 +532,9 @@ access control.
 from vmx import NULL_DISPATCHER, ComponentVMOf, Message, MessageHub, PropertyChangedMessage
 ```
 
-**Detected by:** an inspection of imports against the API baseline, proposed in
-#1685, and the sample check of #1677.
+**Detected by:** review, or a text search for `from vmx.` imports of modules that
+are not in the API baseline. #1677 adds a check for the VMx samples. VMx ships no
+inspection command (ADR-0439).
 
 ## 6.10.12. A Hub Created Inside A View-Model
 

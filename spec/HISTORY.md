@@ -1358,3 +1358,5 @@ v3.30.0 also records that a browser React host builds its view-models on `RxDisp
 v3.30.0 also records that VMx ships no Textual adapter package yet, and the Textual showcase adapter gains `BindingOwner`, a mixin that disposes a widget's bindings at unmount (ADR-0437, #1668). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no consumer analyzer rule set yet; the anti-pattern catalog is the guidance, and review finds the shapes (ADR-0438, #1684). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no project-inspection command; the installation page gives the Python import rule and the npm one-copy check (ADR-0439, #1685). No conformance ID is added.
