@@ -1102,6 +1102,150 @@ fn draw_sampled(
 }
 ```
 
+### 6.5.3.12. Ticks And Interpolation
+
+A game or a simulation runs fixed ticks, such as 20 per second, and draws
+frames between them. VMx ships no tick clock and no playback type
+([ADR-0460](../../../spec/ADRs/0460-no-playback-clock-type.md)). A small
+application class reads the `now()` of the injected scheduler (spec 11 §6.1).
+It tells the host which ticks are due, and how far the time is between two
+ticks:
+
+<!-- checked-snippet: langs/typescript/tests/unit/tickClockRecipe.test.ts#tick-clock -->
+
+```typescript
+/**
+ * A fixed-step tick clock on the injected scheduler. The host runs the ticks
+ * that `due()` returns, then reads `alpha` to draw. Nothing here publishes.
+ */
+class TickClock {
+  readonly #scheduler: SchedulerLike;
+  readonly #ticksPerSecond: number;
+  readonly #maxCatchUp: number;
+  #startedAt: number;
+  #readAt: number;
+  #taken = 0;
+  #dropped = 0;
+
+  constructor(scheduler: SchedulerLike, ticksPerSecond: number, maxCatchUp: number) {
+    if (!(ticksPerSecond > 0 && ticksPerSecond < Infinity)) {
+      throw new RangeError("ticksPerSecond must be a positive number");
+    }
+    if (!Number.isInteger(maxCatchUp) || maxCatchUp < 1) {
+      throw new RangeError("maxCatchUp must be a whole number of 1 or more");
+    }
+    this.#scheduler = scheduler;
+    this.#ticksPerSecond = ticksPerSecond;
+    this.#maxCatchUp = maxCatchUp;
+    this.#startedAt = this.#readAt = scheduler.now();
+  }
+
+  /**
+   * Takes the ticks to run now: at most `maxCatchUp`, and older ones are
+   * dropped. A lockstep game passes the number of ticks that have their orders;
+   * the others stay due.
+   */
+  due(ready = Infinity): number {
+    const owed = Math.floor(this.#owed());
+    const late = Math.max(owed - this.#maxCatchUp, 0);
+    const run = Math.min(owed - late, ready);
+    this.#dropped += late;
+    this.#taken += late + run;
+    return run;
+  }
+
+  /** 0 when the last tick was due, 1 one tick length later. Never above 1. */
+  get alpha(): number {
+    return Math.min(this.#owed(), 1);
+  }
+
+  /** Ticks that `due()` skipped because the host fell behind. */
+  get dropped(): number {
+    return this.#dropped;
+  }
+
+  /** The time since the start, in ticks, less the ticks already taken. */
+  #owed(): number {
+    const now = this.#scheduler.now();
+    // A system clock can be set back. Count no time then, or the game stops
+    // until the clock reaches its old time again.
+    if (now < this.#readAt) this.#startedAt -= this.#readAt - now;
+    this.#readAt = now;
+    const elapsed = ((now - this.#startedAt) * this.#ticksPerSecond) / 1_000;
+    return Math.max(elapsed - this.#taken, 0);
+  }
+}
+
+/** The values of the previous and the current tick. `T` is never mutated. */
+class Sampled<T> {
+  #previous: T;
+  #current: T;
+
+  constructor(value: T) {
+    this.#previous = value;
+    this.#current = value;
+  }
+
+  /** A jump, such as a spawn: both samples take the value, so nothing slides. */
+  snap(value: T): void {
+    this.#previous = value;
+    this.#current = value;
+  }
+
+  /** Call on every tick, also when the value did not change. */
+  advance(next: T): void {
+    this.#previous = this.#current;
+    this.#current = next;
+  }
+
+  /** The value to draw at `alpha`, from the previous to the current sample. */
+  at(alpha: number, lerp: (from: T, to: T, t: number) => T): T {
+    return lerp(this.#previous, this.#current, alpha);
+  }
+}
+```
+
+On each frame, the host runs the due ticks and then draws. Here `world` is the
+simulation and `lerp` interpolates between two numbers:
+
+<!-- checked-snippet: langs/typescript/tests/unit/tickClockRecipe.test.ts#tick-clock-frame -->
+
+```typescript
+const clock = new TickClock(scheduler, 20, 5); // 20 ticks per second
+const position = new Sampled(world.x);
+
+function frame(): void {
+  for (let ticks = clock.due(); ticks > 0; ticks -= 1) {
+    world.step(); // the simulation never reads the clock
+    position.advance(world.x); // the presenter projects each tick
+  }
+  draw(position.at(clock.alpha, lerp));
+}
+```
+
+- **One clock.** `DelayedTask` takes the same scheduler (§6.5.3.2), so no second
+  timer exists. A test injects a virtual-time scheduler and advances it.
+- **Nothing per frame.** A view reads `alpha` and `Sampled.at` when it draws. The
+  presenter publishes only when a tick changes a value, as
+  [A Game View Layer On VMx](../integration/game-view-layer.md) shows.
+- **Even motion.** `alpha` counts from the time when the last tick was due, not
+  from the frame that ran it. A drawn value then moves at a steady speed at any
+  frame rate, one tick behind the simulation.
+- **No extrapolation.** `alpha` stops at 1. In a lockstep game, pass the number
+  of ticks that have their orders to `due()`. While a tick waits, it stays due
+  and the view holds the current value.
+- **Every tick.** Call `advance` for each value on each tick, also when it did
+  not change. After a skipped call, the view plays the last step again.
+- **Jumps.** Call `snap` for a spawn or a teleport, so the value does not slide
+  across the view.
+- **The simulation never reads the clock.** `alpha` and `Sampled` belong to the
+  view. A simulation that read them would depend on the frame rate.
+- **Pauses.** To pause the game, inject a scheduler that the host advances, and
+  stop advancing it. A real-time scheduler keeps running, so the first frame
+  after a pause runs up to `maxCatchUp` ticks and counts the others in `dropped`.
+- **Other flavors.** The same arithmetic applies; the ADR names the type of a
+  time difference in each flavor.
+
 ## 6.5.4. Reactive Search Sources
 
 `SearchableState<TItem>` always keeps its existing lazy item supplier. Add the

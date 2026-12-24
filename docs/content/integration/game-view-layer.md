@@ -313,3 +313,5 @@ they never leave the process.
   that a renderer packs from its changes (#1660)
 - [Change Set](../primitives/builders-collections-tree-utilities.md) (#1658)
 - [Selection Set](../primitives/builders-collections-tree-utilities.md) (#1643)
+- [Ticks And Interpolation](../primitives/state-reactive-helpers.md#65312-ticks-and-interpolation):
+  when each tick runs, and how a frame draws between two ticks

@@ -126,6 +126,7 @@ on:
       - "langs/typescript/tests/unit/leafMemberChildrenRecipe.test.ts"
       - "langs/typescript/tests/unit/llmRuntimeViewRecipes.test.ts"
       - "langs/typescript/tests/unit/propertyMessageRecipes.test.ts"
+      - "langs/typescript/tests/unit/tickClockRecipe.test.ts"
       - "packages/*/README.md"
       - "tools/docs/validate_diagrams.py"
       - "Makefile"

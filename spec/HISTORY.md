@@ -1404,3 +1404,5 @@ v3.30.0 also records that VMx ships no dense numeric column or entity table; a c
 v3.30.0 also records that `@thekaveh/vmx-react` ships no modal host; the React guide states when a host queues dialog requests and when it stacks them, and shows a checked stack on `ModalVM.dismissed` (ADR-0458, #1665). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no 3D scene package. A 3D host keeps the state that its renderer can compute again, and its scene view-models hold authored and chosen state (ADR-0459, #1687). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no playback clock type; a tick clock reads the injected scheduler, as a checked TypeScript recipe shows (ADR-0460, #1694). No conformance ID is added.
