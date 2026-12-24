@@ -210,6 +210,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `ARES-020` conformance test for the value-or accessor (ADR-0362, #378). No source change.
 
+- `ChoiceState<T>` holds one value among a fixed list, for a segmented control or a group of option cards. `select(value)` changes `current()` and emits it on `current_changed()`, `select_command()` selects its parameter, and `options()` gives one `ChoiceOption<T>` for each value, with its label, its state and its place beside the current value. `with_initial`, `with_label` and `with_enabled` set the initial value, the labels and the values that can be selected. The helper publishes nothing on a hub; its owner forwards `current_changed()`. `CHOICE-001` to `CHOICE-005` cover it (spec/14 §5, ADR-0449, #2181).
+
 ### Changed
 
 - Internal: `runtime.rs` is split into per-area modules (errors, lifecycle, messages, services, tree, membership, child walks, component core), the crate root re-exports each public item by name instead of a glob, the `FormVm` engine types moved to `forms/engine.rs`, the notification view-models to `notification_vms.rs` and `Localizer` to `localization.rs`. Public paths are unchanged (#1950).

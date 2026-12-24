@@ -25,6 +25,7 @@ from tests.unit.reactive.support import RecordingFrame
 from tests.unit.reactive.vm_support import services
 from vmx._reactive import graph, native
 from vmx._reactive.graph import QueueEntry, run_frame
+from vmx.capabilities.choice_state import ChoiceState
 from vmx.capabilities.expandable_state import ExpandableState
 from vmx.collections.change_set import ChangeSet
 from vmx.collections.keyed_serviced_observable_collection import KeyedServicedObservableCollection
@@ -206,10 +207,12 @@ def test_disposal_announces_what_it_changes() -> None:
     selection.add(1)
     changes: ChangeSet[int] = ChangeSet()
     changes.mark_added(1)
+    choice = ChoiceState("ab")
     cases: list[tuple[Any, Callable[[], Any]]] = [
         (state, lambda: state.modal_depth),
         (selection, lambda: selection.count),
         (changes, lambda: changes.count),
+        (choice, lambda: choice.options),
         (tree, lambda: tree.current),
     ]
     for target, read in cases:

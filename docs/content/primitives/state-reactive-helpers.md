@@ -1620,12 +1620,82 @@ refresh$.next(); // gross.value is now 120
 For state registered with a view-model, use the registered computed
 `invalidate()` of ADR-0234 instead; it lands with chapter 24.
 
+### 6.5.5.8. Choice State
+
+`ChoiceState` holds one value among a fixed list, for a segmented control or a
+group of option cards (spec 14 §5, ADR-0449). `Select(value)` changes `Current`
+and emits it once on `CurrentChanged`. It does nothing for the current value, for
+a value outside the list, and for a value that `enabled` rejects. `Options` gives
+one row for each value: its label, whether it is current or enabled, and whether
+it stands directly before or after the current one. `SelectCommand` takes the
+value as its parameter. The helper owns that command and disposes it.
+
+The helper publishes nothing to a message hub. Its owner forwards
+`currentChanged` to its own property names. The helper also does not observe what
+`enabled` reads. So the owner raises the command and republishes the rows when
+that input changes:
+
+<!-- checked-snippet: langs/typescript/tests/unit/choiceStateRecipes.test.ts#choice-forwarder -->
+
+```typescript
+type Range = "day" | "week" | "month";
+
+class ChartVM extends ComponentVMBase {
+  #hasMonthData = false;
+  readonly #range = this.own(
+    new ChoiceState<Range>(["day", "week", "month"], {
+      label: (range) => range.toUpperCase(),
+      enabled: (range) => range !== "month" || this.#hasMonthData,
+    }),
+  );
+  // The helper owns its command; the owner only re-exports it.
+  readonly selectRange = this.#range.selectCommand;
+
+  constructor(name: string, hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ name, hub, dispatcher });
+    // The forwarder: the owner publishes its own property names (spec 14 rule 6).
+    this.own(
+      this.#range.currentChanged.subscribe(() => {
+        this._notifyPropertyChanged("range");
+        this._notifyPropertyChanged("rangeOptions");
+      }),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  get range(): Range {
+    return this.#range.current;
+  }
+
+  get rangeOptions(): readonly ChoiceOption<Range>[] {
+    return this.#range.options;
+  }
+
+  /** An input of `enabled` changed, and the helper does not observe it. */
+  monthDataLoaded(): void {
+    this.#hasMonthData = true;
+    this.selectRange.raiseCanExecuteChanged();
+    this._notifyPropertyChanged("rangeOptions");
+  }
+}
+```
+
+A view renders `rangeOptions` and binds each row to `selectRange` with the row's
+`value`. For several selected values, use
+[`SelectionSet`](builders-collections-tree-utilities.md). For one active key with
+modal frames, use
+[`DiscriminatorVM`](viewmodel-families/specialized/discriminator-vm.md).
+
 ## 6.5.6. Cross-Language Surface
 
 | Helper                    | Key surface                                                            |
 | ------------------------- | ---------------------------------------------------------------------- |
 | `SearchableState<TItem>`  | search term, filtered view, force-search                               |
 | `ExpandableState`         | expanded flag, expand/collapse/toggle/set + commands                   |
+| `ChoiceState<T>`          | values, current value, option rows, select + command                   |
 | `DerivedProperty<TValue>` | value, value-changed, optional write-back                              |
 | `DiscriminatorVM<TKey>`   | active key, modal depth, clear/open/close helpers                      |
 | `FormVM<TM>`              | model, snapshot, dirty/valid state, approve/deny                       |

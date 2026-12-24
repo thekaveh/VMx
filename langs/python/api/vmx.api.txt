@@ -257,6 +257,24 @@ module vmx
   class ChildOrder(Enum)
     member INSERTION = 'insertion'
     member REVERSE = 'reverse'
+  class ChoiceOption(typing.Generic[~T])
+    def __init__(self, value: 'T', label: 'str', is_current: 'bool', is_enabled: 'bool', is_before_current: 'bool', is_after_current: 'bool') -> None
+    attribute is_after_current: bool
+    attribute is_before_current: bool
+    attribute is_current: bool
+    attribute is_enabled: bool
+    attribute label: str
+    attribute value: T
+  class ChoiceState(typing.Generic[~T])
+    def __init__(self, values: 'Sequence[T]', *, initial: 'T | _Unset' = <_Unset.UNSET: 'unset'>, label: 'Callable[[T], str] | None' = None, enabled: 'Callable[[T], bool] | None' = None) -> 'None'
+    def can_select(self, value: 'T') -> 'bool'
+    property current [get] -> T
+    property current_changed [get] -> Observable[T]
+    def dispose(self) -> 'None'
+    property options [get] -> tuple[ChoiceOption[T], ...]
+    def select(self, value: 'T') -> 'None'
+    property select_command [get] -> RelayCommandOf[T]
+    property values [get] -> tuple[T, ...]
   class CollectionChangedEvent(object)
     def __init__(self, action: 'str', new_items: 'tuple[object, ...]' = (), new_index: 'int' = -1, old_items: 'tuple[object, ...]' = (), old_index: 'int' = -1) -> None
     attribute action: str
@@ -1255,6 +1273,8 @@ module vmx.builders
   BuilderValidationError = vmx.BuilderValidationError
 
 module vmx.capabilities
+  ChoiceOption = vmx.ChoiceOption
+  ChoiceState = vmx.ChoiceState
   ExpandableState = vmx.ExpandableState
   Filterable = vmx.Filterable
   IApprovable = vmx.IApprovable

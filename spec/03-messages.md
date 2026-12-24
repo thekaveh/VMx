@@ -239,6 +239,7 @@ These rules apply to the hub and to the library channels below (ADR-0191):
 - `TreeSelection.CurrentChanged` (chapter 18 §10.3, ADR-0277).
 - `ChangeSet.Pending` (chapter 21 §10.3, ADR-0398).
 - `SelectionSet.Changed` (chapter 21 §11.2, ADR-0398).
+- `ChoiceState.CurrentChanged` (chapter 14 §5.2, ADR-0449).
 
 Only these deliveries are *call-fed*:
 
@@ -253,12 +254,14 @@ Only these deliveries are *call-fed*:
 - a token-paging load or refresh, with all of its notification steps (chapter
   21 §6.2).
 
-`ExpandableState` disposal follows its own rule (chapter 05 §8.1).
+`ExpandableState` and `ChoiceState` disposal follow their own rules (chapter 05
+§8.1, chapter 14 §5.5).
 
 Every other delivery is *stream-fed*. This includes a hub `Send`, a source or
 trigger emission, a debounce timer, a `SearchableState` term change, a
-`search()` call (chapter 06 §8.2), and an `ExpandableState` verb call (`Expand`,
-`Collapse`, `ToggleExpansion`; chapter 05 §8.1).
+`search()` call (chapter 06 §8.2), an `ExpandableState` verb call (`Expand`,
+`Collapse`, `ToggleExpansion`; chapter 05 §8.1), and a `ChoiceState` `Select`
+call (chapter 14 §5.2).
 
 The notifications that a run raises for itself when it starts are stream-fed too:
 the `AsyncRelayCommand` execution-start `CanExecuteChanged` (chapter 04 §10.2), the

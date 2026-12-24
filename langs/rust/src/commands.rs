@@ -1219,6 +1219,16 @@ impl<T: Clone + Send + 'static> RelayCommandOfBuilder<T> {
         self
     }
 
+    /// Sets a shared action that runs with no lock held, so a nested or
+    /// concurrent `execute` runs at once, as in the other flavors.
+    pub(crate) fn shared_task<F>(mut self, task: F) -> Self
+    where
+        F: Fn(T) + Send + Sync + 'static,
+    {
+        self.action = Some(RelayAction::shared(task));
+        self
+    }
+
     /// Sets the parameter-sensitive execution predicate.
     pub fn predicate<F>(mut self, predicate: F) -> Self
     where
@@ -1259,10 +1269,7 @@ impl<T: Clone + Send + 'static> RelayCommandOfBuilder<T> {
 
     /// The command's predicate and reason function run untracked and keep no
     /// dependency set: a command that a VMx library class builds for itself
-    /// (R10.10). Its raises still commit its raise node (R10.7). No library
-    /// class builds a parameterized command yet; one that joins the closed
-    /// list in chapter 24 calls it.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// (R10.10). Its raises still commit its raise node (R10.7).
     pub(crate) fn untracked_predicate(mut self) -> Self {
         self.tracking = PredicateTracking::untracked();
         self

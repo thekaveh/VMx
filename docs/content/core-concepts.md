@@ -74,8 +74,9 @@ flavor exposes these parts under its own naming idiom:
 - Tree utilities (`walk`, `find`, `walk_expanded`) for introspection.
 - 22 opt-in capability micro-interfaces (`ISelectable`, `IExpandable`,
   `IClosable`, `IFilterable`, `IPageable`, …) that layer behavior onto VMs.
-- Helper state classes `ExpandableState`, `SearchableState`, and
-  `TreeSelection`, which tracks one current node of a hierarchy.
+- Helper state classes `ExpandableState`, `SearchableState`, `ChoiceState`,
+  which holds one value among N, and `TreeSelection`, which tracks one current
+  node of a hierarchy.
   `SearchableState` can observe a source-change signal, so an unchanged term
   stays synchronized with collection or member invalidations.
 - `DerivedProperty<T>` for computed values over N sources.

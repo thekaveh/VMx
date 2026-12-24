@@ -37,6 +37,7 @@ from tests.unit.reactive.native_support import Mirror, messages, probe
 from tests.unit.reactive.support import RecordingFrame
 from vmx._reactive.errors import ReactiveWriteError
 from vmx._reactive.graph import run_frame
+from vmx.capabilities.choice_state import ChoiceState
 from vmx.capabilities.expandable_state import ExpandableState
 from vmx.capabilities.searchable_state import SearchableState
 from vmx.collections.change_set import ChangeSet
@@ -281,6 +282,14 @@ def _change_set() -> Case:
     }
 
 
+def _choice_state() -> Case:
+    choice = ChoiceState("ab")
+    return lambda: (choice.current, choice.options), {
+        "select": lambda: choice.select("b"),
+        "dispose": choice.dispose,
+    }
+
+
 def _view_operations(
     view: FilteredCompositeVM[Any], calls: list[int]
 ) -> tuple[Callable[[], Any], dict[str, Callable[[], object]]]:
@@ -371,6 +380,7 @@ CASES = [
     _observable_dictionary,
     _selection_set,
     _change_set,
+    _choice_state,
     _filtered_composite_vm,
     _scored_filtered_composite_vm,
     _tree_selection,

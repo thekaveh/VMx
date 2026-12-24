@@ -41,11 +41,14 @@ public final class RelayCommandOf<T> {
     }
 
     /// Builder entry: the public initializer's command, with a reason function (spec/04 §5.1).
+    /// With `untrackedPredicate` the predicate runs untracked and keeps no dependency set: the
+    /// library commands of R10.10.
     init(
         task: ((T) -> Void)?,
         predicate: ((T) -> Bool)?,
         triggers: [AnyPublisher<Void, Never>],
-        blockedReason: ((T) -> String?)?
+        blockedReason: ((T) -> String?)?,
+        untrackedPredicate: Bool = false
     ) {
         core = RelayCore(
             task: task,
@@ -53,7 +56,7 @@ public final class RelayCommandOf<T> {
             triggers: triggers,
             concurrentDelivery: false,
             blockedReason: blockedReason,
-            slot: .union
+            slot: untrackedPredicate ? .untracked : .union
         )
     }
 
@@ -83,11 +86,20 @@ public final class RelayCommandOf<T> {
 
     /// Idempotent. Subsequent calls are a no-op.
     public func dispose() {
-        ReactiveLibrary.trapping("dispose()", .call) { _ = core.dispose() }
+        ReactiveLibrary.trapping("dispose()", .call) { disposeNow() }
+    }
+
+    /// The disposal, which a library getter calls on a command that it built after its owner's
+    /// disposal: the getter may run inside a computed, and the new command has no listener.
+    func disposeNow() {
+        _ = core.dispose()
     }
 
     /// The number of nodes in the dependency set (R10.2), for tests.
     var dependencyCount: Int { core._dependencyCount }
+
+    /// False for a library command (R10.10), for tests.
+    var tracksPredicate: Bool { core._tracksPredicate }
 
     /// Entrypoint for the immutable builder.
     public static func builder() -> RelayCommandOfBuilder<T> {

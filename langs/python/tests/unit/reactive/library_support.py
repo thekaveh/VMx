@@ -14,6 +14,7 @@ import reactivex as rx
 from reactivex.testing import TestScheduler
 
 from tests.unit.reactive.vm_support import services
+from vmx.capabilities.choice_state import ChoiceState
 from vmx.capabilities.expandable_state import ExpandableState
 from vmx.capabilities.searchable_state import SearchableState
 from vmx.collections.change_set import ChangeSet
@@ -155,6 +156,7 @@ def library_objects() -> dict[str, tuple[Any, Callable[[Any], Any]]]:
         "ObservableDictionary": (ObservableDictionary[int, int, int](), lambda o: o.count),
         "SelectionSet": (SelectionSet[int](), lambda o: o.items),
         "ChangeSet": (ChangeSet[int](), lambda o: o.count),
+        "ChoiceState": (ChoiceState("ab"), lambda o: (o.current, o.options)),
         "FilteredCompositeVM": (FilteredCompositeVM(make_rows("a")[0]), view_state),
         "TreeSelection": (selection, lambda o: o.current),
         "NotificationVM": (

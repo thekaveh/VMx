@@ -72,6 +72,19 @@ final class ReactiveLibraryCommandTests: ReactiveCommandTestCase {
         expansion.dispose()
     }
 
+    func testR10_10_theSelectCommandOfChoiceState() throws {
+        // spec/14 §5.4
+        let choice = try ChoiceState(["a", "b"])
+        let command = choice.selectCommand
+        let probe = RelayCommand.builder().predicate { command.canExecute("b") }.build()
+        XCTAssertTrue(probe.canExecute())
+        XCTAssertEqual(probe.dependencyCount, 1, "only its raise node")
+        XCTAssertEqual(command.dependencyCount, 0)
+        XCTAssertFalse(command.tracksPredicate)
+        probe.dispose()
+        choice.dispose()
+    }
+
     func testR10_10_theCommandsOfModeledCrudCommands() {
         // spec/06 §7: the update and delete predicates read the list's
         // `current`, a native node

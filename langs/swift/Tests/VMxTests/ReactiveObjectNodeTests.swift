@@ -526,6 +526,32 @@ final class ReactiveObjectNodeTests: ReactiveNativeTestCase {
         XCTAssertTrue(empty.peek())
     }
 
+    // ── ChoiceState ─────────────────────────────────────────────────────
+
+    func testComputedsOverAChoiceAreAnnouncedOnceAfterCurrentChanged() throws {
+        // R15.1, R15.2
+        let choice = try ChoiceState(["a", "b"])
+        let watcher = ReactiveTestVM("w", hub: hub)
+        let current = watcher.computed("current") { choice.current }
+        let enabled = watcher.computed("enabled") { choice.options.filter(\.isEnabled).count }
+        let first = watcher.computed("first") { choice.options.first?.isCurrent }
+        watcher.activate()
+        let log = reactiveMessageLog(hub)
+        record(choice.currentChanged, in: log) { "changed:\($0) fresh=\(current.peek())" }
+
+        choice.select("b")
+        XCTAssertEqual(log.take(), ["changed:b fresh=b", "w.current", "w.first"])
+        choice.selectCommand.execute("a")
+        XCTAssertEqual(log.take(), ["changed:a fresh=a", "w.current", "w.first"])
+        choice.select("a")
+        XCTAssertEqual(log.take(), [])
+        choice.dispose()
+        XCTAssertEqual(log.take(), ["w.enabled"], "no option is enabled any more")
+        XCTAssertEqual(enabled.peek(), 0)
+        XCTAssertNil(nativeNode("current", of: choice))
+        XCTAssertNotNil(first.peek())
+    }
+
     // ── ObservableDictionary ────────────────────────────────────────────
 
     func testComputedsOverADictionaryAreAnnouncedOnceAfterItsMessages() throws {

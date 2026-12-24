@@ -287,6 +287,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - `asyncResourceValueOr(state, fallback)` returns the carried value or the fallback (spec/23 §2, ADR-0362, `ARES-020`, #378).
 
+- `ChoiceState<T>` holds one value among a fixed list, for a segmented control or a group of option cards. `select(value)` changes `current` and emits it on `currentChanged`, `selectCommand` selects its parameter, and `options` gives one `ChoiceOption<T>` for each value, with its label, its state and its place beside the current value. An `enabled` function can block values. The helper publishes nothing on a hub; its owner forwards `currentChanged`. `CHOICE-001` to `CHOICE-005` cover it (spec/14 §5, ADR-0449, #2181).
+
 ### Changed
 
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).

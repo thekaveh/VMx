@@ -15,6 +15,7 @@ mod conformance {
     mod capabilities;
     mod change_set;
     mod child_transition_helper;
+    mod choice_state;
     mod collection_changed_stream;
     mod collection_failing_local_subscriber;
     mod collection_failing_subscriber_steps;

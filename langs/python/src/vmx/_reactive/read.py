@@ -29,6 +29,7 @@ def _native_rows() -> Mapping[type, Mapping[str, tuple[str, ...]]]:
     """The native properties of each library class, each with the nodes that it reads (R15.1)."""
     # Imported here: every one of these modules reaches vmx._reactive itself.
     from vmx.aggregates import aggregate_vm
+    from vmx.capabilities.choice_state import ChoiceState
     from vmx.capabilities.expandable_state import ExpandableState
     from vmx.capabilities.searchable_state import SearchableState
     from vmx.collections.change_set import ChangeSet
@@ -94,6 +95,7 @@ def _native_rows() -> Mapping[type, Mapping[str, tuple[str, ...]]]:
         ChangeSet: {**own("count"), "is_empty": ("count",)},
         AsyncRelayCommand: own("is_executing"),
         # Outside the R15.1 table, as SelectionSet and ChangeSet (#2168 adds the rows).
+        ChoiceState: own("current", "options"),
         FilteredCompositeVM: {**own("visible", "current"), "visible_count": ("visible",)},
         TreeSelection: own("current"),
         NotificationVM: {

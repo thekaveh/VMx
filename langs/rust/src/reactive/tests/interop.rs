@@ -477,6 +477,10 @@ fn every_library_source_resolves_its_native_node_names_and_rejects_others() {
     assert!(all(names(&crate::SelectionSet::<i32>::new(), &["items"])));
     assert!(all(names(&crate::ChangeSet::<i32>::new(), &["count"])));
     assert!(all(names(
+        &crate::ChoiceState::new(vec![1, 2]).unwrap(),
+        &["current", "options"]
+    )));
+    assert!(all(names(
         &AsyncRelayCommand::new(|_token| Ok(())),
         &["is_executing"]
     )));

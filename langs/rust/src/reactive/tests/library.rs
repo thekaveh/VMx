@@ -14,13 +14,13 @@ use super::producer::{messages, on_a, producer};
 use super::support::{serial, Log, Names};
 use crate::reactive::{activate, Computed, Node, NodeValue, VmClass};
 use crate::{
-    AggregateVm1, AsyncRelayCommand, AsyncResourceVm, ChangeSet, ComponentVm, CompositeVm,
-    DerivedProperty, DiscriminatorVm, ExpandableState, FilteredCompositeVm, FilteredCursorPolicy,
-    FormVm, ForwardingComponentVm, GroupVm, HierarchicalVm, KeyedServicedObservableCollection,
-    MessageHub, NullDispatcher, ObservableDictionary, ObservableList, ObservableMultiDictionary,
-    PagedComposition, ReadOnlyObservableList, SearchableState, SelectionSet,
-    ServicedObservableCollection, TokenPagedComposition, TreeSelection, ValueStream, VmNode,
-    VmxError, VmxResult,
+    AggregateVm1, AsyncRelayCommand, AsyncResourceVm, ChangeSet, ChoiceState, ComponentVm,
+    CompositeVm, DerivedProperty, DiscriminatorVm, ExpandableState, FilteredCompositeVm,
+    FilteredCursorPolicy, FormVm, ForwardingComponentVm, GroupVm, HierarchicalVm,
+    KeyedServicedObservableCollection, MessageHub, NullDispatcher, ObservableDictionary,
+    ObservableList, ObservableMultiDictionary, PagedComposition, ReadOnlyObservableList,
+    SearchableState, SelectionSet, ServicedObservableCollection, TokenPagedComposition,
+    TreeSelection, ValueStream, VmNode, VmxError, VmxResult,
 };
 
 /// The computed of `watch` ran once and was announced once since the last
@@ -445,6 +445,34 @@ fn a_selection_set_change_re_evaluates_a_computed_over_its_getters() {
 }
 
 #[test]
+fn a_selection_re_evaluates_a_computed_over_the_current_choice_and_its_options() {
+    // R15.1, R15.2: `ChoiceState` `current` and `options`; both nodes commit
+    // before the `current_changed` send.
+    let _serial = serial();
+    let hub = MessageHub::new();
+    let choice = ChoiceState::new(vec![1, 2, 3]).unwrap();
+    let current = Watch::new(&hub, with!(choice => move || choice.current()));
+    let names = Names::of(&hub);
+    choice.select(2);
+    assert_once(&current, &names, "select");
+    choice.select_command().execute(3);
+    assert_once(&current, &names, "select_command");
+    assert_eq!(current.c.get(), 3);
+    choice.select(3);
+    assert_eq!(current.runs(), 0, "no change commits nothing");
+
+    let options = Watch::new(
+        &hub,
+        with!(choice => move || {
+            choice.options().iter().position(|row| row.is_current).unwrap()
+        }),
+    );
+    choice.select(1);
+    assert_eq!(options.runs(), 1);
+    assert_eq!(options.c.get(), 0);
+}
+
+#[test]
 fn a_change_set_mark_or_take_re_evaluates_a_computed_over_its_count() {
     // R15.1, R15.2: `ChangeSet` `count` and `is_empty`; a mark commits only
     // when it adds or removes a key.
@@ -587,6 +615,13 @@ fn a_disposal_releases_the_native_nodes_of_every_library_object() {
         "count",
         ChangeSet::count,
         ChangeSet::dispose,
+    );
+    assert_released(
+        &hub,
+        ChoiceState::new(vec![1, 2]).unwrap(),
+        "options",
+        |choice| choice.options().len(),
+        ChoiceState::dispose,
     );
     assert_released(
         &hub,

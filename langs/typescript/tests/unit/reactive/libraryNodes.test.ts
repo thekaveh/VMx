@@ -8,6 +8,7 @@ import { captureRxUnhandledErrors } from "../../setup.js";
 import {
   AsyncRelayCommand,
   ChangeSet,
+  ChoiceState,
   ComponentVM,
   CompositeVM,
   DerivedProperty,
@@ -400,6 +401,24 @@ const ROWS: Readonly<Record<string, () => Followed>> = {
   "SelectionSet.contains()": () => {
     const set = new SelectionSet<string>();
     return { read: () => set.contains("a"), stream: set.changed, steps: [() => set.add("a"), () => set.remove("a")], values: [true, false] };
+  },
+  "ChoiceState.current": () => {
+    const choice = new ChoiceState(["a", "b", "c"]);
+    return {
+      read: () => choice.current,
+      stream: choice.currentChanged,
+      steps: [() => choice.select("b"), () => choice.selectCommand.execute("c"), () => choice.select("a")],
+      values: ["b", "c", "a"],
+    };
+  },
+  "ChoiceState.options": () => {
+    const choice = new ChoiceState(["a", "b"]);
+    return {
+      read: () => text(choice.options.filter(({ isCurrent }) => isCurrent).map(({ label }) => label)),
+      stream: choice.currentChanged,
+      steps: [() => choice.select("b"), () => choice.select("a")],
+      values: ["b", "a"],
+    };
   },
   "ChangeSet.count": () => {
     const changes = new ChangeSet<string>();
@@ -1251,18 +1270,21 @@ describe("disposal of a library object (R15.1)", () => {
     selection.add("a");
     const changes = new ChangeSet<string>();
     changes.markAdded("a");
+    const choice = new ChoiceState(["a", "b"]);
     const scheduler = new FakeScheduler();
     const cases: [object: { dispose(): void }, read: () => unknown, announced: unknown[]][] = [
       [tabs, () => tabs.modalDepth, [0]],
       [search, () => search.searchTerm, [""]],
       [selection, () => selection.count, [0]],
       [changes, () => changes.isEmpty, [true]],
+      [choice, () => text(choice.options.map(({ isEnabled }) => isEnabled)), ["false,false"]],
     ];
     const unchanged: [object: { dispose(): void }, read: (object: never) => unknown][] = [
       [new ExpandableState(), (object: ExpandableState) => object.isExpanded],
       [new DiscriminatorVM("a"), (object: DiscriminatorVM<string>) => object.modalDepth],
       [new SelectionSet<string>(), (object: SelectionSet<string>) => object.items],
       [new ChangeSet<string>(), (object: ChangeSet<string>) => object.count],
+      [new ChoiceState(["a", "b"]), (object: ChoiceState<string>) => object.current],
       [new SearchableState({ items: () => [""], predicate: () => true }), (object: SearchableState<string>) => object.searchTerm],
       [pager(), (object: PagedComposition<string>) => object.items],
       [tokenPager().pages, (object: TokenPagedComposition<string, number>) => object.hasMore],

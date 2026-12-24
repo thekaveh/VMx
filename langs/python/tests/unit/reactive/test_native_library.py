@@ -43,6 +43,7 @@ from tests.unit.reactive.native_support import Mirror, messages, probe
 from tests.unit.reactive.support import RecordingFrame
 from tests.unit.reactive.vm_support import services
 from vmx._reactive.graph import change, run_frame
+from vmx.capabilities.choice_state import ChoiceState
 from vmx.capabilities.expandable_state import ExpandableState
 from vmx.capabilities.searchable_state import SearchableState
 from vmx.collections.change_set import ChangeSet
@@ -1001,6 +1002,43 @@ def test_selection_set_commits_first() -> None:
     selection.changed.subscribe(follow)
     selection.add("a")
     assert seen == [("a", "b")]
+
+
+# ── ChoiceState ──────────────────────────────────────────────────────────────
+
+
+def test_choice_state_tracks() -> None:
+    """R15.1: current and options, outside the R15.1 table (#2168)."""
+    choice = ChoiceState("abc", enabled=lambda value: value != "c")
+    for query in (lambda: choice.current, lambda: choice.options):
+        tracks(
+            query,
+            lambda: choice.select("b"),
+            lambda: choice.select_command.execute("a"),
+            lambda: choice.select("c"),
+        )
+
+
+def test_choice_state_commits_first() -> None:
+    """R15.2: a change made while a value is delivered commits before its own value waits."""
+    choice = ChoiceState("abc")
+    commits_first(
+        lambda: choice.current,
+        [choice.current_changed],
+        lambda: choice.select("b"),
+        lambda: choice.select("a"),
+    )
+    reader = probe(MessageHub(), lambda: choice.current)
+    seen: list[str] = []
+
+    def follow(value: str) -> None:
+        if value == "b":
+            choice.select("c")
+            seen.append(reader.value)
+
+    choice.current_changed.subscribe(follow)
+    choice.select("b")
+    assert seen == ["c"]
 
 
 # ── ChangeSet ────────────────────────────────────────────────────────────────

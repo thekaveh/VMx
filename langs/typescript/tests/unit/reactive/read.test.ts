@@ -10,6 +10,7 @@ import {
   AsyncRelayCommand,
   AsyncResourceVM,
   ChangeSet,
+  ChoiceState,
   ComponentVM,
   ComponentVMOf,
   CompositeVM,
@@ -1118,6 +1119,7 @@ describe("the names that read() takes (R15.3)", () => {
       [map.keys1, ["length"]],
       [new SelectionSet(), ["items", "count"]],
       [new ChangeSet(), ["count", "isEmpty"]],
+      [new ChoiceState(["a", "b"]), ["current", "options"]],
       [AsyncRelayCommand.builder().build(), ["isExecuting"]],
       [new ConfirmationVM(item, hub, new FakeScheduler()), ["isResolved", "remainingMs", "opacity"]],
     ];

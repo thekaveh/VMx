@@ -28,6 +28,8 @@ from vmx.aggregates import (
 )
 from vmx.builders import BuilderValidationError
 from vmx.capabilities import (
+    ChoiceOption,
+    ChoiceState,
     ExpandableState,
     Filterable,
     IApprovable,
@@ -229,6 +231,8 @@ __all__ = [
     "ChangeSet",
     "ChangeSetDiff",
     "ChildOrder",
+    "ChoiceOption",
+    "ChoiceState",
     "CollectionChangedEvent",
     "CollectionChangedMessage",
     "Command",

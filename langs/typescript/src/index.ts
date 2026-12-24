@@ -275,6 +275,13 @@ export { FormRevertedMessage } from "./messages/formReverted.js";
 // Expandable state helper (spec v2.0)
 export { ExpandableState } from "./capabilities/expandableState.js";
 
+// Choice state helper (spec v3.30)
+export {
+  ChoiceState,
+  type ChoiceOption,
+  type ChoiceStateOptions,
+} from "./capabilities/choiceState.js";
+
 // Searchable state helper (spec v2.0)
 export {
   SearchableState,
