@@ -1,6 +1,6 @@
 # ADR 0002 — Rx is the reactive primitive
 
-**Status:** Accepted (2026-05-19)
+**Status:** Accepted (2026-05-19; §4 extended by ADR-0463)
 **Spec version:** introduced in 1.0.0
 
 ## 1. Context

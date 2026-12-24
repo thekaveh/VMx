@@ -1410,3 +1410,5 @@ v3.30.0 also records that VMx ships no playback clock type; a tick clock reads t
 v3.30.0 also records that VMx ships no node-graph view-model family; nodes, ports, edges and groups are data rows, as a checked TypeScript recipe shows (ADR-0461, #1701). No conformance ID is added.
 
 v3.30.0 also records that the conformance catalog gets no JSON export and no named profiles; tools read the catalog through `tools/conformance_markers.py` (ADR-0462, #1716). No conformance ID is added.
+
+v3.30.0 also records four admission gates for a new flavor, a ranking of Dart, Kotlin and C++, and the maturity stages of a flavor, and declines a sixth flavor for now (ADR-0463, #1726, #414, #1727). No conformance ID is added.
