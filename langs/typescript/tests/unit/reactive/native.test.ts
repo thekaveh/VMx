@@ -23,6 +23,7 @@ import {
   HierarchicalVM,
   PropertyChangedMessage,
   ReadonlyComponentVMOf,
+  reconcile,
 } from "../../../src/index.js";
 import { activate, viewModels } from "../../../src/reactive/activation.js";
 import { computed, observable } from "../../../src/reactive/helpers.js";
@@ -630,6 +631,24 @@ describe("one write per library mutation, and commits outside a settle (R15.2)",
     outer.dispose();
     expect(log).toEqual(["group:reset", "count.value", "list:reset"]);
     expect(count.announced).toEqual([3]);
+  });
+
+  it("R15.2 a reconcile settles once, after its reset, and reads untracked", () => {
+    const s = services();
+    const list = new CompositeVM<ComponentVM>(base(s, "list"));
+    list.add(row(s, "a"));
+    const names = watch(s, () => [...list].map((child) => child.name).join(""), "names");
+    const log = hubLog(s.hub);
+
+    reconcile(list, "xyz", {
+      itemKey: (name) => name,
+      childKey: (child) => child.name,
+      create: (name) => row(s, name),
+    });
+
+    const settled = log.filter((entry) => entry === "names.value" || entry === "list:reset");
+    expect(settled).toEqual(["list:reset", "names.value"]);
+    expect(names.announced).toEqual(["xyz"]);
   });
 
   it("R15.2 a write that user code makes while a batch is open settles the batch's commits with it", () => {

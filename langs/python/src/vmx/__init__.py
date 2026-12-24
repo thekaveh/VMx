@@ -74,6 +74,7 @@ from vmx.collections import (
     ServicedObservableCollection,
     TokenPagedComposition,
     VmCollectionProto,
+    reconcile,
 )
 from vmx.commands import (
     AsyncRelayCommand,
@@ -348,6 +349,7 @@ __all__ = [
     "observe_property",
     "precede_with",
     "property_value_changed_messages_for",
+    "reconcile",
     "submit_background",
     "subscribe_value",
     "succeed_with",

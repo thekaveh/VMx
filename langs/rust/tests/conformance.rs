@@ -28,6 +28,7 @@ mod conformance {
     mod command_with_parameter;
     mod commands;
     mod component_vm;
+    mod composite_reconcile;
     mod composite_selection_disposal;
     mod composite_vm;
     mod confirmation_async_inner;

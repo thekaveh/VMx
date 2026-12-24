@@ -157,6 +157,7 @@ mod messages;
 // have no caller until #2131 or a later phase, which removes this attribute.
 #[cfg_attr(not(test), allow(dead_code))]
 mod reactive;
+mod reconcile;
 mod selection_inputs;
 mod services;
 mod sync_support;

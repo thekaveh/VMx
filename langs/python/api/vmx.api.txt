@@ -1239,6 +1239,7 @@ module vmx
   def observe_property(source: 'TSource', property_name: 'str', getter: 'Callable[[TSource], Any] | None' = None, *, equality: 'Callable[[Any, Any], bool] | None' = None) -> 'rx.Observable[Any]'
   def precede_with(command: 'Command', other: 'Command') -> 'CompositeCommand'
   def property_value_changed_messages_for(hub: 'Any', source: 'Any', property_name: 'str') -> 'Observable[Any]'
+  def reconcile(collection: 'VmCollectionProto[VM]', items: 'Iterable[ItemT]', *, item_key: 'Callable[[ItemT], K]', child_key: 'Callable[[VM], K]', create: 'Callable[[ItemT], VM]', update: 'Callable[[VM, ItemT], None] | None' = None) -> 'None'
   def submit_background(coroutine: 'Coroutine[Any, Any, T]') -> 'Future[T]'
   def subscribe_value(source: 'TSource', selector: 'Callable[[TSource], TValue]', callback: 'Callable[[TValue, TValue], None]', *, equality: 'Callable[[TValue, TValue], bool] | None' = None, fire_immediately: 'bool' = False) -> 'DisposableBase'
   def succeed_with(command: 'Command', other: 'Command') -> 'CompositeCommand'
@@ -1320,6 +1321,7 @@ module vmx.collections
   ServicedObservableCollection = vmx.ServicedObservableCollection
   TokenPagedComposition = vmx.TokenPagedComposition
   VmCollectionProto = vmx.VmCollectionProto
+  reconcile = vmx.reconcile
 
 module vmx.commands
   AsyncRelayCommand = vmx.AsyncRelayCommand

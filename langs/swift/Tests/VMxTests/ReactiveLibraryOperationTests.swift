@@ -103,6 +103,10 @@ final class ReactiveLibraryOperationTests: ReactiveNativeTestCase {
         group.add(ComponentVM(name: "g2", hub: hub, dispatcher: immediate))
         let root = keep(Node("root", hub: hub))
         let child = keep(Node("child", hub: hub))
+        func reconcile<Rows: VMCollection & ComponentVMBase>(_ rows: Rows, _ key: String) throws
+        where Rows.Child == ComponentVM {
+            try rows.reconcile([key], itemKey: { $0 }, childKey: \.name, create: { _ in a })
+        }
         let operations: [(String, () throws -> Void)] = [
             ("construct", { try vm.construct() }),
             ("destruct", { try constructed.destruct() }),
@@ -112,6 +116,8 @@ final class ReactiveLibraryOperationTests: ReactiveNativeTestCase {
             ("setCurrent", { try list.setCurrent(nil) }),
             ("composite move", { try list.move(from: 0, to: 1) }),
             ("group move", { try group.move(from: 0, to: 1) }),
+            ("composite reconcile", { try reconcile(list, "b") }),
+            ("group reconcile", { try reconcile(group, "g2") }),
             ("reparentChild", { try root.reparentChild(child) }),
         ]
         let outcomes = ReactiveLog<String>()

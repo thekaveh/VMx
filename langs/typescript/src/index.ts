@@ -51,6 +51,7 @@ export type {
 export { makeCollectionChangedEvent } from "./collections/collectionChangedEvent.js";
 export { BatchUpdateHandle, type IBatchable } from "./collections/batchUpdateHandle.js";
 export type { IVmCollection, ISelectableVmCollection } from "./collections/vmCollection.js";
+export { reconcile, type ReconcileOptions } from "./collections/reconcile.js";
 export type { ObservableMembershipSource } from "./collections/observableMembership.js";
 export {
   AggregateChangeReason,

@@ -518,6 +518,111 @@ channel:
 `docs/content/primitives/disposal-contract.md` §6.8.5 and are not part of
 `COMP-057`.
 
+### 4.5 Keyed reconcile (spec v3.30, ADR-0451)
+
+A keyed reconcile makes the children of a composite or a group equal a snapshot
+of items, matched by key. It adds the children of new keys, updates the known
+ones in place, moves children into snapshot order and removes the others, in one
+batch. It is a helper over the shared collection capability (chapter 01 §1.4). It
+is no member of that capability or of `ICompositeVM<VM>`:
+
+```
+reconcile(collection: VmCollection<VM>, items: Iterable<I>,
+    itemKey: I -> K,
+    childKey: VM -> K,
+    create: I -> VM,
+    update: (VM, I) -> void = none)
+```
+
+| Flavor     | Form                                                                     |
+| ---------- | ------------------------------------------------------------------------ |
+| C#         | `collection.Reconcile(items, itemKey, childKey, create, update)`         |
+| Python     | `reconcile(collection, items, item_key=, child_key=, create=, update=)`  |
+| TypeScript | `reconcile(collection, items, { itemKey, childKey, create, update })`    |
+| Swift      | `try collection.reconcile(items, itemKey:, childKey:, create:, update:)` |
+| Rust       | `collection.reconcile(&items, item_key, child_key, create, update)?`     |
+
+Rust has the method on `CompositeVm`, `GroupVm`, `ModeledCompositeVm` and
+`ForwardingCompositeVm`, and its `update` is required. The key functions, `create`
+and `update` are the callbacks of these rules:
+
+1. **Preflight.** A disposed collection raises the disposed error. The helper then
+   reads `items` once, and once the key of each item and of each current child, in
+   order (ADR-0097). A key that two items or two children have raises the
+   duplicate-key error. A failure of `items` or of a key function propagates.
+   Until here nothing has changed, and neither `create` nor `update` has run. The
+   helper reads no key again, so a key that `update` changes counts in the next
+   reconcile.
+1. **One at a time.** While a reconcile of a collection runs, another one of the
+   same collection raises the re-entrant error before it reads a key. This covers
+   a call from a callback, from a subscriber of the `Reset`, from another thread
+   and through a forwarding decorator of the collection.
+1. **Batch.** Rules 4 to 6 run inside one batch scope (§4.1).
+1. **Remove.** Each child whose key no item has is removed, in child order. The
+   removal of `Current` clears `Current` as usual (§3).
+1. **Place.** For each item in order, a child with the item's key moves to the
+   item's index when it is elsewhere, and `update` then receives the child and
+   the item. An item whose key no child has goes to `create`, and the result is
+   inserted at the item's index. That insert is an ordinary one, with ownership
+   transfer (§4.2) and `AutoConstructOnAdd` (§5.1). A `Disposed` child is still a
+   member, so it keeps its key.
+1. **Checks.** The callbacks see the children as they are at that moment. After
+   each callback and each change, the helper checks that the collection still
+   holds what the helper left there, and at the end that the children are those of
+   the items, in order. When something else changed them, it raises the
+   changed-collection error. When a callback disposed the collection, it raises the
+   disposed error. Rule 8 then applies.
+1. **Publication.** The batch closes normally (§4.1). The collection publishes one
+   local `Reset` and one hub `Reset` when its members or their order changed, and
+   nothing otherwise. A call of `update` alone publishes nothing from the
+   collection. The `Current` messages of rule 4 are not part of the batch, so they
+   come before the `Reset`.
+1. **Failure.** When a callback or a change of the collection fails, the helper
+   stops there and keeps the changes that it made. It closes the batch, applies
+   rule 9, and then raises that failure. A child that `create` returned and the
+   collection refused stays the caller's, and the helper does not dispose it.
+1. **Removed children.** After the batch has closed, each child that rule 4
+   removed is destructed when it is `Constructed`, and then disposed, in the order
+   of removal. A failure of one step stops no other step. The helper does not wait
+   for the destruct hook of a background child, so the disposal can supersede a
+   hook that has not started (chapter 02 §2.4). A child that has an owner
+   again is skipped: `create` returned it, or a callback gave it a parent or
+   registered it as a member.
+1. **Result.** After a success, the children are those of the items, in order,
+   each kept child is the same instance, and `Current` is unchanged unless rule 4
+   removed it.
+
+The call raises the first failure only, in this order: a failure of rules 4 to 6,
+of the `Reset` publication in a flavor that raises it (chapter 03 §3.6), and of
+rule 9.
+
+A `Reset` can be later than rule 9. When the caller has a batch open on the
+collection, or a membership transaction of another thread is open, the `Reset`
+follows the end of that scope (§4.1), but the removed children are disposed
+before the call returns.
+
+A reconcile that a subscriber of the collection's own change starts fails at its
+first change of the members, because the membership transaction is still open
+(§4.2). By then, `update` and `create` can have run.
+
+The errors are:
+
+| Case               | C#                          | Python         | TypeScript | Swift `VMCollectionReconcileError` | Rust `VmxError`                  |
+| ------------------ | --------------------------- | -------------- | ---------- | ---------------------------------- | -------------------------------- |
+| Duplicate key      | `ArgumentException`         | `ValueError`   | `Error`    | `.duplicateKey`                    | `InvalidArgument`                |
+| Disposed           | `ObjectDisposedException`   | `RuntimeError` | `Error`    | `.disposed`                        | `Disposed`                       |
+| Re-entrant         | `InvalidOperationException` | `RuntimeError` | `Error`    | `.reconcileInProgress`             | `OwnershipTransactionInProgress` |
+| Changed collection | `InvalidOperationException` | `RuntimeError` | `Error`    | `.membershipChanged`               | `OwnershipTransactionInProgress` |
+
+The refusal of an insert, a removal or a move keeps the error of that call. In
+Swift, a composite and a group report it as `ContainerOwnershipError`. For another
+`VMCollection`, whose changes cannot report a refusal, the checks of rule 6 find
+it as `.membershipChanged`.
+
+The work of the helper is linear in the number of items and children, beside the
+cost of the collection's own inserts, removals and moves. The number of moves is
+not minimal (`COMP-067`..`COMP-069`).
+
 ## 5. Children construction orchestration
 
 The non-modeled `CompositeVM<VM>` may be built with the fluent builder or the
@@ -1014,6 +1119,7 @@ the behavior of each ID.
 | `COMP-061`                                     | §9 `Refresh()` recompute without a source change (ADR-0307)                                     |
 | `COMP-062`..`COMP-065`                         | §9 first, last and wrap moves (ADR-0333)                                                        |
 | `COMP-066`                                     | §4.1 batch exit after a failed operation (ADR-0408)                                             |
+| `COMP-067`..`COMP-069`                         | §4.5 keyed reconcile (ADR-0451)                                                                 |
 | `SRCH-001`..`SRCH-008`                         | §8, §8.1 and §8.2 source changes, timing and ownership (ADR-0198)                               |
 | `SRCH-009`                                     | §8.2 failing predicate or subscriber (ADR-0191)                                                 |
 | `SRCH-010`                                     | §8.2 failed post-subscribe reconcile releases the signal (ADR-0232)                             |

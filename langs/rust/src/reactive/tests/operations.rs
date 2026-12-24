@@ -63,7 +63,7 @@ fn composite_cases(hub: &MessageHub) -> Vec<Case> {
         &ComponentVm,
         &ComponentVm,
     ) -> Option<VmxResult<()>>;
-    let ops: [(&'static str, Op); 13] = [
+    let ops: [(&'static str, Op); 14] = [
         ("CompositeVm::add", |list, _, _, c| {
             Some(list.add(c.clone()))
         }),
@@ -94,6 +94,16 @@ fn composite_cases(hub: &MessageHub) -> Vec<Case> {
             list.batch_update(|| list.add(c.clone()).unwrap());
             None
         }),
+        ("CompositeVm::reconcile", |list, _, _, c| {
+            let key = |name: &&str| name.to_string();
+            Some(list.reconcile(
+                &["c"],
+                key,
+                ComponentVm::name,
+                |_| Ok(c.clone()),
+                |_, _| Ok(()),
+            ))
+        }),
         ("select", |_, _, b, _| {
             b.select();
             None
@@ -121,7 +131,7 @@ fn composite_cases(hub: &MessageHub) -> Vec<Case> {
 
 fn group_cases(hub: &MessageHub) -> Vec<Case> {
     type Op = fn(&GroupVm<ComponentVm>, &ComponentVm, &ComponentVm) -> Option<VmxResult<()>>;
-    let ops: [(&'static str, Op); 8] = [
+    let ops: [(&'static str, Op); 9] = [
         ("GroupVm::add", |group, _, c| Some(group.add(c.clone()))),
         ("GroupVm::insert", |group, _, c| {
             Some(group.insert(0, c.clone()))
@@ -140,6 +150,16 @@ fn group_cases(hub: &MessageHub) -> Vec<Case> {
         ("GroupVm::batch_update", |group, _, c| {
             group.batch_update(|| group.add(c.clone()).unwrap());
             None
+        }),
+        ("GroupVm::reconcile", |group, _, c| {
+            let key = |name: &&str| name.to_string();
+            Some(group.reconcile(
+                &["c"],
+                key,
+                ComponentVm::name,
+                |_| Ok(c.clone()),
+                |_, _| Ok(()),
+            ))
         }),
     ];
     ops.into_iter()
@@ -376,7 +396,7 @@ fn every_library_operation_inside_a_computed_is_refused_and_changes_nothing() {
     .into_iter()
     .flatten()
     .collect();
-    assert_eq!(cases.len(), 44);
+    assert_eq!(cases.len(), 46);
     assert_refused(cases);
 }
 

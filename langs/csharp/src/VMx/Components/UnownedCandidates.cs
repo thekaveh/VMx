@@ -32,12 +32,19 @@ internal static class UnownedCandidates
             if (candidate is null) continue;
             var identity = candidate.GetOwnershipIdentity();
             if (!seen.Add(identity)) continue;
-            if (candidate.GetParent() is not null) continue;
-            if (candidate.GetMemberOwner() is not null) continue;
-            if (ComponentOwnership.IsInProgress(identity)) continue;
+            if (HasOwner(candidate)) continue;
             if (ComponentOwnership.IsOwnerOnChain(parent, identity)) continue;
             ExceptionDispatchInfo? ignored = null;
             FirstFailure.Capture(ref ignored, candidate.Dispose);
         }
     }
+
+    /// <summary>
+    /// Whether <paramref name="vm"/> has a parent or a member owner, or an ownership
+    /// transaction holds it.
+    /// </summary>
+    internal static bool HasOwner(IComponentVM vm)
+        => vm.GetParent() is not null
+            || vm.GetMemberOwner() is not null
+            || ComponentOwnership.IsInProgress(vm.GetOwnershipIdentity());
 }

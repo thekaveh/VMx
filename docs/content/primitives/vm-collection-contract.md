@@ -212,7 +212,42 @@ const rowsInView = new WindowedActivation<number, Row>({
 
 This recipe runs as `langs/typescript/tests/unit/windowedActivationRecipe.test.ts`.
 
-## 6.9.10. Related Primitives
+## 6.9.10. Keyed Reconcile
+
+Use a keyed reconcile when live data arrives as a new snapshot of items, and each
+row must keep its view-model. It makes the children equal the items, matched by
+key: it removes the children without an item, moves and updates the known ones,
+and creates the new ones.
+
+| Flavor     | Call                                                                     |
+| ---------- | ------------------------------------------------------------------------ |
+| C#         | `collection.Reconcile(items, itemKey, childKey, create, update)`         |
+| Python     | `reconcile(collection, items, item_key=, child_key=, create=, update=)`  |
+| TypeScript | `reconcile(collection, items, { itemKey, childKey, create, update })`    |
+| Swift      | `try collection.reconcile(items, itemKey:, childKey:, create:, update:)` |
+| Rust       | `collection.reconcile(&items, item_key, child_key, create, update)?`     |
+
+The [patterns catalog](patterns-and-anti-patterns.md) shows a complete example.
+
+- **One `Reset`.** All changes run in one batch. The collection publishes nothing
+  when its members and their order stay, so a call for each update is cheap for
+  its observers.
+- **Identity.** A kept child keeps its instance, its subscriptions and `Current`.
+- **Removed children are disposed.** This differs from `remove`, which only
+  detaches a child. The disposal follows the `Reset`. To keep a removed child, give
+  it another owner in a callback.
+- **New children.** They follow `AutoConstructOnAdd`. Without it, they stay
+  `Destructed`, as after any add.
+- **Failures.** Duplicate keys, a disposed collection and a nested reconcile are
+  refused before any change. A failure in `create` or `update` stops the call. The
+  changes made so far stay, and the call raises that failure.
+- **Not from a change handler.** A reconcile that a collection-change subscriber of
+  the same collection starts is refused. Defer it until the outer call returns.
+
+ADR-0451 records the design, spec 06 §4.5 states the rules, and
+`COMP-067..COMP-069` cover them in all five flavors.
+
+## 6.9.11. Related Primitives
 
 - [Composite Family](viewmodel-families/composite-family.md)
 - [Group Family](viewmodel-families/group-family.md)

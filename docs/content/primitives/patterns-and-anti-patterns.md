@@ -683,6 +683,22 @@ try {
 }
 ```
 
+To keep unchanged children, reconcile by key instead (spec 06 §4.5, docs §6.9.10).
+
+<!-- checked-snippet: langs/typescript/tests/unit/compositeReconcileRecipe.test.ts#keyed-reconcile -->
+
+```typescript
+// One batch: `home` keeps its view-model and its selection, `log` is disposed.
+reconcile(tabs, models, {
+  itemKey: (model) => model.id,
+  childKey: (tab) => tab.model.id,
+  create: (model) => createTab(model),
+  update: (tab, model) => {
+    tab.model = model;
+  },
+});
+```
+
 ## 6.10.17. A Composite With An Initial Selector And A Filtered View
 
 **Use it when** the composite must select a child when it is constructed, and a

@@ -3576,6 +3576,64 @@ once
 
 > Exemptions: Swift structural.
 
+### COMP-067 — Reconcile adds, updates in place, moves and removes by key, with one Reset
+
+**Given** a constructed `CompositeVM<VM>` with `AutoConstructOnAdd(true)` and the children `a`, `b` and `c`,
+and items whose key is the name of a child
+**When** it is reconciled with the items `c`, `b`, `d`
+**Then** the children are `c`, `b`, `d`, all `Constructed`, and `c` and `b` are the same instances as before
+**And** `update` ran for `c` and then `b`, and `create` ran only for `d`
+**And** the composite publishes one local `Reset` and then one hub `Reset`, after the last `update` or `create`
+**And** `a` is `Disposed`
+**When** another such composite is reconciled with `a`, `b`, `c`
+**Then** `update` runs for each child, and the composite publishes nothing
+**When** another such composite is reconciled with `a`, `c`, `b`
+**Then** the children are the same instances in that order, none was destructed or disposed, and the composite
+publishes one `Reset`
+**When** another such composite is reconciled with no items, twice
+**Then** the first call removes and disposes every child with one `Reset`, and the second publishes nothing
+
+> Spec: `06-composite-vm.md` §4.5, ADR-0451.
+
+### COMP-068 — Reconcile keeps Current and disposes removed children after the batch
+
+**Given** the composite of `COMP-067` with `b` as `Current`, and one record of the messages of the composite and
+of the destruct and dispose hooks of the children
+**When** it is reconciled with `c`, `b`, `a`
+**Then** `Current` is still `b`, and the composite published no `Current` message
+**When** it is reconciled with `c`, `a`
+**Then** `Current` is null
+**And** the record is, in order: the `Current` message, the updates of `c` and `a`, the local `Reset`, the hub
+`Reset`, the destruct of `b` and the dispose of `b`
+**When** another such composite, whose child `a` is `Destructed` and whose child `b` fails in its destruct hook, is
+reconciled with no items
+**Then** `a` is disposed with no destruct, `b` and `c` are destructed and disposed, and the call raises the
+failure of `b`
+**When** another such composite is reconciled with `b`, `z`, and `create` returns the removed child `a`
+**Then** the children are `b` and `a`, and `a` was neither destructed nor disposed
+
+> Spec: `06-composite-vm.md` §4.5, ADR-0451.
+
+### COMP-069 — Reconcile refuses duplicate keys and stops at a failure
+
+**Given** the composite of `COMP-067`
+**When** it is reconciled with two items of one key, or with a `childKey` that gives two children one key
+**Then** the call raises the duplicate-key error, `create` and `update` do not run, and nothing changes
+**When** it is reconciled with `b`, `x`, `y`, `c`, and `create` fails for `y`
+**Then** the children are `b`, `x`, `c`, the composite publishes one `Reset`, `a` is disposed, and the call raises
+the failure of `create`
+**When** another such composite is reconciled with `a`, `b`, `x`, and the construct hook of the new child fails
+**Then** the children are `a` and `b`, `c` is disposed, the new child is `Destructed` and not disposed, and the call
+raises the failure of the insert
+**When** `update` reconciles the same composite
+**Then** that nested call raises the re-entrant error before it reads a key, and the outer call completes
+**When** `update` adds a child to the composite
+**Then** the outer call raises the changed-collection error
+**When** a disposed composite is reconciled
+**Then** the call raises the disposed error, and no callback runs
+
+> Spec: `06-composite-vm.md` §4.5, ADR-0451.
+
 ### SRCH-001 — source signal refreshes an unchanged search term
 
 **Given** a `SearchableState` over `["one"]` with an optional source-change

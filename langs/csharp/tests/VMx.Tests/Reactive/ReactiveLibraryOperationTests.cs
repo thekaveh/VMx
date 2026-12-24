@@ -1,5 +1,6 @@
 using FluentAssertions;
 using VMx.Aggregates;
+using VMx.Collections;
 using VMx.Components;
 using VMx.Composites;
 using VMx.Hierarchical;
@@ -125,7 +126,9 @@ public sealed class ReactiveLibraryOperationTests : NativeTrackingTests
             () => list.RemoveAt(0), list.Clear, () => list.Move(0, 1), () => list.BatchUpdate(),
             () => group.Add(spare), () => group.Insert(0, spare), () => group[0] = spare, () => group.Remove(c),
             () => group.RemoveAt(0), group.Clear, () => group.Move(0, 1), () => group.BatchUpdate(),
-            () => list.SelectComponent(a), () => list.Current = a, () => list.DeselectComponent(a));
+            () => list.SelectComponent(a), () => list.Current = a, () => list.DeselectComponent(a),
+            () => list.Reconcile(["b"], key => key, row => row.Name, _ => spare),
+            () => group.Reconcile(["d"], key => key, row => row.Name, _ => spare));
         list.Snapshot().Should().Equal(a, b);
         group.Snapshot().Should().Equal(c, d);
         list.Current.Should().BeNull();

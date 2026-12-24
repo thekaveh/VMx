@@ -20,10 +20,14 @@ coalesce until the host takes them. See spec/21-collections.md §10 and ADR-0309
 
 :class:`SelectionSet` holds the selected keys of a collection in selection order and
 emits the new keys once per effective operation. See spec/21-collections.md §11 and ADR-0324.
+
+:func:`reconcile` applies a keyed snapshot to a :class:`VmCollectionProto` in one batch.
+See spec/06-composite-vm.md §4.5 and ADR-0451.
 """
 
 from __future__ import annotations
 
+from vmx.collections._reconcile import reconcile
 from vmx.collections.aggregate_change_stream import (
     AggregateChange,
     AggregateChangeReason,
@@ -63,4 +67,5 @@ __all__ = [
     "ServicedObservableCollection",
     "TokenPagedComposition",
     "VmCollectionProto",
+    "reconcile",
 ]

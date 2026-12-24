@@ -12,10 +12,12 @@ use super::{
 };
 use crate::collections::{into_item, MemberList};
 use crate::components::{BuilderLifecycleHook, ComponentCommands, LazyCommands};
-use crate::reactive::{mutation, mutation_or, MEMBERSHIP};
+use crate::reactive::{lifecycle, mutation, mutation_or, MEMBERSHIP};
+use crate::reconcile::{reconcile_collection, Callbacks};
 use crate::selection_inputs::membership_section;
 use crate::MessageStream;
 use crate::{TreeNode, TreeNodeRef};
+use std::hash::Hash;
 
 type ChildrenFactory<T> = Arc<dyn Fn() -> Vec<T> + Send + Sync>;
 
@@ -53,6 +55,8 @@ pub struct GroupVm<T: VmNode, D: Dispatcher = NullDispatcher> {
     /// The builder's children factory until its first construct attaches
     /// the population (spec/07 §3, ADR-0204).
     population: Arc<Mutex<Option<ChildrenFactory<T>>>>,
+    /// Set while a reconcile runs (spec/06 §4.5 rule 2).
+    reconciling: Arc<AtomicBool>,
 }
 
 /// A group's construct: constructs the group and each member in order. It
@@ -98,6 +102,7 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
             move || table.strong_count() > 0 && ownership.is_alive()
         };
         let population = Arc::clone(&self.population);
+        let reconciling = Arc::clone(&self.reconciling);
         let auto_construct_on_add = Arc::clone(&self.auto_construct_on_add);
         let late_starts = self.late_starts.clone();
         let dispose_requested = Arc::clone(&self.dispose_requested);
@@ -122,6 +127,7 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
                 membership_transaction_active: Arc::clone(&membership_transaction_active),
                 membership_transaction_control: Arc::clone(&membership_transaction_control),
                 population: Arc::clone(&population),
+                reconciling: Arc::clone(&reconciling),
             };
             group.reconstruct()
         })
@@ -253,6 +259,7 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
             membership_transaction_active,
             membership_transaction_control,
             population,
+            reconciling: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -590,6 +597,61 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
                 );
             });
         });
+    }
+
+    /// Makes the children equal the snapshot `items`, matched by key (spec/06
+    /// §4.5, ADR-0451).
+    ///
+    /// A child whose key is missing from `items` is removed. A child whose key
+    /// is in `items` keeps its instance, moves to the place of its item, and
+    /// `update` receives both. `create` makes the child of a new key.
+    /// Everything runs in one batch, so this group publishes one `Reset` when
+    /// its members or their order changed, and nothing otherwise. After the batch,
+    /// each removed child is destructed when it is Constructed, and then
+    /// disposed.
+    ///
+    /// Every key is read once, before the first change. When `create`, `update`
+    /// or a change of the group fails, the call stops there and keeps the
+    /// changes that it made. It publishes them, disposes the removed children,
+    /// and then returns that failure. A child that `create` returned and the
+    /// group refused stays the caller's. A panic in a callback resumes after
+    /// the same steps.
+    ///
+    /// # Errors
+    ///
+    /// Before any change: [`VmxError::Disposed`] when the group is disposed,
+    /// [`VmxError::OwnershipTransactionInProgress`] when a reconcile of it
+    /// already runs, and [`VmxError::InvalidArgument`] when two items or two
+    /// children have one key. Later, `Disposed` when a callback disposed the
+    /// group, and `OwnershipTransactionInProgress` when something else changed
+    /// its children during the call.
+    pub fn reconcile<I, K>(
+        &self,
+        items: &[I],
+        item_key: impl Fn(&I) -> K,
+        child_key: impl Fn(&T) -> K,
+        create: impl FnMut(&I) -> VmxResult<T>,
+        update: impl FnMut(&T, &I) -> VmxResult<()>,
+    ) -> VmxResult<()>
+    where
+        K: Eq + Hash,
+    {
+        // R5.7: refused inside an evaluation frame, else untracked. Each change of the children
+        // is a library mutation of its own open batch (R15.2).
+        lifecycle("GroupVm::reconcile()", || {
+            reconcile_collection(
+                self,
+                &self.reconciling,
+                || self.status(),
+                items,
+                Callbacks {
+                    item_key,
+                    child_key,
+                    create,
+                    update,
+                },
+            )
+        })
     }
 
     /// Test-only seam: runs `probe` after each construct walk's last late

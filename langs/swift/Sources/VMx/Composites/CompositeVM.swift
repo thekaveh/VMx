@@ -326,6 +326,12 @@ open class CompositeVM<Child: ComponentVMBase>:
         _tracked("count", membershipGate.withLock { children[index] })
     }
 
+    /// `at(_:)` that returns `nil` outside the bounds: the reconcile helper
+    /// reads it while another thread can change the children.
+    func _childIfPresent(at index: Int) -> Child? {
+        membershipGate.withLock { children.indices.contains(index) ? children[index] : nil }
+    }
+
     public func makeIterator() -> AnyIterator<Child> {
         var iterator = snapshot().makeIterator()
         return AnyIterator { iterator.next() }

@@ -109,6 +109,8 @@ remove, indexed remove, replace, clear, atomic move, count, indexed and iterable
 reads, collection-change observation, and batch updates. Its idiomatic names
 are `IVmCollection<VM>` (C# / TypeScript), `VmCollectionProto[VM]` (Python),
 `VMCollection` (Swift), and `VmCollection<T>` (Rust).
+The keyed reconcile helper of chapter 06 §4.5 works on this capability
+(ADR-0451).
 
 Selection is intentionally layered as a second capability:
 `ISelectableVmCollection<VM>` / `SelectableVmCollectionProto` /
