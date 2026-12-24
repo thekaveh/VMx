@@ -141,7 +141,14 @@ const FAMILIES: Readonly<Record<string, () => Family>> = {
   TokenPagedComposition: () => {
     const pages = new TokenPagedComposition<string, number>(() => Promise.resolve({ items: [], nextToken: null }));
     const completed = completions(pages.propertyChanged);
-    return { state: () => String(completed.count), mutations: { dispose: () => pages.dispose() } };
+    return {
+      state: () => [pages.items.join(), pages.currentToken, pages.hasMore, completed.count].join("|"),
+      mutations: {
+        restore: () => pages.restore(["z"], 9),
+        reset: () => pages.reset(),
+        dispose: () => pages.dispose(),
+      },
+    };
   },
   ServicedObservableCollection: () => {
     const list = new ServicedObservableCollection<string>();

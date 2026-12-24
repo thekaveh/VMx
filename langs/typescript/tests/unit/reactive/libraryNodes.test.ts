@@ -1032,6 +1032,28 @@ describe("TokenPagedComposition (R15.1, R15.2)", () => {
     await resolve({ items: ["b"], nextToken: null });
     expect(log).toEqual(["items", "currentToken", "hasMore", "other"]);
   });
+
+  it("R15.2 restore and reset are each one publication, and their observers read the committed state", () => {
+    const s = services();
+    const { pages } = tokenPager();
+    const all = watch(s, () => [text(pages.items), pages.currentToken, pages.hasMore].join("|"));
+    expect(all.vm.value).toBe("||true");
+    const seen: unknown[] = [];
+    pages.collectionChanged.subscribe(() => seen.push(all.vm.value));
+    pages.propertyChanged.subscribe(() => seen.push(all.vm.value));
+
+    pages.restore(["a", "b"], 1);
+    expect(all.announced.splice(0)).toEqual(["a,b|1|true"]);
+    expect(seen.splice(0)).toEqual(Array(4).fill("a,b|1|true"));
+
+    pages.reset();
+    expect(all.announced.splice(0)).toEqual(["||true"]);
+    expect(seen.splice(0)).toEqual(Array(4).fill("||true"));
+
+    pages.restore([], null);
+    expect(all.announced).toEqual(["||false"]);
+    expect(seen).toEqual(Array(3).fill("||false"));
+  });
 });
 
 /** A command whose task waits for `finish`. */

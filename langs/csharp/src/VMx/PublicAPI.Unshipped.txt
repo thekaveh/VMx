@@ -49,6 +49,8 @@ VMx.Collections.PagedComposition<TVM>.MoveToLastPageCommand.get -> VMx.Commands.
 VMx.Collections.PagedComposition<TVM>.MoveToNextPageCommand.get -> VMx.Commands.RelayCommand!
 VMx.Collections.PagedComposition<TVM>.MoveToPreviousPageCommand.get -> VMx.Commands.RelayCommand!
 VMx.Collections.PagedComposition<TVM>.Refresh() -> void
+VMx.Collections.TokenPagedComposition<TVM, TToken>.Reset() -> void
+VMx.Collections.TokenPagedComposition<TVM, TToken>.Restore(System.Collections.Generic.IEnumerable<TVM>! items, TToken? nextToken) -> void
 VMx.Collections.ChangeSet<TKey>
 VMx.Collections.ChangeSet<TKey>.ChangeSet() -> void
 VMx.Collections.ChangeSet<TKey>.Count.get -> int

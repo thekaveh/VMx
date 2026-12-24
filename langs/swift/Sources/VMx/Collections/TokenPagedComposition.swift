@@ -111,6 +111,52 @@ public final class TokenPagedComposition<TVM, TToken> {
         propertyChangedSubject.eraseToAnyPublisher()
     }
 
+    /// Replaces `items` with the given items and `currentToken` with `nextToken`. It fetches
+    /// nothing. The composition then counts as loaded, so `hasMore` tells whether `nextToken`
+    /// is a token. A load or refresh in flight is superseded: its page is not committed. The
+    /// items are not auto-constructed. With `cleanupItem`, the composition owns each given item
+    /// as it owns a fetched one, so do not pass an item that it still holds. After `dispose()`
+    /// nothing changes and the given items are only released (spec 21 §6.2, ADR-0454). Inside
+    /// an evaluation frame it traps (R5.7).
+    public func restore(_ items: [TVM], nextToken: TToken?) {
+        ReactiveLibrary.trapping("restore(_:nextToken:)", .publication) {
+            replace(with: items, nextToken: nextToken, loaded: true)
+        }
+    }
+
+    /// Returns to the never-loaded state: no items, no token, and `hasMore` is true. It fetches
+    /// nothing, and it supersedes a load or refresh in flight as `restore` does. After
+    /// `dispose()` it does nothing (spec 21 §6.2, ADR-0454). Inside an evaluation frame it traps
+    /// (R5.7).
+    public func reset() {
+        ReactiveLibrary.trapping("reset()", .publication) {
+            replace(with: [], nextToken: nil, loaded: false)
+        }
+    }
+
+    /// The commit of `restore` and `reset`. The operation start and the state change are one
+    /// step on the state queue, so no other operation comes between them.
+    private func replace(with items: [TVM], nextToken: TToken?, loaded: Bool) {
+        // Replaced items and token are released after the state queue returns, as in `refresh`.
+        let commit = stateQueue.sync { () -> (committed: Bool, items: [TVM], token: TToken?) in
+            guard !disposed else { return (false, [], nil) }
+            operationGeneration += 1
+            let displaced = (_items, _currentToken)
+            _items = items
+            _currentToken = nextToken
+            loadedOnce = loaded
+            return (true, displaced.0, displaced.1)
+        }
+        withExtendedLifetime(commit) {}
+        guard commit.committed else {
+            // The composition holds none of the given items, so it releases them (ADR-0454).
+            releaseItems(items)
+            return
+        }
+        // An accumulator that was empty and stays empty is not mutated (ADR-0287).
+        publish(reset: !commit.items.isEmpty || !items.isEmpty, releasing: commit.items)
+    }
+
     private func loadMore() async throws {
         // A refresh or another load can commit a terminal token after this
         // command was admitted. Such a load is not an operation start: it
@@ -158,7 +204,7 @@ public final class TokenPagedComposition<TVM, TToken> {
         }
         // An empty page does not mutate the accumulator: no collection event,
         // only the property notifications (spec 21 §6.2, ADR-0287).
-        publishLoad(reset: !page.0.isEmpty)
+        publish(reset: !page.0.isEmpty)
     }
 
     private func refresh() async throws {
@@ -217,18 +263,18 @@ public final class TokenPagedComposition<TVM, TToken> {
         if retain {
             // The fetched page is not committed: its items are released after the
             // notification steps (ADR-0301).
-            publishLoad(reset: false, releasing: page.0)
+            publish(reset: false, releasing: page.0)
         } else {
             // The displaced items are released after the notification steps, so the
             // collection no longer exposes them when the callback runs (ADR-0301).
-            publishLoad(reset: true, releasing: commit.items)
+            publish(reset: true, releasing: commit.items)
         }
     }
 
-    /// The publication of a committed load, one library mutation (R15.2): the
+    /// The publication of a committed operation, one library mutation (R15.2): the
     /// native nodes commit before the notifications, and `released` is
     /// released after them.
-    private func publishLoad(reset: Bool, releasing released: [TVM] = []) {
+    private func publish(reset: Bool, releasing released: [TVM] = []) {
         ReactiveLibrary.run(.publication) {
             _commitNative(["items", "currentToken", "hasMore"])
             if reset {

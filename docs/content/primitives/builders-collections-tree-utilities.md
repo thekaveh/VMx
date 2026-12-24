@@ -133,6 +133,17 @@ The main operational rules:
   replacing refresh and after `dispose()` (ADR-0273)
 - with the optional `cleanupItem`, the pager hands each item it displaces, drops
   uncommitted or holds at disposal back to the caller, once (ADR-0301)
+- `restore(items, nextToken)` installs a saved prefix without a fetch, and
+  `reset()` returns to the never-loaded state; both supersede a load or refresh
+  in flight (ADR-0454). With `cleanupItem`, do not restore an item that the pager
+  still holds or has released
+- a superseded run is not cancelled, so its command admits no new run until the
+  fetch ends. To show the first page at once after `reset()`, run the refresh
+  command
+- `restore` and `reset` are not commands, so they start no loading indicator. A
+  view that derives a loading flag and the last error from the two commands clears
+  that error before the call, and ignores an error of a run that started before the
+  call. The flag stays on until that run ends
 - tree utilities are pure reads; they do not trigger lifecycle transitions
 
 Batch handles, paging helpers, disposable collections, and frozen projections

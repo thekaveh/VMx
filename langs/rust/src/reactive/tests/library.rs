@@ -308,6 +308,18 @@ fn a_load_re_evaluates_a_computed_over_the_token_pager_getters() {
     pages.load_more(|_| Ok((Vec::new(), None))).unwrap();
     assert_once(&watch, &names, "an empty page");
     assert_eq!(items.runs(), 0, "an empty page changes no item");
+    pages.restore(vec![3], Some(4));
+    assert_once(&watch, &names, "restore");
+    assert_eq!(watch.c.get(), (vec![3], Some(4), true));
+    assert_eq!(items.runs(), 1);
+    pages.reset();
+    assert_once(&watch, &names, "reset");
+    assert_eq!(watch.c.get(), (Vec::new(), None, true));
+    assert_eq!(items.runs(), 1);
+    pages.restore(Vec::new(), None);
+    assert_once(&watch, &names, "a restore of no items");
+    assert_eq!(watch.c.get(), (Vec::new(), None, false));
+    assert_eq!(items.runs(), 0, "no item changed");
 }
 
 #[test]

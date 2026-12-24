@@ -1388,3 +1388,5 @@ v3.30.0 also adds a keyed reconcile helper for the shared VM collection capabili
 v3.30.0 also adds `KeyedCompositeVM`, a composite that opens one child per key and ends or keeps the previous one (chapter 06 §10, ADR-0452, #618, `KEYED-001`..`KEYED-005`).
 
 v3.30.0 also records that VMx ships no choice modal type: an N-way choice is a `ModalVM<T>` whose result is the chosen value, plus one select command (ADR-0453, #619). No conformance ID is added.
+
+v3.30.0 also adds `Restore(items, nextToken)` and `Reset()` to `TokenPagedComposition`: the first installs saved items and their token without a fetch, and the second returns to the never-loaded state. Both supersede a load or refresh in flight (ADR-0454, #1624, `COL-099`, `COL-100`, `COL-101`).

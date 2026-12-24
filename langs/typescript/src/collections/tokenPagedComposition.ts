@@ -97,6 +97,26 @@ export class TokenPagedComposition<TVM, TToken> {
     return this.#refreshCommand;
   }
 
+  /**
+   * Replaces the accumulator with a copy of `items` and the token with `nextToken`. It fetches nothing. The pager then
+   * counts as loaded, so `hasMore` tells whether `nextToken` is a token. A load or refresh in flight is superseded: its
+   * page is not committed. The items are not auto-constructed. With `cleanupItem`, the pager owns each given item as it
+   * owns a fetched one, so do not pass an item that it still holds. After `dispose()` nothing changes and the given
+   * items are only released (spec 21 §6.2, ADR-0454).
+   */
+  restore(items: Iterable<TVM>, nextToken: TToken | null): void {
+    // An iterable that throws changes nothing: the copy comes first.
+    operate("restore()", this, (pager) => { pager.#replace([...items], nextToken, true); });
+  }
+
+  /**
+   * Returns to the never-loaded state: no items, no token, and `hasMore` is true. It fetches nothing, and it supersedes
+   * a load or refresh in flight as `restore` does. After `dispose()` it does nothing (spec 21 §6.2, ADR-0454).
+   */
+  reset(): void {
+    operate("reset()", this, (pager) => { pager.#replace([], null, false); });
+  }
+
   get collectionChanged(): Observable<CollectionChangedEvent> {
     return this.#collectionChanged.asObservable();
   }
@@ -165,6 +185,25 @@ export class TokenPagedComposition<TVM, TToken> {
     }
   }
 
+  /** The commit of `restore` and `reset`, one operation start. `items` is the pager's own copy. */
+  #replace(items: TVM[], nextToken: TToken | null, loaded: boolean): void {
+    // Released at the end: the displaced accumulator, or the given items when the pager is
+    // disposed and holds none of them (ADR-0454).
+    let released: readonly TVM[] = items;
+    try {
+      if (this.#disposed) return;
+      this.#operationGeneration++;
+      released = this.#items;
+      this.#items = items;
+      this.#currentToken = nextToken;
+      this.#loadedOnce = loaded;
+      // An accumulator that was empty and stays empty is not mutated (ADR-0287).
+      operate(null, this, Self.#publish, released.length > 0 || items.length > 0);
+    } finally {
+      this.#releaseItems(released);
+    }
+  }
+
   #isOperationCurrent(generation: number): boolean {
     return !this.#disposed && generation === this.#operationGeneration;
   }
@@ -200,7 +239,7 @@ export class TokenPagedComposition<TVM, TToken> {
     }
   }
 
-  /** Publishes a committed page; the collection event comes first when the items changed. */
+  /** Publishes a committed operation; the collection event comes first when the items changed. */
   static #publish<V, T>(this: void, pager: TokenPagedComposition<V, T>, itemsChanged: boolean): void {
     // R15.2: the native nodes commit before the first delivery.
     nativeTracking?.commit(pager, PROPERTIES);

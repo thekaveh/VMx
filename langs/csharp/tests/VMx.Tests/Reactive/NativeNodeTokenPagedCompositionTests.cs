@@ -68,6 +68,27 @@ public sealed class NativeNodeTokenPagedCompositionTests : NativeTrackingTests
     }
 
     [Fact]
+    public void Restore_And_Reset_Are_Each_Announced_Once_And_Read_Fresh()
+    {
+        // R15.1, R15.2.
+        var pages = Pager();
+        Watch<string>? all = null;
+        var seen = new List<string>();
+        pages.CollectionChanged += (_, _) => seen.Add(all!.Value);
+        pages.PropertyChanged += (_, _) => seen.Add(all!.Value);
+        all = new Watch<string>(new MessageHub(), () => $"{string.Join(",", pages.Items)}|{pages.CurrentToken}|{pages.HasMore}");
+
+        pages.Restore(["a", "b"], "1");
+        seen.Take().Should().Equal(Enumerable.Repeat("a,b|1|True", 4));
+        pages.Reset();
+        seen.Take().Should().Equal(Enumerable.Repeat("||True", 4));
+        pages.Restore([], null);
+        seen.Take().Should().Equal(Enumerable.Repeat("||False", 3));
+
+        all.Announced.Should().Equal("a,b|1|True", "||True", "||False");
+    }
+
+    [Fact]
     public void A_Disposed_Pager_Keeps_No_Node()
     {
         // R15.1.

@@ -897,6 +897,8 @@ declare class TokenPagedComposition<TVM, TToken> {
     get hasMore(): boolean;
     get loadMoreCommand(): AsyncRelayCommand;
     get refreshCommand(): AsyncRelayCommand;
+    restore(items: Iterable<TVM>, nextToken: TToken | null): void;
+    reset(): void;
     get collectionChanged(): Observable<CollectionChangedEvent>;
     get propertyChanged(): Observable<string>;
     dispose(): void;

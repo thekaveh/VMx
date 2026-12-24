@@ -372,6 +372,18 @@ final class ReactiveObjectNodeTests: ReactiveNativeTestCase {
                 "reset fresh=[1, 2]", "items", "currentToken", "hasMore", "w.items", "w.token",
                 "w.more",
             ])
+
+        paged.restore([7], nextToken: nil)
+        XCTAssertEqual(
+            log.take(),
+            [
+                "reset fresh=[7]", "items", "currentToken", "hasMore", "w.items", "w.token",
+                "w.more",
+            ])
+        paged.reset()
+        XCTAssertEqual(
+            log.take(),
+            ["reset fresh=[]", "items", "currentToken", "hasMore", "w.items", "w.more"])
         paged.dispose()
     }
 

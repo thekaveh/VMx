@@ -1224,6 +1224,8 @@ module vmx
     property on_collection_changed [get] -> rx.Observable[CollectionChangedEvent]
     property on_property_changed [get] -> rx.Observable[str]
     property refresh_command [get] -> AsyncRelayCommand
+    def reset(self) -> 'None'
+    def restore(self, items: 'Iterable[TVM]', next_token: 'TToken | None') -> 'None'
   class TransactionalMessageHubProto(vmx.services.message_hub.MessageHubProto[-TMessage], typing.Protocol[-TMessage])
     def batch(self) -> 'AbstractContextManager[None]'
   class TreeSelection(typing.Generic[~TVM])
