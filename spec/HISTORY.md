@@ -1386,3 +1386,5 @@ v3.30.0 also adds `Values` to `DerivedProperty`, which replays the current value
 v3.30.0 also adds a keyed reconcile helper for the shared VM collection capability: it applies a snapshot of items to a composite or a group by key, in one batch, and disposes the children that it removed (chapter 06 §4.5, ADR-0451, #578, `COMP-067`..`COMP-069`).
 
 v3.30.0 also adds `KeyedCompositeVM`, a composite that opens one child per key and ends or keeps the previous one (chapter 06 §10, ADR-0452, #618, `KEYED-001`..`KEYED-005`).
+
+v3.30.0 also records that VMx ships no choice modal type: an N-way choice is a `ModalVM<T>` whose result is the chosen value, plus one select command (ADR-0453, #619). No conformance ID is added.

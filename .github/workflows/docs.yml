@@ -106,6 +106,7 @@ on:
       - "langs/typescript/tests/unit/discriminatorFramesRecipe.test.ts"
       - "langs/typescript/tests/unit/builderRecipe.test.ts"
       - "langs/typescript/tests/unit/derivedPropertyRecipe.test.ts"
+      - "langs/typescript/tests/unit/choiceModalRecipe.test.ts"
       - "langs/typescript/tests/unit/coalescingHostRefreshRecipe.test.ts"
       - "langs/typescript/tests/unit/componentAuthoringRecipes.test.ts"
       - "langs/typescript/tests/unit/compositeRestoreRecipe.test.ts"
