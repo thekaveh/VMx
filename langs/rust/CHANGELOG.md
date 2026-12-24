@@ -102,6 +102,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
 
+- `HIER-053` and `ARES-022` conformance tests: a `HierarchicalVm` node and an `AsyncResourceVm` report `ViewModelType::Component` (ADR-0465, #1654). No source change: Rust already reported it.
+
 - `ARES-021` conformance test: a `reset` whose cleanup callback starts a load publishes one `state` change, the load's own (ADR-0410, #2747). No source change: Rust already published only while the reset was the latest change.
 
 - `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).

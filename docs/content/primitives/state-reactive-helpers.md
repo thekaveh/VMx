@@ -18,6 +18,10 @@ The main helpers in this area are:
 - `FormVM<TM>` for snapshot/revert/approve flows
 - `AsyncResourceVM<T>` for cancellable Idle/Loading/Ready/Error acquisition
 
+`DiscriminatorVM` and `FormVM` are coordinators with their own pages under
+[Specialized ViewModels & Coordinators](viewmodel-families/specialized/index.md).
+This page covers how they compose with the other helpers.
+
 Most of these primitives are composed inside a larger VM. `AsyncResourceVM`
 is itself a component VM and may be the outer binding boundary for one remote
 or otherwise expensive value.

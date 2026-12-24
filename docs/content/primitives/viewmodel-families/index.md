@@ -33,12 +33,24 @@ The family map is the quickest ownership comparison:
 | [Hierarchical](hierarchical-family.md)               | Recursive tree                        | No (consumer owns child lifetimes) | Consumer-defined (`TreeSelection`) | Recursive homogeneous      |
 | [Forwarding & Wrapper](forwarding-wrapper-family.md) | Instrumentation or selective override | Wraps inner VM                     | Inherited                          | Same as wrapped VM         |
 
+`ReadonlyComponentVM` belongs to the Component family, and
+`FilteredCompositeVM` is a view over a composite. `AsyncResourceVM` is a
+component VM documented with the
+[State & Reactive Helpers](../state-reactive-helpers.md). `FormVM`,
+`DiscriminatorVM`, `ModalVM`, `NotificationVM` and `ConfirmationVM` are not tree
+nodes. They are documented with the
+[Specialized ViewModels & Coordinators](specialized/index.md).
+
 ## 6.2.1.3. Lifecycle And Messaging
 
 - Use the smallest primitive that matches the ownership model.
 - Compose the shipped VM types where they fit. To add domain state or
   properties to a leaf, derive from the component base, not from a sealed
   concrete leaf such as C# `ComponentVM`.
+- `Type` only describes a VM's kind. The C# and Swift component bases report
+  `Component`, and so do Python `ComponentVM` and `ComponentVMOf`, so a leaf
+  needs no `Type` member. A TypeScript `ComponentVMBase` subclass declares the
+  `type` getter until TypeScript 4.0.
 - Reach for specialized helpers only when the workflow itself is the primitive,
   not just a property on a leaf or container.
 

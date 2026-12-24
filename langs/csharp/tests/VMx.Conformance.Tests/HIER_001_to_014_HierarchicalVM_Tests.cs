@@ -47,6 +47,10 @@ public class HIER_001_to_014_HierarchicalVM_Tests
         { }
     }
 
+    /// <summary>Declares no Type, so it reports the default of the component base (ADR-0465).</summary>
+    private sealed class PlainNode(MyModel model)
+        : HierarchicalVM<MyModel, PlainNode>(model, _ => [], new TestHub(), new TestDispatcher());
+
     private static MyNode LeafNode(
         string? name = null,
         TestHub? hub = null,
@@ -79,6 +83,21 @@ public class HIER_001_to_014_HierarchicalVM_Tests
         node.Should().NotBeNull();
         node.IsRoot.Should().BeTrue();
         node.Depth.Should().Be(0);
+    }
+
+    // ── HIER-053 ──────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// HIER-053: A node whose class declares no Type reports Component.
+    /// </summary>
+    [Fact]
+    [Trait("Conformance", "HIER-053")]
+    public void HIER_053_Node_Reports_The_Component_Type()
+    {
+        var node = new PlainNode(new MyModel());
+
+        node.Type.Should().Be(ViewModelType.Component);
+        ((IComponentVM)node).Type.Should().Be(ViewModelType.Component);
     }
 
     // ── HIER-002 ──────────────────────────────────────────────────────────────
