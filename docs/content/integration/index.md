@@ -98,6 +98,34 @@ discovery and dynamic fan-in, use `AggregateChangeStream` (ADR-0098).
 For a game's per-tick view layer with thousands of entities, see
 [A Game View Layer On VMx](game-view-layer.md).
 
+### 9.1.3.1. 3D Scenes And Renderers
+
+VMx ships no 3D scene package
+([ADR-0459](../../../spec/ADRs/0459-no-3d-scene-package.md)). A 3D host builds
+its scene view-models from the shipped primitives and keeps this boundary:
+
+- **View-models hold authored and chosen state:** keys, names, kinds, parents
+  and sibling order, local transforms, the visible, locked and selectable
+  flags, asset keys, the selection and the active tool.
+- **The renderer holds what it can compute again:** world transforms, bounds,
+  culling, evaluated geometry and loaded GPU resources.
+- **Per-frame data stays in the host.** Pointer rays, hover candidates,
+  interpolated transforms and camera motion never go through the hub. A
+  renderer reads view-model state only after the update that changed it has
+  returned.
+- **Host answers arrive as plain data.** A pick result reaches a view-model as
+  an entity key, or none, through an ordinary command. A measured viewport size
+  arrives as a number. Never pass a renderer object. A key can be stale, so
+  ignore one that the view-model no longer holds.
+- **Removing a node.** A hierarchy node does not own its children (spec 18 §3).
+  Detach it with `removeChild`, then dispose it and its descendants with
+  [Disposing A Subtree](../primitives/viewmodel-families/hierarchical-family.md#6274-disposing-a-subtree).
+
+When a view-model asks the host for a pick, make the host's answer the loader
+of an `AsyncResourceVM` and call `refresh()` for each pick. `load()` starts only
+the first one. `refresh()` starts from any state, and a late answer to an older
+pick changes nothing (spec 23 §6).
+
 ## 9.1.4. Republished Models Keep Their Reference
 
 `republishModel()` announces a model that was mutated in place. The announced
