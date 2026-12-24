@@ -213,6 +213,10 @@ successful use by two independent consumers, a native Swift factory without
 TypeScript assumptions, and a maintained domain-type mapping that makes
 generation safer than manual implementation.
 
+The flagship scenario files (§10.4) are a separate format, internal to the
+examples. They are not consumer suites, and the flagships do
+not count as independent consumers for this gate (ADR-0442).
+
 ## 10.6. Test Marker Grammar
 
 The coverage checker recognizes one intentional marker form per flavor:
