@@ -1400,3 +1400,5 @@ v3.30.0 also makes the child rule of the tree walks a public accessor, which lis
 v3.30.0 also states that `ViewModelType` only describes a view-model's kind. A view-model that is not a read-only component, aggregate, group or composite reports `Component`, including a `HierarchicalVM` node and an `AsyncResourceVM`, and `FormVM` is not a component (chapter 01 §1 and §1.3, ADR-0465, #1654, `HIER-053`, `ARES-022`). The C# component base now supplies `Component`; no other flavor changes its library.
 
 v3.30.0 also records that VMx ships no dense numeric column or entity table; a checked TypeScript recipe keeps large entity sets in an application store with a `ChangeSet` (ADR-0457, #1660). No conformance ID is added.
+
+v3.30.0 also records that `@thekaveh/vmx-react` ships no modal host; the React guide states when a host queues dialog requests and when it stacks them, and shows a checked stack on `ModalVM.dismissed` (ADR-0458, #1665). No conformance ID is added.
