@@ -1390,3 +1390,5 @@ v3.30.0 also adds `KeyedCompositeVM`, a composite that opens one child per key a
 v3.30.0 also records that VMx ships no choice modal type: an N-way choice is a `ModalVM<T>` whose result is the chosen value, plus one select command (ADR-0453, #619). No conformance ID is added.
 
 v3.30.0 also adds `Restore(items, nextToken)` and `Reset()` to `TokenPagedComposition`: the first installs saved items and their token without a fetch, and the second returns to the never-loaded state. Both supersede a load or refresh in flight (ADR-0454, #1624, `COL-099`, `COL-100`, `COL-101`).
+
+v3.30.0 also records the rejection of a token-pager status and error; the docs show a command-based recipe instead (ADR-0455, #1626). No conformance ID is added.

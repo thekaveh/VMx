@@ -140,10 +140,9 @@ The main operational rules:
 - a superseded run is not cancelled, so its command admits no new run until the
   fetch ends. To show the first page at once after `reset()`, run the refresh
   command
-- `restore` and `reset` are not commands, so they start no loading indicator. A
-  view that derives a loading flag and the last error from the two commands clears
-  that error before the call, and ignores an error of a run that started before the
-  call. The flag stays on until that run ends
+- `restore` and `reset` are not commands, so they start no loading indicator and
+  clear no error. The recipe in [Token-Paged Fetch Failures](#6711-token-paged-fetch-failures) shows what a view does
+  before such a call
 - tree utilities are pure reads; they do not trigger lifecycle transitions
 
 Batch handles, paging helpers, disposable collections, and frozen projections
@@ -584,10 +583,87 @@ pager.refreshCommand.errors.subscribe(notify);
 ```
 
 An awaited `executeAsync()` rejects instead. A failed operation still
-supersedes an older load or refresh that is in progress. Unlike
-`AsyncResourceVM`, the composition has no Error state to show. In Rust the
-fetch function returns `VmxResult`; an `Err` takes the same route, and `refresh()`
-and `load_next()` return it.
+supersedes an older load or refresh that is in progress.
+
+The composition keeps no status or error of its own
+([ADR-0455](../../../spec/ADRs/0455-token-paged-status-rejected.md)). To show a
+loading indicator and the last failure, derive both from the two commands. Here
+`changed()` tells the view to read the two values again:
+
+<!-- checked-snippet: langs/typescript/tests/unit/asyncResourceRecipes.test.ts#token-paged-status -->
+
+```typescript
+let loading = false;
+let lastError: unknown = null;
+const running = new Set<AsyncRelayCommand>();
+let latest: AsyncRelayCommand | null = null; // the command that started last
+
+for (const command of [pager.refreshCommand, pager.loadMoreCommand]) {
+  const update = (executing: boolean): void => {
+    if (executing && !running.has(command)) {
+      running.add(command);
+      latest = command; // this start supersedes a run of the other command
+      lastError = null; // a new operation clears the old error
+    } else if (!executing) {
+      running.delete(command);
+    }
+    loading = running.size > 0;
+    changed();
+  };
+  command.canExecuteChanged.subscribe(() => update(command.isExecuting));
+  command.errors.subscribe({
+    next: (error) => {
+      // Skip the error of an older run: a later one has started since.
+      if (command !== latest || command.isExecuting) return;
+      lastError = error;
+      changed();
+    },
+    // A disposal does not report the end of a run, so end it here.
+    complete: () => update(false),
+  });
+}
+
+/** Call this before `pager.restore()` or `pager.reset()`: they are not commands. */
+const clearStatus = (): void => {
+  latest = null; // the run that the call supersedes can still fail
+  lastError = null;
+  changed();
+};
+```
+
+- Run this code right after you build the pager. It must see each start before
+  another subscriber can start a command from `canExecuteChanged`.
+- `loading` stays true until both commands are idle, also when one operation
+  superseded the other.
+- A superseded operation changes nothing, but its failed fetch still reaches the
+  error stream. The recipe skips that error.
+- Without `clearStatus()`, a restored list keeps the old error, or shows the error
+  of the run that the call superseded. `loading` stays true until that run ends.
+- An awaited `executeAsync()` reports its failure to the caller, not to the
+  stream. Catch it there.
+- A cancelled operation ends without an error.
+- The disposal of the pager disposes both commands and ends these subscriptions.
+
+The other flavors use the same members of each command:
+
+| Flavor | In flight        | Change signal             | Failures         |
+| ------ | ---------------- | ------------------------- | ---------------- |
+| C#     | `IsExecuting`    | `CanExecuteChanged` event | `Errors`         |
+| Python | `is_executing`   | `can_execute_changed`     | `errors`         |
+| Swift  | `isExecuting`    | `canExecuteChanged`       | `errors`         |
+| Rust   | `is_executing()` | `can_execute_changed()`   | `error_stream()` |
+
+In C#, Swift and Rust these signals can arrive on another thread. Update the two
+values under a lock, and marshal only `changed()` to the view. In Swift and Rust,
+keep the returned subscriptions.
+
+A load that starts during a refresh supersedes it, and the refresh then ends
+without a change or an error. When a refresh must not be lost, block "Load more"
+while `refreshCommand.isExecuting` is true, as `GlobalSearchVM` in the flagship
+apps does.
+
+In Rust the fetch function returns `VmxResult`; an `Err` takes the same route,
+and `refresh()` and `load_next()` return it.
 
 ## 6.7.12. Overlapping Token Pages
 
