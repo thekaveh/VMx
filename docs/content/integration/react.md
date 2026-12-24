@@ -246,3 +246,18 @@ file picker, or notification from replacing the active request and leaving the
 first caller pending forever. See
 [`ReactDialogService.tsx`](../../../examples/typescript/react/notes-showcase/src/views/adapter/ReactDialogService.tsx)
 and its two-call settlement tests.
+
+## 9.8.8. Choose A Dispatcher
+
+Build the view-models of a browser React app on `RxDispatcher.default()`, the
+TypeScript default of spec chapter 11 §2. Its foreground is `queueScheduler`:
+foreground work runs inline on the browser's single JavaScript thread, so the
+app needs no foreground adapter. Its background is `asyncScheduler`: a
+view-model built with background construction runs its construct and destruct
+work on a later macrotask, so the browser can paint in between.
+
+`RxDispatcher.immediate()` differs only in that background work also runs
+inline. Use it in unit tests that must observe the result synchronously. A
+microtask foreground (`asapScheduler`) is not recommended: it moves each
+foreground delivery, such as a composite's selection, after the event handler
+that caused it. With any dispatcher, do not change view-models during a render.

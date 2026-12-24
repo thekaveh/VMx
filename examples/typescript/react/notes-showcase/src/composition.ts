@@ -3,6 +3,7 @@
  * tests build the same graph (with zero repository delays) to drive the real
  * wiring, including the browser export path.
  */
+import { RxDispatcher } from "@thekaveh/vmx";
 import {
   InMemoryNoteRepository,
   type InMemoryRepositoryOptions,
@@ -25,6 +26,7 @@ export function createWorkspace(repositoryOptions: InMemoryRepositoryOptions = {
     .hint("Notes Workspace")
     .repository(repo)
     .dialogService(dialog)
+    .dispatcher(RxDispatcher.default())
     .build();
   return { workspace, dialog };
 }
