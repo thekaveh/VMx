@@ -1368,3 +1368,5 @@ v3.30.0 also records that VMx adds no active-path helper beside `TreeSelection`;
 v3.30.0 also records that the flagship scenario format stays separate from the consumer-conformance schema, and that the in-repository flagships are not independent consumers for ADR-0102 §2.4 (ADR-0442, #1717). No conformance ID is added.
 
 v3.30.0 also makes the filtered cursor policy `PreserveIfVisible` a deprecated alias of `Clear`, which it already matched in every flavor, and states that `SnapToFirst` selects the first visible item at each recompute while current is null (ADR-0443, #1764, `COMP-033`).
+
+v3.30.0 also makes each `FileFilter.extensions` element a wildcard pattern such as `*.png`, makes an empty list mean no restriction, and names the pick result a string (chapter 19 §2, ADR-0444, #1776). The Rust documentation and test now use the pattern form. No flavor changes its behavior, and no conformance ID is added.

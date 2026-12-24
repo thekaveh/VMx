@@ -417,6 +417,9 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - Every exported class has a doc comment, so editors show a description on hover (#1683).
 
+- Document that an empty `FileFilter` extension list means no restriction
+  (ADR-0444).
+
 ### Deprecated
 
 - The owning-parent members of `CompositeVMBase` (`owner`, `ownerParent`,

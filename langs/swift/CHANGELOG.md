@@ -479,6 +479,9 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `CompositeVM` and `GroupVM` find an added child's index from the end of the list, and a population finds each child at its append position, so adding `n` children costs `O(n)` instead of `O(n²)`. Each child is still reported at its list index (#2503, #2743).
 
+- Document that an empty `FileFilter` extension list means no restriction
+  (ADR-0444).
+
 ### Deprecated
 
 - `FormVMBuilder.withDefaultServices()` is deprecated; `build()` already defaults the hub to `NullMessageHub.INSTANCE` (ADR-0327, #1586). 5.0.0 removes it.

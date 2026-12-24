@@ -139,9 +139,10 @@ public sealed class AvaloniaDialogService : IDialogService
         return _notificationHub.Post(new Notification(type, message));
     }
 
-    private static IReadOnlyList<FilePickerFileType>? ToFileTypes(FileFilter? filter)
+    internal static IReadOnlyList<FilePickerFileType>? ToFileTypes(FileFilter? filter)
     {
-        if (filter is null) return null;
+        // An empty list means no restriction, as with no filter (spec/19 §2).
+        if (filter is null || filter.Extensions.Count == 0) return null;
         return new[]
         {
             new FilePickerFileType(filter.Description)

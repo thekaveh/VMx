@@ -15,7 +15,8 @@ public enum NotificationSeverity: Sendable {
 public struct FileFilter: Sendable, Equatable {
     /// Human-readable label, e.g. `"Image files"`.
     public let description: String
-    /// File extension patterns, e.g. `["*.png", "*.jpg"]`.
+    /// Wildcard patterns, `"*."` plus an extension, e.g. `["*.png", "*.tar.gz"]`.
+    /// An empty list means no restriction.
     public let extensions: [String]
 
     public init(description: String, extensions: [String]) {
