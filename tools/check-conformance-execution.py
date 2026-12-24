@@ -36,6 +36,11 @@ How cases map to IDs:
   source marker attaches to, found with the same marker rules as the coverage
   checker.
 
+A catalog entry can exempt a flavor from a clause with an ``> Exemptions:`` line
+(catalog section 2.1). The kinds are copied to the ``exemption`` field of the ID in
+the evidence, and the summary counts these IDs as ``exempt``. An exemption never
+changes a status.
+
 SwiftPM's xUnit report writes an ``XCTSkip`` test as a plain passing case, so
 the Swift check also scans the test sources. Every ``XCTSkip`` call outside a
 comment fails the gate. A call inside a marked test fails that ID, and a call
@@ -45,7 +50,8 @@ Exit codes:
     0  Every required ID has a passing execution.
     1  At least one required ID is failed, skipped, or missing.
     2  A report is unreadable, truncated, inconsistent, or records a collection
-       failure; or the catalog or test directory cannot be read.
+       failure; the catalog or test directory cannot be read; or the catalog has
+       a malformed exemption line.
 
 Usage:
     python3 tools/check-conformance-execution.py --flavor python \\
@@ -95,6 +101,7 @@ class Evidence:
     status: str = "missing"
     cases: list[dict[str, str]] = field(default_factory=list)
     frameworks: dict[str, str] = field(default_factory=dict)  # C# only: framework -> status
+    exemption: tuple[str, ...] = ()  # the catalog's exemption kinds for the flavor
 
 
 # ─── Report adapters ─────────────────────────────────────────────────────────
@@ -607,8 +614,12 @@ def check(
 ) -> int:
     try:
         required = cm.parse_catalog_ids(repo_root / CATALOG_REL)
+        exemptions = cm.parse_catalog_exemptions(repo_root / CATALOG_REL)
     except OSError as error:
         print(f"ERROR: cannot read the catalog: {error}", file=sys.stderr)
+        return 2
+    except ValueError as error:
+        print(f"ERROR: {error}", file=sys.stderr)
         return 2
     _, source = _FLAVORS[flavor]
     try:
@@ -631,13 +642,16 @@ def check(
 
     evidence = aggregate(required, cases, mapping, flavor, frameworks)
     source_problems = _apply_swift_skips(evidence, skips)
+    for ident, item in evidence.items():
+        item.exemption = exemptions.get(ident, {}).get(flavor, ())
+    exempt = sum(bool(item.exemption) for item in evidence.values())
     counts = {
         status: sum(item.status == status for item in evidence.values()) for status in _STATUSES
     }
     print(
         f"{flavor} executed conformance: {counts['passed']}/{len(required)} passed, "
-        f"{counts['failed']} failed, {counts['skipped']} skipped, {counts['missing']} missing "
-        f"({len(cases)} executed cases)"
+        f"{counts['failed']} failed, {counts['skipped']} skipped, {counts['missing']} missing, "
+        f"{exempt} exempt ({len(cases)} executed cases)"
     )
     if evidence_path is not None:
         evidence_path.write_text(
@@ -655,6 +669,7 @@ def check(
                             "status": item.status,
                             "frameworks": item.frameworks,
                             "cases": item.cases,
+                            **({"exemption": list(item.exemption)} if item.exemption else {}),
                         }
                         for ident, item in evidence.items()
                     },

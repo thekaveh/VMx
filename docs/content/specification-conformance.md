@@ -67,6 +67,10 @@ fallback, so a same-named test elsewhere is never credited. For each ID:
 - the ID is **skipped** if every case for it was skipped;
 - the ID is **missing** if no executed case carries it.
 
+An ID whose catalog entry has an `> Exemptions:` line for the flavor keeps its
+status, and its evidence cell also lists the exemption kinds (`exemption`). The
+summary line counts these IDs as `exempt`. Catalog §2.1 defines the kinds.
+
 C# applies these rules to each target framework of the conformance project, so
 an ID passes only when every framework passes it.
 
