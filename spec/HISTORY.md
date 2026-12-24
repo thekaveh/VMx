@@ -1354,3 +1354,5 @@ v3.30.0 also records that `HierarchicalVM` gets no keyed index or tree reconcile
 v3.30.0 also records that VMx ships no tree-inherited value helper; a node reads such a value through `Path`, as a checked TypeScript recipe shows (ADR-0435, #1659). No conformance ID is added.
 
 v3.30.0 also records that a browser React host builds its view-models on `RxDispatcher.default()` (ADR-0436, #1664). The React flagship and the TypeScript starters wire it, and the unwired flagship `ReactDispatcher` is removed. No conformance ID is added.
+
+v3.30.0 also records that VMx ships no Textual adapter package yet, and the Textual showcase adapter gains `BindingOwner`, a mixin that disposes a widget's bindings at unmount (ADR-0437, #1668). No conformance ID is added.

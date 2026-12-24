@@ -6,9 +6,9 @@ subscribes directly to ``value_changed`` (Phase 5.b binding-gap #3 fix), so
 status text updates as soon as the upstream VM emits.
 
 Subscription hygiene (subscription ownership): every ``bind_*`` returns a
-``Disposable`` that this widget collects into a ``CompositeDisposable`` and
-disposes from ``on_unmount`` so subscriptions don't outlive the widget and
-emit into a dead receiver.
+``Disposable`` that this widget collects into a ``CompositeDisposable``.
+``BindingOwner`` disposes it at unmount so subscriptions don't outlive the widget
+and emit into a dead receiver.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from textual.containers import Horizontal
 from textual.widgets import Static
 
 from notes_showcase.viewmodels.status_bar_vm import StatusBarVM
-from notes_showcase.views.adapter import bind_derived_property
+from notes_showcase.views.adapter import BindingOwner, bind_derived_property
 
 
 def _wire_bindings(view: StatusBarView) -> CompositeDisposable:
@@ -42,13 +42,12 @@ def _wire_bindings(view: StatusBarView) -> CompositeDisposable:
     )
 
 
-class StatusBarView(Horizontal):
+class StatusBarView(BindingOwner, Horizontal):
     """Three-slot status strip (note count / starred / editing)."""
 
     def __init__(self, vm: StatusBarVM) -> None:
         super().__init__(id="status_bar")
         self._vm = vm
-        self._disposables: CompositeDisposable = CompositeDisposable()
 
     def compose(self) -> ComposeResult:
         yield Static("", id="status_note_count")
@@ -58,7 +57,4 @@ class StatusBarView(Horizontal):
         yield Static("", id="status_editing")
 
     def on_mount(self) -> None:
-        self._disposables = _wire_bindings(self)
-
-    def on_unmount(self) -> None:
-        self._disposables.dispose()
+        self.hold(_wire_bindings(self))

@@ -12,12 +12,12 @@ Bindings (Phase 4.b adapter primitives only):
   ``on_list_view_selected`` (drives the right-pane editor binding).
 * Pagination buttons ↔ ``move_to_*_page_command`` via :func:`bind_command`.
 
-Widget-class discipline: ``compose()`` + ``on_mount()`` + ``on_unmount()``
-only; helper logic lives in module-level functions.
+Widget-class discipline: ``compose()`` + ``on_mount()`` only; helper logic
+lives in module-level functions.
 
 Subscription hygiene (subscription ownership): every ``bind_*`` returns a
-``Disposable`` that we collect into a ``CompositeDisposable`` and dispose
-in ``on_unmount`` so subscriptions don't outlive the widget.
+``Disposable`` that we collect into a ``CompositeDisposable``. ``BindingOwner``
+disposes it at unmount so subscriptions don't outlive the widget.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from textual.widgets import Button, Checkbox, Input, Label, ListItem, ListView, 
 from notes_showcase.viewmodels.note_vm import NoteVM
 from notes_showcase.viewmodels.notes_view_vm import NotesViewVM
 from notes_showcase.views.adapter import (
+    BindingOwner,
     bind_command,
     bind_derived_property,
     bind_property_two_way,
@@ -97,13 +98,12 @@ def _wire_bindings(view: NotesListView) -> CompositeDisposable:
     )
 
 
-class NotesListView(Vertical):
+class NotesListView(BindingOwner, Vertical):
     """Centre pane: search input, starred filter, paged list, pagination row."""
 
     def __init__(self, vm: NotesViewVM) -> None:
         super().__init__(id="notes_pane")
         self._vm = vm
-        self._disposables: CompositeDisposable = CompositeDisposable()
 
     def compose(self) -> ComposeResult:
         yield Static("Notes", classes="pane_title")
@@ -121,10 +121,7 @@ class NotesListView(Vertical):
         )
 
     def on_mount(self) -> None:
-        self._disposables = _wire_bindings(self)
+        self.hold(_wire_bindings(self))
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
         _forward_selection(self._vm, event)
-
-    def on_unmount(self) -> None:
-        self._disposables.dispose()
