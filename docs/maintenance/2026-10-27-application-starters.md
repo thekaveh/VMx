@@ -270,3 +270,30 @@ Reopen this decision when an issue, discussion or consumer report asks for a sta
 1. The channel.
 1. The new artifact and its release step.
 1. A CI check that the artifact's output equals the generator output for the same version.
+
+## 1.16. Starter shapes and editor snippets
+
+Date: 2026-12-23. Issue: #1898.
+
+Every channel keeps one application: the notes list, with `ComponentVMOf` leaves in a `CompositeVM` and one save command. The generator gets no `--shape` option for other view-model families. VMx ships no editor snippets: no `.code-snippets` file, no editor extension and no `dotnet new` item template.
+
+The reasons:
+
+1. The need in §1.13 is proof that a fresh external project can run a published package. One application per channel gives it, and a second one adds no proof about the package.
+1. Four more shapes (shell, resource, form and tree) on four channels add up to 16 templates to the upkeep that the stop condition in §1.12 counts, before the four starters of today have shown use.
+1. The docs already teach each family. "Choosing A Type" has one decision tree and one comparison table, and `make docs-check` compares the examples of the family pages with tested sources. Editor snippets would be a second copy that nothing checks.
+1. Issue searches for "starter" and "snippets" on 2026-12-03 found only issues that maintainers filed and no consumer request.
+
+The candidates considered and rejected:
+
+1. A `--shape` option with a pilot shape on `typescript-node`: more templates, allowlists and CI time with no recorded need.
+1. More shapes on every channel: up to 16 more templates.
+1. A VS Code `.code-snippets` file or extension: a new artifact for each editor, and CI checks none of them.
+1. A `dotnet new` item template: C# has no starter channel yet, and #1037 owns that work.
+
+Reopen this decision when both conditions are true:
+
+1. An issue, discussion or consumer report asks for a starter of another view-model family.
+1. The existing starter of that channel has passed two quarterly reviews of §1.12.
+
+The change that reopens it adds one shape on one channel first.

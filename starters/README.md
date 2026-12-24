@@ -23,6 +23,10 @@ C# and Rust have no starter yet. They are tracked in
 [#1037](https://github.com/thekaveh/VMx/issues/1037) and
 [#1038](https://github.com/thekaveh/VMx/issues/1038).
 
+Every channel generates the same notes application: `ComponentVMOf` leaves in a
+`CompositeVM` with one save command. To choose another view-model family, see
+[Choosing A Type](../docs/content/primitives/viewmodel-families/choosing-a-type.md).
+
 ## 2. Generate a starter
 
 Run this command from the root of a VMx checkout:
