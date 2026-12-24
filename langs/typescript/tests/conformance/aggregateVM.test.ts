@@ -613,3 +613,22 @@ describe("AGG-007", () => {
     expect(composite.snapshot()).toEqual([]);
   });
 });
+
+// A lazy slot factory runs on every construct, so a held child fails (ADR-0445).
+describe("held slot factory (#1904)", () => {
+  it("fails the second construct, keeps the slot and does not dispose the child", () => {
+    const hub = makeHub();
+    const child = makeChild(hub, "child");
+    const aggregate = AggregateVM1.builder<ComponentVM>()
+      .name("aggregate")
+      .services(hub, makeDispatcher())
+      .component1(() => child)
+      .build();
+    aggregate.construct();
+    aggregate.destruct();
+
+    expect(() => aggregate.construct()).toThrow(/already owned/);
+    expect(aggregate.component1).toBe(child);
+    expect(child.status).toBe(ConstructionStatus.Destructed);
+  });
+});

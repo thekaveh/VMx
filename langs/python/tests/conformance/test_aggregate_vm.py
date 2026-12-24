@@ -763,6 +763,28 @@ def test_aggregate_reconstruct_rejects_current_slot_without_disposing_it() -> No
     assert child._ownership_parent is not None
 
 
+def test_aggregate_held_slot_factory_fails_second_construct() -> None:
+    """A lazy slot factory runs on every construct, so a held child fails (#1904, ADR-0445)."""
+    hub = _hub()
+    dispatcher = _dispatcher()
+    child = _child(hub, dispatcher)
+    aggregate = (
+        AggregateVM1Builder[ComponentVM]()
+        .name("aggregate")
+        .services(hub, dispatcher)
+        .component_1(lambda: child)
+        .build()
+    )
+    aggregate.construct()
+    aggregate.destruct()
+
+    with pytest.raises(ValueError, match="already has a parent"):
+        aggregate.construct()
+
+    assert aggregate.component_1 is child
+    assert child.status is ConstructionStatus.DESTRUCTED
+
+
 def test_aggregate_rejects_forwarding_alias_of_owned_component() -> None:
     inner = ComponentVMBuilder().name("inner").with_null_services().build()
     composite = (

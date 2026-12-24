@@ -648,6 +648,25 @@ fn fixed_aggregate_reconstruct_rejects_its_current_slot_without_disposing_it() {
     assert_eq!(child.parent_id(), Some(aggregate.id()));
 }
 
+/// A lazy slot factory runs on every construct, so a held child fails (#1904, ADR-0445).
+#[test]
+fn held_lazy_slot_factory_fails_the_second_construct() {
+    let child = text("child");
+    let candidate = child.clone();
+    let aggregate = vmx::AggregateVm1::builder()
+        .name("aggregate")
+        .services(MessageHub::new(), NullDispatcher::new())
+        .component_1(move || candidate.clone())
+        .build()
+        .unwrap();
+    aggregate.construct().unwrap();
+    aggregate.destruct().unwrap();
+
+    assert_eq!(aggregate.construct(), Err(VmxError::InconsistentParent));
+    assert_eq!(aggregate.component_1(), Some(child.clone()));
+    assert_eq!(child.status(), ConstructionStatus::Destructed);
+}
+
 #[test]
 fn concurrent_fixed_aggregates_cannot_both_claim_one_child() {
     let (child, entered, release) = blocking_ownership_node();

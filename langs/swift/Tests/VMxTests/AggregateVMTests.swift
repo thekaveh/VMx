@@ -268,6 +268,26 @@ final class AggregateVMTests: XCTestCase {
         XCTAssertNotNil(child._ownershipParent)
     }
 
+    /// A lazy slot factory runs on every construct, so a held child fails (#1904, ADR-0445).
+    func testHeldSlotFactoryFailsTheSecondConstruct() throws {
+        let child = leaf("child")
+        let aggregate = try AggregateVM1<ComponentVM>.builder()
+            .name("aggregate").withNullServices().component1 { child }.build()
+        try aggregate.construct()
+        try aggregate.destruct()
+
+        XCTAssertThrowsError(try aggregate.construct()) { error in
+            guard let ownershipError = error as? ContainerOwnershipError,
+                case .inconsistentParent = ownershipError
+            else {
+                return XCTFail("expected inconsistentParent, got \(error)")
+            }
+        }
+        XCTAssertTrue(aggregate.component1 === child)
+        XCTAssertEqual(child.status, .destructed)
+        XCTAssertNotNil(child._ownershipParent)
+    }
+
     func testForwardingAliasesOfOneCanonicalComponentAreRejected() throws {
         // ForwardingComponentVM wraps ComponentVMOf<Model>; the canonical it
         // aliases must be a modeled component, not an untyped ComponentVM leaf.
