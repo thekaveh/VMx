@@ -1348,3 +1348,5 @@ v3.30.0 also points awaited, confirmed Save and Delete commands on each item fro
 v3.30.0 also records that `HierarchicalVM` gains no insert or move member; a checked TypeScript recipe reorders siblings and keeps the selection (ADR-0432, #1655). No conformance ID is added.
 
 v3.30.0 also records that `HierarchicalVM` gets no structural batch scope and no membership source; a bulk load goes through the children factory and one `InvalidateChildren` (ADR-0433, #1656). No conformance ID is added.
+
+v3.30.0 also records that `HierarchicalVM` gets no keyed index or tree reconcile; a checked TypeScript recipe reloads a tree by key and keeps node instances (ADR-0434, #1657). No conformance ID is added.

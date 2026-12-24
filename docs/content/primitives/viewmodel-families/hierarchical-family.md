@@ -244,6 +244,80 @@ drop. The dropped nodes are detached, not disposed, so dispose them yourself
 Consumers still adapt domain facts that the generic tree must not own, such as
 forest roots, alias parent IDs, and creation of registered domain nodes.
 
+**Reloading by key.** A node has no lookup by key, and `attachMany` never
+updates a node it already holds (ADR-0434). To apply a full snapshot of keyed
+records without losing node instances, keep your own map from key to node and
+let it, not a children factory, own the nodes:
+
+<!-- checked-snippet: langs/typescript/tests/unit/hierarchicalKeyedReloadRecipe.test.ts#keyed-reload -->
+
+```typescript
+/**
+ * Keeps one node per key below `root` and applies a full snapshot of records
+ * in place (ADR-0434). A known key keeps its node and is updated; a changed
+ * parent key moves the node; an unknown key creates a node; a missing key
+ * removes its node and disposes it. A record whose parent key is not in the
+ * snapshot is detached and kept. New siblings append at the end, and siblings
+ * keep their order. Each key appears once in a snapshot.
+ */
+class KeyedFolderTree {
+  readonly #nodes = new Map<string, FolderVM>();
+
+  constructor(
+    private readonly root: FolderVM,
+    private readonly create: (record: FolderRecord) => FolderVM,
+  ) {}
+
+  get(id: string): FolderVM | undefined {
+    return this.#nodes.get(id);
+  }
+
+  apply(records: readonly FolderRecord[]): void {
+    // 1. Order the records from the top down, before any change. A parent is
+    //    placed first, so a node never moves below its own descendant, also
+    //    when a parent and a child change places.
+    const present = new Set(records.map((record) => record.id));
+    const order: FolderRecord[] = [];
+    const children = new Map<string, FolderRecord[]>();
+    for (const record of records) {
+      const siblings = record.parentId === null ? undefined : children.get(record.parentId);
+      if (record.parentId === null || !present.has(record.parentId)) order.push(record);
+      else if (siblings === undefined) children.set(record.parentId, [record]);
+      else siblings.push(record);
+    }
+    // The loop also reaches the records that it appends.
+    for (const record of order) {
+      for (const child of children.get(record.id) ?? []) order.push(child);
+    }
+    if (order.length !== records.length) throw new Error("the snapshot has a parent cycle");
+    // 2. Create, update and place each node. `addChild` does nothing when the
+    //    node already has this parent, and it moves a node that has another one.
+    for (const record of order) {
+      let node = this.#nodes.get(record.id);
+      if (node === undefined) this.#nodes.set(record.id, (node = this.create(record)));
+      else node.title = record.title;
+      if (record.parentId === null) this.root.addChild(node);
+      else if (present.has(record.parentId)) this.#nodes.get(record.parentId)!.addChild(node);
+      else node.parent?.removeChild(node);
+    }
+    // 3. Detach every missing node first, then dispose them, so no removal
+    //    runs on a disposed parent.
+    const gone = [...this.#nodes].filter(([id]) => !present.has(id));
+    for (const [, node] of gone) node.parent?.removeChild(node);
+    for (const [id, node] of gone) {
+      node.dispose();
+      this.#nodes.delete(id);
+    }
+  }
+}
+```
+
+Use the key, or another value that never changes, as the node's model, and keep
+the fields that change as properties of the node. An unchanged snapshot
+publishes nothing. A `TreeSelection` follows a moved node and clears when its
+node is removed. To defer the messages of one reload, wrap `apply` in
+`hub.batch(...)`. The same steps apply in every flavor.
+
 ## 6.2.7.6. Tracking A Current Node
 
 A node that only a tree holds has no container, so its inherited `select()`
