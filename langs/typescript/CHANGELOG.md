@@ -10,7 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `childrenOf(node)` yields the children that `walk`, `find` and `walkExpanded` visit below one node, in walk order. The walks read children only through it, so a custom tree view or parent map needs no copy of the child rule (spec/13 §2.1, ADR-0464, #1653, `UTIL-007`).
+
 - `DerivedProperty` gains `values`, a stream that replays the current value to each new subscriber and then delivers each later value, the first one included. Each value arrives after its `valueChanged` emission, in the order in which the property stored it, also when a subscriber changes a source during a delivery. The stream completes on `dispose()`, and a later subscriber receives completion only (spec/15 §4.3, ADR-0450, #364). `DPROP-018` to `DPROP-020` conformance tests cover it.
+
 - `TokenPagedComposition.restore(items, nextToken)` installs saved items and their token without a fetch, and `reset()` returns to the never-loaded state. Both supersede a load or refresh in flight and publish the steps of a replacing refresh, and neither changes a disposed pager. With `cleanupItem`, the pager owns the restored items (spec/21 §6.2, ADR-0454, `COL-099`..`COL-101`, #1624).
 
 Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).

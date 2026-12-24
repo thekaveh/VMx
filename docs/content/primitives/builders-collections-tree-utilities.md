@@ -15,7 +15,7 @@ Four groups live here:
   `ObservableDictionary`, `PagedComposition`, and
   `TokenPagedComposition`
 - the read-only `AggregateChangeStream` fan-in helper for dynamic membership
-- traversal helpers such as `walk`, `find`, and `walk_expanded`
+- traversal helpers such as `walk`, `find`, `walk_expanded`, and `children_of`
 
 These pieces are deliberately separate from the core hierarchy so you can opt
 into them only where they help.
@@ -307,7 +307,7 @@ contained values are children rather than caller-owned data.
 | `AggregateChangeStream<T>`                                     | membership plus member-stream fan-in             |
 | `ChangeSet<TKey>`                                              | keyed change marks taken once per flush          |
 | `SelectionSet<TKey>`                                           | keyed multi-selection beside `Current`           |
-| `walk`, `find`, `walk_expanded`                                | tree traversal helpers                           |
+| `walk`, `find`, `walk_expanded`, `children_of`                 | tree traversal helpers                           |
 
 Paging sizes and indexes are integer state. TypeScript rejects `NaN`, infinities,
 and fractional candidates atomically with `RangeError`; negative finite integers
@@ -795,6 +795,12 @@ Representative traversal contract:
 - `find(root, predicate)` returns the first match in walk order. In TypeScript,
   a type-guard predicate (`vm is T`) narrows the result to `T | null`.
 - `walk_expanded(root)` respects `IExpandable` boundaries
+- `children_of(node)` lists the children the walks visit below one node, in walk
+  order (C# `Tree.ChildrenOf`, TypeScript and Swift `childrenOf`, Rust
+  `TreeNodeRef::try_children_nodes`). Build a custom tree view or parent map
+  from it instead of copying the child rule. It also lists the children of a
+  collapsed node. Copy the listing before you add or remove children in a loop
+  over it ([spec/13 §2.1](../../../spec/13-tree-utilities.md#21-children_of)).
 - A view-model that is not a container or `HierarchicalVM` lists its children
   through its flavor's tree-children hook: C# `IEnumerable<IComponentVM>`,
   Python `__iter__`, TypeScript `[Symbol.iterator]`, Swift

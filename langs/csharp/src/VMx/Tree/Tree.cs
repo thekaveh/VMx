@@ -85,9 +85,22 @@ public static class Tree
         }
     }
 
-    // The children of a node in visit order: its IEnumerable<IComponentVM> members, or
-    // its non-null aggregate slots. Other nodes are leaves.
-    private static IEnumerable<IComponentVM> ChildrenOf(IComponentVM node)
+    /// <summary>
+    /// Lists the children that the walks visit below <paramref name="node"/>, in walk order:
+    /// the children of a composite, group or hierarchical node, the non-null slots of an
+    /// aggregate in slot order, or what the <see cref="IEnumerable{T}"/> implementation of
+    /// another view-model, its tree-children hook, yields. A leaf has none.
+    /// <see cref="Walk"/>, <see cref="WalkExpanded"/> and <see cref="Find"/> read children only
+    /// through this method (spec/13 §2.1).
+    /// </summary>
+    /// <remarks>
+    /// The sequence covers one level. Each enumeration reads <paramref name="node"/> again, and
+    /// an error from that read propagates (spec/13 §6.1). Copy the sequence before a change to
+    /// the children of <paramref name="node"/>.
+    /// </remarks>
+    /// <param name="node">The node whose children to list.</param>
+    /// <returns>A lazy sequence of the children of <paramref name="node"/>.</returns>
+    public static IEnumerable<IComponentVM> ChildrenOf(IComponentVM node)
     {
         if (node is IEnumerable<IComponentVM> children) return children;
         if (node is IAggregateSlots agg) return agg.EnumerateSlots();

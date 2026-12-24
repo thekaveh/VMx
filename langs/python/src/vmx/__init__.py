@@ -192,7 +192,7 @@ from vmx.state import (
     AsyncResourceVM,
     DiscriminatorVM,
 )
-from vmx.tree import find, walk, walk_expanded
+from vmx.tree import children_of, find, walk, walk_expanded
 
 __all__ = [
     "NULL_DIALOG_SERVICE",
@@ -339,6 +339,7 @@ __all__ = [
     "VmCollectionProto",
     "__min_spec_version__",
     "__version__",
+    "children_of",
     "confirm",
     "confirm_with_dialog_service",
     "find",

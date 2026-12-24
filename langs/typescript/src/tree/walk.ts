@@ -1,5 +1,6 @@
 /**
- * walk / find / walkExpanded — depth-first pre-order tree traversal.
+ * walk / find / walkExpanded — depth-first pre-order tree traversal, and
+ * childrenOf, the child rule they share.
  *
  * See spec/13-tree-utilities.md, the UTIL IDs and EXP-005 in spec/12-conformance.md.
  */
@@ -57,7 +58,7 @@ function* _preOrder(
   yield root;
   if (!shouldDescend(root)) return;
   const stack: Iterator<ComponentVMBase>[] = [
-    _children(root)[Symbol.iterator](),
+    childrenOf(root)[Symbol.iterator](),
   ];
   let raised = false;
   try {
@@ -70,7 +71,7 @@ function* _preOrder(
       const child = step.value;
       yield child;
       if (shouldDescend(child)) {
-        stack.push(_children(child)[Symbol.iterator]());
+        stack.push(childrenOf(child)[Symbol.iterator]());
       }
     }
   } catch (error) {
@@ -117,7 +118,19 @@ function _hasComponents(node: object): node is IAggregateComponents {
   );
 }
 
-function* _children(node: ComponentVMBase): Iterable<ComponentVMBase> {
+/**
+ * Yields the children that the walks visit below `node`, in walk order: the
+ * children of a `CompositeVM`, `GroupVM` or `HierarchicalVM`, the non-null
+ * slots of an aggregate in slot order, or the view-models that another node's
+ * `[Symbol.iterator]`, its tree-children hook, yields. A leaf yields nothing.
+ * `walk`, `walkExpanded` and `find` read children only through this function
+ * (spec/13 §2.1).
+ *
+ * The generator covers one level and reads `node` when it is first advanced.
+ * An error from that read propagates (spec/13 §6.1). Copy the result before a
+ * change to the children of `node`: `[...childrenOf(node)]`.
+ */
+export function* childrenOf(node: ComponentVMBase): Iterable<ComponentVMBase> {
   // Composites and groups expose Symbol.iterator yielding child VMs.
   if (Symbol.iterator in node) {
     for (const child of node as unknown as Iterable<ComponentVMBase>) {

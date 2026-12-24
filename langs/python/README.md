@@ -164,6 +164,7 @@ from vmx import ComponentVM, ConstructionStatus, MessageHub, RelayCommand, RxDis
 | `walk(root)`                                      | DFS pre-order tree traversal generator                                              |
 | `walk_expanded(root)`                             | DFS walk gated on `IExpandable.is_expanded`                                  |
 | `find(root, predicate)`                           | Short-circuit tree search                                                           |
+| `children_of(node)`                               | The children the walks visit below one node                                         |
 | `DerivedProperty[TValue]` / `from_sources(...)`   | N-source computed value                                                 |
 | `ExpandableState`                                 | Expansion helper + expand/collapse/toggle commands                      |
 | `SearchableState[T]`                              | Debounced filter + optional source signal                              |

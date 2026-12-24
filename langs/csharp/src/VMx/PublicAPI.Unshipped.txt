@@ -159,3 +159,4 @@ VMx.Composites.KeyedCompositeVM<TKey, VM>.TryGetActiveKey(out TKey key) -> bool
 VMx.Composites.KeyedRetention
 VMx.Composites.KeyedRetention.DisposeInactive = 0 -> VMx.Composites.KeyedRetention
 VMx.Composites.KeyedRetention.RetainAll = 1 -> VMx.Composites.KeyedRetention
+static VMx.Tree.Tree.ChildrenOf(VMx.Components.IComponentVM! node) -> System.Collections.Generic.IEnumerable<VMx.Components.IComponentVM!>!

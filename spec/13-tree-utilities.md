@@ -2,7 +2,7 @@
 
 VMx instances form a tree rooted at any `IComponentVM`, with the children that
 §2 defines. Three helpers walk that tree without requiring knowledge of any
-specific container type.
+specific container type, and `children_of` lists the children they read.
 
 This module shipped in spec v1.1.
 
@@ -12,6 +12,7 @@ This module shipped in spec v1.1.
 walk(root: IComponentVM) -> Iterable<IComponentVM>
 find(root: IComponentVM, predicate: (IComponentVM) -> bool) -> IComponentVM?
 walk_expanded(root: IComponentVM) -> Iterable<IComponentVM>      # spec v2.0
+children_of(node: IComponentVM) -> Iterable<IComponentVM>        # spec v3.30
 ```
 
 ## 2. `walk`
@@ -53,6 +54,32 @@ Properties:
   in pre-order; `find` returns the first match in that order (ADR-0401).
 
 `walk` does NOT trigger any lifecycle transition; it is a pure read.
+
+### 2.1 `children_of`
+
+`children_of(node)` is the public form of the `children` rule. It lists the
+children that `walk` descends into below `node`, in walk order: the children of
+a container or `HierarchicalVM`, an aggregate's non-empty slots in slot order,
+the view-models that a tree-children hook yields, and nothing for a leaf.
+`walk`, `walk_expanded`, and `find` read children only through it, so
+`walk(root)` is `root` followed by the `walk` of each entry of
+`children_of(root)` (ADR-0464).
+
+Properties:
+
+- It reads one level and triggers no lifecycle transition.
+- It ignores `IExpandable`: a collapsed node lists its children. Only
+  `walk_expanded` stops there (§5).
+- A failing children read propagates as §6.1 states.
+- The order is deterministic given a stable children sequence. A caller that
+  changes the children of `node` copies the listing first.
+
+C# `Tree.ChildrenOf(node)`, Python `children_of(node)` and TypeScript
+`childrenOf(node)` return the same lazy sequence type as `walk`, and a failing
+read surfaces when the caller reads the sequence. Swift `childrenOf(_:)` is
+`throws -> [ComponentVMBase]`. Rust `TreeNodeRef::try_children_nodes` returns
+`VmxResult<Vec<TreeNodeRef>>`; `TreeNodeRef::new(node)` wraps a node for it, as
+the walks do.
 
 ## 3. `find`
 
@@ -171,6 +198,7 @@ of each ID.
 | ---------------------------------- | -------------------------------------------------- |
 | `UTIL-001`, `UTIL-002`, `UTIL-005` | §2 `walk`                                          |
 | `UTIL-006`                         | §2 tree-children hook                              |
+| `UTIL-007`                         | §2.1 child accessor                                |
 | `UTIL-003`                         | §3 `find`                                          |
 | `UTIL-004`                         | §6.1 invalid factory output                        |
 | `EXP-005`                          | §5 expand-aware traversal                          |

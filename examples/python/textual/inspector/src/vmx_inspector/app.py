@@ -10,29 +10,23 @@ from textual.binding import Binding, BindingType
 from textual.containers import Vertical
 from textual.message import Message as TextualMessage
 from textual.widgets import Footer, Header, Tree
-from textual.widgets.tree import TreeNode
 from vmx.components.protocols import ComponentVMProto
 from vmx.lifecycle import StatusTransitionError
 from vmx.messages.protocols import Message
-from vmx.tree import walk
+from vmx.tree import children_of, walk
 
 from vmx_inspector.details_view import DetailsView
 from vmx_inspector.message_log import MessageLog
 from vmx_inspector.sample_tree import build_sample_tree
-from vmx_inspector.tree_view import populate_tree, refresh_node_label
+from vmx_inspector.tree_view import populate_tree, refresh_subtree
 
 
 def _build_parent_map(root: ComponentVMProto) -> dict[int, str]:
     """Return ``{id(child): parent.name}`` for every node reachable from *root*."""
     result: dict[int, str] = {}
     for node in walk(root):
-        if hasattr(node, "__iter__"):
-            try:
-                for child in node:
-                    if isinstance(child, ComponentVMProto):
-                        result[id(child)] = node.name
-            except TypeError:
-                pass
+        for child in children_of(node):
+            result[id(child)] = node.name
     return result
 
 
@@ -117,14 +111,8 @@ class VMxInspectorApp(App[None]):
         self._refresh_tree()
 
     def _refresh_tree(self) -> None:
-        tree = self.query_one(Tree)
-        self._refresh_node_recursive(tree.root)
-
-    def _refresh_node_recursive(self, node: TreeNode[ComponentVMProto]) -> None:
-        if node.data is not None:
-            refresh_node_label(node)
-        for child in node.children:
-            self._refresh_node_recursive(child)
+        if refresh_subtree(self.query_one(Tree).root):
+            self.query_one(DetailsView).parent_map = _build_parent_map(self._root)
 
     def _selected_vm(self) -> ComponentVMProto | None:
         tree = self.query_one(Tree)

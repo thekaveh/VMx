@@ -237,7 +237,7 @@ export { ForwardingCompositeVM } from "./forwarding/forwardingCompositeVM.js";
 export { ForwardingVMBase } from "./forwarding/forwardingVMBase.js";
 
 // Tree utilities
-export { walk, find, walkExpanded } from "./tree/walk.js";
+export { walk, find, walkExpanded, childrenOf } from "./tree/walk.js";
 
 // Hierarchical VM (spec v2.1)
 export {

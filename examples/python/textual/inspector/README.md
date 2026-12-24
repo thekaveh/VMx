@@ -35,11 +35,14 @@ full message type names.
 │       files                   │ 12:34:05  app     Construc…  CONSTRUCTED │
 │       git                     │                                          │
 │       search                  │                                          │
+│   ▼ details                   │                                          │
+│       summary                 │                                          │
+│       metrics                 │                                          │
 └───────────────────────────────┴──────────────────────────────────────────┘
  q Quit  c Construct  d Destruct  r Reconstruct  x Dispose  s Select  ? Help
 ```
 
-The left pane shows the VM tree (built with `walk(root)` from `vmx.tree`).  
+The left pane shows the VM tree (built with `children_of` from `vmx.tree`).  
 The top-right pane shows property details for the selected node.  
 The bottom-right pane is a scrolling log of messages received on the shared
 `MessageHub`.

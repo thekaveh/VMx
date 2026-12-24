@@ -581,8 +581,10 @@ pub trait TreeNode: VmNode {
     /// Returns the node's children in traversal order, or the error that
     /// stops their materialization.
     ///
+    /// A type implements this method to list its children, its tree-children
+    /// hook (spec/13 §2). [`TreeNodeRef::try_children_nodes`] reads it, and
     /// [`walk`](crate::walk), [`walk_expanded`](crate::walk_expanded) and
-    /// [`find`](crate::find) read children only through this method, so a
+    /// [`find`](crate::find) read children only through that method, so a
     /// node whose children can fail to load reports that failure to the
     /// caller (spec/13 §6.1, ADR-0170). The default returns no children.
     fn try_children_nodes(&self) -> VmxResult<Vec<TreeNodeRef>> {
@@ -751,14 +753,32 @@ impl TreeNodeRef {
         self.downcast_ref::<T>().cloned()
     }
 
-    /// Returns the wrapped node's children, as
-    /// [`TreeNode::try_children_nodes`] does.
+    /// Lists the children that [`walk`](crate::walk),
+    /// [`walk_expanded`](crate::walk_expanded) and [`find`](crate::find)
+    /// visit below the wrapped node, in walk order (spec/13 §2.1): those that
+    /// its [`TreeNode::try_children_nodes`] returns. A leaf has none. The
+    /// walks read children only through this method.
+    ///
+    /// ```
+    /// use vmx::{ComponentVm, CompositeVm, TreeNodeRef};
+    ///
+    /// let root = CompositeVm::new("root");
+    /// let leaf = ComponentVm::new("leaf");
+    /// root.add(leaf.clone()).unwrap();
+    ///
+    /// let node = TreeNodeRef::new(root);
+    /// assert_eq!(node.try_children_nodes().unwrap(), vec![TreeNodeRef::new(leaf)]);
+    /// ```
     ///
     /// # Errors
     ///
     /// Returns the error of [`TreeNode::try_children_nodes`].
     pub fn try_children_nodes(&self) -> VmxResult<Vec<TreeNodeRef>> {
-        self.node.node_children()
+        let mut children = self.node.node_children()?;
+        // The registered members follow the children, each once (registered
+        // reactive state R11.6).
+        crate::reactive::append_members(self.id(), &mut children);
+        Ok(children)
     }
 
     /// Returns the wrapped node's expansion capability, when present.

@@ -8,13 +8,14 @@
 // UTIL-003 find(_:where:) — returns first matching node, short-circuits on match.
 // UTIL-006 TreeChildrenProviding — a view-model that is not a container lists
 //                      the children the walks visit (ADR-0402).
+// UTIL-007 childrenOf(_:) — the one child rule that the walks read (ADR-0464).
 //
 // Every node's registered members follow its children, in registration order
 // and depth-first (R11.6, ADR-0236 §2.4); a member that the children already
 // yielded is not visited twice. A view-model registered only with
 // `ownMember` is not visited.
 //
-// All three throw `HierarchyError.invalidFactoryOutput` when they reach a
+// All four throw `HierarchyError.invalidFactoryOutput` when they reach a
 // `HierarchicalVM` whose lazy children factory returns invalid output
 // (spec/13 §6.1, ADR-0170), and the error that a `TreeChildrenProviding` hook
 // throws (ADR-0212). They never trap.
@@ -90,27 +91,37 @@ public protocol TreeChildrenProviding: AnyObject {
     var treeChildren: [ComponentVMBase] { get throws }
 }
 
-/// The children a walk visits below `node`: a VMx container's children, else
-/// the `TreeChildrenProviding` children, else `nil` for a leaf (spec/13 §2).
-private func childNodes(of node: ComponentVMBase) throws -> [ComponentVMBase]? {
-    if let container = node as? _TreeContainer { return try container.childComponents }
-    if let provider = node as? TreeChildrenProviding { return try provider.treeChildren }
-    return nil
-}
+// MARK: - Public API
 
-/// The nodes a walk visits below `node`, read once: its children
-/// (`childNodes(of:)`), then its registered members in registration order
-/// that the children did not yield (R11.6).
-private func descendants(of node: ComponentVMBase) throws -> [ComponentVMBase] {
-    let children = try childNodes(of: node) ?? []
+/// Lists the children that `walk`, `walkExpanded` and `find` visit below
+/// `node`, in walk order (spec/13 §2.1): the children of a `CompositeVM`,
+/// `GroupVM` or `HierarchicalVM`, the non-nil slots of an aggregate in slot
+/// order, or the `treeChildren` of another view-model that conforms to
+/// `TreeChildrenProviding`. The registered members that they did not yield
+/// follow, in registration order (R11.6). A leaf without members has none. The
+/// walks read children only through this function.
+///
+/// The array covers one level and is a copy, so a later change to the children
+/// of `node` does not change it. No lifecycle transitions are triggered.
+///
+/// - Throws: `HierarchyError.invalidFactoryOutput` for a `HierarchicalVM`
+///   whose lazy children factory returns invalid output, and the error that a
+///   `TreeChildrenProviding` hook throws (spec/13 §6.1).
+public func childrenOf(_ node: ComponentVMBase) throws -> [ComponentVMBase] {
+    let children: [ComponentVMBase]
+    if let container = node as? _TreeContainer {
+        children = try container.childComponents
+    } else if let provider = node as? TreeChildrenProviding {
+        children = try provider.treeChildren
+    } else {
+        children = []
+    }
     let members = node._lifecycleMembers()
     if members.isEmpty { return children }
     if children.isEmpty { return members }
     let yielded = Set(children.map(ObjectIdentifier.init))
     return children + members.filter { !yielded.contains(ObjectIdentifier($0)) }
 }
-
-// MARK: - Public API
 
 /// DFS pre-order walk: yields `root`, then each child subtree left to right,
 /// then the subtree of each registered member in registration order (R11.6).
@@ -168,7 +179,7 @@ private func preOrder(
         frames[top].next += 1
         out.append(node)
         guard shouldDescend(node) else { continue }
-        let below = try descendants(of: node)
+        let below = try childrenOf(node)
         if !below.isEmpty { frames.append((children: below, next: 0)) }
     }
     return out
@@ -196,7 +207,7 @@ public func find(
         let node = frames[top].children[frames[top].next]
         frames[top].next += 1
         if predicate(node) { return node }
-        let below = try descendants(of: node)
+        let below = try childrenOf(node)
         if !below.isEmpty { frames.append((children: below, next: 0)) }
     }
     return nil

@@ -146,6 +146,19 @@ final class ReactiveMemberWalkTests: ReactiveTestCase {
         XCTAssertEqual(try find(composite) { $0.name == "M2" }?.name, "M2")
     }
 
+    func testChildrenOfListsTheMembersThatTheWalksVisit() throws {
+        // R11.6: the walks read children and members through `childrenOf`
+        // (spec/13 §2.1, ADR-0464).
+        let panel = Panel(name: "P", hub: hub, dispatcher: ImmediateDispatcher.shared)
+        let listed = try panel.member(vm("listed"))
+        let other = try panel.member(vm("other"))
+        panel.listed = [vm("X"), listed]
+        try other.member(vm("nested"))
+        XCTAssertEqual(names(try childrenOf(panel)), ["X", "listed", "other"])
+        XCTAssertEqual(names(try childrenOf(other)), ["nested"])
+        XCTAssertEqual(names(try walk(panel)), ["P", "X", "listed", "other", "nested"])
+    }
+
     func testAViewModelRegisteredOnlyWithOwnMemberIsNotVisited() throws {
         // R11.6: `ownMember` is disposal only.
         let leaf = vm("L")

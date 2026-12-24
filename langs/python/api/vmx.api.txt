@@ -1273,6 +1273,7 @@ module vmx
     def remove_at(self, index: 'int') -> 'None'
   __min_spec_version__: str
   __version__: str
+  def children_of(node: 'ComponentVMProto') -> 'Iterator[ComponentVMProto]'
   def confirm(command: 'Command', confirm_callback: 'Callable[[], Awaitable[bool]]') -> 'ConfirmationDecoratorCommand'
   def confirm_with_dialog_service(command: 'Command', dialog_service: 'DialogService', prompt: 'str') -> 'ConfirmationDecoratorCommand'
   def find(root: 'ComponentVMProto', predicate: 'Callable[[ComponentVMProto], bool]') -> 'ComponentVMProto | None'
@@ -1655,6 +1656,7 @@ module vmx.testing
   def record_property_changes(hub: 'MessageHubProto[Any]', *, sender: 'object | None' = None, property_name: 'str | None' = None) -> 'PropertyChangeRecorder'
 
 module vmx.tree
+  children_of = vmx.children_of
   find = vmx.find
   walk = vmx.walk
   walk_expanded = vmx.walk_expanded

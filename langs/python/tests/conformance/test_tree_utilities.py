@@ -1,4 +1,4 @@
-"""Conformance tests: UTIL-001..004, UTIL-005 and UTIL-006 (spec v1.1 — Tree utilities)."""
+"""Conformance tests: UTIL-001..007 (spec v1.1, v3.30 — Tree utilities)."""
 
 from __future__ import annotations
 
@@ -14,10 +14,11 @@ from vmx.components.component_vm import ComponentVM
 from vmx.components.protocols import ComponentVMProto, ViewModelType
 from vmx.composites.builders import CompositeVMBuilder
 from vmx.composites.composite_vm import CompositeVM
+from vmx.groups import GroupVMBuilder
 from vmx.hierarchical import HierarchicalVM
 from vmx.services.dispatcher import RxDispatcher
 from vmx.services.message_hub import MessageHub
-from vmx.tree import find, walk, walk_expanded
+from vmx.tree import children_of, find, walk, walk_expanded
 
 
 def _hub() -> MessageHub:
@@ -398,3 +399,69 @@ def test_walks_read_components_only_from_aggregates() -> None:
     assert [vm.name for vm in walk(node)] == ["node"]
     assert [vm.name for vm in walk_expanded(node)] == ["node"]
     assert find(node, lambda vm: vm is slot) is None
+
+
+@pytest.mark.conformance("UTIL-007")
+def test_UTIL_007_children_of_lists_the_children_that_walk_visits() -> None:
+    """UTIL-007: children_of lists one level of what walk visits, for each kind
+    of node, and walk is its pre-order closure (spec/13 §2.1, ADR-0464)."""
+    h = _hub()
+    d = _dispatcher()
+    a = _leaf("a", h, d)
+    g1 = _leaf("g1", h, d)
+    g2 = _leaf("g2", h, d)
+    s1 = _leaf("s1", h, d)
+    s2 = _leaf("s2", h, d)
+    s3 = _leaf("s3", h, d)
+    group = (
+        GroupVMBuilder[ComponentVM]()
+        .name("group")
+        .services(h, d)
+        .children(lambda: [g1, g2])
+        .build()
+    )
+    agg: AggregateVM3[ComponentVM, ComponentVM, ComponentVM] = (
+        AggregateVM3Builder[ComponentVM, ComponentVM, ComponentVM]()
+        .name("agg")
+        .services(h, d)
+        .component_1(lambda: s1)
+        .component_2(lambda: s2)
+        .component_3(lambda: s3)
+        .build()
+    )
+    c = _leaf_node("c")
+    t = _WalkNode("t", lambda _: [c])
+    panel = _Panel("panel", [_leaf("p", h, d)], h, d)
+    root: CompositeVM[_ComponentVMBase] = (
+        CompositeVMBuilder[_ComponentVMBase]()
+        .name("root")
+        .services(h, d)
+        .children(lambda: [a, group, agg, t, panel])
+        .build()
+    )
+
+    def names(nodes: Iterable[ComponentVMProto]) -> list[str]:
+        return [vm.name for vm in nodes]
+
+    assert names(children_of(agg)) == []  # not constructed: every slot is empty
+    root.construct()
+
+    assert names(children_of(root)) == ["a", "group", "agg", "t", "panel"]
+    assert names(children_of(group)) == ["g1", "g2"]
+    assert names(children_of(agg)) == ["s1", "s2", "s3"]
+    assert names(children_of(t)) == ["c"]
+    assert names(children_of(panel)) == ["p"]
+    assert names(children_of(a)) == []
+
+    def closure(node: ComponentVMProto) -> list[ComponentVMProto]:
+        out = [node]
+        for child in children_of(node):
+            out.extend(closure(child))
+        return out
+
+    assert [id(vm) for vm in closure(root)] == [id(vm) for vm in walk(root)]
+
+    c2 = _leaf_node("c2")
+    invalid = _WalkNode("invalid", lambda _: [c2, c2])
+    with pytest.raises(ValueError):
+        list(children_of(invalid))
