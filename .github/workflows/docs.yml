@@ -115,6 +115,7 @@ on:
       - "langs/typescript/tests/unit/keyedCompositeRecipe.test.ts"
       - "langs/typescript/tests/unit/connectionStateRecipe.test.ts"
       - "langs/typescript/tests/unit/conversationTraceRecipes.test.ts"
+      - "langs/typescript/tests/unit/entityStoreRecipe.test.ts"
       - "langs/typescript/tests/unit/expandableStateRecipes.test.ts"
       - "langs/typescript/tests/unit/choiceStateRecipes.test.ts"
       - "langs/typescript/tests/unit/gameViewLayerRecipe.test.ts"

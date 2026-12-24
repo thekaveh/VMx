@@ -1398,3 +1398,5 @@ v3.30.0 also records that VMx ships no labelled command record such as `ActionVM
 v3.30.0 also makes the child rule of the tree walks a public accessor, which lists the children that `walk` visits below one node: C# `Tree.ChildrenOf`, Python `children_of`, TypeScript and Swift `childrenOf`, and Rust `TreeNodeRef::try_children_nodes` (chapter 13 §2.1, ADR-0464, #1653, `UTIL-007`).
 
 v3.30.0 also states that `ViewModelType` only describes a view-model's kind. A view-model that is not a read-only component, aggregate, group or composite reports `Component`, including a `HierarchicalVM` node and an `AsyncResourceVM`, and `FormVM` is not a component (chapter 01 §1 and §1.3, ADR-0465, #1654, `HIER-053`, `ARES-022`). The C# component base now supplies `Component`; no other flavor changes its library.
+
+v3.30.0 also records that VMx ships no dense numeric column or entity table; a checked TypeScript recipe keeps large entity sets in an application store with a `ChangeSet` (ADR-0457, #1660). No conformance ID is added.
