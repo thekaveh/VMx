@@ -41,9 +41,6 @@ public sealed class NoteVM
     /// <inheritdoc/>
     public override ViewModelType Type => ViewModelType.Component;
 
-    /// <summary>Public hub accessor — see <see cref="NotebookVM.Hub"/> for rationale.</summary>
-    public new IMessageHub Hub => base.Hub;
-
     /// <summary>Current note model. Equality-guarded setter — emits hub messages on change.</summary>
     public NoteModel Model
     {

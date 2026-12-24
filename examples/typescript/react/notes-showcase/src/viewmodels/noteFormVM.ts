@@ -196,10 +196,6 @@ export class NoteFormVM extends ComponentVMBase {
     return ViewModelType.Component;
   }
 
-  get hub(): IMessageHub {
-    return this._hub;
-  }
-
   get hasBoundNote(): boolean {
     return this.#form !== null;
   }

@@ -60,10 +60,6 @@ class NotificationsVM(ComponentVM):
 
     # ── Public surface ─────────────────────────────────────────────────────
     @property
-    def hub(self) -> MessageHubProto[Message]:
-        return self._hub
-
-    @property
     def visible(self) -> ObservableList[NotificationVM]:
         return self._visible
 

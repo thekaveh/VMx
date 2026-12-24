@@ -173,11 +173,6 @@ class ThemeVM(ComponentVMOf[ThemeModel]):
 
     # ── Public surface ──────────────────────────────────────────────────────
     @property
-    def hub(self) -> MessageHubProto[Message]:
-        """Hub accessor — exposed so views/tests can subscribe."""
-        return self._hub
-
-    @property
     def current_theme(self) -> DerivedProperty[ThemeModel]:
         """Live view of the active model (mirrors :attr:`model`)."""
         return self._current_theme

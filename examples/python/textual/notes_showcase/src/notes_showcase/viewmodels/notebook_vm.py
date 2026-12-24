@@ -68,11 +68,6 @@ class NotebookVM(
 
     # ── Convenience accessors ──────────────────────────────────────────────
     @property
-    def hub(self) -> MessageHubProto[Message]:
-        """Public hub accessor — exposed so views/tests can subscribe."""
-        return self._hub
-
-    @property
     def notebook_name(self) -> str:
         """Derived display name (proxy on :attr:`model`)."""
         return str(self.model.name)

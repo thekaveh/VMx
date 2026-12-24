@@ -58,9 +58,6 @@ public class ThemeVM : ComponentVMBase
     /// <inheritdoc/>
     public override ViewModelType Type => ViewModelType.Component;
 
-    /// <summary>Public hub accessor — mirrors the other example VMs.</summary>
-    public new IMessageHub Hub => base.Hub;
-
     /// <summary>
     /// The current model, equality-guarded. Setting an equal value is a
     /// no-op (no <see cref="ThemeChangedMessage"/> emission). Every other

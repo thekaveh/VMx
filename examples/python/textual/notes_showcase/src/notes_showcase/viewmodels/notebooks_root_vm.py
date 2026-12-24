@@ -80,10 +80,6 @@ class NotebooksRootVM(ComponentVM, INewCreatable, IReconstructable):
         )
 
     # ── Convenience hub accessor ───────────────────────────────────────────
-    @property
-    def hub(self) -> MessageHubProto[Message]:
-        return self._hub
-
     # ── Collection projections ─────────────────────────────────────────────
     @property
     def all(self) -> ObservableList[NotebookVM]:

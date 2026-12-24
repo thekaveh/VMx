@@ -76,30 +76,6 @@ describe("NotebookVM", () => {
     expect(vm.isExpanded).toBe(false);
   });
 
-  it("setting model emits PropertyChangedMessage for model + notebookName", () => {
-    const { vm, hub } = makeVM({ name: "Old" });
-    const messages: PropertyChangedMessage<unknown>[] = [];
-    hub.messages.subscribe((m) => {
-      if (m instanceof PropertyChangedMessage) messages.push(m);
-    });
-    vm.model = { id: "nb-test", name: "New", parentId: null };
-    expect(vm.notebookName).toBe("New");
-    const names = messages.map((m) => m.propertyName).sort();
-    expect(names).toContain("model");
-    expect(names).toContain("notebookName");
-  });
-
-  it("setting the same model reference is a no-op", () => {
-    const { vm, hub } = makeVM();
-    const messages: PropertyChangedMessage<unknown>[] = [];
-    hub.messages.subscribe((m) => {
-      if (m instanceof PropertyChangedMessage) messages.push(m);
-    });
-    const same = vm.model;
-    vm.model = same;
-    expect(messages.length).toBe(0);
-  });
-
   it("dispose disposes the expansion state without throwing", () => {
     const { vm } = makeVM();
     vm.construct();

@@ -90,10 +90,6 @@ export class NotebooksRootVM extends ComponentVMBase {
     return ViewModelType.Component;
   }
 
-  get hub(): IMessageHub {
-    return this._hub;
-  }
-
   /**
    * All notebooks, depth first (parents before children). `populateAsync`
    * already loads every level, and a node caches its children, so a later

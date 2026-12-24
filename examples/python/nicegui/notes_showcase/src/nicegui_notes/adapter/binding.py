@@ -36,7 +36,7 @@ _log = logging.getLogger(__name__)
 
 
 def _hub(vm: Any) -> MessageHub[Message]:
-    hub = getattr(vm, "hub", None) or getattr(vm, "_hub", None)
+    hub = getattr(vm, "hub", None)
     if hub is None:
         raise AttributeError(f"{vm!r} exposes no message hub to bind to")
     return cast(MessageHub[Message], hub)

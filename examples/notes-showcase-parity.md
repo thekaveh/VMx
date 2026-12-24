@@ -91,7 +91,7 @@ integration to cover the feature. The values are:
 | --- | ----------------------------------------------------- | ------------- | ---------------- | ------------------ | --------------- |
 | 1   | `HierarchicalVM` (ch. 18) — notebooks tree[^hier]     | Emulated      | Library          | Library            | Emulated        |
 | 2   | `CompositeVM.Current` selection (ch. 6) — notes selection[^current] | Library       | Library          | Library            | Library         |
-| 3   | `ComponentVM<M>` modeled (ch. 5) — `NoteVM`/`NotebookVM`[^modeled] | Emulated   | Library          | Emulated           | Emulated        |
+| 3   | `ComponentVM<M>` modeled (ch. 5) — `NoteVM`/`NotebookVM`[^modeled] | Emulated   | Library          | Library            | Emulated        |
 | 4   | `FormVM` snapshot/revert/validation (ch. 20) — note editor with title errors | Library | Library | Library | Library |
 | 5   | `DerivedProperty` (ch. 15) — status bar, capability actions | Library | Library          | Library            | Library         |
 | 6   | `RelayCommand` + `AsyncRelayCommand` reactive `canExecute` (ch. 4) — persistence-backed actions[^commands] | Library | Library | Library | Library |
@@ -274,13 +274,12 @@ Python and TypeScript view tests also run each theme control.
   requirements and the foreground-execution rules.
 
 [^modeled]: The C# and Swift `NoteVM` and `NotebookVM` extend `ComponentVMBase`
-    and hold their own model field. The TypeScript `NoteVM` does the same. The
-    TypeScript `NotebookVM` extends `HierarchicalVM` and keeps a private copy of
-    its model. These classes therefore emulate the modeled-leaf contract. C#
+    and hold their own model field, so they emulate the modeled-leaf contract. C#
     `ComponentVM<M>` is sealed. The C# library also ships the public abstract
-    `ComponentVMBaseOfM<M>`, which these classes do not extend. Python's `NoteVM`
-    extends `ComponentVMOf[M]`, and Python's `NotebookVM` reads the model of its
-    `HierarchicalVM` base.
+    `ComponentVMBaseOfM<M>`, which these classes do not extend. The Python
+    `NoteVM` extends `ComponentVMOf[M]`, and the TypeScript `NoteVM` extends
+    `ComponentVMOf<NoteModel>`. In both flavors, the `NotebookVM` reads the model
+    of its `HierarchicalVM` base.
 
 [^hier]: The Python Textual and TypeScript React examples build their notebooks
     tree from `HierarchicalVM` nodes under a hidden root. A `TreeSelection`
