@@ -308,5 +308,7 @@ they never leave the process.
 
 ## 9.14.9. Related Recipes
 
+- [Large Entity Sets](index.md#9113-large-entity-sets): a checked store, and a buffer
+  that a renderer packs from its changes (#1660)
 - [Change Set](../primitives/builders-collections-tree-utilities.md) (#1658)
 - [Selection Set](../primitives/builders-collections-tree-utilities.md) (#1643)
