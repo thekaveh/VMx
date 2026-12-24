@@ -1093,6 +1093,7 @@ A fixed aggregate slot refuses a view-model that another view-model registered w
   `reactive()` or `data()` works. It requires `setup()` or an effect scope,
   releases its subscription when that scope stops, and subscribes just before
   the first render, so a server render leaves no subscription (#651).
+- The ModalVM page shows an N-way choice recipe (#619).
 
 ### Internal
 

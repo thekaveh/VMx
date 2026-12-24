@@ -86,6 +86,12 @@ Tokio, async-std, or another runtime (ADR-0106).
 file/confirm/notify set: multi-step first-run flows, crash/resume decisions,
 choice prompts with more than two options, or domain-specific modal VMs.
 
+VMx ships no choice modal type. An N-way choice is an application view-model that
+holds a `ModalVM<T>` and one parameterized select command. The predicate of the
+command refuses a dismissed modal and an unknown or disabled option, and its task
+dismisses the modal with the chosen value. The dismissal signal triggers the
+command, so a bound control follows every dismissal (ADR-0453).
+
 A modal VM exposes:
 
 ```

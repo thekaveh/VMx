@@ -106,7 +106,83 @@ host dialog verb.
     let result = completion.await;
     ```
 
-## 6.2.9.6.6. Common Pitfalls
+## 6.2.9.6.6. Choosing Among Several Options
+
+VMx ships no choice modal type
+([ADR-0453](../../../../../spec/ADRs/0453-no-choice-modal-type.md)). A prompt with more than
+two options is an application view-model with a `ModalVM<T>`, a list of options and one select
+command:
+
+<!-- checked-snippet: langs/typescript/tests/unit/choiceModalRecipe.test.ts#choice-modal -->
+
+```typescript
+type Choice = "save" | "discard" | "cancel";
+
+interface PromptOption {
+  readonly value: Choice;
+  readonly label: string;
+  readonly enabled: boolean;
+}
+
+class UnsavedChangesVM {
+  readonly prompt = "Unsaved changes";
+  readonly modal = new ModalVM<Choice>("cancel");
+  readonly options: readonly PromptOption[];
+  readonly select: RelayCommandOf<Choice>;
+
+  constructor(options: readonly PromptOption[]) {
+    this.options = options;
+    this.select = RelayCommandOf.builder<Choice>()
+      .predicate(
+        (choice) =>
+          !this.modal.isDismissed &&
+          this.options.some((option) => option.value === choice && option.enabled),
+      )
+      .task((choice) => this.modal.dismiss(choice))
+      // The host, a cancel or a disposal can also dismiss the modal.
+      .triggers(this.modal.dismissed)
+      .build();
+  }
+
+  dispose(): void {
+    this.modal.dispose(); // Without a choice, the result is "cancel".
+    this.select.dispose();
+  }
+}
+
+/** Presents the prompt, and disposes the view-model after the result. */
+async function askUnsavedChanges(
+  vm: UnsavedChangesVM,
+  dialogs: IModalDialogService,
+): Promise<Choice> {
+  try {
+    return await dialogs.present(vm.modal); // No dialog service: vm.modal.completion
+  } finally {
+    vm.dispose();
+  }
+}
+```
+
+- Choose: call `select.execute(value)`. The first choice is the result.
+- Cancel: call `modal.dismiss(modal.cancellationResult)` or dispose the view-model. A Cancel
+  button calls the same `dismiss`, because `"cancel"` is not in `options`.
+- `select` refuses a second choice, an unknown value and a disabled option.
+- A disposal after a choice keeps the choice.
+- `canExecuteChanged` fires when the modal is dismissed, by a choice or by the host, so bound
+  buttons turn off.
+- When the state of an option can change while the prompt is open, read that state in the
+  predicate and call `select.raiseCanExecuteChanged()` after each change.
+- The dialog service receives only `vm.modal`. Tell your host which view-model belongs to it, or
+  show `vm` in your own view and await `vm.modal.completion`.
+
+The other flavors use the same members and the dismissal signal of the table above. C# and Swift
+map that signal to the unit type of a trigger. Rust calls `raise_can_execute_changed()` from
+`completion().map(...)`.
+
+Use `ChoiceState` (ADR-0449) for a value that the user can change again, such as a segmented
+control. It has no awaited result and no cancel result.
+
+## 6.2.9.6.7. Common Pitfalls
 
 - Reaching for a modal VM when `Confirm`, `PickFileToOpen`, `PickFileToSave`, or
   `Notify` already matches the interaction.
@@ -114,7 +190,7 @@ host dialog verb.
 - Assuming Swift's concrete helper is named exactly like the protocol. The
   helper is `BasicModalVM`.
 
-## 6.2.9.6.7. Related Primitives
+## 6.2.9.6.8. Related Primitives
 
 - [DiscriminatorVM](discriminator-vm.md)
 - [Services, Messages & Dispatching](../../services-messages-dispatching.md)
