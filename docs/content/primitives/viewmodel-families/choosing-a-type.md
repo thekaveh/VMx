@@ -200,3 +200,167 @@ items. An item with its own lifecycle is a view-model child. A `GroupVM` or
 `CompositeVM` child collection owns it and drives its construction and
 destruction. See [Choosing A Collection](../builders-collections-tree-utilities.md#675-choosing-a-collection)
 for the rule in full.
+
+## 6.2.2.6. Node Graphs
+
+A node graph, such as a network diagram or a dataflow pipeline, is data rows
+(§6.2.2.5). VMx ships no node, port or edge view-model
+([ADR-0461](../../../../spec/ADRs/0461-node-graphs-are-data-rows.md)). A group
+is a node that other nodes name as their `parent`. One view-model holds the
+graph, the expanded groups, the visible graph and the selection. The visible
+graph follows these rules:
+
+- A node shows when every group above it is expanded.
+- An edge end inside a collapsed group moves to the outermost collapsed group.
+  An edge that moves and then has both ends on one node is hidden.
+- Edges with the same two shown ends merge; `members` lists their ids.
+- An edge with an end that is not in the graph is not drawn. A node whose parent
+  is not in the graph shows at the top level.
+- A graph with a parent cycle is refused before any change.
+
+The inspector is the only node-level view-model. It is a member of the graph
+view-model and follows the selected node. An edit replaces the whole graph, so an
+undo stack keeps earlier graphs, as
+[Undo And Redo In The Editor](specialized/form-vm.md#629286-undo-and-redo-in-the-editor)
+shows. Layout, pan, zoom and rendering stay in the view. A selection keeps the
+`visible` object, so a view computes its layout again only when that object
+changes.
+
+<!-- checked-snippet: langs/typescript/tests/unit/nodeGraphRecipe.test.ts#node-graph -->
+
+```typescript
+/** A node record. `parent` is the one group that contains it, or null. */
+interface GraphNode<N> {
+  readonly id: string;
+  readonly parent: string | null;
+  readonly data: N;
+}
+
+/** An edge record. Ports, shapes and labels are fields of `data`. */
+interface GraphEdge<E> {
+  readonly id: string;
+  readonly source: string;
+  readonly target: string;
+  readonly data: E;
+}
+
+interface GraphModel<N, E> {
+  readonly nodes: readonly GraphNode<N>[];
+  readonly edges: readonly GraphEdge<E>[];
+}
+
+/** One drawn edge. More than one member is a merged edge. */
+interface VisibleEdge {
+  readonly source: string;
+  readonly target: string;
+  readonly members: readonly string[];
+}
+
+interface VisibleGraph {
+  readonly nodes: readonly string[];
+  readonly edges: readonly VisibleEdge[];
+}
+
+/** The nodes and edges to draw. Refuses a graph with a parent cycle. */
+function visibleGraph<N, E>(
+  graph: GraphModel<N, E>,
+  expanded: ReadonlySet<string>,
+): VisibleGraph {
+  const parentOf = new Map(graph.nodes.map((node) => [node.id, node.parent]));
+  /** The outermost collapsed group above `id`, or `id` itself. */
+  const shownAs = (id: string): string => {
+    let shown = id;
+    let steps = 0;
+    let up = parentOf.get(id) ?? null;
+    while (up !== null && parentOf.has(up)) {
+      steps += 1;
+      if (steps > parentOf.size) throw new Error("the graph has a parent cycle");
+      if (!expanded.has(up)) shown = up;
+      up = parentOf.get(up) ?? null;
+    }
+    return shown;
+  };
+  const nodes = graph.nodes.filter((node) => shownAs(node.id) === node.id).map((node) => node.id);
+  const merged = new Map<string, { source: string; target: string; members: string[] }>();
+  for (const edge of graph.edges) {
+    if (!parentOf.has(edge.source) || !parentOf.has(edge.target)) continue;
+    const source = shownAs(edge.source);
+    const target = shownAs(edge.target);
+    const moved = source !== edge.source || target !== edge.target;
+    if (moved && source === target) continue; // inside a collapsed group
+    const key = JSON.stringify([source, target]);
+    const entry = merged.get(key) ?? { source, target, members: [] };
+    entry.members.push(edge.id);
+    merged.set(key, entry);
+  }
+  return { nodes, edges: [...merged.values()] };
+}
+
+interface GraphViewState<N, E> {
+  readonly graph: GraphModel<N, E>;
+  readonly expanded: ReadonlySet<string>;
+  readonly visible: VisibleGraph;
+  readonly selected: string | null;
+}
+
+/** One view-model for the whole graph; nodes and edges stay data rows. */
+class GraphViewVM<N, E> extends ComponentVMOf<GraphViewState<N, E>> {
+  /** The only node-level view-model: it shows the selected node. */
+  readonly inspector: ComponentVMOf<GraphNode<N> | null>;
+
+  constructor(name: string, graph: GraphModel<N, E>, hub: IMessageHub, dispatcher: IDispatcher) {
+    const expanded = new Set<string>();
+    super({
+      name,
+      model: { graph, expanded, visible: visibleGraph(graph, expanded), selected: null },
+      hub,
+      dispatcher,
+      // The inspector follows the selection. When a subscriber changes the
+      // model again, this runs once, for the last change.
+      onModelChanged: (state) => {
+        this.inspector.model = state.graph.nodes.find((node) => node.id === state.selected) ?? null;
+      },
+    });
+    this.inspector = this.ownMember(
+      new ComponentVMOf<GraphNode<N> | null>({
+        name: `${name}.inspector`,
+        model: null,
+        hub,
+        dispatcher,
+      }),
+    );
+  }
+
+  toggleGroup(group: string): void {
+    const expanded = new Set(this.model.expanded);
+    if (!expanded.delete(group)) expanded.add(group);
+    this.model = { ...this.model, expanded, visible: visibleGraph(this.model.graph, expanded) };
+  }
+
+  /** Selects a node of the graph. Null or an unknown id clears the selection. */
+  selectNode(id: string | null): void {
+    const selected = this.model.graph.nodes.some((node) => node.id === id) ? id : null;
+    if (selected !== this.model.selected) this.model = { ...this.model, selected };
+  }
+
+  /** An edit replaces the whole graph. It clears the selection of a removed node. */
+  replaceGraph(graph: GraphModel<N, E>): void {
+    const { expanded, selected } = this.model;
+    this.model = {
+      graph,
+      expanded,
+      visible: visibleGraph(graph, expanded),
+      selected: graph.nodes.some((node) => node.id === selected) ? selected : null,
+    };
+  }
+
+  protected override _onConstruct(): void {
+    super._onConstruct();
+    this._transitionChildren([this.inspector], true);
+  }
+
+  protected override _onDestruct(): void {
+    this._transitionChildren([this.inspector], false, () => super._onDestruct());
+  }
+}
+```

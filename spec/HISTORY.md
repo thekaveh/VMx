@@ -1406,3 +1406,5 @@ v3.30.0 also records that `@thekaveh/vmx-react` ships no modal host; the React g
 v3.30.0 also records that VMx ships no 3D scene package. A 3D host keeps the state that its renderer can compute again, and its scene view-models hold authored and chosen state (ADR-0459, #1687). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no playback clock type; a tick clock reads the injected scheduler, as a checked TypeScript recipe shows (ADR-0460, #1694). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no node-graph view-model family; nodes, ports, edges and groups are data rows, as a checked TypeScript recipe shows (ADR-0461, #1701). No conformance ID is added.
