@@ -1350,3 +1350,5 @@ v3.30.0 also records that `HierarchicalVM` gains no insert or move member; a che
 v3.30.0 also records that `HierarchicalVM` gets no structural batch scope and no membership source; a bulk load goes through the children factory and one `InvalidateChildren` (ADR-0433, #1656). No conformance ID is added.
 
 v3.30.0 also records that `HierarchicalVM` gets no keyed index or tree reconcile; a checked TypeScript recipe reloads a tree by key and keeps node instances (ADR-0434, #1657). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no tree-inherited value helper; a node reads such a value through `Path`, as a checked TypeScript recipe shows (ADR-0435, #1659). No conformance ID is added.
