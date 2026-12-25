@@ -1,6 +1,7 @@
 import { Subject, Subscription } from "rxjs";
 import type { Observable } from "rxjs";
 import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
+import { reportUnhandled } from "../services/reportUnhandled.js";
 import type { IAsyncCommand } from "./types.js";
 
 const IS_EXECUTING: readonly string[] = ["isExecuting"];
@@ -208,7 +209,16 @@ export class AsyncRelayCommand implements IAsyncCommand {
     // R15.1: a command that is disposed while it runs keeps its node until the run's completion commits here.
     if (command.#disposed) nativeTracking?.release(command, IS_EXECUTING);
     else nativeTracking?.commit(command, IS_EXECUTING);
-    command.raiseCanExecuteChanged();
+    if (!executing) {
+      command.raiseCanExecuteChanged();
+      return;
+    }
+    // The start is stream-fed: a subclass that fails here does not stop the run (spec 03 §3.6, ADR-0276).
+    try {
+      command.raiseCanExecuteChanged();
+    } catch (err) {
+      reportUnhandled(err);
+    }
   }
 
   cancel(): void {

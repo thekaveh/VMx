@@ -36,6 +36,7 @@ import { ReactiveOverflowError } from "../../../src/reactive/errors.js";
 import { change, computed, invalidate, observable } from "../../../src/reactive/helpers.js";
 import { nodeNamesForTests, setNativeTrackingForTests } from "../../../src/reactive/native.js";
 import { read } from "../../../src/reactive/read.js";
+import { withUnhandledErrors } from "../../support/helpers.js";
 import { FakeScheduler } from "../notifications/fakeScheduler.js";
 import { tick } from "./support.js";
 import { base, hubLog, Recorder, services, Source, useNativeTracking, type Watch, watch } from "./vmSupport.js";
@@ -1112,6 +1113,23 @@ describe("AsyncRelayCommand.isExecuting (R10.5, R15.1)", () => {
     expect(log).toEqual(["raise", "other"]);
   });
 
+  it.each([true, false])("a start whose raise throws still runs the task (native tracking: %s)", async (tracking) => {
+    setNativeTrackingForTests(tracking);
+    const executing: boolean[] = [];
+    let runs = 0;
+    class Failing extends AsyncRelayCommand {
+      override raiseCanExecuteChanged(): void {
+        executing.push(this.isExecuting);
+        if (this.isExecuting) throw new Error("raise failed");
+      }
+    }
+    const failing = new Failing(() => Promise.resolve(void (runs += 1)), null, [], false);
+    const unhandled = await withUnhandledErrors(() => failing.executeAsync());
+    expect(unhandled).toEqual([new Error("raise failed")]);
+    expect([failing.isExecuting, runs]).toEqual([false, 1]);
+    expect(executing).toEqual([true, false]);
+  });
+
   it("R9.6 a start whose drain passes the development bound rejects, and the command can run again", async () => {
     setReactiveDevelopmentDiagnostics(true);
     const s = services();
@@ -1370,20 +1388,6 @@ describe("the switch off (proposal §7.1)", () => {
     };
     expect(names(["a"], ["b", "c"], (list) => void list.pop())).toEqual(["Count"]);
     expect(names(["a"], ["b"], (list) => list.push("c"))).toEqual(["Count", "Count"]);
-  });
-
-  it("with the switch off a start whose raise throws leaves the command as before", async () => {
-    setNativeTrackingForTests(false);
-    let raises = 0;
-    class Failing extends AsyncRelayCommand {
-      override raiseCanExecuteChanged(): void {
-        raises += 1;
-        throw new Error("raise failed");
-      }
-    }
-    const failing = new Failing(() => Promise.resolve(), null, [], false);
-    await expect(failing.executeAsync()).rejects.toThrow("raise failed");
-    expect([failing.isExecuting, raises]).toEqual([true, 1]);
   });
 
   it("with the switch off no library object makes a node, and a mutation inside a frame is not refused", () => {
