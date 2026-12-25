@@ -695,11 +695,13 @@ pub(crate) trait ReadSource {
 /// `source` (R15.3, R15.4). The name resolves at every call: the node of a
 /// registered state or computed of a view-model, whatever `get` reads; else
 /// a native node of the source; else, for a view-model, the announcement
-/// node of (view-model, name), which every emission of `name` on its
-/// VM-local surface outside an evaluation frame bumps. A computed that is
-/// not activated yet is a plain call (R3.10), so only `get` records its
-/// reads. A view-model that published Disposed records nothing (R5.6). A
-/// forwarding decorator resolves to the view-model it wraps.
+/// node of (source, name), which every emission of `name` that the source
+/// makes on its VM-local surface outside an evaluation frame bumps. A
+/// computed that is not activated yet is a plain call (R3.10), so only `get`
+/// records its reads. A view-model that published Disposed records nothing
+/// (R5.6). A forwarding decorator can change a property or pass it on, so a
+/// read through one records its announcement node and what the layer below
+/// gives, down to the first layer that registered the name.
 ///
 /// Errors: the usage error for a library object that has no native node
 /// `name`; `get` is then not called.
@@ -713,10 +715,11 @@ pub(crate) fn read<S: ReadSource + ?Sized, T>(
 }
 
 /// `read` of `name` on the view-model of `core`, whose native nodes are
-/// `natives` (R15.3).
+/// `natives`, or on the decorator of layer `layer` around it (R15.3).
 pub(crate) fn track_vm_read<D: Dispatcher>(
     core: &ComponentCore<D>,
     natives: &[&'static str],
+    layer: usize,
     name: &str,
 ) {
     if !native_tracking_enabled() || !is_tracking() {
@@ -726,24 +729,29 @@ pub(crate) fn track_vm_read<D: Dispatcher>(
     let Some(state) = super::vm_state(core) else {
         return;
     };
-    if let Some(registered) = state.registered_node(name) {
-        // A registered state or computed: that node, also when the getter
-        // reads a copy of its value (R15.3, R15.4).
-        if let Some(node) = registered {
-            super::track_registered(&node);
+    // A name that a layer above the source registered is not the source's:
+    // the wrapped property of that name is another one.
+    let registered = state.registered_node(name);
+    for layer in (0..=layer).rev() {
+        if let Some((_, node)) = registered.as_ref().filter(|(by, _)| *by == layer) {
+            // A registered state or computed: that node, also when the getter
+            // reads a copy of its value (R15.3, R15.4).
+            if let Some(node) = node {
+                super::track_registered(node);
+            }
+            return;
         }
-        return;
-    }
-    if let Some(native) = natives.iter().find(|native| **native == name) {
-        track_native(core, native);
-        return;
-    }
-    if let Some(node) = announcement_node(core, &state, name) {
-        let _ = super::read_source(&node);
+        let native = natives.iter().find(|native| **native == name);
+        if let (0, Some(native)) = (layer, native) {
+            track_native(core, native);
+        } else if let Some(node) = announcement_node(core, &state, layer, name) {
+            let _ = super::read_source(&node);
+        }
     }
 }
 
-/// The announcement node of (view-model, `name`), made at the first call.
+/// The announcement node of (source, `name`), made at the first call; the
+/// source is the view-model, or a decorator layer around it.
 /// The first one registers the release of every announcement node of the
 /// view-model when its VM-local stream completes (R15.3, R17.1); that
 /// registration is no subscription, so it does not activate the view-model
@@ -751,17 +759,19 @@ pub(crate) fn track_vm_read<D: Dispatcher>(
 fn announcement_node<D: Dispatcher>(
     core: &ComponentCore<D>,
     state: &Arc<super::VmState>,
+    layer: usize,
     name: &str,
 ) -> Option<Arc<Node>> {
     let (node, first) = {
         let mut registry = lock(&state.registry);
-        if let Some(version) = registry.announcements.get(name) {
+        let first = registry.announcements.is_empty();
+        let nodes = registry.announcements.entry(layer).or_default();
+        if let Some(version) = nodes.get(name) {
             return Some(Arc::clone(&version.node));
         }
-        let first = registry.announcements.is_empty();
         let version = Version::announcement(Some(&state.owner), name.to_owned());
         let node = Arc::clone(&version.node);
-        registry.announcements.insert(name.to_owned(), version);
+        nodes.insert(name.to_owned(), version);
         (node, first)
     };
     if first {
@@ -787,30 +797,50 @@ pub(super) fn release_announcements(state: &super::VmState) {
             registry.announcement_release.take(),
         )
     };
-    for version in nodes.values() {
+    for version in nodes.values().flat_map(BTreeMap::values) {
         super::release_node(&version.node);
     }
     drop((nodes, release));
 }
 
-/// Bumps the announcement node of `name` of the view-model of `core`, when
-/// one exists, as one write of the publication that emits `name` (R15.3, §6
-/// question 1): also the graph's own announcement bumps it. A publication
-/// inside an evaluation frame bumps nothing: it commits no node (R16.7),
-/// and a frame applies no write (R6.2), so a getter that notifies cannot
-/// re-run its own readers.
-pub(crate) fn commit_announcement<D: Dispatcher>(core: &ComponentCore<D>, name: &str) {
+/// Commits the nodes that follow an emission of `name` on the VM-local
+/// surface of the view-model of `core`, as one write of the publication that
+/// makes it (R15.3): the announcement node of the source, when one exists.
+/// `sender` is the layer that called the helper, or `None` for the graph's own
+/// announcement, which bumps the node of the layer that registered `name` (§6
+/// question 1). An emission of a decorator does not bump the node of the
+/// view-model it wraps: a computed of the decorator over the wrapped property
+/// of its name would otherwise evaluate itself again without end. A decorator
+/// that sends a native name by hand changes what it shows, so that send
+/// commits the native node. A publication inside an evaluation frame commits
+/// nothing (R16.7), and a frame applies no write (R6.2), so a getter that
+/// notifies cannot re-run its own readers.
+pub(crate) fn commit_emission<D: Dispatcher>(
+    core: &ComponentCore<D>,
+    name: &str,
+    sender: Option<usize>,
+) {
     if !native_tracking_enabled() || in_evaluation() {
         return;
     }
     let Some(state) = core.with_reactive(|reactive| reactive.state.clone()) else {
         return;
     };
-    let node = lock(&state.registry)
-        .announcements
-        .get(name)
-        .map(|version| Arc::clone(&version.node));
-    if let Some(node) = node {
-        commit_nodes(vec![node]);
-    }
+    let nodes = {
+        let registry = lock(&state.registry);
+        let layer = sender.unwrap_or_else(|| {
+            let registered = registry.nodes.get(name);
+            registered.map_or(0, |registered| registered.layer)
+        });
+        let announcement = registry
+            .announcements
+            .get(&layer)
+            .and_then(|nodes| nodes.get(name));
+        let native = sender
+            .filter(|layer| *layer > 0)
+            .and_then(|_| registry.natives.get(name));
+        let nodes = announcement.into_iter().chain(native);
+        nodes.map(|version| Arc::clone(&version.node)).collect()
+    };
+    commit_nodes(nodes);
 }

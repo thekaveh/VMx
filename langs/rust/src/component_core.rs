@@ -3557,20 +3557,31 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// development it reports a registered name (R19.3); inside an evaluation
     /// frame it still delivers and reports the write error (R16.7).
     pub(crate) fn notify_property_changed(&self, property_name: impl Into<Cow<'static, str>>) {
+        self.notify_property_changed_by(0, property_name);
+    }
+
+    /// The helper, called by the decorator of layer `layer` around this
+    /// view-model, or by the view-model itself with 0 (R15.3).
+    pub(crate) fn notify_property_changed_by(
+        &self,
+        layer: usize,
+        property_name: impl Into<Cow<'static, str>>,
+    ) {
         let property_name = property_name.into();
         if !native_tracking_enabled() {
             return self.notify_now(property_name);
         }
         // The graph's own announcement is neither a direct send nor a
         // publication of user code, so it flushes and reports nothing.
-        if !crate::reactive::take_graph_emission(self.identity(), &property_name) {
+        let by_graph = crate::reactive::take_graph_emission(self.identity(), &property_name);
+        if !by_graph {
             crate::reactive::report_publication_in_frame(|| self.name());
             crate::reactive::before_helper_call(self, &property_name);
         }
         library_operation(OperationKind::Publication, || {
             // R15.3: an announcement node of the name is one write of this
             // publication, also for the graph's own announcement.
-            crate::reactive::commit_announcement(self, &property_name);
+            crate::reactive::commit_emission(self, &property_name, (!by_graph).then_some(layer));
             self.notify_now(property_name);
         });
     }

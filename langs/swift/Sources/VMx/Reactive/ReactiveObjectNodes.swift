@@ -129,7 +129,7 @@ extension ReactiveNativeObject {
     /// when `recording`, else nothing besides the getter (R15.3).
     func _nativeDependency(_ node: String, recording: Bool) -> ReactiveReadDependency {
         guard recording, let node = _nativeNode(node) else { return .getter }
-        return .node(node)
+        return .nodes([node])
     }
 }
 

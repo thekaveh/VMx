@@ -90,7 +90,7 @@ pub(crate) use commands::{
 };
 pub(crate) use diagnostics::{is_probing, keep_probed, probed};
 pub(crate) use native::{
-    before_helper_call, commit_announcement, commit_native, flush, flush_sender,
+    before_helper_call, commit_emission, commit_native, flush, flush_sender,
     has_queued_announcements, library_operation, lifecycle, list_owner, mutation, mutation_or,
     publication, report_publication_in_frame, take_graph_emission, track_native,
     untracked_delivery, ListOwner, Natives, OperationKind, ReadSource, MEMBERSHIP,
@@ -3188,18 +3188,19 @@ struct Registry {
     /// Each registered name; a computed's holds its invalidation node (R3.3,
     /// R6.1).
     names: BTreeMap<String, Option<Version>>,
-    /// The node of each registered name, held weakly: `read` records it
-    /// (R15.3).
-    nodes: BTreeMap<String, Weak<Node>>,
+    /// The node of each registered name: `read` records it (R15.3).
+    nodes: BTreeMap<String, Registered>,
     /// The registered computeds, in index order (R3.5, R4.1 step 3).
     computeds: Vec<Arc<Node>>,
     /// The native nodes of the view-model's library properties, made at the
     /// first read inside a frame (R15.1).
     natives: BTreeMap<&'static str, Version>,
-    /// The announcement nodes of the names that `read` follows and the
-    /// view-model did not register, made at the first such read inside a
-    /// frame (R15.3).
-    announcements: BTreeMap<String, Version>,
+    /// The announcement nodes of the names that `read` follows and the source
+    /// did not register, made at the first such read inside a frame (R15.3).
+    /// The sources are the view-model, layer 0, and each layer of forwarding
+    /// decorators around it: two decorators of one layer share their nodes,
+    /// because a decorator has no identity of its own.
+    announcements: BTreeMap<usize, BTreeMap<String, Version>>,
     /// Releases the announcement nodes when the VM-local stream completes.
     announcement_release: Option<crate::PropertyChangedSubscription>,
     /// The nodes of the signals and memos, held weakly, for the graph
@@ -3210,13 +3211,22 @@ struct Registry {
     command_frames: Vec<Weak<Frame>>,
 }
 
+/// The node of a registered name, held weakly.
+struct Registered {
+    /// The layer of the source that registered the name: 0 for the
+    /// view-model, else a forwarding decorator's (R3.8, R15.3).
+    layer: usize,
+    node: Weak<Node>,
+}
+
 impl VmState {
-    /// Registers what `create` makes under `name`, or returns why `name` is
-    /// refused (R3.3). `create` runs under the registry lock, so it must run
-    /// no user code; it returns the handle, its node, and for a computed its
-    /// invalidation node.
+    /// Registers what `create` makes under `name` for the source of layer
+    /// `layer`, or returns why `name` is refused (R3.3). `create` runs under
+    /// the registry lock, so it must run no user code; it returns the handle,
+    /// its node, and for a computed its invalidation node.
     fn register<R>(
         &self,
+        layer: usize,
         name: &str,
         library_names: &[&str],
         create: impl FnOnce(&Arc<NodeOwner>) -> (R, Arc<Node>, Option<Version>),
@@ -3229,9 +3239,11 @@ impl VmState {
             return Err("is already registered");
         }
         let (handle, node, invalidation) = create(&self.owner);
-        registry
-            .nodes
-            .insert(name.to_owned(), Arc::downgrade(&node));
+        let registered = Registered {
+            layer,
+            node: Arc::downgrade(&node),
+        };
+        registry.nodes.insert(name.to_owned(), registered);
         if invalidation.is_some() {
             registry.computeds.push(node);
         }
@@ -3239,10 +3251,13 @@ impl VmState {
         Ok(handle)
     }
 
-    /// The node registered under `name`, when `name` is registered: `None`
-    /// for a name that is not, `Some(None)` for a node that is gone.
-    fn registered_node(&self, name: &str) -> Option<Option<Arc<Node>>> {
-        lock(&self.registry).nodes.get(name).map(Weak::upgrade)
+    /// The layer that registered `name` and its node, when `name` is
+    /// registered: the node is `None` when it is gone.
+    fn registered_node(&self, name: &str) -> Option<(usize, Option<Arc<Node>>)> {
+        lock(&self.registry)
+            .nodes
+            .get(name)
+            .map(|registered| (registered.layer, registered.node.upgrade()))
     }
 
     /// The invalidation nodes of `names`, or the first name that is not a
@@ -3276,6 +3291,9 @@ pub(crate) struct Reactive<D: Dispatcher> {
     /// The library member names of the type whose `reactive()` made the
     /// handle (R3.3).
     library_names: &'static [&'static str],
+    /// The layer of that `vm`: what the handle registers belongs to it
+    /// (R3.8, R15.3).
+    layer: usize,
 }
 
 impl<D: Dispatcher> Clone for Reactive<D> {
@@ -3284,17 +3302,19 @@ impl<D: Dispatcher> Clone for Reactive<D> {
             core: self.core.clone(),
             class: self.class,
             library_names: self.library_names,
+            layer: self.layer,
         }
     }
 }
 
 impl<D: Dispatcher> Reactive<D> {
-    /// The handle of the view-model of type `V` whose core is `core`.
-    pub(crate) fn new<V: VmClass<Dispatcher = D>>(core: &ComponentCore<D>) -> Self {
+    /// The handle of `vm`, whose core is `core`.
+    pub(crate) fn new<V: VmClass<Dispatcher = D>>(vm: &V, core: &ComponentCore<D>) -> Self {
         Self {
             core: core.downgrade(),
             class: core.with_reactive(|reactive| reactive.class),
             library_names: V::LIBRARY_NAMES,
+            layer: vm.layer(),
         }
     }
 
@@ -3557,7 +3577,7 @@ impl<D: Dispatcher> Reactive<D> {
             return Ok(State(make(&self.released_owner())));
         };
         let source = state
-            .register(name, self.library_names, |owner| {
+            .register(self.layer, name, self.library_names, |owner| {
                 let source = make(owner);
                 let node = Arc::clone(&source.node);
                 (source, node, None)
@@ -3595,7 +3615,7 @@ impl<D: Dispatcher> Reactive<D> {
             return Ok(Computed(make(&self.released_owner())));
         };
         let derived = state
-            .register(name, self.library_names, |owner| {
+            .register(self.layer, name, self.library_names, |owner| {
                 let derived = make(owner);
                 let node = Arc::clone(&derived.node);
                 let invalidation = derived.invalidation.clone();
@@ -3766,12 +3786,18 @@ pub(crate) trait VmClass {
     const LIBRARY_NAMES: &'static [&'static str];
     /// The view-model's handle, `vm.reactive()`.
     fn handle(&self) -> Reactive<Self::Dispatcher>;
+    /// The number of forwarding-decorator layers up to and including this
+    /// one; 0 for a view-model. A decorator is a source of its own for the
+    /// names that it registers and sends (R15.3).
+    fn layer(&self) -> usize {
+        0
+    }
 }
 
 macro_rules! vm_class {
     (
         $class:ident<$($param:ident),+> { $($gen:tt)* }
-        $dispatcher:ty, $names:ident, $natives:ident
+        $dispatcher:ty, $names:ident, $natives:ident $(, $layer:expr)?
     ) => {
         impl<$($gen)*> VmClass for $class<$($param),+> {
             type Dispatcher = $dispatcher;
@@ -3780,6 +3806,10 @@ macro_rules! vm_class {
             fn handle(&self) -> Reactive<$dispatcher> {
                 self.reactive()
             }
+
+            $(fn layer(&self) -> usize {
+                $layer(self)
+            })?
         }
 
         impl<$($gen)*> ReadSource for $class<$($param),+> {
@@ -3787,7 +3817,7 @@ macro_rules! vm_class {
                 // A forwarding decorator's handle is the one of the
                 // view-model it wraps (R3.8).
                 if let Some(core) = self.handle().core.upgrade() {
-                    native::track_vm_read(&core, $natives, name);
+                    native::track_vm_read(&core, $natives, self.layer(), name);
                 }
                 Ok(())
             }
@@ -3953,11 +3983,11 @@ vm_class!(
 );
 vm_class!(
     ForwardingComponentVm<M, D> { M: Clone + PartialEq + Send + 'static, D: Dispatcher }
-    D, FORWARDING_COMPONENT_VM, COMPONENT_NATIVES
+    D, FORWARDING_COMPONENT_VM, COMPONENT_NATIVES, Self::decorator_layer
 );
 vm_class!(
     ForwardingCompositeVm<T, D> { T: VmNode, D: Dispatcher }
-    D, FORWARDING_COMPOSITE_VM, COMPOSITE_NATIVES
+    D, FORWARDING_COMPOSITE_VM, COMPOSITE_NATIVES, |_| 1
 );
 vm_class!(
     HierarchicalVm<M, N> { M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static }

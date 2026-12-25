@@ -61,6 +61,18 @@ struct ReactiveNativeTable {
     }
 }
 
+/// One emission of `name` on the VM-local surface of a view-model.
+struct ReactiveSend {
+    let name: String
+    /// The switch of native tracking.
+    let tracking: Bool
+    /// The forwarding decorator that made the emission; `nil` for the
+    /// view-model itself (R15.3).
+    var decorator: ComponentVMBase?
+    /// The graph's own announcement (R8.3).
+    var byGraph = false
+}
+
 extension ComponentVMBase {
     /// `value`, the native property `name` that the caller read under its
     /// library lock, with the read recorded in the running frame (R15.1,
@@ -135,18 +147,17 @@ extension ComponentVMBase {
     /// `flushing` is false: the queued announcements up to and including this
     /// view-model's last one are delivered in queue order. The publication
     /// holds the drain and its deliveries run untracked (R15.2, R5.8). A
-    /// publication that emits `announcing` on the VM-local surface first
-    /// bumps that name's announcement node, when one exists (R15.3). With the
-    /// switch off it runs `deliver` directly; `tracking` is the switch when
-    /// the caller has read it already.
+    /// publication that emits a name on the VM-local surface, `announcing`,
+    /// first commits the nodes that follow the emission (R15.3). With the
+    /// switch off it runs `deliver` directly.
     func _libraryPublication<T>(
-        tracking: Bool? = nil, flushing: @autoclosure () -> Bool = true,
-        announcing name: String? = nil, _ deliver: () throws -> T
+        flushing: @autoclosure () -> Bool = true, announcing send: ReactiveSend? = nil,
+        _ deliver: () throws -> T
     ) rethrows -> T {
-        guard tracking ?? Reactive.nativeTracking else { return try deliver() }
+        guard send?.tracking ?? Reactive.nativeTracking else { return try deliver() }
         if flushing() { ReactiveDrain.flushProducer(self) }
         return try ReactiveLibrary.run(.publication) {
-            if let name { _commitAnnouncement(name) }
+            if let send { _commitEmission(send) }
             return try deliver()
         }
     }
@@ -155,19 +166,22 @@ extension ComponentVMBase {
     /// (`byHelper` false), before it is admitted. A send outside the graph
     /// comes after the queued announcements, which are delivered here (R9.8),
     /// so a disposal during them drops it (spec/05 §2.3). In development a
-    /// send of a registered name is reported first (R19.3). Returns the switch
-    /// of native tracking. With it off, and with no wrapper in the process or
-    /// the development diagnostics off, this costs one read of the switches.
-    func _prepareSend(of name: String, byHelper: Bool) -> Bool {
+    /// send of a registered name is reported first (R19.3). With native
+    /// tracking off, and with no wrapper in the process or the development
+    /// diagnostics off, this costs one read of the switches.
+    func _prepareSend(of name: String, byHelper: Bool) -> ReactiveSend {
         let switches = ReactiveSwitchStorage.shared.value
-        let tracking = switches.nativeTracking
+        var send = ReactiveSend(name: name, tracking: switches.nativeTracking)
         let diagnosed =
             switches.hasRegisteredNames && switches.developmentDiagnostics(for: self)
-        guard tracking || diagnosed else { return false }
-        if byHelper, _takeGraphEmission(name) { return tracking }
+        guard send.tracking || diagnosed else { return send }
+        // Both marks are taken before an observer of the flush can run.
+        send.decorator = _takePassedSend(name)
+        send.byGraph = byHelper && _takeGraphEmission(name)
+        if send.byGraph { return send }
         if diagnosed { ReactiveDiagnostics.noteSend(of: name, on: self) }
-        if tracking { ReactiveDrain.flushProducer(self) }
-        return tracking
+        if send.tracking { ReactiveDrain.flushProducer(self) }
+        return send
     }
 
     /// True when the graph is delivering its announcement of `name` of this

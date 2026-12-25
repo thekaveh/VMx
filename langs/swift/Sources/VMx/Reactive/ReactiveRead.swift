@@ -9,8 +9,10 @@
 // an evaluation frame commits nothing), R17.1 and §4.5, §4.7 (a plain object
 // is a usage error, which traps).
 //
-// An announcement node lives in the view-model's `ReactiveVMState`, under its
-// leaf `_reactiveLock`. The helper `_notifyPropertyChanged` and the local-only
+// An announcement node belongs to one source, a view-model or a forwarding
+// decorator, and lives in the source's `ReactiveVMState`, under its leaf
+// `_reactiveLock`. An emission that a decorator makes bumps the decorator's
+// node and not the one of the view-model it wraps. The helper `_notifyPropertyChanged` and the local-only
 // raise `_raisePropertyChanged` bump it inside their library publication
 // (`_libraryPublication`), before they deliver anything; the nodes are
 // released when the VM-local surface completes. An announcement node does
@@ -21,9 +23,11 @@ import Foundation
 
 /// What `Reactive.read(_:_:get:)` records for a name it accepts (R15.3).
 enum ReactiveReadDependency {
-    /// This node: a registered state or computed, a native node or an
-    /// announcement node.
-    case node(ReactiveNode)
+    /// These nodes: the announcement node of each decorator layer that the
+    /// read passes, outermost first, and then the node that the name resolves
+    /// to, a registered state or computed, a native node or an announcement
+    /// node. Never empty.
+    case nodes([ReactiveNode])
     /// Nothing besides the getter's own reads: a registered computed that is
     /// not activated is a plain call (R3.10), and a disposed source records
     /// nothing (R5.6).
@@ -48,7 +52,7 @@ protocol ReactiveNativeRow: AnyObject {
 
 extension Reactive {
     /// Returns `get()`, and inside a frame records a dependency on `name` of
-    /// `source` (R15.3, R15.4): the node that `ReactiveInterop.dependency`
+    /// `source` (R15.3, R15.4): the nodes that `ReactiveInterop.dependency`
     /// decides, also when `get` reads something else. `get` runs as part of
     /// the frame, so its own reads are recorded too (R5.3). A source that has
     /// no dependency for `name`, such as a plain object, is a usage error and
@@ -61,8 +65,8 @@ extension Reactive {
             preconditionFailure(ReactiveInterop.usage(source, name))
         }
         let value = get()
-        if case .node(let node) = dependency, !node.isOwnerDisposed {
-            ReactiveTracking.track(node)
+        if case .nodes(let nodes) = dependency {
+            for node in nodes where !node.isOwnerDisposed { ReactiveTracking.track(node) }
         }
         return value
     }
@@ -77,9 +81,10 @@ enum ReactiveInterop {
     ///
     /// - A view-model: (a) its registered state or computed `name`, when its
     ///   wrappers are bound, then a native node of its class; (b) otherwise
-    ///   the announcement node of (view-model, `name`). A forwarding
-    ///   decorator resolves (a)'s native node and (b) on the view-model it
-    ///   wraps, whose helper it calls (ADR-0221).
+    ///   the announcement node of (view-model, `name`).
+    /// - A forwarding decorator can override a property or pass it on: its
+    ///   registered node, else its announcement node and what the layer below
+    ///   gives, down to the first layer that registered `name`.
     /// - A library object with native nodes: the node `name` reads; `nil`
     ///   for another name.
     /// - Any other object: `nil`.
@@ -105,19 +110,35 @@ extension ComponentVMBase {
     /// The dependency of `Reactive.read(self, name)` inside a frame with the
     /// switch on (R15.3); see `ReactiveInterop.dependency(of:_:)`.
     func _readDependency(_ name: String) -> ReactiveReadDependency {
-        let identity = _ownershipIdentity
-        for vm in identity === self ? [self] : [self, identity] {
-            guard let node = vm._registeredNode(name) else { continue }
-            if let computed = node as? ReactiveDerivedNode, !computed.isActivated { return .getter }
-            return .node(node)
-        }
         // R5.6: a view-model that published Disposed records nothing.
-        guard !identity.hasPublishedDisposed else { return .getter }
-        let row = (identity as? ReactiveNativeRow)?._reactiveNativeRow ?? [:]
-        if let native = ReactiveNatives.viewModel[name] ?? row[name] {
-            return identity._nativeNode(native).map(ReactiveReadDependency.node) ?? .getter
+        let disposed = hasPublishedDisposed
+        var nodes: [ReactiveNode] = []
+        var layer = self
+        while true {
+            if let node = layer._registeredNode(name) {
+                // R3.10: a computed that is not activated is a plain call.
+                let isPlain = (node as? ReactiveDerivedNode).map { !$0.isActivated } ?? false
+                if !isPlain { nodes.append(node) }
+                break
+            }
+            let below = layer._wrappedLayer
+            let native = below == nil ? layer._nativeName(name) : nil
+            if !disposed,
+                let node = native.map(layer._nativeNode) ?? layer._announcementNode(name)
+            {
+                nodes.append(node)
+            }
+            guard let below else { break }
+            layer = below
         }
-        return identity._announcementNode(name).map(ReactiveReadDependency.node) ?? .getter
+        return nodes.isEmpty ? .getter : .nodes(nodes)
+    }
+
+    /// The native node that the library property `name` of this view-model
+    /// reads (R15.1), or `nil` when `name` names none.
+    private func _nativeName(_ name: String) -> String? {
+        let row = (self as? ReactiveNativeRow)?._reactiveNativeRow
+        return ReactiveNatives.viewModel[name] ?? row?[name]
     }
 
     /// The node of the registered state or computed `name`; `nil` while the
@@ -139,15 +160,55 @@ extension ComponentVMBase {
         }
     }
 
-    /// Bumps the announcement node of `name`, when one exists, as part of
-    /// the library publication that emits `name` on the VM-local surface,
-    /// before it delivers anything (R15.3). Also the graph's own announcement
-    /// bumps it (§6 question 1). Inside an evaluation frame it bumps nothing
-    /// (R16.7), so a getter that notifies a name it reads cannot run itself
-    /// again.
-    func _commitAnnouncement(_ name: String) {
-        let node = _reactiveLock.withLock { _reactiveStorage?.announcements.node(name) }
-        if let node { ReactiveLibrary.commitNative([node], publication: true) }
+    /// Commits the nodes that follow the emission `send`, as part of the
+    /// library publication that makes it on the VM-local surface of this
+    /// view-model, before it delivers anything (R15.3): the announcement node
+    /// of the source, when one exists. Also the graph's own announcement
+    /// bumps it (§6 question 1). A decorator is a source of its own, so an
+    /// emission of a decorator does not bump the node of this view-model: a
+    /// computed of the decorator over the wrapped property of its name would
+    /// otherwise run again without end. A decorator that sends a native name
+    /// by hand overrides the property, so that send commits the native node.
+    /// Inside an evaluation frame nothing is committed (R16.7), so a getter
+    /// that notifies a name it reads cannot run itself again.
+    func _commitEmission(_ send: ReactiveSend) {
+        let source = send.decorator ?? self
+        var nodes = [
+            source._reactiveLock.withLock {
+                source._reactiveStorage?.announcements.node(send.name)
+            }
+        ]
+        if send.decorator != nil, !send.byGraph, let native = _nativeName(send.name) {
+            nodes.append(_reactiveLock.withLock { _reactiveStorage?.native.node(native) })
+        }
+        ReactiveLibrary.commitNative(nodes.compactMap { $0 }, publication: true)
+    }
+
+    /// Passes the send of `name` by this forwarding decorator on to the
+    /// view-model that it wraps (ADR-0221). The outermost decorator that
+    /// sends is the source of the emission (R15.3).
+    func _passOn(_ name: String, _ send: () -> Void) {
+        guard Reactive.nativeTracking else { return send() }
+        let thread = ReactiveThread.current
+        let saved = thread.passedSend
+        let identity = ObjectIdentifier(_ownershipIdentity)
+        if saved?.identity != identity || saved?.name != name {
+            thread.passedSend = (identity, name, self)
+        }
+        defer { thread.passedSend = saved }
+        send()
+    }
+
+    /// The decorator that passes a send of `name` on to this view-model now.
+    /// The mark is taken, so a send that an observer makes during the delivery
+    /// has its own source.
+    func _takePassedSend(_ name: String) -> ComponentVMBase? {
+        let thread = ReactiveThread.current
+        guard let passed = thread.passedSend, passed.name == name,
+            passed.identity == ObjectIdentifier(self)
+        else { return nil }
+        thread.passedSend = nil
+        return passed.decorator
     }
 
     /// Releases the announcement nodes at the graph release and when the

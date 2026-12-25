@@ -1305,7 +1305,7 @@ macro_rules! impl_fixed_aggregate_baseline {
 
             /// The handle of this aggregate's registered reactive state (#2126).
             pub(crate) fn reactive(&self) -> crate::reactive::Reactive<D> {
-                crate::reactive::Reactive::new::<Self>(&self.core)
+                crate::reactive::Reactive::new(self, &self.core)
             }
 
             /// Returns the aggregate name.

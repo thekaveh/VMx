@@ -144,12 +144,11 @@ export function trackNative(source: object, name: string): void {
  * subscribe, so it activates nothing. `read()` calls it inside a frame only. Once the view-model published Disposed,
  * nothing is recorded (R5.6).
  *
- * A decorator emits on the surface of the view-model that it wraps (ADR-0221). This departs from R15.3, by which each
- * emission of that surface bumps the view-model's announcement node: one that a decorator makes bumps only the
- * decorator's, as the property of the view-model did not change. For a native name, only the automatic announcement of
- * a name that the decorator registered skips the view-model's node: a computed of the decorator over the wrapped
- * property of the same name would otherwise mark itself again without end. The decorator's own send commits that node
- * (R15.1), so a frame that reads the property directly on the decorator follows it.
+ * A decorator emits on the surface of the view-model that it wraps (ADR-0221). Such an emission bumps only the
+ * decorator's announcement node, as the property of the view-model did not change. For a native name, only the
+ * automatic announcement of a name that the decorator registered skips the view-model's node: a computed of the
+ * decorator over the wrapped property of the same name would otherwise mark itself again without end. The decorator's
+ * own send commits that node (R15.1), so a frame that reads the property directly on the decorator follows it.
  */
 export function trackAnnouncement(source: ComponentVMBase, name: string): void {
   const vm = identityOf(source);

@@ -74,7 +74,10 @@ macro_rules! impl_component_family {
                 &self,
                 property_name: impl Into<::std::borrow::Cow<'static, str>>,
             ) {
-                self.node_core().notify_property_changed(property_name);
+                self.node_core().notify_property_changed_by(
+                    crate::reactive::VmClass::layer(self),
+                    property_name,
+                );
             }
 
             /// The handle of this view model's registered reactive state
@@ -83,7 +86,7 @@ macro_rules! impl_component_family {
             pub(crate) fn reactive(
                 &self,
             ) -> crate::reactive::Reactive<<Self as crate::reactive::VmClass>::Dispatcher> {
-                crate::reactive::Reactive::new::<Self>(self.node_core())
+                crate::reactive::Reactive::new(self, self.node_core())
             }
         }
     };
