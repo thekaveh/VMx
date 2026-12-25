@@ -12,6 +12,7 @@ on:
       - "packages/react/**"
       # The React 18 matrix cell copies these two files into packages/react (#1836).
       - "packages/react-18-deps/**"
+      - "packages/vue/**"
       - "examples/typescript/**"
       - "examples/notes-showcase-scenario.json"
       - "examples/notes-showcase-theme-scenario.json"
@@ -20,6 +21,7 @@ on:
       - "tools/smoke-npm-consumer.py"
       - "tools/check-react-package.py"
       - "tools/smoke-react-consumer.py"
+      - "tools/check-vue-package.py"
       - ".github/workflows/typescript.yml"
       - "tools/check-conformance-coverage.py"
       - "tools/check-conformance-execution.py"
@@ -307,6 +309,56 @@ jobs:
       - name: Load the ESM and CJS entry points at the runtime floor
         run: node packages/react/scripts/check-runtime-floor.mjs "${{ matrix.react }}"
 
+  vue:
+    needs: build
+    timeout-minutes: 25
+    name: vue adapter (node${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The Node lines match the core build job.
+        node-version: ["20", "22", "24", "26"]
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+          cache-dependency-path: |
+            langs/typescript/package-lock.json
+            packages/vue/package-lock.json
+      - name: Build VMx core
+        run: |
+          node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm ci --prefix langs/typescript
+          npm run build --prefix langs/typescript
+      - name: Install adapter dependencies
+        run: node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm ci --prefix packages/vue
+      - name: Validate dependency graph
+        run: npm run check:deps --prefix packages/vue
+      - name: Type-check
+        run: npm run typecheck --prefix packages/vue
+      - name: Lint
+        run: npm run lint --prefix packages/vue
+      - name: Build
+        run: npm run build --prefix packages/vue
+      - name: Compare public declarations with the API baseline
+        # One Node line is enough: the declarations come from the locked
+        # TypeScript and tsup versions. Update packages/vue/api/vmx-vue.api.txt
+        # for an intended change (CONTRIBUTING.md, "Public API baselines").
+        if: matrix.node-version == '26'
+        working-directory: packages/vue
+        run: python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-vue.api.txt
+      - name: Test
+        # vitest 5 does not support Node 20.
+        if: matrix.node-version != '20'
+        run: npm test --prefix packages/vue
+      - name: Verify package payload
+        run: python3 tools/check-vue-package.py
+
   package:
     timeout-minutes: 15
     name: package (node${{ matrix.node-version }})
@@ -513,7 +565,7 @@ jobs:
     timeout-minutes: 5
     name: "required: typescript"
     if: always()
-    needs: [build, runtime-floor, react, react-runtime-floor, package, examples, example-floor]
+    needs: [build, runtime-floor, react, react-runtime-floor, vue, package, examples, example-floor]
     runs-on: ubuntu-latest
     # This aggregator job has no checkout, so override the workflow-level
     # `defaults.run.working-directory: langs/typescript` (which would not exist

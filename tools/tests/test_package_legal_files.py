@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_DIRS = (
     ROOT / "langs/python",
     ROOT / "langs/typescript",
     ROOT / "langs/rust",
 )
-REACT_ADAPTER = ROOT / "packages/react"
+ADAPTERS = (ROOT / "packages/react", ROOT / "packages/vue")
 
 
 def test_package_legal_files_match_repository_sources() -> None:
@@ -19,15 +21,17 @@ def test_package_legal_files_match_repository_sources() -> None:
             assert (package_dir / name).read_bytes() == (ROOT / name).read_bytes()
 
 
-def test_react_adapter_license_matches_repository_source() -> None:
-    assert (REACT_ADAPTER / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
+@pytest.mark.parametrize("adapter", ADAPTERS, ids=lambda path: path.name)
+def test_adapter_license_matches_repository_source(adapter: Path) -> None:
+    assert (adapter / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
 
 
-def test_react_adapter_notice_matches_repository_source_after_title() -> None:
-    adapter = (REACT_ADAPTER / "NOTICE").read_bytes().split(b"\n", 1)[1]
+@pytest.mark.parametrize("adapter", ADAPTERS, ids=lambda path: path.name)
+def test_adapter_notice_matches_repository_source_after_title(adapter: Path) -> None:
+    notice = (adapter / "NOTICE").read_bytes().split(b"\n", 1)[1]
     root = (ROOT / "NOTICE").read_bytes().split(b"\n", 1)[1]
 
-    assert adapter == root
+    assert notice == root
 
 
 def test_python_declares_pep_639_license_files() -> None:

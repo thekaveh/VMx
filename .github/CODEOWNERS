@@ -7,6 +7,7 @@ langs/csharp/**     @thekaveh
 langs/python/**     @thekaveh
 langs/typescript/** @thekaveh
 packages/react/**   @thekaveh
+packages/vue/**     @thekaveh
 langs/swift/**      @thekaveh
 langs/rust/**       @thekaveh
 .github/**          @thekaveh
