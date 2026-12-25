@@ -16,6 +16,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Added
 
+- Conformance test `HUB-018` for a hub that a subscriber disposes during a delivery (ADR-0473, #3153). No source change: Rust already delivered the current message first.
+
 - `UTIL-007` conformance test: `TreeNodeRef::try_children_nodes` is the tree child accessor, which lists the children that `walk`, `find` and `walk_expanded` visit below one node. Its signature and results do not change (spec/13 §2.1, ADR-0464, #1653).
 
 - `DerivedProperty` gains `values()`, a stream that replays the current value to each new subscriber and then delivers each later value. Each value arrives after its `value_changes()` emission, in the order in which the property stored it, also when a subscriber changes a source during a delivery. The stream completes on `dispose()`, and a later subscriber receives completion only (spec/15 §4.3, ADR-0450, #364). It is a replaying view of the `value_changes()` stream. A subscriber that changes the value several times while it handles its replayed value receives only the last of those values. `DPROP-018` to `DPROP-020` conformance tests cover it.

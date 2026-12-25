@@ -217,33 +217,6 @@ public class MessageHubTests
         completionCount.Should().Be(1);
     }
 
-    [Fact]
-    public void Reentrant_Dispose_Completes_After_InFlight_Message_Reaches_Subscribers()
-    {
-        var hub = new MessageHub();
-        var trace = new List<string>();
-        using var first = hub.Messages.Subscribe(
-            _ =>
-            {
-                trace.Add("first:start");
-                hub.Dispose();
-                trace.Add("first:end");
-            },
-            () => trace.Add("first:completed"));
-        using var second = hub.Messages.Subscribe(
-            _ => trace.Add("second:message"),
-            () => trace.Add("second:completed"));
-
-        hub.Send(new Stub("dispose"));
-
-        trace.Should().Equal(
-            "first:start",
-            "first:end",
-            "second:message",
-            "first:completed",
-            "second:completed");
-    }
-
     [Fact, Trait("Conformance", "HUB-013")]
     public async Task Opposing_Hub_Callbacks_Do_Not_Deadlock()
     {

@@ -369,10 +369,9 @@ Python, TypeScript and Swift, and `MessageHub::dispose()` in Rust. The
    `subscribe` and `subscribe_sender` take no completion callback, and
    `subscribe_with_completion` runs its callback once.
 1. Disposal drops the messages that are still queued. When a subscriber disposes
-   the hub during a delivery, C#, Python, Swift and Rust deliver the current
-   message to its remaining subscribers and then complete the stream. TypeScript
-   completes the stream at once, so a subscriber that has not received the
-   current message does not receive it (ADR-0009 §2.51).
+   the hub during a delivery, the hub delivers the current message to its
+   remaining subscribers, the keyed ones included, and then completes the stream
+   (ADR-0473).
 1. After disposal, `Send` is a no-op: no subscriber receives the message.
 1. A subscription made after disposal receives completion only (chapter 01 §4,
    ADR-0310).
@@ -824,4 +823,4 @@ this chapter, and chapter 12 states the behavior of each ID.
 | `FWD-007`                       | §7.1, §7.2 sender rule and §7.4 (ADR-0233)    |
 | `NULL-001`                      | §6 `NullMessageHub`                           |
 | `NULL-003`                      | §6 and chapter 11 §5 paired null variants     |
-| `DISP-003`                      | §3.8 hub disposal (ADR-0084)                  |
+| `HUB-018`, `DISP-003`           | §3.8 hub disposal (ADR-0473, ADR-0084)        |

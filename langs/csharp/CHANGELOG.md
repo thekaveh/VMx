@@ -21,6 +21,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+- Conformance test `HUB-018` for a hub that a subscriber disposes during a delivery (ADR-0473, #3153). No source change: C# already delivered the current message first.
+
 - `Tree.ChildrenOf(node)` lists the children that `Walk`, `Find` and `WalkExpanded` visit below one node, in walk order, as a lazy sequence. The walks read children only through it, so a custom tree view or parent map needs no copy of the child rule (spec/13 §2.1, ADR-0464, #1653, `UTIL-007`).
 
 - `DerivedProperty<TValue>` gains `Values`, a stream that replays the current value to each new subscriber and then delivers each later value, the first one included. Each value arrives after its `ValueChanged` emission, in the order in which the property stored it, also when a subscriber changes a source during a delivery. The stream completes on `Dispose()`, and a later subscriber receives completion only (spec/15 §4.3, ADR-0450, #364). `DPROP-018` to `DPROP-020` conformance tests cover it.

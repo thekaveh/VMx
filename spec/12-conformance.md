@@ -626,6 +626,18 @@ Per spec/03-messages.md §3.7 and ADR-0323.
 **When** the hub is disposed while a keyed subscription is active
 **Then** each keyed subscriber completes, as a `Messages` subscriber does
 
+### HUB-018 — Disposing during a delivery delivers the current message first
+
+Per spec/03-messages.md §3.8 and ADR-0473.
+
+**Given** a library hub with two `Messages` subscribers and a keyed subscriber
+for sender S
+**And** the first `Messages` subscriber to receive a message disposes the hub and
+then sends `C`
+**When** S sends `A` and `B` in one transaction
+**Then** all three subscribers receive `A`, and none receives `B` or `C`
+**And** each `Messages` subscriber then completes once
+
 ______________________________________________________________________
 
 ## 5. Property change and selected-state subscription (`PROP-NNN`, `SUBV-NNN`)
