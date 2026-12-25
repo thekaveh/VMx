@@ -820,11 +820,20 @@ impl<T1: VmNode, D: Dispatcher> AggregateVm1Builder<T1, D> {
         self
     }
 
-    /// Sets the message hub and dispatcher services.
-    pub fn services(mut self, hub: MessageHub, dispatcher: D) -> Self {
-        self.hub = Some(hub);
-        self.dispatcher = Some(dispatcher);
-        self
+    /// Sets the message hub and dispatcher services. Any [`Dispatcher`] is
+    /// accepted, and the built aggregate keeps its type.
+    pub fn services<D2: Dispatcher>(
+        self,
+        hub: MessageHub,
+        dispatcher: D2,
+    ) -> AggregateVm1Builder<T1, D2> {
+        AggregateVm1Builder {
+            name: self.name,
+            hint: self.hint,
+            hub: Some(hub),
+            dispatcher: Some(dispatcher),
+            factory1: self.factory1,
+        }
     }
 
     /// Sets the construction factory for aggregate component 1.
@@ -1136,11 +1145,20 @@ macro_rules! define_aggregate_builder {
                 self
             }
 
-            /// Sets the message hub and dispatcher services.
-            pub fn services(mut self, hub: MessageHub, dispatcher: D) -> Self {
-                self.hub = Some(hub);
-                self.dispatcher = Some(dispatcher);
-                self
+            /// Sets the message hub and dispatcher services. Any [`Dispatcher`]
+            /// is accepted, and the built aggregate keeps its type.
+            pub fn services<D2: Dispatcher>(
+                self,
+                hub: MessageHub,
+                dispatcher: D2,
+            ) -> $builder<$($component,)+ D2> {
+                $builder {
+                    name: self.name,
+                    hint: self.hint,
+                    hub: Some(hub),
+                    dispatcher: Some(dispatcher),
+                    $($factory: self.$factory,)+
+                }
             }
 
             $(

@@ -449,6 +449,29 @@ fn async_selection_dispatches_current_change_via_foreground() {
     assert_eq!(*observed.lock().unwrap(), 1);
 }
 
+/// COMP-010 — a composite built with `services(hub, ManualDispatcher)` dispatches
+/// its async Current change through the foreground scheduler.
+#[test]
+fn builder_async_selection_dispatches_current_change_via_foreground() {
+    let dispatcher = ManualDispatcher::new();
+    let item = child("a");
+    let item_for_factory = item.clone();
+    let composite = vmx::CompositeVm::<Child>::builder()
+        .name("root")
+        .services(MessageHub::new(), dispatcher.clone())
+        .children(move || vec![item_for_factory.clone()])
+        .async_selection(true)
+        .build()
+        .unwrap();
+    composite.construct().unwrap();
+
+    composite.set_current(Some(item.clone())).unwrap();
+
+    assert_eq!(composite.current(), None);
+    dispatcher.drain_foreground();
+    assert_eq!(composite.current(), Some(item));
+}
+
 #[test]
 fn async_selection_with_inline_dispatchers_completes_without_deadlock() {
     let null = vmx::CompositeVm::new("null");

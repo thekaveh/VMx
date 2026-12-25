@@ -1,8 +1,9 @@
 use std::sync::{Arc, Mutex};
 
 use vmx::{
-    ChildOrder, ComponentVm, ComponentVmOptions, CompositeVm, CompositeVmOptions, GroupVm,
-    GroupVmOptions, Message, MessageHub, NullDispatcher, RelayCommand, ViewModelType,
+    AggregateVm1, AggregateVm2, AggregateVm3, AggregateVm4, AggregateVm5, AggregateVm6, ChildOrder,
+    ComponentVm, ComponentVmOptions, CompositeVm, CompositeVmOptions, GroupVm, GroupVmOptions,
+    ManualDispatcher, Message, MessageHub, NullDispatcher, RelayCommand, ViewModelType,
 };
 
 type Child = ComponentVm<&'static str>;
@@ -547,4 +548,192 @@ fn container_builders_install_lifecycle_hooks() {
     group.destruct().unwrap();
     assert_eq!(*group_constructs.lock().unwrap(), 1);
     assert_eq!(*group_destructs.lock().unwrap(), 1);
+}
+
+/// `CompositeVmBuilder::services` accepts any `Dispatcher`, and the built
+/// composite keeps that dispatcher type (ADR-0206 §1 item 6).
+#[test]
+fn composite_builder_accepts_any_dispatcher() {
+    let composite: CompositeVm<Child, ManualDispatcher> = CompositeVm::<Child>::builder()
+        .name("tabs")
+        .services(MessageHub::new(), ManualDispatcher::new())
+        .children(|| vec![child("a")])
+        .build()
+        .unwrap();
+
+    assert_eq!(composite.name(), "tabs");
+}
+
+/// `GroupVmBuilder::services` accepts any `Dispatcher` (ADR-0206 §1 item 6).
+#[test]
+fn group_builder_accepts_any_dispatcher() {
+    let group: GroupVm<Child, ManualDispatcher> = GroupVm::<Child>::builder()
+        .name("actions")
+        .services(MessageHub::new(), ManualDispatcher::new())
+        .children(|| vec![child("save"), child("delete")])
+        .build()
+        .unwrap();
+
+    assert_eq!(group.name(), "actions");
+}
+
+/// `AggregateVm1Builder::services` accepts any `Dispatcher` (ADR-0206 §1 item 6).
+#[test]
+fn aggregate_vm1_builder_accepts_any_dispatcher() {
+    let aggregate: AggregateVm1<Child, ManualDispatcher> = AggregateVm1::<Child>::builder()
+        .name("one")
+        .services(MessageHub::new(), ManualDispatcher::new())
+        .component_1(|| child("a"))
+        .build()
+        .unwrap();
+
+    assert_eq!(aggregate.name(), "one");
+}
+
+/// `AggregateVm2Builder::services` accepts any `Dispatcher` (ADR-0206 §1 item 6).
+#[test]
+fn aggregate_vm2_builder_accepts_any_dispatcher() {
+    let aggregate: AggregateVm2<Child, Child, ManualDispatcher> =
+        AggregateVm2::<Child, Child>::builder()
+            .name("two")
+            .services(MessageHub::new(), ManualDispatcher::new())
+            .component_1(|| child("a"))
+            .component_2(|| child("b"))
+            .build()
+            .unwrap();
+
+    assert_eq!(aggregate.name(), "two");
+}
+
+/// `AggregateVm3Builder::services` accepts any `Dispatcher` (ADR-0206 §1 item 6).
+#[test]
+fn aggregate_vm3_builder_accepts_any_dispatcher() {
+    let aggregate: AggregateVm3<Child, Child, Child, ManualDispatcher> =
+        AggregateVm3::<Child, Child, Child>::builder()
+            .name("three")
+            .services(MessageHub::new(), ManualDispatcher::new())
+            .component_1(|| child("a"))
+            .component_2(|| child("b"))
+            .component_3(|| child("c"))
+            .build()
+            .unwrap();
+
+    assert_eq!(aggregate.name(), "three");
+}
+
+/// `AggregateVm4Builder::services` accepts any `Dispatcher` (ADR-0206 §1 item 6).
+#[test]
+fn aggregate_vm4_builder_accepts_any_dispatcher() {
+    let aggregate: AggregateVm4<Child, Child, Child, Child, ManualDispatcher> =
+        AggregateVm4::<Child, Child, Child, Child>::builder()
+            .name("four")
+            .services(MessageHub::new(), ManualDispatcher::new())
+            .component_1(|| child("a"))
+            .component_2(|| child("b"))
+            .component_3(|| child("c"))
+            .component_4(|| child("d"))
+            .build()
+            .unwrap();
+
+    assert_eq!(aggregate.name(), "four");
+}
+
+/// `AggregateVm5Builder::services` accepts any `Dispatcher` (ADR-0206 §1 item 6).
+#[test]
+fn aggregate_vm5_builder_accepts_any_dispatcher() {
+    let aggregate: AggregateVm5<Child, Child, Child, Child, Child, ManualDispatcher> =
+        AggregateVm5::<Child, Child, Child, Child, Child>::builder()
+            .name("five")
+            .services(MessageHub::new(), ManualDispatcher::new())
+            .component_1(|| child("a"))
+            .component_2(|| child("b"))
+            .component_3(|| child("c"))
+            .component_4(|| child("d"))
+            .component_5(|| child("e"))
+            .build()
+            .unwrap();
+
+    assert_eq!(aggregate.name(), "five");
+}
+
+/// `AggregateVm6Builder::services` accepts any `Dispatcher` (ADR-0206 §1 item 6).
+#[test]
+fn aggregate_vm6_builder_accepts_any_dispatcher() {
+    let aggregate: AggregateVm6<Child, Child, Child, Child, Child, Child, ManualDispatcher> =
+        AggregateVm6::<Child, Child, Child, Child, Child, Child>::builder()
+            .name("six")
+            .services(MessageHub::new(), ManualDispatcher::new())
+            .component_1(|| child("a"))
+            .component_2(|| child("b"))
+            .component_3(|| child("c"))
+            .component_4(|| child("d"))
+            .component_5(|| child("e"))
+            .component_6(|| child("f"))
+            .build()
+            .unwrap();
+
+    assert_eq!(aggregate.name(), "six");
+}
+
+/// The composite sample in `docs/content/primitives/viewmodel-families/composite-family.md`
+/// compiles with a `ManualDispatcher`. The test checks the chain shape only.
+#[test]
+fn composite_site_sample_chain_accepts_manual_dispatcher() -> vmx::VmxResult<()> {
+    let hub = MessageHub::new();
+    let dispatcher = ManualDispatcher::new();
+    let home = child("home");
+    let settings = child("settings");
+
+    let tabs = CompositeVm::<Child>::builder()
+        .name("tab-bar")
+        .services(hub, dispatcher)
+        .children(move || vec![home.clone(), settings.clone()])
+        .build()?;
+
+    assert_eq!(tabs.name(), "tab-bar");
+    Ok(())
+}
+
+/// The group sample in `docs/content/primitives/viewmodel-families/group-family.md`
+/// compiles with a `ManualDispatcher`. The test checks the chain shape only.
+#[test]
+fn group_site_sample_chain_accepts_manual_dispatcher() -> vmx::VmxResult<()> {
+    let hub = MessageHub::new();
+    let dispatcher = ManualDispatcher::new();
+    let save = child("save");
+    let delete = child("delete");
+
+    let actions = GroupVm::<Child>::builder()
+        .name("actions")
+        .services(hub, dispatcher)
+        .children(move || vec![save.clone(), delete.clone()])
+        .build()?;
+
+    assert_eq!(actions.name(), "actions");
+    Ok(())
+}
+
+/// The aggregate sample in `docs/content/primitives/viewmodel-families/aggregate-family.md`
+/// compiles with a `ManualDispatcher`. The page shows slots 1 and 2 only; `build()`
+/// needs all six slot factories, so the test adds slots 3 to 6.
+#[test]
+fn aggregate_site_sample_chain_accepts_manual_dispatcher() -> vmx::VmxResult<()> {
+    let hub = MessageHub::new();
+    let dispatcher = ManualDispatcher::new();
+    let notebooks = child("notebooks");
+    let notes = child("notes");
+
+    let workspace = AggregateVm6::<Child, Child, Child, Child, Child, Child>::builder()
+        .name("workspace")
+        .services(hub, dispatcher)
+        .component_1(move || notebooks.clone())
+        .component_2(move || notes.clone())
+        .component_3(|| child("c"))
+        .component_4(|| child("d"))
+        .component_5(|| child("e"))
+        .component_6(|| child("f"))
+        .build()?;
+
+    assert_eq!(workspace.name(), "workspace");
+    Ok(())
 }

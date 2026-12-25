@@ -1279,6 +1279,8 @@ v3.30.0 also names Rust `ForwardingCompositeVm` in chapter 13 §4: it lists the 
 
 v3.30.0 also amends ADR-0282 rule 4: a modeled setter publishes `ModeledHint` when the committed hint differs from the last hint published, so a nested assignment that keeps the hint publishes it once (ADR-0396, #2737). CVM-013 gains a case; no conformance ID is added.
 
+The Rust composite, group and aggregate builders accept any `Dispatcher` in `services`, as ADR-0206 already stated (ADR-0397, #1602).
+
 v3.30.0 also adds `ChangeSet.Pending` and `SelectionSet.Changed` to the chapter 03 §3.6 channel list, and makes a `ChangeSet` mark or disposal and a `SelectionSet` operation or disposal call-fed, so one failing subscriber no longer stops the others (ADR-0398, `COL-098`, #2783).
 
 v3.30.0 also records that Rust getters of private change channels return subscribe-only handles: `MessageStream` for a hub and `ReadOnlyValueStream<T>` for a typed stream, so a caller can subscribe but cannot send or dispose. Triggers and derived-property sources accept either form; the `hub()` getters are unchanged (ADR-0399, #1846). No conformance ID is added.

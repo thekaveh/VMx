@@ -1,6 +1,6 @@
 # ADR 0206 — Rust public-surface parity for hints, builders, expansion and localization
 
-- **Status:** Accepted
+- **Status:** Accepted (§1 item 6 amended by ADR-0397)
 - **Date:** 2026-11-09
 - **Spec version:** 3.30.0 (removes the Rust gap notes in chapter 01 §1.3,
   chapter 05 §3.1, §3.2 and §8, chapter 10 §4 and chapter 17 §2)

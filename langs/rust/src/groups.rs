@@ -1084,11 +1084,24 @@ impl<T: VmNode, D: Dispatcher> GroupVmBuilder<T, D> {
         self
     }
 
-    /// Supplies the required message hub and dispatcher.
-    pub fn services(mut self, hub: MessageHub, dispatcher: D) -> Self {
-        self.hub = Some(hub);
-        self.dispatcher = Some(dispatcher);
-        self
+    /// Supplies the required message hub and dispatcher. Any [`Dispatcher`]
+    /// is accepted, and the built group keeps its type.
+    pub fn services<D2: Dispatcher>(
+        self,
+        hub: MessageHub,
+        dispatcher: D2,
+    ) -> GroupVmBuilder<T, D2> {
+        GroupVmBuilder {
+            name: self.name,
+            hint: self.hint,
+            hub: Some(hub),
+            dispatcher: Some(dispatcher),
+            children: self.children,
+            auto_construct_on_add: self.auto_construct_on_add,
+            destruct_order: self.destruct_order,
+            on_construct: self.on_construct,
+            on_destruct: self.on_destruct,
+        }
     }
 
     /// Supplies the required factory for the initial child snapshot.
@@ -1113,8 +1126,6 @@ impl<T: VmNode, D: Dispatcher> GroupVmBuilder<T, D> {
         self
     }
 
-    /// Validates the configuration and creates the group.
-    ///
     /// Sets the optional construction hook (spec/10 §4). `build()` installs it
     /// with [`GroupVm::on_construct`]; clones of this builder share it.
     pub fn on_construct<F>(mut self, hook: F) -> Self
@@ -1135,6 +1146,8 @@ impl<T: VmNode, D: Dispatcher> GroupVmBuilder<T, D> {
         self
     }
 
+    /// Validates the configuration and creates the group.
+    ///
     /// The built group has no children. Its first `construct()` calls the
     /// children factory once and attaches the result atomically before the
     /// group's construct walk (spec/07 §3, ADR-0204); a factory error such as
