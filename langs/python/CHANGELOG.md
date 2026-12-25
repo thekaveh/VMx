@@ -432,7 +432,7 @@ A fixed aggregate slot refuses a view-model that another view-model registered w
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).
 
-- A null projected child fails with the null-child error.
+- A null projected child fails with the null-child error. A null child from a plain `CompositeVM` children factory now fails with the same error, `ValueError`, before anything attaches. Plain factories still dispose nothing.
 
 - A confirmed modeled-CRUD Update or Delete runs only on the item current when the prompt opened; a selection change while the prompt is open skips the action (ADR-0283, `COMP-056`, #1906).
 

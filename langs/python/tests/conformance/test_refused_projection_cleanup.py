@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 
+from vmx.components.base import ComponentVMBase
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
 from vmx.composites.builders import CompositeVMBuilder, CompositeVMOfBuilder
@@ -55,6 +56,28 @@ def test_COMP_058_refused_projection_disposes_the_unowned_candidates() -> None:
     assert borrowed._parent is not None
     assert borrowed._parent.owner is owner
     assert owner.snapshot() == (borrowed,)
+    assert len(projection) == 0
+
+
+@pytest.mark.conformance("COMP-058")
+def test_COMP_058_parent_cycle_refusal_disposes_the_fresh_candidate() -> None:
+    # The cycle is found inside the membership transaction, before any child hook.
+    fresh = _leaf("fresh")
+    children: dict[str, ComponentVMBase] = {"fresh": fresh}
+    projection: CompositeVMOf[str, ComponentVMBase] = (
+        CompositeVMOfBuilder[str, ComponentVMBase]()
+        .name("projection")
+        .services(HUB, DISPATCHER)
+        .children_models(lambda: ["fresh", "self"])
+        .child_model_to_child_view_model(lambda model: children[model])
+        .build()
+    )
+    children["self"] = projection
+
+    with pytest.raises(ValueError, match="parent cycle"):
+        projection.construct()
+
+    assert fresh.status is ConstructionStatus.DISPOSED
     assert len(projection) == 0
 
 

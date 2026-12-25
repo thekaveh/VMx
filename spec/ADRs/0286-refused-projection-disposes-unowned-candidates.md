@@ -28,6 +28,9 @@ and `GroupVM` factories are unchanged, because they often return view-models the
   protected `_attachPopulation`.
 - Rust `attach_population` and its helpers gain a crate-private flag; the public API does not change.
 - Existing COMP-040 retry behaviour is unchanged.
+- C#, Python and TypeScript check for a null child in the shared attach step. So a null child from
+  a plain `CompositeVM` factory also raises the null-child error. Plain factories still dispose
+  nothing.
 
 ## 4. Rejected alternatives
 
