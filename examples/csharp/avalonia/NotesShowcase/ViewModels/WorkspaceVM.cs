@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reactive.Concurrency;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
@@ -237,7 +238,11 @@ public sealed class WorkspaceVM : ComponentVMBase
                 _commandTrigger.OnNext(System.Reactive.Unit.Default);
                 if (string.Equals(_requestedNotebookId, nb.Model.Id, StringComparison.Ordinal)) return;
                 _requestedNotebookId = nb.Model.Id;
-                _ = BindNotesObservedAsync(nb.Model.Id);
+                _ = BindNotesObservedAsync(nb.Model.Id).ContinueWith(
+                    static bind => Trace.TraceError($"Notes bind failed: {bind.Exception}"),
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
             }));
 
         // live binding: row labels (Title proxy / star marker)
@@ -286,11 +291,12 @@ public sealed class WorkspaceVM : ComponentVMBase
         }
         finally
         {
-            // A failed load leaves the bound notebook unchanged and shows its
+            // A failed load clears the list and the bound notebook and shows the
             // error text (NotesView.NotesLoadStatus). Release the request when
             // this notebook is not the bound one, so the notebook stays
             // selectable and loads again on reselect. A bind that throws (a
-            // failed populate) still propagates.
+            // failed populate) propagates to an awaiting caller. The selection
+            // path logs it.
             _dispatcher.Foreground.Schedule(() =>
             {
                 if (string.Equals(_requestedNotebookId, notebookId, StringComparison.Ordinal)

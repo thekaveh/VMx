@@ -406,9 +406,9 @@ class NotesViewVM(
         """Load the notes of *notebook_id* and show them, unless a newer bind supersedes.
 
         The load is the notes :class:`vmx.AsyncResourceVM` (spec/23). A newer
-        bind cancels it, so the latest selection wins. A failed load leaves the
-        items unchanged and sets :attr:`notes_load_status` to ``Error``. The
-        call returns after the items change.
+        bind cancels it, so the latest selection wins. A failed load clears the
+        items and :attr:`bound_notebook_id`, and sets :attr:`notes_load_status`
+        to ``Error``. The call returns after the items change.
         """
         self._requested_notebook_id = notebook_id
         await self._notes_load.refresh()
@@ -424,10 +424,16 @@ class NotesViewVM(
 
     def _commit_loaded_notes(self) -> None:
         # Install only the newest successful load for the requested notebook,
-        # and each loaded value once.
+        # and each loaded value once. A failed load clears the list.
         if self.status is not ConstructionStatus.CONSTRUCTED:
             return
         state = self._notes_load.state
+        if state.status is AsyncResourceStatus.ERROR:
+            if self._bound_notebook_id is not None or self._inner.count > 0:
+                self._replace_items([])
+                self._bound_notebook_id = None
+                self._applied_notes = None
+            return
         if not isinstance(state, AsyncResourceReady):
             return
         loaded = state.value

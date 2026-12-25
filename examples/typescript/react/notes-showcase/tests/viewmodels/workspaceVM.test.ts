@@ -165,6 +165,40 @@ describe("WorkspaceVM", () => {
     }
   });
 
+  it("logs a selection bind that throws", async () => {
+    const repo = new InMemoryNoteRepository(buildSeed(), {
+      loadAllDelayMs: 0,
+      loadNotesDelayMs: 0,
+    });
+    const load = repo.loadNotes.bind(repo);
+    // A list with no note model for one notebook, so its populate throws.
+    repo.loadNotes = (notebookId) =>
+      notebookId === "nb-personal"
+        ? Promise.resolve([null as unknown as NoteModel])
+        : load(notebookId);
+    const ws = WorkspaceVM.builder()
+      .repository(repo)
+      .dialogService(NullDialogService.INSTANCE)
+      .build();
+    await ws.constructAsync();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => { unhandled.push(reason); };
+    process.on("unhandledRejection", onUnhandled);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      ws.selectNotebook(ws.notebooksRoot.roots.find((nb) => nb.model.id === "nb-personal")!);
+      await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+
+      expect(logged).toHaveBeenCalledOnce();
+      expect(logged).toHaveBeenCalledWith("notes bind failed", expect.any(TypeError));
+      expect(unhandled).toEqual([]);
+    } finally {
+      logged.mockRestore();
+      process.off("unhandledRejection", onUnhandled);
+      ws.dispose();
+    }
+  });
+
   it("exposes six children via the AggregateVM6 composition", async () => {
     const ws = makeWorkspace();
     await ws.constructAsync();

@@ -453,20 +453,18 @@ final class NotesViewVMTests: XCTestCase {
         XCTAssertEqual("", vm.notesStatusText)
     }
 
-    func testFailedNotesLoad_endsInErrorWithText_andKeepsTheItems() async throws {
+    func testFailedNotesLoad_endsInErrorWithText_andClearsTheItems() async throws {
         let vm = try buildVM(repo: LoadFailingRepository(failingNotebookId: "nb-work"))
         try vm.construct()
         await vm.bindTo(notebookId: "nb-reviews")
-        let before = vm.inner.snapshot().map { ObjectIdentifier($0) }
+        XCTAssertFalse(vm.inner.snapshot().isEmpty)
 
         await vm.bindTo(notebookId: "nb-work")
 
         XCTAssertEqual(.error, vm.notesLoadStatus)
         XCTAssertEqual("Could not load notes.", vm.notesStatusText)
-        XCTAssertEqual(
-            "nb-reviews", vm.boundNotebookId,
-            "A failed load installs nothing and keeps the bound notebook")
-        XCTAssertEqual(before, vm.inner.snapshot().map { ObjectIdentifier($0) })
+        XCTAssertNil(vm.boundNotebookId)
+        XCTAssertTrue(vm.inner.snapshot().isEmpty)
 
         await vm.bindTo(notebookId: "nb-personal")
 

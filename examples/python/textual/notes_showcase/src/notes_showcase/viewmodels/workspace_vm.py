@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import logging
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
@@ -52,6 +53,8 @@ from notes_showcase.viewmodels.notes_view_vm import NotesViewVM, default_timer_s
 from notes_showcase.viewmodels.notifications_vm import NotificationsVM
 from notes_showcase.viewmodels.status_bar_vm import StatusBarVM
 from notes_showcase.viewmodels.theme_vm import ThemeVM
+
+_logger = logging.getLogger(__name__)
 
 # Builds the theme seam. The default is :class:`ThemeVM`; tests pass a subclass.
 ThemeFactory = Callable[[MessageHub[Message], Dispatcher], ThemeVM]
@@ -453,9 +456,9 @@ class WorkspaceVM(ComponentVM):
         async def _bind() -> None:
             if self._requested_notebook_id != notebook_id:
                 return  # superseded by a newer selection before we ran
-            # Skip only a notebook whose notes are bound and loaded. After a
-            # failed load the bound notes belong to an earlier selection, so
-            # reselecting the bound notebook must load it again.
+            # Skip only a notebook whose notes are bound and loaded. Until a
+            # failed load clears the list, the bound notes belong to an earlier
+            # selection, so reselecting the bound notebook must load it again.
             bound_and_loaded = (
                 self.notes_view.bound_notebook_id == notebook_id
                 and self.notes_view.notes_load_status is not AsyncResourceStatus.ERROR
@@ -491,7 +494,13 @@ class WorkspaceVM(ComponentVM):
         else:
             task = loop.create_task(_bind())
             self._notes_binds.add(task)
-            task.add_done_callback(self._notes_binds.discard)
+            task.add_done_callback(self._notes_bind_done)
+
+    def _notes_bind_done(self, task: asyncio.Task[None]) -> None:
+        """Release a finished selection bind, and log the failure of one that raised."""
+        self._notes_binds.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            _logger.error("notes bind failed", exc_info=task.exception())
 
     async def _save_note(self, note: NoteVM) -> None:
         """Save one note for the capability action bar (ADR-0201 §2.3).
