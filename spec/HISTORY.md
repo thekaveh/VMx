@@ -1422,3 +1422,5 @@ v3.30.0 also adds one awaitable to `AsyncRelayCommand` that waits until the run 
 In Python, a lifecycle call from another thread waits while the last transition publishes its settled status (chapters 02 §2.4 and 03 §4.1, ADR-0469, #2850).
 
 In Rust, a tree attach refuses a node that a container holds, and the node keeps its container (chapter 18 §10, ADR-0470, #2981).
+
+In Python, `ModalVM`, `FilteredCompositeVM`, `ScoredFilteredCompositeVM` and `DiscriminatorVM` support the `with` statement too (ADR-0471, #3001).

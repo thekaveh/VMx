@@ -10,6 +10,7 @@ from typing import Generic, TypeVar, cast
 from reactivex import Observable
 from reactivex.subject import AsyncSubject
 
+from vmx._disposal_scope import _DisposalScope
 from vmx._subscriber_failures import isolated
 
 T = TypeVar("T")
@@ -31,7 +32,7 @@ def _set_if_pending(future: asyncio.Future[None]) -> None:
         future.set_result(None)
 
 
-class ModalVM(Generic[T]):
+class ModalVM(_DisposalScope, Generic[T]):
     """Small result-bearing modal VM base.
 
     Hosts call :meth:`dismiss` with the selected result. Consumers can await

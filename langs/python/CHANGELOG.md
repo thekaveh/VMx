@@ -270,7 +270,7 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
   `can_execute_changed`, and a call after `dispose()` changes nothing. `is_expanded` stays
   read-only (spec chapter 05 §8, ADR-0339, `EXP-010`).
 
-- Python view-models support the `with` statement. `ComponentVM`, `ComponentVMOf`, `CompositeVM`, `GroupVM`, the aggregates, `HierarchicalVM`, `AsyncResourceVM`, the forwarding VMs, `NotificationVM`, `ConfirmationVM` and `FormVM` gain `__enter__` and `__exit__`. Entering returns the view-model and does not construct it. Leaving the block on any path, including an exception or `asyncio.CancelledError`, calls `dispose()`, and the exception is not suppressed (ADR-0346).
+- Python view-models support the `with` statement. `ComponentVM`, `ComponentVMOf`, `CompositeVM`, `GroupVM`, the aggregates, `HierarchicalVM`, `AsyncResourceVM`, the forwarding VMs, `NotificationVM`, `ConfirmationVM`, `FormVM`, `ModalVM`, `FilteredCompositeVM`, `ScoredFilteredCompositeVM` and `DiscriminatorVM` gain `__enter__` and `__exit__`. Entering returns the view-model and does not construct it. Leaving the block on any path, including an exception or `asyncio.CancelledError`, calls `dispose()`, and the exception is not suppressed (ADR-0346, ADR-0471).
 
 - `value_or(fallback)` on each async resource state class returns the carried value or the fallback (spec/23 §2, ADR-0362, `ARES-020`, #378).
 
@@ -401,7 +401,7 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - Internal: `ForwardingComponentVM` and `ForwardingCompositeVM` share one set of component-surface forwarders in `_ForwardingMembership`, and the new `_is_disposed` forwarder reads the wrapped VM's state instead of raising `AttributeError` on a decorator. A test fails when a base member has neither a decorator override nor an allowlist entry (#1933).
 
-- Internal: the container ownership code and child walk moved from `components/base.py` into private modules, builder and view-model modules follow one import rule, and batch-named unit tests moved to their area folders. Public API and behavior are unchanged (#1942).
+- Internal: the container ownership code and child walk moved from `components/base.py` into private modules, builder and view-model modules follow one import rule, and batch-named unit tests moved to their area folders. The public API listing is unchanged (#1942). Runtime `typing.get_type_hints()` no longer resolves the builder return types of `builder()` or the view-model return types of `build()`; those names are imported for type checking only.
 
 - **BREAKING:** `NotificationHub.post`, `NullNotificationHub.post` and
   `INotificationHub.post` return `NotificationFuture`, a thread-safe

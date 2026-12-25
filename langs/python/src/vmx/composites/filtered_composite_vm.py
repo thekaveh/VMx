@@ -13,6 +13,7 @@ import reactivex as rx
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
+from vmx._disposal_scope import _DisposalScope
 from vmx._late_subscription import completes_after_dispose
 from vmx._reactive import native as _native
 from vmx._reactive.graph import ReactiveNode, in_evaluation
@@ -54,7 +55,7 @@ def _warn_preserve_if_visible() -> None:
     )
 
 
-class FilteredCompositeVM(Generic[VM]):
+class FilteredCompositeVM(_DisposalScope, Generic[VM]):
     """Maintains a filtered visible projection over a source composite.
 
     The view is also an observed paging source (spec/06 §9, spec/21 §5.5,
