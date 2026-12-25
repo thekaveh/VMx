@@ -66,7 +66,7 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 - `COL-094` conformance tests: a failed token-page fetch through each command, through `load_more`, `load_next` and `refresh`, changes nothing and publishes nothing; a panicking loader resumes on the blocking caller; a failed fetch supersedes an operation in flight (ADR-0321, #1894).
 
-- `NotificationVm::without_expiry(notification, hub, scheduler)` builds a notification that never auto-dismisses. It arms no lifespan timer and no decay tick, so `with_tick_interval` arms none either. Its `remaining_time_ms()` stays at the 60 000 ms lifespan and its `opacity()` at `1.0` until the notification is resolved or the VM is disposed. The `NOTIF-026` conformance test covers it (spec/16 §6, ADR-0320, #1640).
+- `NotificationVm::without_expiry(notification, hub, scheduler)` builds a notification that never auto-dismisses. It arms no lifespan timer and no decay tick, so `with_tick_interval` arms none either. Its `remaining_time_ms()` stays at the 60 000 ms lifespan and its `opacity()` at `1.0` at every read, also after the notification is resolved or the VM is disposed. The `NOTIF-026` conformance test covers it (spec/16 §6, ADR-0320, #1640).
 
 - The `DIA-014` and `DIA-015` conformance tests cover the modal dismissal signal (ADR-0319, #1638). Rust adds no API: `ModalVm::completion().map` is its form, and it runs inside `dismiss`, once, after the result is stored.
 
