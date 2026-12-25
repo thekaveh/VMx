@@ -52,6 +52,7 @@ fn confirm_contract_returns_boolean_safe_default() {
 fn notify_contract_accepts_default_and_explicit_severity() {
     let service = NullDialogService;
 
+    assert_eq!(NotificationSeverity::default(), NotificationSeverity::Info);
     service
         .notify("Info", None, NotificationSeverity::Info)
         .wait();

@@ -368,6 +368,14 @@ public class COMP_028_to_037_FilteredCompositeTests
         sut.MoveToLastVisible();
         sut.Current.Should().BeSameAs(src[3], "Wrap does not change first or last");
 
+        var orderedSource = Source("c", "a", "b");
+        var ordered = new FilteredCompositeVM<ComponentVM>(orderedSource, _ => true);
+        ordered.SetComparer(ByName());
+        ordered.MoveToFirstVisible();
+        ordered.Current.Should().BeSameAs(orderedSource[1], "first follows the comparer order");
+        ordered.MoveToLastVisible();
+        ordered.Current.Should().BeSameAs(orderedSource[0], "last follows the comparer order");
+
         sut.Dispose();
         sut.MoveToFirstVisible();
         sut.Current.Should().BeSameAs(src[3], "a disposed view ignores first");

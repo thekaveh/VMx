@@ -91,6 +91,13 @@ public class DIA_001_to_008_DialogService_Tests
             .Should().NotThrowAsync();
         await sut.Invoking(s => s.Notify("Err msg", title: "Error", severity: NotificationSeverity.Error))
             .Should().NotThrowAsync();
+
+        // A default value comes from the static type of the call, so the calls go through the interface.
+        var recorder = new NotifyRecorder();
+        IDialogService service = recorder;
+        await service.Notify("m");
+        await service.Notify("m", "t");
+        recorder.Severities.Should().Equal(NotificationSeverity.Info, NotificationSeverity.Info);
     }
 
     // ── DIA-005 ──────────────────────────────────────────────────────────────
@@ -227,6 +234,29 @@ public class DIA_001_to_008_DialogService_Tests
     }
 
     // ── Test doubles ─────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Records the severity of each Notify call. Its methods declare no default values.
+    /// </summary>
+    private sealed class NotifyRecorder : IDialogService
+    {
+        public List<NotificationSeverity> Severities { get; } = [];
+
+        public Task<string?> PickFileToOpen(FileFilter? filter, string? title)
+            => Task.FromResult<string?>(null);
+
+        public Task<string?> PickFileToSave(FileFilter? filter, string? title, string? suggestedName)
+            => Task.FromResult<string?>(null);
+
+        public Task<bool> Confirm(string message, string? title)
+            => Task.FromResult(false);
+
+        public Task Notify(string message, string? title, NotificationSeverity severity)
+        {
+            Severities.Add(severity);
+            return Task.CompletedTask;
+        }
+    }
 
     /// <summary>
     /// Controllable dialog service: result is set by the test before each call.

@@ -7,6 +7,7 @@ I-prefix per ADR-0009. See spec/19-dialogs.md and ADR-0029.
 from __future__ import annotations
 
 import asyncio
+import inspect
 from typing import Any
 
 import pytest
@@ -103,6 +104,10 @@ async def test_dia_004_notify_contract() -> None:
     await sut.notify("Info msg", severity=NotificationSeverity.INFO)
     await sut.notify("Warn msg", title="Warning", severity=NotificationSeverity.WARNING)
     await sut.notify("Err msg", title="Error", severity=NotificationSeverity.ERROR)
+
+    for service in (DialogService, NullDialogService):
+        severity = inspect.signature(service.notify).parameters["severity"]
+        assert severity.default is NotificationSeverity.INFO, service.__name__
 
 
 # ---------------------------------------------------------------------------

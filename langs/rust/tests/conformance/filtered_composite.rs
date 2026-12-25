@@ -732,6 +732,13 @@ fn comp_063_first_and_last_visible_moves_select_the_ends() {
     assert_eq!(even.current().map(|vm| vm.model()), Some(4));
     even.move_first_visible();
     assert_eq!(even.current().map(|vm| vm.model()), Some(2));
+
+    let ordered = FilteredCompositeVm::new(source_with(&[3, 1, 2]), |_| true);
+    ordered.set_order(|left, right| left.model().cmp(&right.model()));
+    ordered.move_first_visible();
+    assert_eq!(ordered.current().map(|vm| vm.model()), Some(1));
+    ordered.move_last_visible();
+    assert_eq!(ordered.current().map(|vm| vm.model()), Some(3));
 }
 
 /// COMP-064 — Wrap at the ends

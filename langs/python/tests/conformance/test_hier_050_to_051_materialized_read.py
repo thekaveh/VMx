@@ -88,13 +88,24 @@ def test_hier_050_eager_node_reports_true_after_construct() -> None:
 def test_hier_050_rejected_hydration_leaves_the_check_false() -> None:
     hub: MessageHub[Any] = MessageHub()
     shared = _Node("shared", hub)
-    root = _Node("root", hub, lambda _: [shared, shared])
+    count = 0
+
+    def factory(_: _Node) -> list[_Node]:
+        nonlocal count
+        count += 1
+        return [shared, shared] if count == 1 else [shared]
+
+    root = _Node("root", hub, factory)
 
     with pytest.raises(ValueError, match="duplicate"):
         _ = root.children
 
     assert root.is_children_materialized is False
     assert shared.parent is None
+    assert count == 1
+    assert list(root.children) == [shared]
+    assert count == 2
+    assert root.is_children_materialized is True
 
 
 @pytest.mark.conformance("HIER-051")

@@ -1981,6 +1981,44 @@ fn async_resource_ares_021_reset_whose_cleanup_starts_a_load_publishes_one_state
     vm.dispose().unwrap();
 }
 
+/// ARES-021 — A reset whose cleanup callback disposes the resource publishes
+/// no `state` change after the callback returns
+#[test]
+fn async_resource_ares_021_reset_whose_cleanup_disposes_publishes_nothing_further() {
+    let hub = MessageHub::new();
+    // The disposal drops the subscribers of `property_changed`, so only the hub
+    // can show a later change.
+    let recorder = Arc::new(hub.record(64));
+    let holder = Arc::new(Mutex::new(None::<AsyncResourceVm<i32>>));
+    let at_cleanup_end = Arc::new(Mutex::new(None::<usize>));
+    let cleanup_recorder = recorder.clone();
+    let cleanup_holder = holder.clone();
+    let cleanup_end = at_cleanup_end.clone();
+    let vm = AsyncResourceVm::with_services_and_options(
+        "resource",
+        hub,
+        NullDispatcher::new(),
+        |_token| Ok(1),
+        AsyncResourceRetention::DiscardPrevious,
+        Some(Arc::new(move |_value| {
+            let vm = cleanup_holder.lock().unwrap().clone().unwrap();
+            vm.dispose().unwrap();
+            *cleanup_end.lock().unwrap() = Some(hub_state_count(&cleanup_recorder, &vm));
+        }) as Arc<dyn Fn(i32) + Send + Sync>),
+    );
+    *holder.lock().unwrap() = Some(vm.clone());
+    vm.load_async().join().unwrap().unwrap();
+    assert_eq!(vm.state(), AsyncResourceState::Ready { value: 1 });
+
+    vm.reset();
+
+    let end = at_cleanup_end.lock().unwrap().expect("the cleanup ran");
+    assert_eq!(hub_state_count(&recorder, &vm), end);
+    assert_eq!(vm.status(), ConstructionStatus::Disposed);
+    // Break the cycle through the cleanup callback.
+    *holder.lock().unwrap() = None;
+}
+
 /// Builds a VM seeded with `seed` on `hub` that loads through `receivers`, as
 /// `controlled_vm` does, and records each released value in `cleaned`.
 fn seeded_vm(
