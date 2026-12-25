@@ -1446,3 +1446,5 @@ v3.30.0 also records that a later task of the development diagnostics waits 100 
 v3.30.0 also records that a forwarding decorator is a source of its own for `read(source, name)`, so its announcement of a name does not count as a change of the wrapped property (ADR-0481, #3100). No conformance ID is added.
 
 v3.30.0 also records that the `vmx-rs` README names the crates.io install only from publish day on; the text that merged early is withdrawn (ADR-0482, #2979). No behavior changes, and no conformance ID is added.
+
+v3.30.0 also states in chapters 03, 04, 05 and 15 what ADR-0338, ADR-0358, ADR-0399 and ADR-0408 decided (ADR-0483, #3006). No conformance ID is added.

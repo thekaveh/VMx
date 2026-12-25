@@ -1,6 +1,6 @@
 # ADR 0408 — A deferred batch Reset's failure on a failure path takes the stream-fed route
 
-- **Status:** Accepted
+- **Status:** Accepted (clarified by ADR-0483)
 - **Date:** 2026-12-17
 - **Spec version:** 3.30.0 (chapter 06 §4.1, chapter 07 §5, chapter 03 §3.6 rule 4; `COMP-066` and `GRP-019`)
 - **Amends:** [ADR-0266](0266-batch-reset-and-nested-publication.md) §2 item 7.
