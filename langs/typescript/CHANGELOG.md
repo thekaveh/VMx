@@ -464,6 +464,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 ### Fixed
 
+- An `AsyncRelayCommand` run goes on when a subclass's `raiseCanExecuteChanged` throws at its start. The error goes to rxjs `config.onUnhandledError`. Before, the task did not run, `isExecuting` stayed true and `whenIdle()` never resolved (spec/03 §3.6, ADR-0276, #3155).
+
 A fixed aggregate slot refuses a view-model that another view-model registered with `ownMember`, with the `Error` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
 
 `ownMember` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, and an owner above the registering view-model, with an `Error`; a refused call registers nothing. Each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
