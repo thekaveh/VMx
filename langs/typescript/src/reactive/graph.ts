@@ -198,8 +198,9 @@ export abstract class ReactionFrame extends Frame {
   }
 
   /**
-   * Starts the frame with its first run as a drain entry (R12.9 at graph level): writes that the run makes settle at
-   * once, and the runs they queue come after it. The drain delivers them when it is idle.
+   * Test scaffolding of phase 1. It queues the first run and then drains, so inside an active drain the first run
+   * waits behind the queued entries. This is not the start of R12.9, which is never queued: phase 6 (#2147) replaces
+   * it with a start that runs at its call site.
    */
   start(): void {
     this.dirty = true;

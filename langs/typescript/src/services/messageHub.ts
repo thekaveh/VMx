@@ -3,6 +3,7 @@ import { canonicalSender } from "../messages/canonicalSender.js";
 import type { IMessage } from "../messages/types.js";
 import { setHubDevelopmentDiagnostics } from "../reactive/diagnostics.js";
 import { nativeTracking } from "../reactive/nativeSwitch.js";
+import { NODE_DEVELOPMENT_DIAGNOSTICS } from "./developmentDefault.js";
 
 export interface IMessageHub {
   readonly messages: Observable<IMessage>;
@@ -30,8 +31,6 @@ export interface MessageHubOptions {
 }
 
 const DEVELOPMENT_DRAIN_LIMIT = 10_000;
-const NODE_ENV = typeof process === "undefined" ? undefined : process.env.NODE_ENV;
-const NODE_DEVELOPMENT_DIAGNOSTICS = NODE_ENV === "development" || NODE_ENV === "test";
 
 /** Test seam: reads a hub's sender-keyed route. Set by the class static block below. */
 let readRouteForTesting: ((hub: MessageHub) => ReadonlyMap<unknown, unknown>) | undefined;
