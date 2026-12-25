@@ -53,11 +53,12 @@ record does not introduce a package or spec version change.
 
 ### 12.2.1. Message Sender Identity Is An Accepted Idiom
 
-Rust's `sender_id: usize` plus `sender_name: String` message fields are an
+Rust's `sender_id: usize` plus `sender_name: Arc<str>` message fields are an
 intentional flavor-specific shape retained by this review. ADR-0120 records
 them as the ownership-safe Rust expression of the canonical sender-identity
-contract. The other four flavors retain runtime sender objects, while Rust
-messages remain owned values that do not retain or borrow a VM. Identity
+contract. ADR-0322 made the name a shared `Arc<str>` that every message of one
+view-model clones. The other four flavors retain runtime sender objects, while
+Rust messages remain owned values that do not retain or borrow a VM. Identity
 filtering behavior remains required across all five flavors.
 
 ### 12.2.2. HierarchicalVm Node Data Is An Accepted Idiom
@@ -350,10 +351,11 @@ observable behavior covered by this review.
 The ADR-0120 sender representation in §12.2.1, the ADR-0202 node-data
 parameter in §12.2.2 and the ADR-0318 concrete message hub in §12.2.3 are the
 intentional flavor-specific shapes in this ledger. The §12.5 editorial note
-applies to all five flavors and is not a parity backlog. §12.7 to §12.17 record the items and differences found
+applies to all five flavors and is not a parity backlog. §12.7 to §12.18 record the items and differences found
 after closure; §12.8 to §12.13 are now closed or resolved, §12.7 is a
 recorded difference, §12.14 is closed (ADR-0227), §12.15 is closed
-(ADR-0259), §12.16 is closed (#1603), and §12.17 is resolved (ADR-0315).
+(ADR-0259), §12.16 is closed (#1603), §12.17 is resolved (ADR-0315), and
+§12.18 is resolved (#2579).
 Future differences still require
 spec/ADR review. This record is evidence of the 0.27.0 convergence for the
 original scope. It is not permission to add undocumented divergence.
