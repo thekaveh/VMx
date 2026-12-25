@@ -99,7 +99,7 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
         self._reset_subject: Subject[None] = FanOutSubject()
 
     # ── Observable properties ─────────────────────────────────────────────────
-    # Each Subject is sealed behind ``as_observable`` so external subscribers can
+    # Each Subject is sealed behind ``completes_after_dispose`` so external subscribers can
     # only subscribe — never ``on_next``/``dispose`` the internal stream
     # (VMX-013).
 

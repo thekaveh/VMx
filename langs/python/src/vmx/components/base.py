@@ -655,7 +655,7 @@ class ComponentVMBase(ABC, _DisposalScope):
         property name (snake_case) on each change.
 
         The backing :class:`~reactivex.subject.Subject` is sealed behind
-        ``as_observable`` so external subscribers cannot ``on_next``/``dispose``
+        ``completes_after_dispose`` so external subscribers cannot ``on_next``/``dispose``
         the internal stream and corrupt other subscribers.
         """
         surface = completes_after_dispose(self._property_changed_subject)

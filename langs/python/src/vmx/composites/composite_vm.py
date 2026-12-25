@@ -322,7 +322,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
     def on_collection_changed(self) -> rx.Observable[CollectionChangedEvent]:
         """Observable that emits a CollectionChangedEvent on every mutation.
 
-        The backing Subject is sealed behind ``as_observable`` so external
+        The backing Subject is sealed behind ``completes_after_dispose`` so external
         callers can only subscribe — never ``on_next``/``dispose`` the internal
         stream.
         """
