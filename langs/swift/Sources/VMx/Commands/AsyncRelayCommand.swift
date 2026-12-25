@@ -41,7 +41,7 @@ import Foundation
 // MARK: - AsyncCommand Protocol
 
 /// Async, cancellable variant of `Command`. Mirrors `IAsyncCommand` in the
-/// C# / Python / TypeScript flavors (spec/04-commands.md §10, ADR-0056).
+/// C# / TypeScript flavors (spec/04-commands.md §10, ADR-0056).
 public protocol AsyncCommand: Command {
     /// True while an execution is in flight.
     var isExecuting: Bool { get }

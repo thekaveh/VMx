@@ -46,11 +46,12 @@ var chain = Own(new CompositeDisposable());
 DeleteCommand = delete.Confirm(confirm, chain).SucceedWith(refresh, chain);
 ```
 
-`AsyncRelayCommand` is also a base command in every flavor (`IAsyncCommand :
-ICommand`). It can be stored wherever a command is expected and wrapped by the
-composite and decorator commands. Through that base surface, `Execute` starts
-fire-and-forget execution without waiting for the async body. Failures surface
-on the command's error channel.
+`AsyncRelayCommand` is also a base command in every flavor. C# and TypeScript
+type it as `IAsyncCommand : ICommand`, Swift as `AsyncCommand: Command`; in
+Python and Rust it is a concrete command class. It can be stored wherever a
+command is expected and wrapped by the composite and decorator commands. Through
+that base surface, `Execute` starts fire-and-forget execution without waiting for
+the async body. Failures surface on the command's error channel.
 
 ## 6.3.3. Lifecycle And Messaging
 
