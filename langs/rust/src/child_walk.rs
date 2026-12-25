@@ -488,6 +488,9 @@ pub(crate) struct ChildSettle {
     pub(crate) queue: VecDeque<ChildStep>,
     /// The child being waited on, checked when its settle callback runs.
     pub(crate) awaited: Option<AwaitedChild>,
+    /// The commit step of a construct walk that is over, held until the
+    /// reactions started (R12.1).
+    pub(crate) commit: Option<ChildStep>,
 }
 
 impl ChildSettle {
@@ -501,6 +504,7 @@ impl ChildSettle {
             failed: false,
             queue: VecDeque::new(),
             awaited: None,
+            commit: None,
         }
     }
 

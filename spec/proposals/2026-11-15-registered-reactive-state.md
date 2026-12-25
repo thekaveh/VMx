@@ -1015,7 +1015,12 @@ Reference code: `prototype/src/reaction.ts`, `prototype/src/reactions.ts`
      drain raises while the starts run (the development bound, R9.6) fails the
      construct in the same way: the started reactions, the overflowing one
      included, stop in reverse order, and V rolls back to Destructed. Swift
-     reports the overflow instead (§4.5), so its construct completes.
+     reports the overflow instead (§4.5), so its construct completes. In a
+     container, this step comes before the commit step of the construct walk
+     (spec 06 §5.1), so a setup, a handler and a first run read Constructing.
+     The commit step can still join a late child, for example one that a
+     setup added; when that child fails, the started reactions stop in
+     reverse order before V rolls back (ADR-0484).
   1. V's queued announcements are delivered (R9.8). Constructed is published.
 
 - **R13.2 Destruct** (also the destruct phase of a reconstruct). It is the
@@ -1253,6 +1258,10 @@ announces must be registered, because the exemption hides it from the probe.
     (R3.9).
   - A status transition commits `status`, and `isConstructed` when it changes,
     before the status is assigned and published; no user code runs in between.
+    The commit step of a container writes Constructed before it is published
+    (spec 06 §5.1), and it commits both nodes with that write. A computed that
+    is read between the two then agrees with the plain getter. The publication
+    commits nothing more and settles the two nodes (ADR-0484).
   - A library publication holds the drain. The entries that user code queues
     while the library delivers its own messages (an observer that writes) are
     delivered after the publication returns. Dependents are therefore announced

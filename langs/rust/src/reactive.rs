@@ -90,14 +90,15 @@ pub(crate) use commands::{
 };
 pub(crate) use diagnostics::{is_probing, keep_probed, probed};
 pub(crate) use native::{
-    before_helper_call, commit_emission, commit_native, flush, flush_sender,
+    before_helper_call, commit_ahead, commit_emission, commit_native, flush, flush_sender,
     has_queued_announcements, library_operation, lifecycle, list_owner, mutation, mutation_or,
     publication, report_publication_in_frame, take_graph_emission, track_native,
     untracked_delivery, ListOwner, Natives, OperationKind, ReadSource, MEMBERSHIP,
 };
 pub(crate) use reactions::{
     after_status_delivery, has_reactions, has_started_reactions, pause_reactions, release_graph,
-    start_constructed_reactions, tear_down_reactions, ReactionWindow, StartFailure,
+    start_constructed_reactions, stop_constructed_reactions, tear_down_reactions, ReactionWindow,
+    StartFailure,
 };
 use reactions::{Reaction, Reactions};
 
@@ -1076,10 +1077,8 @@ struct Local {
     /// once the outermost one returned (R4.1, R12.5).
     activations: usize,
     alive: Vec<Arc<Reaction>>,
-    /// The probe frame that runs, if any (R19.1), and whether a read now is
-    /// one that a real evaluation would record.
+    /// The probe frame that runs, if any (R19.1).
     probe: Option<Box<diagnostics::Probe>>,
-    probe_reads: bool,
     /// Code that the diagnostics call runs: no read is a consumer's (R19.1).
     diagnosing: bool,
 }
@@ -1095,7 +1094,6 @@ thread_local! {
             activations: 0,
             alive: Vec::new(),
             probe: None,
-            probe_reads: false,
             diagnosing: false,
         })
     };
@@ -1105,26 +1103,19 @@ fn with_local<R>(f: impl FnOnce(&mut Local) -> R) -> R {
     LOCAL.with(|local| f(&mut local.borrow_mut()))
 }
 
-/// Clears the running tracker, or the reads of a probe, and restores it on
-/// drop, also while unwinding.
-pub(crate) struct Untracked(Option<Tracker>, bool);
+/// Clears the running tracker and restores it on drop, also while unwinding.
+pub(crate) struct Untracked(Option<Tracker>);
 
 impl Untracked {
     fn enter() -> Self {
-        with_local(|local| {
-            let reads = std::mem::take(&mut local.probe_reads);
-            Self(local.tracker.take(), reads)
-        })
+        Self(with_local(|local| local.tracker.take()))
     }
 }
 
 impl Drop for Untracked {
     fn drop(&mut self) {
         let saved = self.0.take();
-        with_local(|local| {
-            local.tracker = saved;
-            local.probe_reads = self.1;
-        });
+        with_local(|local| local.tracker = saved);
     }
 }
 
