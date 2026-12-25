@@ -70,6 +70,11 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     // lifecycle messages without acquiring their gates in opposing order.
     private readonly object _gate = new();
 
+    // Makes the owner check and the registration in OwnMember one step, so two
+    // owners on two threads never both register one member (ADR-0403). It is a
+    // leaf lock, taken inside the registering owner's _gate.
+    private static readonly object MemberOwnerGate = new();
+
     // The lock that guards every walk target (ADR-0255). It is a leaf lock: it is
     // held only to read or write _walkTarget, and no lifecycle gate is taken while
     // it is held, so the two cannot deadlock.
@@ -2502,21 +2507,25 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
                 throw new InvalidOperationException(
                     $"View-model '{Name}' cannot own '{member.Name}' as a member: ownership cycle.");
         }
-        var registeredBy = member.GetMemberOwner();
-        if (ReferenceEquals(registeredBy, this)) return member;
-        if (member.GetParent() is not null || registeredBy is not null)
-            throw new InvalidOperationException($"Cannot own '{member.Name}' as a member: it already has an owner.");
 
-        bool disposeNow;
+        bool owned, disposeNow;
         lock (_gate)
         {
-            disposeNow = _membersTaken;
-            if (!disposeNow)
+            lock (MemberOwnerGate)
             {
-                _members.Add(member);
-                member.SetMemberOwner(this);
+                var registeredBy = member.GetMemberOwner();
+                if (ReferenceEquals(registeredBy, this)) return member;
+                owned = registeredBy is not null || member.GetParent() is not null;
+                disposeNow = !owned && _membersTaken;
+                if (!owned && !disposeNow)
+                {
+                    _members.Add(member);
+                    member.SetMemberOwner(this);
+                }
             }
         }
+        if (owned)
+            throw new InvalidOperationException($"Cannot own '{member.Name}' as a member: it already has an owner.");
         if (disposeNow)
             member.Dispose();
         return member;

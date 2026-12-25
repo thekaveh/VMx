@@ -994,7 +994,8 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
     /// sets no parent link, adds no selection state, and does not construct
     /// it. Clones of the group share the registrations, and the group
     /// keeps a clone of `member` until it is disposed, so a member must not
-    /// hold the group (#750).
+    /// hold the group (#750). A group dropped without `dispose()` frees its
+    /// members: another owner can take them.
     ///
     /// A member registered once the group's disposal began is disposed now,
     /// and its disposal result is returned. Registering a member twice keeps
@@ -1004,14 +1005,13 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
     ///
     /// [`VmxError::OwnershipCycle`] when `member` is this group (the same
     /// identity) or an owner above it, reached through container parents,
-    /// hierarchy parents and member owners; [`VmxError::InconsistentParent`] when `member` has a
-    /// container parent or another view model registered it (ADR-0403); the
-    /// error of disposing a late member.
+    /// hierarchy parents and member owners;
+    /// [`VmxError::InconsistentParent`] when `member` has a container
+    /// parent or another view model registered it (ADR-0403);
+    /// [`VmxError::OwnershipTransactionInProgress`] when another ownership
+    /// transaction holds `member`; the error of disposing a late member.
     pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
-        let member = member.clone();
-        let has_parent = member.parent_handle().is_some();
-        self.core
-            .own_member(member.id(), has_parent, Box::new(move || member.dispose()))
+        self.core.own_member(member)
     }
 
     /// Returns the hot error stream for this container's deferred lifecycle

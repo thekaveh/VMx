@@ -184,6 +184,11 @@ _OwnedResourceT = TypeVar("_OwnedResourceT", bound="Callable[[], None] | _Dispos
 # (spec/02 §7.1).
 _MemberT = TypeVar("_MemberT", bound="ComponentVMProto")
 
+# Makes the owner check and the registration in ``_own_member`` one step, so two
+# owners on two threads never both register one member (ADR-0403). It is a leaf
+# lock, taken inside the registering owner's lifecycle lock.
+_MEMBER_OWNER_LOCK = threading.Lock()
+
 # The value type of a registered signal or memo (proposal §4.4).
 _ValueT = TypeVar("_ValueT")
 
@@ -1671,16 +1676,20 @@ class ComponentVMBase(ABC, _DisposalScope):
                     cursor = cursor._member_owner
                 if cursor is identity:
                     raise RuntimeError("member registration would create an ownership cycle")
-            if identity._member_owner is self:
-                return member
-            if identity._ownership_parent is not None or identity._member_owner is not None:
-                raise ValueError(f"member {member.name!r} already has an owner")
-        with self._lifecycle_lock:
+        owned = False
+        with self._lifecycle_lock, _MEMBER_OWNER_LOCK:
+            if identity is not None:
+                registered_by = identity._member_owner
+                if registered_by is self:
+                    return member
+                owned = registered_by is not None or identity._ownership_parent is not None
             dispose_now = self._status is ConstructionStatus.DISPOSED or self._members_released
-            if not dispose_now:
+            if not owned and not dispose_now:
                 self._owned_members.append(member)
                 if identity is not None:
                     identity._member_owner = self
+        if owned:
+            raise ValueError(f"member {member.name!r} already has an owner")
         if dispose_now:
             member.dispose()
         return member

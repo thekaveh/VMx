@@ -39,6 +39,7 @@ final class MemberRegistrationRefusalTests: XCTestCase {
         let cycle = child.ownMemberRefusal(container)
         XCTAssertNotNil(cycle)
         XCTAssertTrue(cycle?.contains("cycle") ?? false, "\(String(describing: cycle))")
+        XCTAssertTrue(shared.ownMemberRefusal(other)?.contains("cycle") ?? false)
 
         leaf.dispose()
         XCTAssertEqual(child.status, .constructed)
@@ -50,5 +51,39 @@ final class MemberRegistrationRefusalTests: XCTestCase {
 
         other.dispose()
         XCTAssertEqual(shared.status, .disposed)
+    }
+
+    /// LIFE-025 — the first owner that claims a member keeps it, and a second
+    /// owner gets the first one back and claims nothing.
+    func testLife025TheFirstOwnerThatClaimsAMemberKeepsIt() {
+        let hub = MessageHub()
+        let dispatcher = ImmediateDispatcher.shared
+        let member = ComponentVMBase(name: "member", hub: hub, dispatcher: dispatcher)
+        let first = ComponentVMBase(name: "first", hub: hub, dispatcher: dispatcher)
+        let second = ComponentVMBase(name: "second", hub: hub, dispatcher: dispatcher)
+
+        XCTAssertNil(member._claimMemberOwner(first))
+        XCTAssertTrue(member._claimMemberOwner(second) === first)
+        XCTAssertTrue(member._claimMemberOwner(first) === first)
+        XCTAssertTrue(member._memberOwner === first)
+    }
+
+    /// LIFE-025 — two owners on two threads never both claim one member.
+    func testLife025TwoOwnersOnTwoThreadsNeverBothClaimOneMember() {
+        let hub = MessageHub()
+        let dispatcher = ImmediateDispatcher.shared
+        for _ in 0..<2_000 {
+            let member = ComponentVMBase(name: "member", hub: hub, dispatcher: dispatcher)
+            let owners = ["first", "second"].map {
+                ComponentVMBase(name: $0, hub: hub, dispatcher: dispatcher)
+            }
+            let lock = NSLock()
+            var claimed = 0
+            DispatchQueue.concurrentPerform(iterations: owners.count) { index in
+                guard member._claimMemberOwner(owners[index]) == nil else { return }
+                lock.withLock { claimed += 1 }
+            }
+            XCTAssertEqual(claimed, 1)
+        }
     }
 }

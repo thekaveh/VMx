@@ -279,8 +279,8 @@ pub(crate) struct MemberOwner {
 }
 
 /// The owner of each member id, from registration until the owner takes its
-/// members for disposal, or until a `member()` registration's member reaches
-/// `Disposed` (spec/02 §7.1, ADR-0403, R11.5).
+/// members for disposal or is dropped, or until a `member()` registration's
+/// member reaches `Disposed` (spec/02 §7.1, ADR-0403, R11.5).
 pub(crate) fn member_owners() -> &'static Mutex<HashMap<usize, MemberOwner>> {
     static OWNERS: OnceLock<Mutex<HashMap<usize, MemberOwner>>> = OnceLock::new();
     OWNERS.get_or_init(|| Mutex::new(HashMap::new()))

@@ -352,6 +352,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Fixed
 
+- Two owners on two threads no longer both register one member. `own_member` holds the member's ownership claim, and returns `VmxError::OwnershipTransactionInProgress` when another ownership transaction holds it. The members of an owner that is dropped without `dispose()` are free again, so another owner or a container can take them. Before, such a member stayed owned for the life of the process (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
+
 - A fixed aggregate slot refuses a view model that another view model registered with `own_member`, with `VmxError::InconsistentParent`, before it changes any slot. A refused population, a panicking slot factory, and a refused or panicking `ModeledCompositeVm` projection no longer dispose such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
 
 - `own_member` returns `VmxError::InconsistentParent` for a view model that has a composite, group or aggregate parent, or that another view model registered, and `VmxError::OwnershipCycle` for an owner above the registering view model, so an ancestor member no longer forms a strong reference cycle; a refused call registers nothing. Each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).

@@ -3173,17 +3173,6 @@ impl Drop for VmState {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if registry.listed {
             unlist_members(self.id);
-            // The members of a dropped owner have no owner any more.
-            let members: Vec<usize> = registry.members.iter().map(VmNode::id).collect();
-            let mut owners = lock(member_owners());
-            for member in members {
-                if owners
-                    .get(&member)
-                    .is_some_and(|owner| owner.lifecycle && owner.owner_id == self.id)
-                {
-                    owners.remove(&member);
-                }
-            }
         }
     }
 }
@@ -3518,10 +3507,6 @@ impl<D: Dispatcher> Reactive<D> {
         drop(claim);
         match admission {
             MemberAdmission::DisposeNow => vm.dispose(),
-            MemberAdmission::Owned => {
-                Err(self.member_refusal(member_id, "it already has an owner"))
-            }
-            MemberAdmission::Repeated => Ok(()),
             MemberAdmission::Registered { construct_now } => {
                 // R4.2 (c): a member of an activated owner activates.
                 if is_activated(&core) {

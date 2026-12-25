@@ -36,8 +36,8 @@ use crate::reactive::{
 use crate::services::{Dispatcher, LifecycleErrorStream, NullDispatcher};
 use crate::sync_support::{lock, next_id, wait_for_owner};
 use crate::tree::{
-    closes_owner_cycle, member_owner_of, member_owners, walk_child_result, MemberCheck, MemberNode,
-    MemberOwner, OwnerLink, ParentHandle, VmNode,
+    begin_ownership_claim, closes_owner_cycle, member_owner_of, member_owners, walk_child_result,
+    MemberCheck, MemberNode, MemberOwner, OwnerLink, ParentHandle, VmNode,
 };
 use crate::wait_for_graph::{waits, Resource};
 use std::sync::atomic::AtomicU8;
@@ -125,10 +125,6 @@ impl<D: Dispatcher> OwnerLink for WeakComponentCore<D> {
 pub(crate) enum MemberAdmission {
     /// The owner's disposal started: the member is disposed at once.
     DisposeNow,
-    /// Another owner registered the member meanwhile (R11.3).
-    Owned,
-    /// This owner registered the member meanwhile (R11.1).
-    Repeated,
     /// The member is registered; a Constructed owner, or a Constructing one
     /// whose member walk is over, constructs it at once.
     Registered { construct_now: bool },
@@ -187,6 +183,25 @@ struct ComponentCoreInner<D: Dispatcher> {
     /// The registered reactive state, the activation and the disposal start
     /// of this component (R3, R4, R13.3 step 1).
     reactive: CoreReactive,
+}
+
+impl<D: Dispatcher> Drop for ComponentCoreInner<D> {
+    /// The members of an owner that is dropped without `dispose()` have no
+    /// owner any more.
+    fn drop(&mut self) {
+        if self.members.is_empty() {
+            return;
+        }
+        let mut owners = lock(member_owners());
+        for (member_id, _) in &self.members {
+            if owners
+                .get(member_id)
+                .is_some_and(|owner| owner.owner_id == self.id)
+            {
+                owners.remove(member_id);
+            }
+        }
+    }
 }
 
 impl<D: Dispatcher> ComponentCoreInner<D> {
@@ -2118,24 +2133,30 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// `OwnershipCycle`; a member with a container parent or another member
     /// owner is rejected with `InconsistentParent` (ADR-0403). A member
     /// already registered is kept once. The member records this component as
-    /// its owner until this component takes its members for disposal.
-    pub(crate) fn own_member(
-        &self,
-        member_id: usize,
-        member_has_parent: bool,
-        dispose: MemberDisposal,
-    ) -> VmxResult<()> {
+    /// its owner until this component takes its members for disposal or is
+    /// dropped. The call holds the member's ownership claim from the checks to
+    /// the registration, so two owners never both register one member; it
+    /// returns `OwnershipTransactionInProgress` while another transaction
+    /// holds the claim.
+    pub(crate) fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
         let own_id = self.id();
-        if member_id == own_id || self.closes_owner_cycle(member_id) {
+        let member_id = member.id();
+        if member_id == own_id {
+            return Err(VmxError::OwnershipCycle);
+        }
+        let claim = begin_ownership_claim(member_id)?;
+        if self.closes_owner_cycle(member_id) {
             return Err(VmxError::OwnershipCycle);
         }
         let registered_by = lock(member_owners()).get(&member_id).map(|o| o.owner_id);
         if registered_by == Some(own_id) {
             return Ok(());
         }
-        if member_has_parent || registered_by.is_some() {
+        if member.parent_handle().is_some() || registered_by.is_some() {
             return Err(VmxError::InconsistentParent);
         }
+        let member = member.clone();
+        let dispose: MemberDisposal = Box::new(move || member.dispose());
         let owner: Arc<dyn OwnerLink> = Arc::new(self.downgrade());
         let (now, duplicate) = {
             let mut inner = lock(&self.inner);
@@ -2158,6 +2179,8 @@ impl<D: Dispatcher> ComponentCore<D> {
                 (None, None)
             }
         };
+        // A late member is disposed outside its claim.
+        drop(claim);
         // A member handle can be the last one; drop it outside the guard.
         drop(duplicate);
         now.map_or(Ok(()), |dispose| dispose())
@@ -2182,7 +2205,8 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// member list and its disposal list, and reads whether it is
     /// constructed at once. A member that `own_member` registered keeps its
     /// disposal position. The caller made the registrations, so the member
-    /// list exists.
+    /// list exists. It checked the member's owner and still holds the
+    /// member's ownership claim, so no other registration comes between.
     pub(crate) fn admit_member(
         &self,
         member: MemberNode,
@@ -2196,21 +2220,12 @@ impl<D: Dispatcher> ComponentCore<D> {
             let mut inner = lock(&self.inner);
             let own_id = inner.id;
             let mut owners = lock(member_owners());
-            let refused = if inner.member_phase != MemberPhase::Open
+            let disposal_started = inner.member_phase != MemberPhase::Open
                 || inner.status == ConstructionStatus::Disposed
-                || inner.reactive.disposal_started()
-            {
-                Some(MemberAdmission::DisposeNow)
-            } else {
-                match owners.get(&member_id) {
-                    Some(entry) if entry.owner_id != own_id => Some(MemberAdmission::Owned),
-                    Some(entry) if entry.lifecycle => Some(MemberAdmission::Repeated),
-                    _ => None,
-                }
-            };
-            if let Some(refused) = refused {
+                || inner.reactive.disposal_started();
+            if disposal_started {
                 unused = (Some(member), Some(dispose));
-                (refused, None)
+                (MemberAdmission::DisposeNow, None)
             } else {
                 match owners.get_mut(&member_id) {
                     // `own_member` registered it: it keeps its place.

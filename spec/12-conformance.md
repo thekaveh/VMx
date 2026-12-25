@@ -443,9 +443,9 @@ usage error, with `g` and `leaf` both `Destructed`
 
 **Given** a constructed composite `container` with a child `child`, and leaf VMs
 `leaf`, `other` and `shared`, where `other` registered `shared` twice
-**When** `leaf` registers `child`, `leaf` registers `shared`, and `child`
-registers `container`
-**Then** the first two raise the owned-member error and the third the
+**When** `leaf` registers `child`, `leaf` registers `shared`, `child` registers
+`container`, and `shared` registers `other`
+**Then** the first two raise the owned-member error and the last two the
 self-registration error (Swift: the refusal check reports each); none registers
 **And** after `leaf.dispose()`, `child` is `Constructed` in `container` and
 `shared` keeps its status; `child.dispose()` leaves `container` `Constructed`
