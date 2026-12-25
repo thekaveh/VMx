@@ -107,6 +107,7 @@ examples/python/textual/notes_showcase/
 | 17  | `TokenPagedComposition`                                  | `viewmodels/global_search_vm.py` + repository token-paged `search_notes`                                                                                                                                                                                              |
 | 18  | `DiscriminatorVM`                                        | `viewmodels/note_form_vm.py` edit/preview editor mode                                                                                                                                                                                                                 |
 | 19  | Tag autocomplete                                         | `viewmodels/note_form_vm.py` composes `SearchableState[str]` over workspace tags                                                                                                                                                                                      |
+| 20  | Notes load (`AsyncResourceVM`)                           | `viewmodels/notes_view_vm.py` (`_notes_load`, `notes_load_status`, `notes_status_text`); `views/notes_list.py` status line                                                                                                                                            |
 
 ## 4. Keyboard shortcuts
 

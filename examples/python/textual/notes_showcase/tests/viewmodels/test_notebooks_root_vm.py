@@ -11,7 +11,6 @@ from vmx import (
     INewCreatable,
     IReconstructable,
     MessageHub,
-    PropertyChangedMessage,
     RxDispatcher,
     TreeStructureChange,
     TreeStructureChangedMessage,
@@ -162,20 +161,13 @@ async def test_removing_current_notebook_from_tree_clears_current() -> None:
     work = next(nb for nb in vm.all if nb.model.id == "nb-work")
     specs = next(nb for nb in vm.all if nb.model.id == "nb-specs")
     vm.current = specs
-    observed: list[str] = []
-    vm.hub.messages.subscribe(
-        on_next=lambda m: (
-            observed.append(cast(PropertyChangedMessage[object], m).property_name)
-            if isinstance(m, PropertyChangedMessage) and m.sender is vm
-            else None
-        )
-    )
+    recorder = record_property_changes(vm.hub, sender=vm)
 
     assert work.parent is not None
     work.parent.remove_child(work)
 
     assert vm.current is None
-    assert observed == ["current"]
+    assert recorder.property_names == ["current"]
 
 
 async def test_current_rejects_hidden_root() -> None:

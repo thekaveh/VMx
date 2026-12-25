@@ -15,6 +15,7 @@ from vmx import (
 )
 from vmx.messages.protocols import Message
 from vmx.notifications import NotificationHub
+from vmx.testing import record_property_changes
 
 from notes_showcase.models.in_memory_repository import InMemoryNoteRepository
 from notes_showcase.models.note_model import NoteModel
@@ -491,19 +492,11 @@ def test_after_bind_to_deny_command_property_changed_fires() -> None:
     the rebind. ``bind_to`` re-emits ``_emit_draft_changes`` which now
     includes ``deny_command`` / ``approve_command`` PropertyChangedMessage.
     """
-    from vmx import PropertyChangedMessage
-
     vm, _ = _build_vm()
-    observed: list[str] = []
-
-    def _capture(m: Message) -> None:
-        if isinstance(m, PropertyChangedMessage) and m.sender is vm:
-            observed.append(m.property_name)
-
-    vm.hub.messages.subscribe(on_next=_capture)
+    recorder = record_property_changes(vm.hub, sender=vm)
     vm.bind_to(_sample_note())
-    assert "deny_command" in observed
-    assert "approve_command" in observed
+    assert "deny_command" in recorder.property_names
+    assert "approve_command" in recorder.property_names
 
 
 class _HeldTagRefreshRepository(InMemoryNoteRepository):

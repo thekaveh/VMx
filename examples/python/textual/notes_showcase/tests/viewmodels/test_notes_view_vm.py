@@ -20,6 +20,7 @@ from vmx import (
     RxDispatcher,
 )
 from vmx.messages.protocols import Message
+from vmx.testing import record_property_changes
 
 from notes_showcase.models.in_memory_repository import InMemoryNoteRepository
 from notes_showcase.models.note_model import NoteModel, note_matches
@@ -398,25 +399,17 @@ async def test_search_uses_test_scheduler_for_deterministic_debounce() -> None:
 async def test_search_term_publishes_one_change_and_none_for_the_same_value() -> None:
     # A shared workspace keeps other two-way bound pages in step only through
     # this hub message (#763); a same-value write-back must stay silent.
-    from vmx import PropertyChangedMessage
-
     vm = _build(debounce=0.0)
     vm.construct()
     await vm.bind_to_async("nb-reviews")
-    observed: list[str] = []
-
-    def _capture(m: Message) -> None:
-        if isinstance(m, PropertyChangedMessage) and m.sender is vm:
-            observed.append(m.property_name)
-
-    vm.hub.messages.subscribe(on_next=_capture)
+    recorder = record_property_changes(vm.hub, sender=vm)
 
     vm.search_term = "auth"
-    assert observed.count("search_term") == 1
+    assert recorder.property_names.count("search_term") == 1
 
-    observed.clear()
+    recorder.clear()
     vm.search_term = "auth"
-    assert "search_term" not in observed
+    assert "search_term" not in recorder.property_names
 
 
 def test_builder_requires_name_and_repository() -> None:
@@ -810,21 +803,13 @@ async def _settle(vm: GlobalSearchVM) -> None:
 
 
 async def test_global_search_term_publishes_one_change_and_the_first_fetch_uses_it() -> None:
-    from vmx import PropertyChangedMessage
-
     repo = _HeldSearchRepository()
     vm = _build_global_search(repo)
-    observed: list[str] = []
-
-    def _capture(m: Message) -> None:
-        if isinstance(m, PropertyChangedMessage) and m.sender is vm:
-            observed.append(m.property_name)
-
-    vm.hub.messages.subscribe(on_next=_capture)
+    recorder = record_property_changes(vm.hub, sender=vm)
 
     vm.search_term = "review"
     vm.search_term = "review"
-    assert observed == ["search_term"]
+    assert recorder.property_names == ["search_term"]
 
     vm.search()
     await _settle(vm)

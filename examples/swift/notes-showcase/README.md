@@ -74,8 +74,8 @@ VMx component map.
 
 ## 6. Feature traceability
 
-The Swift port mirrors the 19-row flagship surface. It includes these
-features:
+The Swift port mirrors the flagship surface of the parity matrix. It includes
+these features:
 
 - strict `FormVM` editing with title validation
 - `DerivedProperty` status and readiness labels
@@ -84,6 +84,7 @@ features:
 - capability actions and theme state
 - edit and preview modes through `DiscriminatorVM`
 - tag suggestions through `SearchableState<String>`
+- the notes load through `AsyncResourceVM`, with a loading or error status line
 
 Core VM code lives under `Sources/NotesShowcaseCore/ViewModels/`. SwiftUI
 projections live under `Sources/NotesShowcase/Views/`.
