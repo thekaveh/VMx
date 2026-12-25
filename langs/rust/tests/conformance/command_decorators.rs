@@ -1134,15 +1134,18 @@ fn panicking_inner_command_still_runs_the_post_action_once() {
 /// CMDD-023 — the inner panic wins when the post-action also panics, and post runs once
 #[test]
 fn inner_failure_wins_when_post_also_fails() {
-    let posts = Arc::new(AtomicUsize::new(0));
+    let log = Arc::new(Mutex::new(Vec::<&str>::new()));
     let decorator = DecoratorCommand::new(
         RelayCommand::new(|| std::panic::panic_any(1_u8)),
         None::<fn() -> bool>,
-        None::<fn()>,
         Some({
-            let posts = posts.clone();
+            let log = log.clone();
+            move || log.lock().unwrap().push("pre")
+        }),
+        Some({
+            let log = log.clone();
             move || {
-                posts.fetch_add(1, Ordering::SeqCst);
+                log.lock().unwrap().push("post");
                 std::panic::panic_any(2_u8);
             }
         }),
@@ -1152,7 +1155,7 @@ fn inner_failure_wins_when_post_also_fails() {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decorator.execute())).unwrap_err();
 
     assert_eq!(payload.downcast_ref::<u8>(), Some(&1));
-    assert_eq!(posts.load(Ordering::SeqCst), 1);
+    assert_eq!(*log.lock().unwrap(), ["pre", "post"]);
 }
 
 /// CMDD-023 — the post-action's panic propagates when the inner command succeeds
