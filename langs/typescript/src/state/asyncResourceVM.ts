@@ -59,6 +59,12 @@ export interface AsyncResourceVMOptions<T> {
    * starts in `Ready` with this value and calls no loader (ARES-018). Presence
    * decides, not the value. The seed is an accepted value for retention and
    * cleanup (ARES-019).
+   *
+   * Without the compiler option `exactOptionalPropertyTypes`, TypeScript also
+   * accepts `initialValue: undefined` for a `T` that does not admit `undefined`,
+   * and the resource then starts in `Ready` with `undefined`. To seed only when
+   * a value exists, add the key conditionally:
+   * `...(value !== undefined ? { initialValue: value } : {})`.
    */
   readonly initialValue?: T;
 }

@@ -7591,7 +7591,7 @@ loader, and observers of its ordinary local and hub property-change notification
 **When** (setup only)
 **Then** its state and its stable state are `Ready(v)`
 **And** no loader call and no notification occurred during construction
-**And** load is disabled while reload and cancel are enabled
+**And** load and cancel are disabled while reload is enabled
 **When** `EnsureLoaded` is called, and then `Refresh` is called and its loader
 returns `v2`
 **Then** `EnsureLoaded` starts no load, and `Refresh` calls the loader once and

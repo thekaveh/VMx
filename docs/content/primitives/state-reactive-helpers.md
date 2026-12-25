@@ -54,7 +54,16 @@ may supersede active work: the latest admitted start wins, so a loader that
 ignores cancellation cannot overwrite newer state. Loader faults become Error
 state and do not also escape through the async command error channel.
 
-Pass an initial value to start in `Ready` without loading; the first new value then comes from `reload`.
+Pass an initial value to start in `Ready` without loading: the `initialValue`
+option in TypeScript, the `initialValue` constructor argument in C# and Swift,
+the `initial_value=` keyword in Python, and `AsyncResourceVm::with_initial_value`
+in Rust. The first new value then comes from `reload`.
+
+In TypeScript, without the compiler option `exactOptionalPropertyTypes`,
+`initialValue: undefined` also compiles for a `T` that does not admit
+`undefined`, and the resource then starts in `Ready` with `undefined`. To seed
+only when a value exists, add the key conditionally:
+`...(value !== undefined ? { initialValue: value } : {})`.
 
 The `refresh` and `ensureLoaded` intents (`refresh_async` and
 `ensure_loaded_async` in Rust, `RefreshAsync` and `EnsureLoadedAsync` in C#,
