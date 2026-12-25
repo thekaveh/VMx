@@ -496,7 +496,7 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         guard let idx = current.firstIndex(where: { $0 === child }) else { return .success(()) }
         _children!.remove(at: idx)
         _commitNative(["children"])
-        setHierarchicalParent(of: child, to: nil, notify: false)
+        setHierarchicalParent(of: child, to: nil)
         // R9.8: the structure message is a send of this node.
         _libraryPublication {
             hub.send(
@@ -576,7 +576,7 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         }
         _children!.append(child)
         _commitNative(["children"])
-        setHierarchicalParent(of: child, to: selfNode, notify: false)
+        setHierarchicalParent(of: child, to: selfNode)
         // HIER-047: items parked while the child was a structural root join the
         // receiver's structural root. This runs only after the link succeeded.
         if !node(child).parkedAttachItems.isEmpty {
@@ -1112,11 +1112,10 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     }
 
     /// Sets `child`'s parent backpointer to `newParent` and invalidates path caches
-    /// for the child's subtree. No-op when the parent is unchanged. With `notify`
-    /// true it also publishes `PropertyChangedMessage("parent")` through
-    /// `notifyParentChanged(of:)`. A structural call passes `false` and notifies
-    /// after its own `TreeStructureChangedMessage` (ADR-0284).
-    private func setHierarchicalParent(of child: TVM, to newParent: TVM?, notify: Bool = true) {
+    /// for the child's subtree. No-op when the parent is unchanged. It publishes
+    /// nothing: a structural call calls `notifyParentChanged(of:)` after its own
+    /// `TreeStructureChangedMessage` (ADR-0284).
+    private func setHierarchicalParent(of child: TVM, to newParent: TVM?) {
         let childNode = node(child)
         // Skip when parent is already newParent (compare by reference identity).
         let alreadySame: Bool = {
@@ -1133,7 +1132,6 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         // The moved subtree takes the root of its new parent, or stands alone
         // as a root when it is detached (ADR-0247 D1).
         restampSubtree(child, root: newParent.map { node($0).treeRoot() } ?? child)
-        if notify { notifyParentChanged(of: child) }
     }
 
     /// Publishes `PropertyChangedMessage("parent")` with `sender == child` on the

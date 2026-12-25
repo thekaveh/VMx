@@ -457,7 +457,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         if index < 0:
             return  # not a child — no-op
         self._children_list.pop(index)
-        child._set_hierarchical_parent(None, notify=False)
+        child._set_hierarchical_parent(None)
         if _native.active:
             _commit_children(self)
         # The structure message goes first; the child's Parent message follows, so a
@@ -525,7 +525,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
             del old_parent._children_list[old_index]
         try:
             self._children_list.append(child)
-            child._set_hierarchical_parent(self, notify=False)
+            child._set_hierarchical_parent(self)
         except BaseException:
             self._children_list[:] = [
                 candidate for candidate in self._children_list if candidate is not child
@@ -534,7 +534,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
                 assert old_parent is not None and old_parent._children_list is not None
                 old_parent._children_list.insert(old_index, child)
             if child._hierarchical_parent is not old_parent:
-                child._set_hierarchical_parent(old_parent, notify=False)
+                child._set_hierarchical_parent(old_parent)
             raise
 
         # A structural root that gains a parent hands its parked items to the new
@@ -1091,7 +1091,10 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         chain.reverse()
         return chain
 
-    def _set_hierarchical_parent(self, parent: TVM | None, *, notify: bool = True) -> None:
+    # Links this node to parent and restamps its subtree. It publishes nothing: a
+    # structural call sends the parent message after its TreeStructureChangedMessage
+    # (ADR-0284).
+    def _set_hierarchical_parent(self, parent: TVM | None) -> None:
         if self._hierarchical_parent is parent:
             return
         self._hierarchical_parent = parent
@@ -1101,8 +1104,6 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
             self._restamp_subtree(self)  # type: ignore[arg-type]  # a root stores itself
         else:
             self._restamp_subtree(parent._structural_root)
-        if notify:
-            self._notify_parent_changed()
 
     # Publishes this node's parent property change on its own hub. A structural call
     # sends it after the receiver's TreeStructureChangedMessage (spec/18 §7, ADR-0284).
