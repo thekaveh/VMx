@@ -612,6 +612,9 @@ IAsyncCommand : ICommand
     IsExecuting : bool
     ExecuteAsync(parameter?, cancellation?) : Task / awaitable
     Cancel() : void
+
+AsyncRelayCommand : IAsyncCommand
+    WhenIdleAsync() : Task / awaitable    # when_idle, whenIdle; the class only (§10.7)
 ```
 
 `AsyncRelayCommand` is the concrete implementation, built via the same immutable
@@ -710,13 +713,98 @@ A task that faults for a non-cancellation reason is **not** swallowed:
 
 ### 10.5 Cross-flavor parity (ADR-0006 / ADR-0056)
 
-`AsyncRelayCommand` / `IAsyncCommand` is normative in C#, Python, TypeScript,
-Swift, and Rust; the cancellation channel is the
-idiomatic primitive per flavor (`CancellationToken` / asyncio cancellation /
-`AbortSignal` / Swift `Task` cancellation / VMx Rust `CancellationToken`) and
-the conceptual shape is identical. Swift's implementation uses Swift structured concurrency for the
-cancellable body and Combine for the `canExecuteChanged` / `errors` channels
-(ADR-0076).
+`AsyncRelayCommand` is normative in C#, Python, TypeScript, Swift, and Rust;
+the cancellation channel is the idiomatic primitive per flavor
+(`CancellationToken` / asyncio cancellation / `AbortSignal` / Swift `Task`
+cancellation / VMx Rust `CancellationToken`) and the conceptual shape is
+identical. The contract of §10.1 is a public type in C# and TypeScript
+(`IAsyncCommand`) and in Swift (`AsyncCommand`). Python and Rust have no public
+contract type: the concrete `AsyncRelayCommand` has the three members, and
+§8.3.2 states how each flavor detects an async command (ADR-0467). Swift's
+implementation uses Swift structured concurrency for the cancellable body and
+Combine for the `canExecuteChanged` / `errors` channels (ADR-0076).
+
+### 10.6 Disposal of an in-flight command
+
+Disposing an `AsyncRelayCommand` while an execution is in flight requests the
+cancellation of that execution once, through the command's own cancellation
+channel, as `Cancel()` does (§10.3). A second disposal has no effect. §10.2
+states the disposal notification and when the run leaves the in-flight state,
+and §10.7 the wait for its end.
+
+- The awaited `ExecuteAsync` settles when the body ends, as it does after
+  `Cancel()` (§10.3). A run that ends by the cancellation completes normally by
+  default and surfaces the flavor's cancellation error in the throwing mode. In
+  Rust, `join()` on the handle that `execute_async` returns then gives
+  `Ok(Ok(()))` by default and `Ok(Err(VmxError::Cancelled))` in the throwing
+  mode.
+- After disposal the command is inert, as §5 states for `RelayCommand`:
+  `CanExecute` returns `false`, and a later `Execute` or `ExecuteAsync` does not
+  start the task. `IsExecuting` becomes `false` when the body of the cancelled
+  run ends.
+- Disposal completes `errors` once (§10.4). A later fault of a run that
+  `Execute` started is therefore not delivered.
+- In Python, each request raises `CancelledError` in the body again. A disposal
+  that follows an unfinished `cancel()` can therefore interrupt the body's
+  cleanup. In the other flavors a second request changes nothing.
+
+### 10.7 Waiting for settlement (spec v3.30, ADR-0468)
+
+`AsyncRelayCommand` has one awaitable that waits for the end of a run:
+
+| Flavor     | Member                          |
+| ---------- | ------------------------------- |
+| C#         | `Task WhenIdleAsync()`          |
+| Python     | `async def when_idle() -> None` |
+| TypeScript | `whenIdle(): Promise<void>`     |
+| Swift      | `func whenIdle() async`         |
+| Rust       | `when_idle() -> AsyncValue<()>` |
+
+A run has **settled** when its body has ended, the in-flight state is clear
+(§10.2) and every subscriber has received the completion `CanExecuteChanged`. A
+run cancelled by the disposal sends no completion notification (§10.2), so it has
+settled when the in-flight state is clear. A command is **idle** when the run that
+it admitted last has settled, or when it has admitted none.
+
+1. **Settlement.** The awaitable MUST complete after the run has settled, and not
+   before. A failing `CanExecuteChanged` subscriber does not prevent it. In Rust,
+   the hub can queue the completion message for a thread that already waits for the
+   run (chapter 03 §4.1). The wait can then complete before that thread delivers it.
+1. **Idle.** On an idle command the awaitable completes at once. A wait never
+   raises a notification.
+1. **Which run.** A wait covers the run that was admitted last before the wait
+   starts. A run admitted later is not waited for, also when a subscriber of the
+   completion notification starts it. The command can therefore be executing again
+   when the wait completes. In C#, TypeScript and Rust the wait starts at the call.
+   In Python and Swift the member is an async function, and the wait starts when
+   that function begins to run.
+1. **No failure.** The awaitable MUST NOT raise or reject for the run. A body fault
+   keeps its routes (§10.4), and a cancellation keeps its rules (§10.3). A fault
+   that `Execute` routes to `errors` can arrive after the wait has completed, so a
+   caller that disposes the command at once can lose it. A caller that needs the
+   fault awaits `ExecuteAsync`.
+1. **Ignored cancellation.** A body that ignores the cancellation is waited for
+   until it ends. In Python, a run whose event loop closes before its body has
+   ended never settles, and `is_executing` stays true.
+1. **Disposal.** Disposal stays synchronous and does not wait (§10.6). After it, a
+   wait for the run that is still in flight completes when that run settles.
+1. **Cancel and wait** is `Cancel()` followed by the wait. No member combines them.
+1. **Waiters.** Any number of callers can wait, and no waiter affects the run or
+   another waiter. In Python, cancelling the awaiting task ends only its own wait.
+   In Swift, a cancelled waiting task keeps waiting, as it does for `Task.value`. In
+   Rust each call returns a handle of its own. A `map` or `and_then` continuation
+   that was added before its handle resolved runs on the thread that ends the run, after
+   every handle has resolved and after a fault has reached the error stream. It MUST NOT
+   block, because the next continuation and the `JoinHandle` of `execute_async` wait for
+   it. An `error_stream` subscriber runs on that thread too, before the continuations, so
+   it MUST NOT block on a handle that `map` or `and_then` made. A continuation that is
+   added later runs at once on the calling thread.
+1. **No self-wait.** The body of a run MUST NOT await the settlement of that run,
+   and a `CanExecuteChanged` subscriber MUST NOT block its thread on it. The run
+   cannot settle before both have returned.
+1. **Class only.** `IAsyncCommand` (C#, TypeScript) and `AsyncCommand` (Swift) do
+   not have the member, because a new required member would break their other
+   implementers.
 
 ## 11. Conformance
 
@@ -724,30 +812,31 @@ Chapter 12 §6 holds the `CMD` IDs, §18 the `CMDD` IDs, and §30 the `DISP` IDs
 The table maps each ID to the rules of this chapter, and chapter 12 states the
 behavior of each ID.
 
-| IDs                                            | Rules                                                                 |
-| ---------------------------------------------- | --------------------------------------------------------------------- |
-| `CMD-001`..`CMD-003`                           | §1 command contract, §2 predicate semantics                           |
-| `CMD-004`                                      | §4 triggers                                                           |
-| `CMD-005`                                      | §5 `RelayCommand<T>`                                                  |
-| `CMD-006`                                      | §3 task semantics                                                     |
-| `CMD-007`                                      | §7 fixture (`fixtures/command-truthtable.json`)                       |
-| `CMD-008`..`CMD-011`                           | §9 fluent composition                                                 |
-| `CMD-012`                                      | §10 async command cancellation (ADR-0056)                             |
-| `CMD-013`                                      | §5 relay command disposal (ADR-0068)                                  |
-| `CMD-014`..`CMD-019`                           | §4.3 imperative re-evaluation (ADR-0086)                              |
-| `CMD-020`                                      | §10.4 task faults (ADR-0195)                                          |
-| `CMD-021`                                      | §4 failing `CanExecuteChanged` handlers (ADR-0191)                    |
-| `CMD-022`                                      | §10.2 in-flight state until the body ends (ADR-0267)                  |
-| `CMD-023`                                      | §10.2 a failing start observer does not cancel the run (ADR-0276)     |
-| `CMD-024`                                      | §2 raising predicate (ADR-0293)                                       |
-| `CMD-025`                                      | §5 and §10.2 disposal notification (ADR-0311)                         |
-| `CMD-026`                                      | §9.5 `WithParameter` (ADR-0329)                                       |
-| `CMD-027`, `CMD-028`                           | §5.1 blocked reason (ADR-0330)                                        |
-| `CMDD-001`..`CMDD-003`, `CMDD-020`             | §8.1 `CompositeCommand` (ADR-0269)                                    |
-| `CMDD-004`..`CMDD-006`                         | §8.2 `DecoratorCommand`                                               |
-| `CMDD-007`..`CMDD-009`                         | §8.3 `ConfirmationDecoratorCommand`                                   |
-| `CMDD-010`, `CMDD-018`                         | §8.3.1 async gating and the `errors` channel (ADR-0049, ADR-0195)     |
-| `CMDD-011`..`CMDD-013`, `CMDD-019`, `CMDD-023` | §8.4 wrapper disposal (ADR-0134, ADR-0222, ADR-0354)                  |
-| `CMDD-014`..`CMDD-017`                         | §8.3.2 asynchronous inner commands (ADR-0145)                         |
-| `CMDD-021`, `CMDD-022`                         | §8.1 to §8.3 blocked reason (ADR-0331)                                |
-| `DISP-002`                                     | §5 and §10 repeated disposal of an in-flight async command (ADR-0084) |
+| IDs                                            | Rules                                                             |
+| ---------------------------------------------- | ----------------------------------------------------------------- |
+| `CMD-001`..`CMD-003`                           | §1 command contract, §2 predicate semantics                       |
+| `CMD-004`                                      | §4 triggers                                                       |
+| `CMD-005`                                      | §5 `RelayCommand<T>`                                              |
+| `CMD-006`                                      | §3 task semantics                                                 |
+| `CMD-007`                                      | §7 fixture (`fixtures/command-truthtable.json`)                   |
+| `CMD-008`..`CMD-011`                           | §9 fluent composition                                             |
+| `CMD-012`                                      | §10 async command cancellation (ADR-0056)                         |
+| `CMD-013`                                      | §5 relay command disposal (ADR-0068)                              |
+| `CMD-014`..`CMD-019`                           | §4.3 imperative re-evaluation (ADR-0086)                          |
+| `CMD-020`                                      | §10.4 task faults (ADR-0195)                                      |
+| `CMD-021`                                      | §4 failing `CanExecuteChanged` handlers (ADR-0191)                |
+| `CMD-022`                                      | §10.2 in-flight state until the body ends (ADR-0267)              |
+| `CMD-023`                                      | §10.2 a failing start observer does not cancel the run (ADR-0276) |
+| `CMD-024`                                      | §2 raising predicate (ADR-0293)                                   |
+| `CMD-025`                                      | §5 and §10.2 disposal notification (ADR-0311)                     |
+| `CMD-026`                                      | §9.5 `WithParameter` (ADR-0329)                                   |
+| `CMD-027`, `CMD-028`                           | §5.1 blocked reason (ADR-0330)                                    |
+| `CMD-029`, `CMD-030`                           | §10.7 waiting for settlement (ADR-0468)                           |
+| `CMDD-001`..`CMDD-003`, `CMDD-020`             | §8.1 `CompositeCommand` (ADR-0269)                                |
+| `CMDD-004`..`CMDD-006`                         | §8.2 `DecoratorCommand`                                           |
+| `CMDD-007`..`CMDD-009`                         | §8.3 `ConfirmationDecoratorCommand`                               |
+| `CMDD-010`, `CMDD-018`                         | §8.3.1 async gating and the `errors` channel (ADR-0049, ADR-0195) |
+| `CMDD-011`..`CMDD-013`, `CMDD-019`, `CMDD-023` | §8.4 wrapper disposal (ADR-0134, ADR-0222, ADR-0354)              |
+| `CMDD-014`..`CMDD-017`                         | §8.3.2 asynchronous inner commands (ADR-0145)                     |
+| `CMDD-021`, `CMDD-022`                         | §8.1 to §8.3 blocked reason (ADR-0331)                            |
+| `DISP-002`                                     | §10.6 disposal of an in-flight async command (ADR-0084)           |

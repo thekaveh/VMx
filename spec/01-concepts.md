@@ -37,8 +37,12 @@ Opt-in primitives complement these families:
   and related helpers sit above the standard language collection types and
   integrate with the message hub and the paging capability.
 
-Every VM is also a `ComponentVM` (inheritance / protocol composition per language). A
-composite's children are themselves VMs and may be composites, components, etc.
+Every type in the table except `FormVM` implements the `IComponentVM` baseline of
+§1.3 and can be a child of a container. `FormVM` is an edit coordinator that a
+view-model holds. It is not a tree node and has no `Type`, except that Rust
+`FormVm::view_model_type()` returns `Component`. The opt-in primitives do not
+implement the baseline either. A composite's children are themselves VMs and may
+be composites, components, etc.
 
 ### 1.1 Modeled and readonly variants
 
@@ -71,13 +75,19 @@ Each `CompositeVM<VM>` has an optional `Current` child. The contract:
 
 ### 1.3 `IComponentVM` baseline
 
-Every viewmodel exposes:
+Every viewmodel that implements the baseline exposes:
 
 - `Name : string` — immutable post-construction; an identifier for the VM.
 - `Hint : string` — immutable post-construction; a human-readable hint. It
   defaults to the empty string.
 - `Type : ViewModelType` — enum (`Component`, `ReadOnlyComponent`, `Aggregate`,
-  `Group`, `Composite`); immutable.
+  `Group`, `Composite`); immutable. It describes the VM's structural kind, and no
+  library behavior depends on it. A VM that is not a read-only component,
+  aggregate, group or composite reports `Component`, including a `HierarchicalVM`
+  node and an `AsyncResourceVM`. A forwarding decorator reports the wrapped VM's
+  value. An author can choose another value with the `Type` step of the modeled
+  builder (chapter 10 §2) or with an override. The enum has no other members
+  (ADR-0465).
 - `IsCurrent : bool` — derived from parent's `Current` reference. Raised through
   property-change notification.
 - `IsConstructed : bool` — equals `Status == Constructed`. Raised when `Status`
@@ -109,6 +119,8 @@ remove, indexed remove, replace, clear, atomic move, count, indexed and iterable
 reads, collection-change observation, and batch updates. Its idiomatic names
 are `IVmCollection<VM>` (C# / TypeScript), `VmCollectionProto[VM]` (Python),
 `VMCollection` (Swift), and `VmCollection<T>` (Rust).
+The keyed reconcile helper of chapter 06 §4.5 works on this capability
+(ADR-0451).
 
 Selection is intentionally layered as a second capability:
 `ISelectableVmCollection<VM>` / `SelectableVmCollectionProto` /

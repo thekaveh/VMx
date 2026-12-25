@@ -36,10 +36,12 @@ public final class ConfirmationVM: NotificationVM {
         self.approveCommand = RelayCommand.builder()
             .task { weakSelf?.resolveWith(.approve) }
             .predicate { !(weakSelf?.disposed ?? false) }
+            .untrackedPredicate()
             .build()
         self.rejectCommand = RelayCommand.builder()
             .task { weakSelf?.resolveWith(.reject) }
             .predicate { !(weakSelf?.disposed ?? false) }
+            .untrackedPredicate()
             .build()
         super.init(
             notification: notification,

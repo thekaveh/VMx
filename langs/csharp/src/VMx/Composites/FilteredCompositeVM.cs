@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using System.Diagnostics.CodeAnalysis;
 using VMx.Components;
 using VMx.Internal;
+using VMx.Reactive;
 
 namespace VMx.Composites;
 
@@ -15,7 +16,8 @@ public enum FilteredCursorPolicy
     /// <summary>Clear current to null.</summary>
     Clear,
 
-    /// <summary>Keep current only while it remains visible; otherwise clear it.</summary>
+    /// <summary>Deprecated alias of <see cref="Clear"/>; same behavior.</summary>
+    [Obsolete("Behaves exactly like Clear; use FilteredCursorPolicy.Clear (ADR-0443).")]
     PreserveIfVisible,
 }
 
@@ -127,8 +129,16 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
 
     int IReadOnlyCollection<VM>.Count => _visible.Count;
 
+    // The projection and cursor changes are library operations while native
+    // tracking is on (R5.7): refused inside an evaluation frame before they
+    // change anything (R16.7), and run untracked.
+
     /// <summary>Replace the predicate and recompute the projection.</summary>
     public void SetPredicate(Func<VM, bool> predicate)
+        => ReactiveGraph.LibraryOperation("SetPredicate()", LibraryOperationKind.Call,
+            (Self: this, Predicate: predicate), static s => s.Self.ApplyPredicate(s.Predicate));
+
+    private void ApplyPredicate(Func<VM, bool> predicate)
     {
         ThrowHelper.ThrowIfNull(predicate, nameof(predicate));
         // A disposed projection stays frozen (disposal contract, DISP-006).
@@ -157,7 +167,8 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
     /// <see cref="Changed"/>; a throwing predicate changes nothing. A disposed
     /// projection changes nothing and raises nothing (spec/06 §9).
     /// </summary>
-    public void Refresh() => Recompute();
+    public void Refresh() => ReactiveGraph.LibraryOperation("Refresh()", LibraryOperationKind.Call,
+            this, static self => self.Recompute());
 
     /// <summary>
     /// Replace the comparer that orders the visible items and recompute the
@@ -165,6 +176,10 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
     /// order; a scored view orders by descending score first (ADR-0306).
     /// </summary>
     public void SetComparer(IComparer<VM>? comparer)
+        => ReactiveGraph.LibraryOperation("SetComparer()", LibraryOperationKind.Call,
+            (Self: this, Comparer: comparer), static s => s.Self.ApplyComparer(s.Comparer));
+
+    private void ApplyComparer(IComparer<VM>? comparer)
     {
         // A disposed projection stays frozen (disposal contract, DISP-006).
         if (_disposed) return;
@@ -187,6 +202,10 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
 
     /// <summary>Set current to null or a currently visible item.</summary>
     public void SetCurrent(VM? item)
+        => ReactiveGraph.LibraryOperation("SetCurrent()", LibraryOperationKind.Call,
+            (Self: this, Item: item), static s => s.Self.ApplyCurrent(s.Item));
+
+    private void ApplyCurrent(VM? item)
     {
         if (_disposed) return;
         if (item is not null && VisibleIndexOf(item) < 0)
@@ -201,7 +220,10 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
     /// Move to the next visible item. Without <see cref="Wrap"/> it clamps at the
     /// last item; with it, the last item moves to the first.
     /// </summary>
-    public void MoveToNextVisible()
+    public void MoveToNextVisible() => ReactiveGraph.LibraryOperation("MoveToNextVisible()", LibraryOperationKind.Call,
+            this, static self => self.StepToNextVisible());
+
+    private void StepToNextVisible()
     {
         if (_disposed) return;
         if (_visible.Count == 0)
@@ -228,6 +250,10 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
     /// the first item; with it, the first item moves to the last.
     /// </summary>
     public void MoveToPreviousVisible()
+        => ReactiveGraph.LibraryOperation("MoveToPreviousVisible()", LibraryOperationKind.Call,
+            this, static self => self.StepToPreviousVisible());
+
+    private void StepToPreviousVisible()
     {
         if (_disposed) return;
         if (_visible.Count == 0)
@@ -313,6 +339,7 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
     /// <inheritdoc/>
     public void Dispose()
     {
+        ReactiveGraph.RefuseInFrame("Dispose()");
         if (_disposed) return;
         _disposed = true;
         Source.CollectionChanged -= OnSourceCollectionChanged;

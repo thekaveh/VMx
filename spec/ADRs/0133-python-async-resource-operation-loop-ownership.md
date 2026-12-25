@@ -1,6 +1,6 @@
 # ADR 0133 — Preserve Python async resource operation-loop ownership
 
-- **Status:** Accepted (Extended by ADR-0199)
+- **Status:** Accepted (Extended by ADR-0199; §4 amended by ADR-0429)
 - **Date:** 2026-09-26
 - **Spec version:** 3.29.0
 

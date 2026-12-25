@@ -114,11 +114,15 @@ enum PendingDelivery<T> {
     Done,
 }
 
+/// The delivery order of a subscription: those without a replay first, then
+/// those with one, each in the order of its id.
+type SubscriptionKey = (bool, usize);
+
 struct ValueStreamState<T> {
     next_subscription_id: usize,
     current: T,
     revision: usize,
-    subscribers: BTreeMap<usize, ValueStreamSubscriber<T>>,
+    subscribers: BTreeMap<SubscriptionKey, ValueStreamSubscriber<T>>,
     pending: VecDeque<PendingValue<T>>,
     pending_terminal: Option<PendingTerminal>,
     draining_owner: Option<ThreadId>,
@@ -173,17 +177,29 @@ struct ValueStreamState<T> {
 /// ```
 pub struct ReadOnlyValueStream<T: Clone + Send + 'static> {
     stream: ValueStream<T>,
+    replay_current: bool,
 }
 
 impl<T: Clone + Send + 'static> Clone for ReadOnlyValueStream<T> {
     fn clone(&self) -> Self {
         Self {
             stream: self.stream.clone(),
+            replay_current: self.replay_current,
         }
     }
 }
 
 impl<T: Clone + Send + 'static> ReadOnlyValueStream<T> {
+    /// A handle on `stream` whose subscribers first receive the current value,
+    /// also when `stream` is hot. The stream delivers each value to its other
+    /// subscribers first.
+    pub(crate) fn replaying(stream: ValueStream<T>) -> Self {
+        Self {
+            stream,
+            replay_current: true,
+        }
+    }
+
     /// Returns a snapshot of the most recently accepted value.
     pub fn value(&self) -> T {
         self.stream.value()
@@ -195,7 +211,8 @@ impl<T: Clone + Send + 'static> ReadOnlyValueStream<T> {
     where
         F: Fn(T) + Send + Sync + 'static,
     {
-        self.stream.subscribe(handler)
+        self.stream
+            .subscribe_internal(Arc::new(handler), None, self.replay_current)
     }
 
     /// Subscribes to values and receives one callback when the owner disposes
@@ -206,13 +223,20 @@ impl<T: Clone + Send + 'static> ReadOnlyValueStream<T> {
         F: Fn(T) + Send + Sync + 'static,
         C: Fn() + Send + Sync + 'static,
     {
-        self.stream.subscribe_with_completion(handler, completion)
+        self.stream.subscribe_internal(
+            Arc::new(handler),
+            Some(Arc::new(completion)),
+            self.replay_current,
+        )
     }
 }
 
 impl<T: Clone + Send + 'static> From<ValueStream<T>> for ReadOnlyValueStream<T> {
     fn from(stream: ValueStream<T>) -> Self {
-        Self { stream }
+        Self {
+            replay_current: stream.replays_current(),
+            stream,
+        }
     }
 }
 
@@ -317,7 +341,7 @@ impl<T: Clone + Send + 'static> ValueStream<T> {
     where
         F: Fn(T) + Send + Sync + 'static,
     {
-        self.subscribe_internal(Arc::new(handler), None)
+        self.subscribe_internal(Arc::new(handler), None, self.replays_current())
     }
 
     /// Subscribes to values and receives one callback when the stream completes.
@@ -330,18 +354,24 @@ impl<T: Clone + Send + 'static> ValueStream<T> {
         F: Fn(T) + Send + Sync + 'static,
         C: Fn() + Send + Sync + 'static,
     {
-        self.subscribe_internal(Arc::new(handler), Some(Arc::new(completion)))
+        self.subscribe_internal(
+            Arc::new(handler),
+            Some(Arc::new(completion)),
+            self.replays_current(),
+        )
+    }
+
+    fn replays_current(&self) -> bool {
+        lock(&self.inner).replay_current
     }
 
     fn subscribe_internal(
         &self,
         handler: ValueSubscriber<T>,
         completion: Option<ValueCompletion>,
+        replay_current: bool,
     ) -> ValueSubscription {
-        let (replay_current, refused) = {
-            let state = lock(&self.inner);
-            (state.replay_current, state.refuses_new_subscriptions)
-        };
+        let refused = lock(&self.inner).refuses_new_subscriptions;
         if refused {
             if let Some(completion) = completion {
                 let _ = catch_unwind(AssertUnwindSafe(|| completion()));
@@ -358,7 +388,7 @@ impl<T: Clone + Send + 'static> ValueStream<T> {
                 return ValueSubscription::noop();
             }
             state.next_subscription_id += 1;
-            let id = state.next_subscription_id;
+            let id = (replay_current, state.next_subscription_id);
             state.subscribers.insert(
                 id,
                 ValueStreamSubscriber {
@@ -403,7 +433,7 @@ impl<T: Clone + Send + 'static> ValueStream<T> {
             }
 
             state.next_subscription_id += 1;
-            let id = state.next_subscription_id;
+            let id = (replay_current, state.next_subscription_id);
             state.subscribers.insert(
                 id,
                 ValueStreamSubscriber {
@@ -420,9 +450,7 @@ impl<T: Clone + Send + 'static> ValueStream<T> {
     /// Current subscribers, queued values, and a later
     /// [`dispose`](Self::dispose) are unchanged. An owner calls this when it
     /// starts a disposal whose late subscribers must receive completion only
-    /// (ADR-0197). Only the notification hub calls it, so it compiles with the
-    /// `notifications` feature (ADR-0211).
-    #[cfg(any(feature = "notifications", test))]
+    /// (ADR-0197, ADR-0310).
     pub(crate) fn refuse_new_subscriptions(&self) {
         lock(&self.inner).refuses_new_subscriptions = true;
     }
@@ -595,7 +623,10 @@ pub struct ValueSubscription {
 }
 
 impl ValueSubscription {
-    fn new<T: Clone + Send + 'static>(id: usize, stream: Weak<Mutex<ValueStreamState<T>>>) -> Self {
+    fn new<T: Clone + Send + 'static>(
+        id: SubscriptionKey,
+        stream: Weak<Mutex<ValueStreamState<T>>>,
+    ) -> Self {
         Self {
             active: AtomicBool::new(true),
             dispose_action: Arc::new(move || {

@@ -49,9 +49,6 @@ public sealed class NotebooksRootVM
     /// <inheritdoc/>
     public override ViewModelType Type => ViewModelType.Component;
 
-    /// <summary>Public hub accessor.</summary>
-    public new IMessageHub Hub => base.Hub;
-
     /// <summary>All notebooks (flat, ordered).</summary>
     public ObservableCollection<NotebookVM> All => _all;
 

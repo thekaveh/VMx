@@ -49,6 +49,8 @@ VMx.Collections.PagedComposition<TVM>.MoveToLastPageCommand.get -> VMx.Commands.
 VMx.Collections.PagedComposition<TVM>.MoveToNextPageCommand.get -> VMx.Commands.RelayCommand!
 VMx.Collections.PagedComposition<TVM>.MoveToPreviousPageCommand.get -> VMx.Commands.RelayCommand!
 VMx.Collections.PagedComposition<TVM>.Refresh() -> void
+VMx.Collections.TokenPagedComposition<TVM, TToken>.Reset() -> void
+VMx.Collections.TokenPagedComposition<TVM, TToken>.Restore(System.Collections.Generic.IEnumerable<TVM>! items, TToken? nextToken) -> void
 VMx.Collections.ChangeSet<TKey>
 VMx.Collections.ChangeSet<TKey>.ChangeSet() -> void
 VMx.Collections.ChangeSet<TKey>.Count.get -> int
@@ -111,3 +113,51 @@ VMx.Components.ComponentVMOptions<M>.ModelEquals.init -> void
 VMx.Components.ComponentVMBuilder<M>.ModelEquals(System.Func<M, M, bool>! equals) -> VMx.Components.ComponentVMBuilder<M>!
 VMx.Capabilities.ExpandableState.SetExpanded(bool expanded) -> void
 VMx.State.AsyncResourceState<T>.ValueOr(T fallback) -> T
+VMx.Commands.AsyncRelayCommand.WhenIdleAsync() -> System.Threading.Tasks.Task!
+VMx.Capabilities.ChoiceOption<T>
+VMx.Capabilities.ChoiceOption<T>.<Clone>$() -> VMx.Capabilities.ChoiceOption<T>!
+VMx.Capabilities.ChoiceOption<T>.ChoiceOption(T Value, string! Label, bool IsCurrent, bool IsEnabled, bool IsBeforeCurrent, bool IsAfterCurrent) -> void
+VMx.Capabilities.ChoiceOption<T>.Deconstruct(out T Value, out string! Label, out bool IsCurrent, out bool IsEnabled, out bool IsBeforeCurrent, out bool IsAfterCurrent) -> void
+VMx.Capabilities.ChoiceOption<T>.Equals(VMx.Capabilities.ChoiceOption<T>? other) -> bool
+VMx.Capabilities.ChoiceOption<T>.IsAfterCurrent.get -> bool
+VMx.Capabilities.ChoiceOption<T>.IsAfterCurrent.init -> void
+VMx.Capabilities.ChoiceOption<T>.IsBeforeCurrent.get -> bool
+VMx.Capabilities.ChoiceOption<T>.IsBeforeCurrent.init -> void
+VMx.Capabilities.ChoiceOption<T>.IsCurrent.get -> bool
+VMx.Capabilities.ChoiceOption<T>.IsCurrent.init -> void
+VMx.Capabilities.ChoiceOption<T>.IsEnabled.get -> bool
+VMx.Capabilities.ChoiceOption<T>.IsEnabled.init -> void
+VMx.Capabilities.ChoiceOption<T>.Label.get -> string!
+VMx.Capabilities.ChoiceOption<T>.Label.init -> void
+VMx.Capabilities.ChoiceOption<T>.Value.get -> T
+VMx.Capabilities.ChoiceOption<T>.Value.init -> void
+VMx.Capabilities.ChoiceState<T>
+VMx.Capabilities.ChoiceState<T>.CanSelect(T value) -> bool
+VMx.Capabilities.ChoiceState<T>.ChoiceState(System.Collections.Generic.IReadOnlyList<T>! values, System.Func<T, string!>? label = null, System.Func<T, bool>? enabled = null) -> void
+VMx.Capabilities.ChoiceState<T>.ChoiceState(System.Collections.Generic.IReadOnlyList<T>! values, T initial, System.Func<T, string!>? label = null, System.Func<T, bool>? enabled = null) -> void
+VMx.Capabilities.ChoiceState<T>.Current.get -> T
+VMx.Capabilities.ChoiceState<T>.CurrentChanged.get -> System.IObservable<T>!
+VMx.Capabilities.ChoiceState<T>.Dispose() -> void
+VMx.Capabilities.ChoiceState<T>.Options.get -> System.Collections.Generic.IReadOnlyList<VMx.Capabilities.ChoiceOption<T>!>!
+VMx.Capabilities.ChoiceState<T>.Select(T value) -> void
+VMx.Capabilities.ChoiceState<T>.SelectCommand.get -> VMx.Commands.RelayCommand<T>!
+VMx.Capabilities.ChoiceState<T>.Values.get -> System.Collections.Generic.IReadOnlyList<T>!
+override VMx.Capabilities.ChoiceOption<T>.Equals(object? obj) -> bool
+override VMx.Capabilities.ChoiceOption<T>.GetHashCode() -> int
+override VMx.Capabilities.ChoiceOption<T>.ToString() -> string!
+static VMx.Capabilities.ChoiceOption<T>.operator !=(VMx.Capabilities.ChoiceOption<T>? left, VMx.Capabilities.ChoiceOption<T>? right) -> bool
+static VMx.Capabilities.ChoiceOption<T>.operator ==(VMx.Capabilities.ChoiceOption<T>? left, VMx.Capabilities.ChoiceOption<T>? right) -> bool
+VMx.Properties.DerivedProperty<TValue>.Values.get -> System.IObservable<TValue>!
+VMx.Collections.VmCollectionReconcileExtensions
+static VMx.Collections.VmCollectionReconcileExtensions.Reconcile<VM, TItem, TKey>(this VMx.Collections.IVmCollection<VM!>! collection, System.Collections.Generic.IEnumerable<TItem>! items, System.Func<TItem, TKey>! itemKey, System.Func<VM!, TKey>! childKey, System.Func<TItem, VM!>! create, System.Action<VM!, TItem>? update = null) -> void
+VMx.Composites.KeyedCompositeVM<TKey, VM>
+VMx.Composites.KeyedCompositeVM<TKey, VM>.ActiveKey.get -> TKey?
+VMx.Composites.KeyedCompositeVM<TKey, VM>.Close(TKey key) -> bool
+VMx.Composites.KeyedCompositeVM<TKey, VM>.KeyedCompositeVM(string! name, VMx.Services.IMessageHub! hub, VMx.Services.IDispatcher! dispatcher, VMx.Composites.KeyedRetention retention = VMx.Composites.KeyedRetention.DisposeInactive) -> void
+VMx.Composites.KeyedCompositeVM<TKey, VM>.Open(TKey key, System.Func<TKey, VM!>! create) -> VM!
+VMx.Composites.KeyedCompositeVM<TKey, VM>.TryGet(TKey key) -> VM?
+VMx.Composites.KeyedCompositeVM<TKey, VM>.TryGetActiveKey(out TKey key) -> bool
+VMx.Composites.KeyedRetention
+VMx.Composites.KeyedRetention.DisposeInactive = 0 -> VMx.Composites.KeyedRetention
+VMx.Composites.KeyedRetention.RetainAll = 1 -> VMx.Composites.KeyedRetention
+static VMx.Tree.Tree.ChildrenOf(VMx.Components.IComponentVM! node) -> System.Collections.Generic.IEnumerable<VMx.Components.IComponentVM!>!

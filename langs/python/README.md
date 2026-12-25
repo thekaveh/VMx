@@ -138,6 +138,7 @@ from vmx import ComponentVM, ConstructionStatus, MessageHub, RelayCommand, RxDis
 | `ComponentVMOf[M]`                                | Leaf viewmodel with a typed model                                                   |
 | `ReadonlyComponentVMOf[M]`                        | Leaf VM with read-only model                                                        |
 | `CompositeVM[VM]` / `CompositeVMOf[M,VM]`         | Ordered collection + current slot                                                   |
+| `KeyedCompositeVM[K, VM]` | Composite that opens one child per key (spec/06 §10) |
 | `FilteredCompositeVM[VM]` | Filtered, cursor-owning view over a source composite (spec/06) |
 | `GroupVM[VM]`                                     | Collection without current selection                                                |
 | `ChildOrder`                                      | Group/composite `destruct_order(...)` option: `INSERTION` (default) or `REVERSE`    |
@@ -156,12 +157,14 @@ from vmx import ComponentVM, ConstructionStatus, MessageHub, RelayCommand, RxDis
 | `RxDispatcher`                                    | Foreground/background scheduler pair                                                |
 | `NullDispatcher` / `NULL_DISPATCHER`              | Null-object variant per ADR-0017                                                    |
 | `DelayedTask`                                     | One replaceable delayed action on an injected scheduler (spec/11 §6.3)              |
+| `submit_background(coroutine)`                    | Runs a coroutine on the shared background loop; returns its `Future` (ADR-0429)     |
 | `ConstructionStatus`                              | 5-state lifecycle enum                                                              |
 | `StatusTransitionError`                           | Raised on illegal lifecycle operations                                              |
 | `BuilderValidationError`                          | Raised when a builder is missing required fields                                    |
 | `walk(root)`                                      | DFS pre-order tree traversal generator                                              |
 | `walk_expanded(root)`                             | DFS walk gated on `IExpandable.is_expanded`                                  |
 | `find(root, predicate)`                           | Short-circuit tree search                                                           |
+| `children_of(node)`                               | The children the walks visit below one node                                         |
 | `DerivedProperty[TValue]` / `from_sources(...)`   | N-source computed value                                                 |
 | `ExpandableState`                                 | Expansion helper + expand/collapse/toggle commands                      |
 | `SearchableState[T]`                              | Debounced filter + optional source signal                              |
@@ -210,6 +213,8 @@ VMx does not attach it to the observed VM's lifetime. See
 
 A synchronous caller without a running asyncio loop can start `AsyncResourceVM`
 with `load_command.execute()`; VMx runs the operation on its shared daemon loop.
+`vmx.submit_background(coroutine)` runs your own coroutine there and returns a
+`concurrent.futures.Future`.
 Application-owned loops must stay runnable until resource work is cancelled and
 drained. See
 [Python async resource operation loops](https://thekaveh.github.io/VMx/flavors/python/#735-async-resource-operation-loops)

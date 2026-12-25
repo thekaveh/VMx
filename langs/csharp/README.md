@@ -162,6 +162,7 @@ The public API lives under the `VMx.*` namespaces:
 | `ComponentVM` / `<M>`           | Leaf viewmodel (non-modeled / modeled)            |
 | `ReadonlyComponentVM<M>`        | Leaf VM with read-only model                      |
 | `CompositeVM<VM>` / `CompositeVMOfM<M, VM>` | Ordered collection of children + current slot |
+| `KeyedCompositeVM<TKey, VM>`     | Composite that opens one child per key (spec/06 §10) |
 | `FilteredCompositeVM<VM>`       | Filtered, cursor-owning view over a source composite (spec/06) |
 | `GroupVM<VM>`                   | Collection without current selection              |
 | `IVmCollection<VM>`            | Shared group/composite collection + atomic move   |
@@ -185,6 +186,7 @@ The public API lives under the `VMx.*` namespaces:
 | `Tree.Walk(root)`               | DFS pre-order tree traversal                      |
 | `Tree.WalkExpanded(root)`       | DFS walk gated on `IExpandable.IsExpanded` |
 | `Tree.Find(root, predicate)`    | Short-circuit tree search                         |
+| `Tree.ChildrenOf(node)`         | The children the walks visit below one node       |
 | `DerivedProperty<TValue>`       | N-source computed value               |
 | `ExpandableState`               | Expansion helper + expand/collapse/toggle commands |
 | `SearchableState<TItem>`        | Debounced filter + optional source signal |

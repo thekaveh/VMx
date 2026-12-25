@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ComponentVMOf,
+  ConstructionStatus,
   MessageHub,
   NullDispatcher,
   type IDispatcher,
@@ -42,6 +43,7 @@ class StreamedResultsVM<T> extends ComponentVMOf<StreamState<T>> {
 
   /** Starts a new stream. It ends the previous one and clears its items. */
   async start(): Promise<void> {
+    if (this.status === ConstructionStatus.Disposed) return;
     const run = this.#begin();
     this.#replace({ status: "streaming", items: [] });
     try {
@@ -73,13 +75,17 @@ class StreamedResultsVM<T> extends ComponentVMOf<StreamState<T>> {
 
   /** Ends the stream and clears its items, as a change of context does. */
   reset(): void {
+    if (this.status === ConstructionStatus.Disposed) return;
     this.#begin();
     this.#run = null;
     this.#replace({ status: "idle", items: [] });
   }
 
   protected override _onDispose(): void {
-    this.reset();
+    this.#run?.abort();
+    this.#run = null;
+    // The model cannot change once disposed, so release the items directly.
+    this.model.items.forEach((item) => this.#options.release?.(item));
     super._onDispose();
   }
 
@@ -205,5 +211,21 @@ describe("streamed results recipe", () => {
     second.end();
     await Promise.all([one, two]);
     expect(vm.model).toEqual({ status: "done", items: ["new"] });
+  });
+
+  it("releases each item once and starts nothing after disposal", async () => {
+    const feed = manualSource<string>();
+    const released: string[] = [];
+    const vm = new StreamedResultsVM("answer", { source: feed.source, maxItems: 10, release: (x) => released.push(x), ...services() });
+    void vm.start();
+    feed.push("a", "b");
+    await flush();
+    vm.dispose();
+    expect(released).toEqual(["a", "b"]);
+    vm.reset();
+    void vm.start();
+    await flush();
+    expect(released).toEqual(["a", "b"]);
+    expect(feed.signals).toHaveLength(1);
   });
 });

@@ -646,6 +646,67 @@ describe("FORM-037", () => {
   });
 });
 
+// spec/20 §5.6 rule 6: a reset called from a preparation callback of another
+// update commits at once. Its notifications join the outer update's queue, and
+// the interrupted update commits nothing.
+describe("FormVM nested reset", () => {
+  it("commits a nested reset from a validator and abandons the interrupted outer assignment", () => {
+    const hub = new MessageHub();
+    const order: string[] = [];
+    let reentered = false;
+    let form: FormVM<Model>;
+    form = new FormVM<Model>({
+      initial: m("a"),
+      persister: async () => {},
+      hub,
+      strict: true,
+      snapshotter: (value) => value,
+      validators: {
+        value: (model) => {
+          if (model.value === "x" && !reentered) {
+            reentered = true;
+            form.reset(m("y"));
+            order.push("nested returned");
+          }
+          return required(model);
+        },
+      },
+    });
+    form.setModel(m("dirty"));
+    const signals = record(form, hub);
+    form.errorsChanged.subscribe(() => order.push("errors"));
+    form.approveCommand.canExecuteChanged.subscribe(() => order.push("canExecute"));
+    hub.messages.subscribe((message) => {
+      if (
+        message.sender === form &&
+        message instanceof PropertyChangedMessage &&
+        message.propertyName === "model"
+      ) {
+        order.push("model");
+      }
+    });
+
+    form.setModel(m("x"));
+
+    // The nested reset returns before its notifications.
+    expect(order).toEqual(["nested returned", "canExecute", "model"]);
+    // The reset committed y. The outer assignment of x committed nothing.
+    expect(stateOf(form)).toEqual({
+      model: m("y"),
+      snapshot: m("y"),
+      errors: {},
+      isDirty: false,
+      isValid: true,
+      canApprove: false,
+    });
+    expect(signals).toEqual({
+      ...NO_SIGNALS,
+      canExecuteChanged: 1,
+      modelMessages: ["y"],
+    });
+  });
+});
+
 describe("FORM-038", () => {
   type DisposingCallback = "field validator" | "model validator" | "equals";
 

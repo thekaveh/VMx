@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using VMx.Reactive;
 
 namespace VMx.Internal;
 
@@ -52,8 +53,22 @@ internal sealed class ContainerBatch
     /// <summary>Opens one batch level; disposing the handle closes it once.</summary>
     internal IDisposable Enter()
     {
+        // R5.7: opening a batch is a library operation; closing it is not refused.
+        ReactiveGraph.RefuseInFrame("BatchUpdate()");
         lock (_gate) _depth++;
         return new Handle(this);
+    }
+
+    /// <summary>
+    /// The kind of a structural mutation now (R15.2): inside an open batch its
+    /// native commits settle when the batch closes.
+    /// </summary>
+    internal LibraryOperationKind MutationKind
+    {
+        get
+        {
+            lock (_gate) return _depth > 0 ? LibraryOperationKind.Batched : LibraryOperationKind.Mutation;
+        }
     }
 
     /// <summary>Delivers <paramref name="args"/> now, or marks an open batch dirty.</summary>
@@ -71,6 +86,8 @@ internal sealed class ContainerBatch
         _deliver(args);
     }
 
+    // R15.2: the outermost close delivers the Reset as a publication of the
+    // container, which settles the batch's native commits once, after it.
     private void Exit()
     {
         lock (_gate)

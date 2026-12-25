@@ -15,6 +15,10 @@ INTEGRATION = REPO_ROOT / "docs" / "content" / "integration"
 XAML_ADAPTER = "langs/csharp/tests/VMx.Tests/Integration/BindableVm.cs#xaml-adapter"
 TEXTUAL_WIDGET = "examples/python/textual/notes_showcase/tests/views/textual_recipe.py"
 TEXTUAL_GRID = "examples/python/textual/notes_showcase/tests/views/data_table_recipe.py"
+TEXTUAL_LIFETIME = (
+    "examples/python/textual/notes_showcase/src/notes_showcase/views/adapter/lifetime.py"
+    "#binding-owner"
+)
 NICEGUI = "examples/python/nicegui/notes_showcase/src/nicegui_notes"
 
 
@@ -69,6 +73,12 @@ def test_textual_recipe_is_checked_against_the_executed_widget() -> None:
 def test_textual_grid_recipe_is_checked_against_the_executed_grid() -> None:
     assert _checked_fences("textual.md", "## 9.5.4. Grids With DataTable", "python") == [
         TEXTUAL_GRID
+    ]
+
+
+def test_textual_lifetime_recipe_is_checked_against_the_adapter() -> None:
+    assert _checked_fences("textual.md", "## 9.5.6. Release Bindings At Unmount", "python") == [
+        TEXTUAL_LIFETIME
     ]
 
 

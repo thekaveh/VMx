@@ -19,8 +19,8 @@ responsibility-split diagram.
 
 ```
 IDialogService:
-    PickFileToOpen(filter?, title?) -> Task<Path?>
-    PickFileToSave(filter?, title?, suggestedName?) -> Task<Path?>
+    PickFileToOpen(filter?, title?) -> Task<string?>
+    PickFileToSave(filter?, title?, suggestedName?) -> Task<string?>
     Confirm(message, title?) -> Task<bool>
     Notify(message, title?, severity?) -> Task
     Present(modalVM) -> Task<Result>     # where supported; see §3
@@ -31,11 +31,16 @@ Supporting types:
 ```
 FileFilter:
     description : string          # human-readable label (e.g., "Image files")
-    extensions  : list<string>    # e.g., ["*.png", "*.jpg"]
+    extensions  : list<string>    # wildcard patterns: "*." + extension, e.g. ["*.png", "*.tar.gz"];
+                                  # an empty list means no restriction, as with no filter
 
 NotificationSeverity:
     Info | Warning | Error
 ```
+
+A host adapter converts each `extensions` pattern to the form that its framework
+takes. A framework that takes bare extensions gets the pattern without the leading
+`*.` (ADR-0444).
 
 ### 2.1 Method semantics
 
@@ -80,6 +85,12 @@ Tokio, async-std, or another runtime (ADR-0106).
 `Present` is the escape hatch for dialogs that do not fit the closed
 file/confirm/notify set: multi-step first-run flows, crash/resume decisions,
 choice prompts with more than two options, or domain-specific modal VMs.
+
+VMx ships no choice modal type. An N-way choice is an application view-model that
+holds a `ModalVM<T>` and one parameterized select command. The predicate of the
+command refuses a dismissed modal and an unknown or disabled option, and its task
+dismisses the modal with the chosen value. The dismissal signal triggers the
+command, so a bound control follows every dismissal (ADR-0453).
 
 A modal VM exposes:
 

@@ -1,4 +1,6 @@
-# Repository review ownership routing (enforcement is configured by the ruleset)
+# Review routing: GitHub requests a review from the owner of each changed path.
+# No ruleset requires code-owner review: develop-gitflow and main-gitflow set
+# require_code_owner_review to false (docs/maintenance/2026-07-01-contract-ledger.md §4.1).
 *                   @thekaveh
 spec/**             @thekaveh
 langs/csharp/**     @thekaveh
@@ -6,4 +8,5 @@ langs/python/**     @thekaveh
 langs/typescript/** @thekaveh
 packages/react/**   @thekaveh
 langs/swift/**      @thekaveh
+langs/rust/**       @thekaveh
 .github/**          @thekaveh

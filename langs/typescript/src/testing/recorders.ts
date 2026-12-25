@@ -7,6 +7,7 @@ import type {
 } from "../messages/collectionChanged.js";
 import { isCollectionChanged, isPropertyChanged } from "../messages/predicates.js";
 import type { PropertyChangedMessage } from "../messages/propertyChanged.js";
+import { activateSender } from "../reactive/senderActivation.js";
 import type { IMessageHub } from "../services/messageHub.js";
 
 export interface PropertyChangeFilter<TSender> {
@@ -20,6 +21,8 @@ export class PropertyChangeRecorder<TSender = unknown> {
   readonly #subscription: Subscription;
 
   constructor(hub: IMessageHub, filter: PropertyChangeFilter<TSender> = {}) {
+    // Registered reactive state (R4.5): the recorder activates the view-model that it names.
+    activateSender(filter.sender);
     this.#subscription = hub.messages.subscribe((message) => {
       if (!isPropertyChanged(message)) return;
       const typed = message as PropertyChangedMessage<TSender>;

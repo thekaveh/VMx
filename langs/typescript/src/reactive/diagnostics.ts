@@ -17,6 +17,23 @@ const NODE_DEVELOPMENT = NODE_ENV === "development" || NODE_ENV === "test";
 
 let developmentOverride: boolean | null = null;
 
+/** Reads a `MessageHub`'s own switch, or null for any other hub. `MessageHub` installs it from its static block. */
+let readHubSwitch: (hub: object) => boolean | null = () => null;
+
+/** Installs the reader of a `MessageHub`'s development switch; `MessageHub` calls it from its static block. */
+export function setHubDevelopmentDiagnostics(reader: (hub: object) => boolean | null): void {
+  readHubSwitch = reader;
+}
+
+/**
+ * R19.11: the development switch of a view-model whose hub is `hub`: a `MessageHub`'s own option
+ * (`MessageHubOptions.developmentDiagnostics`). A `RecordingMessageHub`, a `NullMessageHub` or a custom hub takes the
+ * Node default.
+ */
+export function hubDevelopmentDiagnostics(hub: object): boolean {
+  return readHubSwitch(hub) ?? NODE_DEVELOPMENT;
+}
+
 /** Overrides the development switch for every owner and every drain (R19.13); `null` restores R19.11. */
 export function setReactiveDevelopmentDiagnostics(enabled: boolean | null): void {
   developmentOverride = enabled;

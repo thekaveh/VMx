@@ -220,6 +220,25 @@ func isOwnershipTransactionInProgress(_ child: ComponentVMBase) -> Bool {
     return identity.ownershipInProgress
 }
 
+/// Whether `vm` has a parent or a member owner, or an ownership transaction
+/// holds it.
+func hasOwner(_ vm: ComponentVMBase) -> Bool {
+    vm._transferOwnershipParent != nil || vm._ownershipIdentity._memberOwner != nil
+        || isOwnershipTransactionInProgress(vm)
+}
+
+/// Ends the life of a child that a library operation removed from its
+/// container: destructs it when it is Constructed, and then disposes it. A
+/// child that has an owner again is skipped (spec/06 §4.5 rule 9 and §10
+/// rule 4). `failure` keeps the first failure.
+func retire(_ child: ComponentVMBase, _ failure: inout Error?) {
+    if hasOwner(child) { return }
+    if child.status == .constructed {
+        do { try child.destruct() } catch { failure = failure ?? error }
+    }
+    child.dispose()
+}
+
 func beginParentTransfer(
     _ child: ComponentVMBase,
     to destination: OwnershipParentVM,
@@ -237,6 +256,11 @@ func beginParentTransfer(
     do {
         guard !destination.containsIdentity(child) else {
             throw ContainerOwnershipError.duplicate
+        }
+        // R11.3: a container refuses a view-model that has an owner, before
+        // it changes anything. `member(_:)` writes the link under this gate.
+        guard identity._memberOwner == nil else {
+            throw ContainerOwnershipError.inconsistentParent
         }
 
         var cursor: OwnershipParentVM? = destination

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+
 import pytest
 
 from vmx.collections.collection_changed import CollectionChangedEvent
@@ -72,11 +74,16 @@ def test_COMP_061_refresh_reconciles_current_by_cursor_policy(
 ) -> None:
     term = {"value": "a"}
     src = source("alpha", "beta")
-    sut = FilteredCompositeVM(
-        src,
-        predicate=lambda vm: term["value"] in vm.name,
-        cursor_policy=policy,
-    )
+    with (
+        pytest.warns(DeprecationWarning)
+        if policy is FilteredCursorPolicy.PRESERVE_IF_VISIBLE
+        else contextlib.nullcontext()
+    ):
+        sut = FilteredCompositeVM(
+            src,
+            predicate=lambda vm: term["value"] in vm.name,
+            cursor_policy=policy,
+        )
     sut.current = next(vm for vm in src if vm.name == selected)
 
     term["value"] = "be"

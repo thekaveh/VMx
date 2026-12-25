@@ -5,8 +5,8 @@ Enforces the Pure-VM layering of spec §6.1:
 
 * Models → may import Models only.
 * Messages → may import Models + Messages.
-* ViewModels → may import Models + Messages + ViewModels (and the *adapter
-  sub-layer* of Views, but never plain Views).
+* ViewModels → may import Models + Messages + ViewModels (and, in Python and
+  TypeScript, the *adapter sub-layer* of Views, but never plain Views).
 * Views → may import anywhere.
 
 A Models, Messages or ViewModels file may not reference a project module that
@@ -16,8 +16,7 @@ can reach the views, so the reference is a violation. Files outside every layer
 (the composition root) are otherwise not scanned. A C# ``global using`` or
 ``<Using Include>`` of ``NotesShowcase.Views``, ``NotesShowcase.ViewModels`` or
 ``NotesShowcase.Messages`` is reported wherever it appears, in every file,
-because it makes the namespace visible to every layer. The ``Views.Adapter``
-sub-namespace is exempt, as the adapter exception below allows.
+because it makes the namespace visible to every layer.
 
 Each flavor is scanned for every reference to another layer, in every form
 the language allows:
@@ -31,7 +30,9 @@ the language allows:
   ``Views.Foo`` in code. A member access such as ``this.Views.Count`` is not a
   layer reference. A type declared in the root namespace ``NotesShowcase`` (such
   as ``App``) belongs to no layer, and C# lets a nested namespace name it without
-  a qualifier, so a bare use of its name is also a reference. Comments and string
+  a qualifier, so a bare use of its name is also a reference. A type that the
+  scanned file declares hides the root type of that name. A member, parameter or
+  local named like a root type is still reported; rename it. Comments and string
   literals are ignored.
 * TypeScript: ``import``, ``export ... from``, side-effect ``import "x"`` and
   dynamic ``import("x")``, including forms that span several lines. Comments
@@ -39,18 +40,12 @@ the language allows:
 
 Why the adapter exception:
 
-The C# Avalonia flavor places its INPC sidecars (``BindableDerived<T>``,
-``BindableVm``, etc.) under ``Views/Adapter/`` because they're framework-
-specific binding helpers, but the VM layer references them directly (the
-WPF/Avalonia binding model requires INPC-aware properties to live on the
-VM, not on the view). The Python and TypeScript flavors avoid this with
-adapter-side helpers (``bind_derived_property`` / ``useDerivedProperty``)
-because their binding models don't require an INPC sidecar.
+The Python and TypeScript showcases keep their view adapters in
+``views.adapter`` and ``views/adapter``. Their VM layer may import this
+sub-layer, but no other part of the views.
 
-To stay symmetric *and* faithful to the Pure-VM contract, the adapter
-sub-layer (``Views.Adapter`` / ``views.adapter`` / ``views/adapter``) is
-treated as a peer of the VM layer for import purposes. Plain Views (and
-Views.Modals, etc.) are still off-limits.
+C# has no exception. A C# view-model raises ``INotifyPropertyChanged`` itself,
+also for a derived value (ADR-0448), so it needs nothing from the views.
 
 Swift is enforced by SwiftPM target boundaries instead of this text-import scan.
 
@@ -67,13 +62,12 @@ import re
 import sys
 from pathlib import Path
 
-# Each flavor describes its layer roots and the adapter sub-layer exception.
+# Each flavor describes its layer roots and, if it has one, the adapter sub-layer exception.
 FLAVORS = {
     "csharp": {
         "root": "examples/csharp/avalonia/NotesShowcase",
         "suffixes": {".cs"},
         "layers": ["Models", "Messages", "ViewModels", "Views"],
-        "adapter_segment": "Views.Adapter",
     },
     "python": {
         "root": "examples/python/textual/notes_showcase/src/notes_showcase",
@@ -116,12 +110,15 @@ _CSHARP_ROOT_NAMESPACE_RE = re.compile(r"(?m)^[ \t]*namespace\s+NotesShowcase\s*
 _CSHARP_TYPE_DECLARATION_RE = re.compile(
     r"\b(?:class|struct|interface|enum|record(?:\s+(?:class|struct))?)\s+([A-Za-z_]\w*)"
 )
+# C#: the name of a delegate type, as in `public delegate void AppHook();`.
+_CSHARP_DELEGATE_DECLARATION_RE = re.compile(
+    r"\bdelegate\s+[\w<>\[\],.?\s]+?\s([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\("
+)
 # C#: `global using NotesShowcase.Views;` (also static, alias and `global::` forms). Such a
-# using makes the Views, ViewModels or Messages namespace visible to every layer. The
-# Views.Adapter sub-namespace is the adapter exception, so it is not matched.
+# using makes the Views, ViewModels or Messages namespace visible to every layer.
 _CSHARP_GLOBAL_VIEW_USING_RE = re.compile(
     r"(?m)^[ \t]*global\s+using\s+(?:static\s+)?(?:\w+\s*=\s*)?(?:global::)?"
-    r"(NotesShowcase\.(?!Views\.Adapter\b)(?:Views|ViewModels|Messages)\b[\w.]*)\s*;"
+    r"(NotesShowcase\.(?:Views|ViewModels|Messages)\b[\w.]*)\s*;"
 )
 # The project-file form of the same using: `<Using Include="NotesShowcase.Views" />`.
 _CSPROJ_VIEW_USING_RE = re.compile(
@@ -328,8 +325,15 @@ def _csharp_root_types(base: Path) -> frozenset[str]:
             continue
         masked = _mask_source(src.read_text(encoding="utf-8"), keep_strings=False)
         if _CSHARP_ROOT_NAMESPACE_RE.search(masked):
-            names.update(_CSHARP_TYPE_DECLARATION_RE.findall(masked))
+            names.update(_csharp_declared_types(masked))
     return frozenset(names)
+
+
+def _csharp_declared_types(masked: str) -> set[str]:
+    """Names of the types, delegate types included, that masked C# source declares."""
+    return set(_CSHARP_TYPE_DECLARATION_RE.findall(masked)) | set(
+        _CSHARP_DELEGATE_DECLARATION_RE.findall(masked)
+    )
 
 
 def _refs(
@@ -356,8 +360,10 @@ def _refs(
         masked = _mask_source(text, keep_strings=False)
         csharp_refs: list[tuple[int, str]] = []
         regexes = [_CSHARP_QUALIFIED_RE, _CSHARP_NAMESPACE_RE, _CSHARP_UNLAYERED_RE]
-        if root_types:
-            names = "|".join(sorted(re.escape(name) for name in root_types))
+        # A type that this file declares hides the root type of the same name.
+        visible = sorted(root_types - _csharp_declared_types(masked))
+        if visible:
+            names = "|".join(re.escape(name) for name in visible)
             # A bare root type name; `x.App` is a member access, not the type.
             regexes.append(re.compile(rf"(?<!\w)(?<!\.)({names})\b"))
         for regex in regexes:
@@ -376,9 +382,10 @@ def _refs(
 def _target_layer(flavor: str, cfg: dict, src: Path, base: Path, target: str) -> str | None:
     """Return the layer a reference targets, or None when it is allowed or unrelated."""
     layers: list[str] = cfg["layers"]
-    adapter_segment: str = cfg["adapter_segment"]
+    adapter_segment: str | None = cfg.get("adapter_segment")
 
     if flavor == "typescript":
+        assert adapter_segment is not None
         tgt_layer = _ts_resolved_layer(src, target, base, layers)
         if tgt_layer == "views" and _ts_in_adapter(src, target, base, adapter_segment):
             return None
@@ -389,7 +396,7 @@ def _target_layer(flavor: str, cfg: dict, src: Path, base: Path, target: str) ->
         tgt_layer = _csharp_layer_from_import(target, layers)
     else:
         tgt_layer = _python_layer_from_import(target, layers)
-    if tgt_layer is None or _is_adapter(target, adapter_segment, "."):
+    if adapter_segment is not None and _is_adapter(target, adapter_segment, "."):
         return None
     return tgt_layer
 

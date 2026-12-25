@@ -8,6 +8,12 @@
 // a spec-documented cross-flavor exception (spec/21 §3.3 and CLAUDE.md).
 // The Swift property is `count` (idiom) but the event channel string is "Count".
 //
+// Registered reactive state (phase 3b, behind the internal switch): `count`,
+// `at(_:)` and `toArray()` read one native node, `count` (R15.1). Each
+// mutation is one library mutation that commits it before its granular event
+// (R15.2); inside `withBatch(_:)` the commits settle once, after the batch's
+// reset. Inside an evaluation frame each mutation traps (R5.7).
+//
 
 import Combine
 
@@ -63,6 +69,8 @@ public final class ObservableList<T> {
     private var batchDepth = 0
     private var mutatedInBatch = false
     private var countAtBatchStart = 0
+    /// The native node `count` (R15.1, ReactiveObjectNodes.swift).
+    var _reactiveNatives = ReactiveObjectNatives()
 
     // MARK: - Private subjects
 
@@ -116,84 +124,95 @@ public final class ObservableList<T> {
     // MARK: - Accessors
 
     /// The number of items in the list. (The *event channel* string is `"Count"` — spec literal.)
-    public var count: Int { items.count }
+    public var count: Int { _tracked("count", items.count) }
 
     /// Returns the item at `index`, or `nil` if out of bounds.
     public func at(_ index: Int) -> T? {
+        _trackNative("count")
         guard index >= 0, index < items.count else { return nil }
         return items[index]
     }
 
     /// Returns a copy of the underlying array.
-    public func toArray() -> [T] { items }
+    public func toArray() -> [T] { _tracked("count", items) }
 
     // MARK: - Mutations
 
     /// Append an item to the end of the list.
     public func append(_ item: T) {
-        let index = items.count
-        items.append(item)
-        onAdded(item: item, index: index)
+        ReactiveLibrary.trapping("append(_:)", .publication) {
+            let index = items.count
+            items.append(item)
+            onAdded(item: item, index: index)
+        }
     }
 
     /// Insert an item at `index` (0 … count).
     public func insert(_ item: T, at index: Int) {
-        items.insert(item, at: index)
-        onAdded(item: item, index: index)
+        ReactiveLibrary.trapping("insert(_:at:)", .publication) {
+            items.insert(item, at: index)
+            onAdded(item: item, index: index)
+        }
     }
 
     /// Remove and return the last item, or `nil` if the list is empty.
     @discardableResult
     public func removeLast() -> T? {
-        guard !items.isEmpty else { return nil }
-        let index = items.count - 1
-        let item = items[index]
-        items.removeLast()
-        onRemoved(item: item, index: index)
-        return item
+        ReactiveLibrary.trapping("removeLast()", .publication) { () -> T? in
+            guard !items.isEmpty else { return nil }
+            let index = items.count - 1
+            let item = items[index]
+            items.removeLast()
+            onRemoved(item: item, index: index)
+            return item
+        }
     }
 
     /// Remove the item at `index`.
     public func removeAt(_ index: Int) {
-        let item = items[index]
-        items.remove(at: index)
-        onRemoved(item: item, index: index)
+        ReactiveLibrary.trapping("removeAt(_:)", .publication) { removeItem(at: index) }
     }
 
     /// Replace the item at `index` with `newItem`.
     public func replace(at index: Int, with newItem: T) {
-        let oldItem = items[index]
-        items[index] = newItem
-        onReplaced(newItem: newItem, oldItem: oldItem, index: index)
+        ReactiveLibrary.trapping("replace(at:with:)", .publication) {
+            let oldItem = items[index]
+            items[index] = newItem
+            onReplaced(newItem: newItem, oldItem: oldItem, index: index)
+        }
     }
 
     /// Replace the complete contents from a snapshot of `newItems`.
     /// Empty-to-empty is the only no-op. Every other replacement emits one
     /// reset, followed by `"Count"` only when cardinality changes.
     public func replaceAll<S: Sequence>(_ newItems: S) where S.Element == T {
-        let snapshot = Array(newItems)
-        let oldCount = items.count
-        if oldCount == 0 && snapshot.isEmpty { return }
+        ReactiveLibrary.trapping("replaceAll(_:)", .publication) {
+            let snapshot = Array(newItems)
+            let oldCount = items.count
+            if oldCount == 0 && snapshot.isEmpty { return }
 
-        items = snapshot
-        onReset()
-        if oldCount != snapshot.count && batchDepth == 0 {
-            propertyChangedSubject.send("Count")
+            items = snapshot
+            onReset()
+            if oldCount != snapshot.count && batchDepth == 0 {
+                propertyChangedSubject.send("Count")
+            }
         }
     }
 
     /// Remove all items and emit `reset` (and `propertyChanged("Count")` if the
     /// count changed).
     public func clear() {
-        let countChanged = !items.isEmpty
-        items.removeAll()
-        // Clearing an empty list is a no-op: emit neither Reset nor Count
-        // (ADR-0037 §2.2, mirroring the empty-batch precedent).
-        if countChanged {
-            onReset()
-        }
-        if countChanged && batchDepth == 0 {
-            propertyChangedSubject.send("Count")
+        ReactiveLibrary.trapping("clear()", .publication) {
+            let countChanged = !items.isEmpty
+            items.removeAll()
+            // Clearing an empty list is a no-op: emit neither Reset nor Count
+            // (ADR-0037 §2.2, mirroring the empty-batch precedent).
+            if countChanged {
+                onReset()
+            }
+            if countChanged && batchDepth == 0 {
+                propertyChangedSubject.send("Count")
+            }
         }
     }
 
@@ -203,8 +222,27 @@ public final class ObservableList<T> {
     ///   - No mutations → nothing emitted.
     ///   - Mutations occurred → `reset` fires; if the count changed,
     ///     `propertyChanged("Count")` fires after `reset`.
+    ///
+    /// The batch is one library mutation: the commits of its mutations
+    /// settle once, after its reset (R15.2). Inside an evaluation frame it
+    /// traps (R5.7).
     @discardableResult
     public func withBatch<Result>(_ body: () throws -> Result) rethrows -> Result {
+        try ReactiveLibrary.trapping("withBatch(_:)", .publication) { try batch(body) }
+    }
+
+    // MARK: - Private helpers
+
+    /// The removal of `removeAt(_:)` and `remove(_:)`, inside their library
+    /// mutation.
+    private func removeItem(at index: Int) {
+        let item = items[index]
+        items.remove(at: index)
+        onRemoved(item: item, index: index)
+    }
+
+    /// The batch of `withBatch(_:)`, inside its library mutation.
+    private func batch<Result>(_ body: () throws -> Result) rethrows -> Result {
         if batchDepth == 0 {
             countAtBatchStart = items.count
             mutatedInBatch = false
@@ -225,9 +263,8 @@ public final class ObservableList<T> {
         return try body()
     }
 
-    // MARK: - Private helpers
-
     private func onAdded(item: T, index: Int) {
+        _commitNative(["count"])
         if batchDepth > 0 {
             mutatedInBatch = true
             return
@@ -238,6 +275,7 @@ public final class ObservableList<T> {
     }
 
     private func onRemoved(item: T, index: Int) {
+        _commitNative(["count"])
         if batchDepth > 0 {
             mutatedInBatch = true
             return
@@ -248,6 +286,7 @@ public final class ObservableList<T> {
     }
 
     private func onReplaced(newItem: T, oldItem: T, index: Int) {
+        _commitNative(["count"])
         if batchDepth > 0 {
             mutatedInBatch = true
             return
@@ -259,6 +298,7 @@ public final class ObservableList<T> {
     }
 
     private func onReset() {
+        _commitNative(["count"])
         if batchDepth > 0 {
             mutatedInBatch = true
             return
@@ -279,8 +319,14 @@ extension ObservableList where T: Equatable {
     /// (mirroring the ADR-0059 §2.2 pattern the ADR-0009 catalogue prescribes).
     @discardableResult
     public func remove(_ item: T) -> Bool {
-        guard let index = items.firstIndex(of: item) else { return false }
-        removeAt(index)
-        return true
+        ReactiveLibrary.trapping("remove(_:)", .publication) { () -> Bool in
+            guard let index = items.firstIndex(of: item) else { return false }
+            removeItem(at: index)
+            return true
+        }
     }
+}
+
+extension ObservableList: ReactiveNamedNatives {
+    static var _reactiveNativeNames: [String: String] { ReactiveNatives.counted }
 }

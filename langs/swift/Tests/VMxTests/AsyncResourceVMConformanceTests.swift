@@ -141,7 +141,7 @@ private func makeAsyncResourceVM<Value>(
     )
 }
 
-final class AsyncResourceVMConformanceTests: XCTestCase {
+class AsyncResourceVMConformanceTests: XCTestCase {
     /// ARES-001 — construction hint.
     func testAres001ConstructionHint() {
         let plain = makeAsyncResourceVM(loader: { 1 })
@@ -1744,6 +1744,13 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
         for (state, expected) in cases {
             XCTAssertEqual(state.value ?? fallback, expected)
         }
+    }
+
+    /// ARES-022 — An async resource reports the component view-model type.
+    func testAres022ReportsTheComponentType() {
+        let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(loader: { 1 })
+        XCTAssertEqual(vm.type, .component)
+        vm.dispose()
     }
 
 }

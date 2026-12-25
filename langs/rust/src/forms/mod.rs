@@ -9,7 +9,23 @@ use super::{
     ThreadId, ValueStream, VmxError, VmxResult, Weak,
 };
 use crate::commands::{can_execute_changed_message, CommandErrorStream};
+use crate::reactive::{
+    flush, library_operation, mutation_or, refuse_in_frame, vmx_error, Natives, OperationKind,
+    ReadSource,
+};
 use crate::{MessageStream, ReadOnlyValueStream};
+
+/// The native nodes of [`FormVm`] (R15.1): `errors`, `error_map` and
+/// `field_error` read `errors`. `model` is the native node of the form's
+/// component. `is_approving` and `snapshot`, which the approval's
+/// eligibility changes and approved notification announce, are native nodes
+/// outside the R15.1 table (#2168).
+const IS_DIRTY: &str = "is_dirty";
+const ERRORS: &str = "errors";
+const IS_VALID: &str = "is_valid";
+const IS_APPROVING: &str = "is_approving";
+const SNAPSHOT: &str = "snapshot";
+const NATIVES: &[&str] = &[IS_DIRTY, ERRORS, IS_VALID, IS_APPROVING, SNAPSHOT];
 
 type FormPersister<M> = Arc<dyn Fn(&M) -> VmxResult<()> + Send + Sync>;
 type FormSnapshotter<M> = Arc<dyn Fn(&M) -> M + Send + Sync>;
@@ -246,6 +262,7 @@ pub struct FormVm<M: Clone + PartialEq + Send + 'static> {
     pair_version: Arc<AtomicU64>,
     disposed: Arc<Mutex<bool>>,
     hub: MessageHub,
+    natives: Natives,
 }
 
 /// How the post-persist commit of an admitted approval ended (spec/20 §5.3,
@@ -314,6 +331,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
             pair_version: Arc::new(AtomicU64::new(0)),
             disposed: Arc::new(Mutex::new(false)),
             hub,
+            natives: Natives::default(),
         };
         form.with_initial_validation()
     }
@@ -332,7 +350,9 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     where
         F: Fn(&M) -> Vec<String> + Send + Sync + 'static,
     {
-        if *lock(&self.disposed) {
+        // R5.7, R16.7: a registration changes the errors, so inside an
+        // evaluation frame it is refused and registers nothing.
+        if *lock(&self.disposed) || refuse_in_frame("FormVm::with_validator").is_err() {
             return self;
         }
         let mut validators = lock(&self.model_validators);
@@ -365,8 +385,9 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     where
         F: Fn(&M) -> Option<String> + Send + Sync + 'static,
     {
-        // A registration after dispose is inactive (see the type docs).
-        if *lock(&self.disposed) {
+        // A registration after dispose is inactive (see the type docs), and
+        // one inside an evaluation frame is refused (R5.7, R16.7).
+        if *lock(&self.disposed) || refuse_in_frame("FormVm::with_field_validator").is_err() {
             return;
         }
         let replaced = lock(&self.field_validators).insert(field.into(), Arc::new(validator));
@@ -397,8 +418,11 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     where
         F: Fn(&M) -> BTreeMap<String, Option<String>> + Send + Sync + 'static,
     {
-        // A registration after dispose is inactive (see the type docs).
-        if *lock(&self.disposed) {
+        // A registration after dispose is inactive (see the type docs), and
+        // one inside an evaluation frame is refused (R5.7, R16.7).
+        if *lock(&self.disposed)
+            || refuse_in_frame("FormVm::with_clearing_model_validator").is_err()
+        {
             return;
         }
         lock(&self.model_validators).push(Arc::new(validator));
@@ -502,13 +526,17 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// assert_eq!(form.field_error("value").as_deref(), Some("negative"));
     /// ```
     pub fn set_model(&self, model: M) {
-        if *lock(&self.disposed) {
-            return;
-        }
-        let Some(refused_by) = self.begin_update(true) else {
-            return;
-        };
-        self.run_update(|| self.assign(model, refused_by));
+        // R5.7, R16.7: a model assignment inside an evaluation frame is
+        // refused and changes nothing.
+        mutation_or("FormVm::set_model", (), || {
+            if *lock(&self.disposed) {
+                return;
+            }
+            let Some(refused_by) = self.begin_update(true) else {
+                return;
+            };
+            self.run_update(|| self.assign(model, refused_by));
+        });
     }
 
     /// Prepares a `set_model` with no lock held, then places or commits it
@@ -597,13 +625,15 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// assert_eq!(form.field_error("value").as_deref(), Some("negative"));
     /// ```
     pub fn reset(&self, initial: M) {
-        if *lock(&self.disposed) {
-            return;
-        }
-        let Some(refused_by) = self.begin_update(true) else {
-            return;
-        };
-        self.run_update(|| self.reset_to(initial, refused_by));
+        mutation_or("FormVm::reset", (), || {
+            if *lock(&self.disposed) {
+                return;
+            }
+            let Some(refused_by) = self.begin_update(true) else {
+                return;
+            };
+            self.run_update(|| self.reset_to(initial, refused_by));
+        });
     }
 
     /// Prepares a `reset` with no lock held, then places or commits it under
@@ -699,7 +729,14 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// The frame counts as a delivery from its start, so a `dispose()` on
     /// another thread during the preparation defers its teardown until the
     /// frame returns (spec/20 §5.4 and §10).
+    ///
+    /// The frame is one library mutation, whose native commits settle once
+    /// when it returns (R15.2).
     fn run_update(&self, update: impl FnOnce() -> Step<M>) {
+        library_operation(OperationKind::Mutation, || self.run_update_now(update));
+    }
+
+    fn run_update_now(&self, update: impl FnOnce() -> Step<M>) {
         lock(&self.nested).enter(thread::current().id());
         let mut delivery = Delivery::begin_preparation(&self.publication, &self.disposed);
         let prepared = if delivery.is_some() {
@@ -810,7 +847,20 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// ADR-0216). Each nested approval is then released: its in-flight mark
     /// clears, its persister is never called, and the eligibility change is
     /// raised once more when its admission change was sent.
+    ///
+    /// The notifications are one library publication: the drain is held
+    /// until they are sent (R15.2).
     fn deliver(&self, notices: Notices<M>, delivery: Option<Delivery<M>>) -> Option<PanicPayload> {
+        library_operation(OperationKind::Publication, || {
+            self.deliver_now(notices, delivery)
+        })
+    }
+
+    fn deliver_now(
+        &self,
+        notices: Notices<M>,
+        delivery: Option<Delivery<M>>,
+    ) -> Option<PanicPayload> {
         let current = thread::current().id();
         let Notices {
             errors: mut publications,
@@ -855,6 +905,9 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
                     Notice::Model => self.publish_model_changed(),
                     Notice::Reverted { nested } => {
                         if !(nested && *lock(&self.disposed)) {
+                            // R9.8: the component's queued announcements go
+                            // first.
+                            flush(&self.component.core);
                             self.hub.send(Message::FormReverted(FormRevertedMessage {
                                 sender_id: self.component.id(),
                                 sender_name: self.component.name().into(),
@@ -947,11 +1000,13 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// method that reads the snapshot, on its own thread never returns. See
     /// [Re-entrant `Clone`](Self#re-entrant-clone).
     pub fn snapshot(&self) -> M {
+        self.natives.track(SNAPSHOT);
         clone_locked(&self.snapshot)
     }
 
     /// Reports whether the current model differs from the snapshot.
     pub fn is_dirty(&self) -> bool {
+        self.natives.track(IS_DIRTY);
         // Compare copies, so no lock is held while `PartialEq` runs. The model
         // is read first, so only a snapshot write between the two reads can
         // pair values that never coexisted. Read the pair again when an
@@ -962,8 +1017,9 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
                 thread::yield_now();
                 continue;
             }
-            let model = self.model();
-            let snapshot = self.snapshot();
+            // The pair is read untracked: `is_dirty` is a node of its own.
+            let model = self.component.peek_model();
+            let snapshot = clone_locked(&self.snapshot);
             if self.pair_version.load(Ordering::SeqCst) == version {
                 return model != snapshot;
             }
@@ -972,21 +1028,25 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
 
     /// Returns the current validation messages in field-key order.
     pub fn errors(&self) -> Vec<String> {
+        self.natives.track(ERRORS);
         self.read_errors(|errors| errors.values().cloned().collect())
     }
 
     /// Returns the current validation errors keyed by field.
     pub fn error_map(&self) -> BTreeMap<String, String> {
+        self.natives.track(ERRORS);
         self.read_errors(BTreeMap::clone)
     }
 
     /// Returns the current error for `field`, when present.
     pub fn field_error(&self, field: &str) -> Option<String> {
+        self.natives.track(ERRORS);
         self.read_errors(|errors| errors.get(field).cloned())
     }
 
     /// Reports whether no validation errors are present.
     pub fn is_valid(&self) -> bool {
+        self.natives.track(IS_VALID);
         self.read_errors(BTreeMap::is_empty)
     }
 
@@ -1016,6 +1076,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// reads. Admission and settlement each raise the approve command's
     /// eligibility change, so a binding re-reads it there.
     pub fn is_approving(&self) -> bool {
+        self.natives.track(IS_APPROVING);
         !*lock(&self.disposed) && self.approval_in_flight.load(Ordering::SeqCst)
     }
 
@@ -1101,10 +1162,28 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// assert!(form.can_approve());
     /// ```
     pub fn approve(&self) -> VmxResult<()> {
-        let Some((flight, model)) = self.admit_approval() else {
-            return Ok(());
+        self.approval("FormVm::approve", (), |flight, model| {
+            self.run_approval(flight, model).map(|_| ())
+        })
+    }
+
+    /// One approval call, refused inside an evaluation frame with the write
+    /// error (R5.7, R16.7). Its admission and its settlement are each one
+    /// write, as the transitions of a lifecycle call are (R15.2), so a
+    /// computed over `is_approving` follows both; `idle` is the result of a
+    /// call that admits nothing.
+    fn approval<R>(
+        &self,
+        operation: &str,
+        idle: R,
+        run: impl FnOnce(ApprovalFlight, M) -> VmxResult<R>,
+    ) -> VmxResult<R> {
+        refuse_in_frame(operation).map_err(vmx_error)?;
+        let admitted = library_operation(OperationKind::Mutation, || self.admit_approval());
+        let Some((flight, model)) = admitted else {
+            return Ok(idle);
         };
-        self.run_approval(flight, model).map(|_| ())
+        library_operation(OperationKind::Mutation, || run(flight, model))
     }
 
     /// Persists the captured model like [`approve`](Self::approve), and
@@ -1133,10 +1212,9 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// assert_eq!(form.snapshot(), 2);
     /// ```
     pub fn try_approve(&self) -> VmxResult<bool> {
-        let Some((flight, model)) = self.admit_approval() else {
-            return Ok(false);
-        };
-        self.run_approval(flight, model)
+        self.approval("FormVm::try_approve", false, |flight, model| {
+            self.run_approval(flight, model)
+        })
     }
 
     /// Persists an admitted approval and settles it. Returns whether the
@@ -1215,14 +1293,16 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
                 return None;
             }
             let resets = self.reset_count.load(Ordering::SeqCst);
-            let flight = ApprovalFlight::admit(&self.approval_in_flight, resets)?;
+            let flight = ApprovalFlight::admit(&self.approval_in_flight, resets, &self.natives)?;
             let (flight, model) = self.queue_nested_approval(flight, self.model())?;
             let delivery = Delivery::begin(&self.publication, &self.disposed)?;
             (flight, model, delivery)
         };
         // The admission notification opens no publication scope, so another
         // thread's `dispose()` defers its teardown until it returns.
-        self.raise_approve_can_execute_changed();
+        library_operation(OperationKind::Publication, || {
+            self.raise_approve_can_execute_changed();
+        });
         if let Some(teardown) = delivery.end() {
             teardown();
         }
@@ -1362,6 +1442,8 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         // install, for `is_dirty` (#1073); no user code runs inside it.
         self.pair_version.fetch_add(1, Ordering::SeqCst);
         let replaced_snapshot = std::mem::replace(&mut *lock(&self.snapshot), snapshot);
+        // R15.2: the new snapshot changes `is_dirty`.
+        self.natives.commit(&[SNAPSHOT, IS_DIRTY]);
         let (changed_errors, replaced_model) = match reset {
             Some((model, errors)) => {
                 let (changed_errors, replaced) = self.install(model, errors);
@@ -1394,44 +1476,50 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         changed_errors: Option<BTreeMap<String, String>>,
         window: Publication<M>,
     ) {
-        // Updates made by these observers are queued until the approval
-        // subscribers have seen the committed state. Hub delivery isolates
-        // observer panics; the guard covers any other unwind.
-        let notified = catch_unwind(AssertUnwindSafe(|| {
-            if let Some(errors) = changed_errors {
-                self.publish_validation_changed(errors);
-            }
-            // The one settlement notification also covers any strict or
-            // validity change made by the commit.
-            self.raise_approve_can_execute_changed();
-        }));
-        // The subscribers run outside this approval's window, so their edits
-        // commit at once, also when the approval is nested (spec/20 §5.5).
-        window.end_pre_publication();
-        // Snapshot only the identities: each callback is looked up when its
-        // turn comes, so a callback detached (or a form disposed) earlier in
-        // this emission neither runs nor stays alive until it ends (ADR-0139).
-        // A disposal whose teardown waits for this publication stops the
-        // emission in the same way. A panicking subscriber still lets the
-        // queued updates replay, as the other flavors replay them in
-        // `finally`; the panic then continues to the approve caller (#740).
-        let published = notified.and_then(|()| {
-            catch_unwind(AssertUnwindSafe(|| {
-                let ids: Vec<u64> = lock(&self.approved_callbacks)
-                    .entries
-                    .iter()
-                    .map(|entry| entry.id)
-                    .collect();
-                for id in ids {
-                    if *lock(&self.disposed) {
-                        break;
-                    }
-                    let callback = lock(&self.approved_callbacks).callback(id);
-                    if let Some(callback) = callback {
-                        callback(model.clone());
-                    }
+        // The notifications and the approval subscribers are one library
+        // publication, which holds the drain (R15.2).
+        let published = library_operation(OperationKind::Publication, || {
+            // Updates made by these observers are queued until the approval
+            // subscribers have seen the committed state. Hub delivery
+            // isolates observer panics; the guard covers any other unwind.
+            let notified = catch_unwind(AssertUnwindSafe(|| {
+                if let Some(errors) = changed_errors {
+                    self.publish_validation_changed(errors);
                 }
-            }))
+                // The one settlement notification also covers any strict or
+                // validity change made by the commit.
+                self.raise_approve_can_execute_changed();
+            }));
+            // The subscribers run outside this approval's window, so their
+            // edits commit at once, also when the approval is nested (spec/20
+            // §5.5).
+            window.end_pre_publication();
+            // Snapshot only the identities: each callback is looked up when
+            // its turn comes, so a callback detached (or a form disposed)
+            // earlier in this emission neither runs nor stays alive until it
+            // ends (ADR-0139). A disposal whose teardown waits for this
+            // publication stops the emission in the same way. A panicking
+            // subscriber still lets the queued updates replay, as the other
+            // flavors replay them in `finally`; the panic then continues to
+            // the approve caller (#740).
+            notified.and_then(|()| {
+                catch_unwind(AssertUnwindSafe(|| {
+                    let ids: Vec<u64> = lock(&self.approved_callbacks)
+                        .entries
+                        .iter()
+                        .map(|entry| entry.id)
+                        .collect();
+                    for id in ids {
+                        if *lock(&self.disposed) {
+                            break;
+                        }
+                        let callback = lock(&self.approved_callbacks).callback(id);
+                        if let Some(callback) = callback {
+                            callback(model.clone());
+                        }
+                    }
+                }))
+            })
         });
         // An enclosing publication on this thread keeps the queue until its
         // own scope has ended.
@@ -1468,9 +1556,11 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         if ended_window {
             publication.end_pre_publication();
         }
-        let notified = catch_unwind(AssertUnwindSafe(|| {
-            self.raise_approve_can_execute_changed();
-        }));
+        let notified = library_operation(OperationKind::Publication, || {
+            catch_unwind(AssertUnwindSafe(|| {
+                self.raise_approve_can_execute_changed();
+            }))
+        });
         drop(self.finish_publication(publication));
         if let Err(payload) = notified {
             resume_unwind(payload);
@@ -1529,13 +1619,15 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// It waits for another thread's publication scope, or is queued for that
     /// thread, as [`set_model`](Self::set_model) is (spec/20 §5.5).
     pub fn revert(&self) {
-        if *lock(&self.disposed) {
-            return;
-        }
-        let Some(refused_by) = self.begin_update(true) else {
-            return;
-        };
-        self.run_update(|| self.restore(refused_by));
+        mutation_or("FormVm::revert", (), || {
+            if *lock(&self.disposed) {
+                return;
+            }
+            let Some(refused_by) = self.begin_update(true) else {
+                return;
+            };
+            self.run_update(|| self.restore(refused_by));
+        });
     }
 
     /// Prepares a revert with no lock held, then places or commits it under
@@ -1607,6 +1699,8 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
                         move || form.can_approve()
                     })
                     .trigger(self.approve_can_execute_changed.clone())
+                    // A library command: its predicate runs untracked (R10.10).
+                    .untracked_predicate()
                     .build()
             })
             .clone()
@@ -1617,10 +1711,12 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         self.deny_command
             .get_or_init(|| {
                 let form = self.command_target();
-                RelayCommand::new_shared(move || form.revert()).with_can_execute({
-                    let form = self.command_target();
-                    move || !*lock(&form.disposed)
-                })
+                RelayCommand::new_shared(move || form.revert())
+                    .with_can_execute({
+                        let form = self.command_target();
+                        move || !*lock(&form.disposed)
+                    })
+                    .untracked_predicate()
             })
             .clone()
     }
@@ -1853,6 +1949,10 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// and C each deliver outside a scope and A returns first, the teardown
     /// runs on C when C returns.
     pub fn dispose(&self) {
+        mutation_or("FormVm::dispose", (), || self.dispose_now());
+    }
+
+    fn dispose_now(&self) {
         loop {
             let Serialized { guard, refused_by } = self.serialize();
             if let Some(owner) = refused_by {
@@ -1923,6 +2023,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
 
     /// The §10 teardown of a disposed form.
     fn tear_down(&self) {
+        self.natives.release();
         if let Some(command) = self.approve_command.get() {
             command.dispose();
         }
@@ -2021,6 +2122,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         self.note_commit();
         let validity_changed = was_valid != errors.is_empty();
         let changed_errors = self.replace_validation_errors(errors);
+        self.commit_errors(changed_errors.is_some(), validity_changed);
         // The generation moves after the install (see `commit_update`).
         self.commit_generation.fetch_add(1, Ordering::SeqCst);
         let step = self.committed(changed_errors, vec![Notice::Eligibility(validity_changed)]);
@@ -2035,12 +2137,16 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         let Some(delivery) = Delivery::begin(&self.publication, &self.disposed) else {
             return;
         };
-        self.approve_errors.send(Message::Custom {
-            sender_id: self.component.id(),
-            sender_name: self.component.name().into(),
-            name: error.to_string(),
+        library_operation(OperationKind::Publication, || {
+            // R9.8: the component's queued announcements go first.
+            flush(&self.component.core);
+            self.approve_errors.send(Message::Custom {
+                sender_id: self.component.id(),
+                sender_name: self.component.name().into(),
+                name: error.to_string(),
+            });
+            self.approve_error_stream.publish(error.clone());
         });
-        self.approve_error_stream.publish(error.clone());
         if let Some(teardown) = delivery.end() {
             teardown();
         }
@@ -2284,6 +2390,9 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         }
         let replaced_snapshot =
             snapshot.map(|snapshot| std::mem::replace(&mut *lock(&self.snapshot), snapshot));
+        if replaced_snapshot.is_some() {
+            self.natives.commit(&[SNAPSHOT]);
+        }
         // The replaced model is dropped after the model mutex is released.
         let (changed_errors, replaced) = self.install(model, errors);
         if resetting {
@@ -2313,15 +2422,33 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         let generation = self.component.model_generation();
         lock(&self.errors).staged = Some((generation, errors));
         let replaced = self.component.store_model(model);
-        let mut state = lock(&self.errors);
-        let changed_errors = match state.staged.take() {
-            Some((_, next)) if next != state.committed => {
-                state.committed = next;
-                Some(state.committed.clone())
+        let (changed_errors, validity_changed) = {
+            let mut state = lock(&self.errors);
+            match state.staged.take() {
+                Some((_, next)) if next != state.committed => {
+                    let validity_changed = next.is_empty() != state.committed.is_empty();
+                    state.committed = next;
+                    (Some(state.committed.clone()), validity_changed)
+                }
+                _ => (None, false),
             }
-            _ => None,
         };
+        // R15.2: the model, its dirty state and its errors commit as one
+        // write, before the form sends anything. A commit only marks nodes.
+        crate::reactive::commit_native(&self.component.core, &["model"]);
+        self.natives.commit(&[IS_DIRTY]);
+        self.commit_errors(changed_errors.is_some(), validity_changed);
         (changed_errors, replaced)
+    }
+
+    /// Commits `errors` when the error map changed, and `is_valid` when the
+    /// validity changed (R15.2).
+    fn commit_errors(&self, errors_changed: bool, validity_changed: bool) {
+        match (errors_changed, validity_changed) {
+            (true, true) => self.natives.commit(&[ERRORS, IS_VALID]),
+            (true, false) => self.natives.commit(&[ERRORS]),
+            _ => {}
+        }
     }
 
     /// Runs `read` on the errors of the model a reader can see now: the
@@ -2389,6 +2516,8 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         if *lock(&self.disposed) {
             return;
         }
+        // R9.8: the component's queued announcements go first.
+        flush(&self.component.core);
         // Validation surfaces only on the dedicated errors-changed channel, never
         // on the main message hub. spec/20-form-vm.md §8 enumerates a closed set
         // of hub messages (model + FormReverted); C#/Python/TS/Swift never put
@@ -2424,11 +2553,23 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         if *lock(&self.disposed) {
             return;
         }
+        // R9.8: the component's queued announcements go first.
+        flush(&self.component.core);
         self.approve_can_execute_changed
             .send(can_execute_changed_message(
                 self.component.id(),
                 &self.component.name(),
             ));
+    }
+}
+
+impl<M: Clone + PartialEq + Send + 'static> ReadSource for FormVm<M> {
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        if name == "model" {
+            // `model` is the native node of the form's component.
+            return self.component.track_read(name);
+        }
+        self.natives.track_read("FormVm", NATIVES, name)
     }
 }
 
@@ -2587,6 +2728,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVmBuilder<M> {
             pair_version: Arc::new(AtomicU64::new(0)),
             disposed: Arc::new(Mutex::new(false)),
             hub: self.hub,
+            natives: Natives::default(),
         };
         Ok(form.with_initial_validation())
     }

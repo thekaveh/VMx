@@ -17,7 +17,6 @@ using VMx.Properties;
 using VMx.Services;
 using VMx.State;
 using NotesShowcase.Models;
-using NotesShowcase.Views.Adapter;
 
 namespace NotesShowcase.ViewModels;
 
@@ -83,9 +82,6 @@ public sealed class NotesViewVM
     /// <inheritdoc/>
     public override ViewModelType Type => ViewModelType.Component;
 
-    /// <summary>Public hub accessor.</summary>
-    public new IMessageHub Hub => base.Hub;
-
     /// <summary>The inner composite storing all loaded notes (unfiltered).</summary>
     public CompositeVM<NoteVM> Inner => _inner;
 
@@ -134,12 +130,6 @@ public sealed class NotesViewVM
 
     /// <summary>Derived page-label projection for framework-component parity.</summary>
     public DerivedProperty<string> PageLabelDerived { get; }
-
-    /// <summary>INPC-aware sidecar for <see cref="IsEmptyDerived"/>.</summary>
-    public BindableDerived<bool> IsEmptyBindable { get; }
-
-    /// <summary>INPC-aware sidecar for <see cref="PageLabelDerived"/>.</summary>
-    public BindableDerived<string> PageLabelBindable { get; }
 
     // ── IFilterable ─────────────────────────────────────────────────────────
 
@@ -537,8 +527,6 @@ public sealed class NotesViewVM
         PageLabelDerived = DerivedProperty.From(
             _stateSubject,
             _ => PageLabel);
-        IsEmptyBindable = new BindableDerived<bool>(IsEmptyDerived);
-        PageLabelBindable = new BindableDerived<string>(PageLabelDerived);
     }
 
     private void OnPagedPropertyChanged(object? _, PropertyChangedEventArgs e)
@@ -636,8 +624,6 @@ public sealed class NotesViewVM
         _paged.PropertyChanged -= OnPagedPropertyChanged;
         _paged.Dispose();
         _search.Dispose();
-        IsEmptyBindable.Dispose();
-        PageLabelBindable.Dispose();
         IsEmptyDerived.Dispose();
         PageLabelDerived.Dispose();
         _showStarredOnly.OnCompleted();

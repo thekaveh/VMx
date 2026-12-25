@@ -68,10 +68,10 @@ public class XamlRecipeTests
 
     private static int PropertyChangedHandlerCount(ComponentVM<Note> vm)
     {
-        // The field-like event's backing delegate is private; reading it is the
-        // only direct way to prove the adapter left no handler behind.
+        // The event's backing delegate is private; reading it is the only
+        // direct way to prove the adapter left no handler behind.
         var field = typeof(ComponentVMBase).GetField(
-            nameof(ComponentVMBase.PropertyChanged),
+            "_propertyChanged",
             BindingFlags.Instance | BindingFlags.NonPublic);
         return (field?.GetValue(vm) as Delegate)?.GetInvocationList().Length ?? 0;
     }

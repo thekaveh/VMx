@@ -113,7 +113,11 @@ scheduler; they keep their ordinary calling-context rules. For an
 application-owned loop, stop admissions, cancel, and drain while the loop can
 still run, then close it. VMx cannot finish pending tasks or force their
 `finally` blocks after the loop is closed. Applications do not own or close the
-VMx shared daemon loop. See the
+VMx shared daemon loop. To run your own coroutine on that loop from synchronous
+code, call `vmx.submit_background(coroutine)`; it returns a
+`concurrent.futures.Future`
+([Running Your Own Coroutine On The Shared Loop](../primitives/services-messages-dispatching.md#6693-running-your-own-coroutine-on-the-shared-loop)).
+See the
 [central scheduling and shutdown guidance](../primitives/services-messages-dispatching.md#669-python-asyncio-dispatcher-ownership)
 and the [disposal contract](../primitives/disposal-contract.md).
 
@@ -122,7 +126,8 @@ and the [disposal contract](../primitives/disposal-contract.md).
 `vmx.testing` gives Python tests the portable subset of the TypeScript testkit:
 
 - `ManualDispatcher` queues foreground and background work until the test calls
-  `flush_foreground()`, `flush_background()` or `flush_all()`.
+  `flush_foreground()`, `flush_background()` or `flush_all()`. If a queued item
+  raises, the flush stops and re-raises; items still queued run on the next flush.
 - `create_test_services()` returns a `TestServices` object: a new message hub and an
   immediate dispatcher. Call its `dispose()` when the test ends.
 - `record_property_changes(hub, sender=..., property_name=...)` keeps the
@@ -185,14 +190,15 @@ filter can rely on:
 - The message text is not a stable interface. Match on `vmx_channel`, not on the text.
 
 The channel names are `MessageHub.messages`, `DerivedProperty.value_changed`,
-`DerivedProperty.transform`, `DerivedProperty.source`,
+`DerivedProperty.values`, `DerivedProperty.transform`, `DerivedProperty.source`,
 `SearchableState.filtered`, `SearchableState.filter`, `RelayCommand.can_execute_changed`,
 `AsyncRelayCommand.can_execute_changed`, `AsyncRelayCommand.execution_start`,
-`AsyncResourceVM.loading`, `FormVM.approve_admission`, `DelayedTask.action`,
-`NotificationVM.decay_tick`, `NotificationVM.auto_dismiss` and
-`ExpandableState.is_expanded_changed` (ADR-0279). `CompositeVM.collection_changed`
-and `GroupVM.collection_changed` record a deferred batch `Reset` that failed after
-the operation that ended its membership transaction failed (ADR-0408).
+`AsyncRelayCommand.when_idle`, `AsyncResourceVM.loading`, `FormVM.approve_admission`,
+`DelayedTask.action`, `NotificationVM.decay_tick`, `NotificationVM.auto_dismiss`,
+`ChoiceState.current_changed` and `ExpandableState.is_expanded_changed` (ADR-0279).
+`CompositeVM.collection_changed` and `GroupVM.collection_changed` record a deferred
+batch `Reset` that failed after the operation that ended its membership transaction
+failed (ADR-0408).
 
 A filter on the `vmx` logger does not see records that a child logger, such as
 `vmx.services.message_hub`, emits. Attach the filter to a handler instead, because a

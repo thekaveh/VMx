@@ -44,3 +44,13 @@ def test_main_fails_when_a_type_has_no_doc_comment(
     monkeypatch.setitem(MODULE.SOURCES, "typescript", (tmp_path, "*.ts"))
 
     assert MODULE.main(["--flavor", "typescript"]) == 1
+
+
+def test_typescript_plain_block_comment_is_not_a_doc_comment() -> None:
+    directive = "/* eslint-disable-next-line max-classes-per-file */\nexport class A {}\n"
+    plain = "/*\n * plain\n */\nexport class B {}\n"
+    empty = "/**/\nexport class C {}\n"
+
+    assert MODULE.missing_doc_comments(directive, "typescript") == [(2, "A")]
+    assert MODULE.missing_doc_comments(plain, "typescript") == [(4, "B")]
+    assert MODULE.missing_doc_comments(empty, "typescript") == [(2, "C")]

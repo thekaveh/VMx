@@ -15,7 +15,7 @@ Four groups live here:
   `ObservableDictionary`, `PagedComposition`, and
   `TokenPagedComposition`
 - the read-only `AggregateChangeStream` fan-in helper for dynamic membership
-- traversal helpers such as `walk`, `find`, and `walk_expanded`
+- traversal helpers such as `walk`, `find`, `walk_expanded`, and `children_of`
 
 These pieces are deliberately separate from the core hierarchy so you can opt
 into them only where they help.
@@ -133,6 +133,16 @@ The main operational rules:
   replacing refresh and after `dispose()` (ADR-0273)
 - with the optional `cleanupItem`, the pager hands each item it displaces, drops
   uncommitted or holds at disposal back to the caller, once (ADR-0301)
+- `restore(items, nextToken)` installs a saved prefix without a fetch, and
+  `reset()` returns to the never-loaded state; both supersede a load or refresh
+  in flight (ADR-0454). With `cleanupItem`, do not restore an item that the pager
+  still holds or has released
+- a superseded run is not cancelled, so its command admits no new run until the
+  fetch ends. To show the first page at once after `reset()`, run the refresh
+  command
+- `restore` and `reset` are not commands, so they start no loading indicator and
+  clear no error. The recipe in [Token-Paged Fetch Failures](#6711-token-paged-fetch-failures) shows what a view does
+  before such a call
 - tree utilities are pure reads; they do not trigger lifecycle transitions
 
 Batch handles, paging helpers, disposable collections, and frozen projections
@@ -297,7 +307,7 @@ contained values are children rather than caller-owned data.
 | `AggregateChangeStream<T>`                                     | membership plus member-stream fan-in             |
 | `ChangeSet<TKey>`                                              | keyed change marks taken once per flush          |
 | `SelectionSet<TKey>`                                           | keyed multi-selection beside `Current`           |
-| `walk`, `find`, `walk_expanded`                                | tree traversal helpers                           |
+| `walk`, `find`, `walk_expanded`, `children_of`                 | tree traversal helpers                           |
 
 Paging sizes and indexes are integer state. TypeScript rejects `NaN`, infinities,
 and fractional candidates atomically with `RangeError`; negative finite integers
@@ -573,10 +583,87 @@ pager.refreshCommand.errors.subscribe(notify);
 ```
 
 An awaited `executeAsync()` rejects instead. A failed operation still
-supersedes an older load or refresh that is in progress. Unlike
-`AsyncResourceVM`, the composition has no Error state to show. In Rust the
-fetch function returns `VmxResult`; an `Err` takes the same route, and `refresh()`
-and `load_next()` return it.
+supersedes an older load or refresh that is in progress.
+
+The composition keeps no status or error of its own
+([ADR-0455](../../../spec/ADRs/0455-token-paged-status-rejected.md)). To show a
+loading indicator and the last failure, derive both from the two commands. Here
+`changed()` tells the view to read the two values again:
+
+<!-- checked-snippet: langs/typescript/tests/unit/asyncResourceRecipes.test.ts#token-paged-status -->
+
+```typescript
+let loading = false;
+let lastError: unknown = null;
+const running = new Set<AsyncRelayCommand>();
+let latest: AsyncRelayCommand | null = null; // the command that started last
+
+for (const command of [pager.refreshCommand, pager.loadMoreCommand]) {
+  const update = (executing: boolean): void => {
+    if (executing && !running.has(command)) {
+      running.add(command);
+      latest = command; // this start supersedes a run of the other command
+      lastError = null; // a new operation clears the old error
+    } else if (!executing) {
+      running.delete(command);
+    }
+    loading = running.size > 0;
+    changed();
+  };
+  command.canExecuteChanged.subscribe(() => update(command.isExecuting));
+  command.errors.subscribe({
+    next: (error) => {
+      // Skip the error of an older run: a later one has started since.
+      if (command !== latest || command.isExecuting) return;
+      lastError = error;
+      changed();
+    },
+    // A disposal does not report the end of a run, so end it here.
+    complete: () => update(false),
+  });
+}
+
+/** Call this before `pager.restore()` or `pager.reset()`: they are not commands. */
+const clearStatus = (): void => {
+  latest = null; // the run that the call supersedes can still fail
+  lastError = null;
+  changed();
+};
+```
+
+- Run this code right after you build the pager. It must see each start before
+  another subscriber can start a command from `canExecuteChanged`.
+- `loading` stays true until both commands are idle, also when one operation
+  superseded the other.
+- A superseded operation changes nothing, but its failed fetch still reaches the
+  error stream. The recipe skips that error.
+- Without `clearStatus()`, a restored list keeps the old error, or shows the error
+  of the run that the call superseded. `loading` stays true until that run ends.
+- An awaited `executeAsync()` reports its failure to the caller, not to the
+  stream. Catch it there.
+- A cancelled operation ends without an error.
+- The disposal of the pager disposes both commands and ends these subscriptions.
+
+The other flavors use the same members of each command:
+
+| Flavor | In flight        | Change signal             | Failures         |
+| ------ | ---------------- | ------------------------- | ---------------- |
+| C#     | `IsExecuting`    | `CanExecuteChanged` event | `Errors`         |
+| Python | `is_executing`   | `can_execute_changed`     | `errors`         |
+| Swift  | `isExecuting`    | `canExecuteChanged`       | `errors`         |
+| Rust   | `is_executing()` | `can_execute_changed()`   | `error_stream()` |
+
+In C#, Swift and Rust these signals can arrive on another thread. Update the two
+values under a lock, and marshal only `changed()` to the view. In Swift and Rust,
+keep the returned subscriptions.
+
+A load that starts during a refresh supersedes it, and the refresh then ends
+without a change or an error. When a refresh must not be lost, block "Load more"
+while `refreshCommand.isExecuting` is true, as `GlobalSearchVM` in the flagship
+apps does.
+
+In Rust the fetch function returns `VmxResult`; an `Err` takes the same route,
+and `refresh()` and `load_next()` return it.
 
 ## 6.7.12. Overlapping Token Pages
 
@@ -708,6 +795,12 @@ Representative traversal contract:
 - `find(root, predicate)` returns the first match in walk order. In TypeScript,
   a type-guard predicate (`vm is T`) narrows the result to `T | null`.
 - `walk_expanded(root)` respects `IExpandable` boundaries
+- `children_of(node)` lists the children the walks visit below one node, in walk
+  order (C# `Tree.ChildrenOf`, TypeScript and Swift `childrenOf`, Rust
+  `TreeNodeRef::try_children_nodes`). Build a custom tree view or parent map
+  from it instead of copying the child rule. It also lists the children of a
+  collapsed node. Copy the listing before you add or remove children in a loop
+  over it ([spec/13 §2.1](../../../spec/13-tree-utilities.md#21-children_of)).
 - A view-model that is not a container or `HierarchicalVM` lists its children
   through its flavor's tree-children hook: C# `IEnumerable<IComponentVM>`,
   Python `__iter__`, TypeScript `[Symbol.iterator]`, Swift

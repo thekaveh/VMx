@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections import Counter
 from typing import Any
 
 from .normalize import cite_for, normalize
@@ -34,7 +35,13 @@ def compare(
 
     ``known_keys`` holds ``(trace_id, step, field, against, flavor)`` tuples; a
     matching mismatch is reported under ``known`` and does not fail the run.
+    Raises ``ValueError`` when two traces share an id, because the results are
+    indexed by id and the later trace would hide the earlier one.
     """
+    counts = Counter(trace["id"] for trace in traces["traces"])
+    duplicates = sorted(tid for tid, count in counts.items() if count > 1)
+    if duplicates:
+        raise ValueError(f"duplicate trace ids: {duplicates}")
     started = time.monotonic()
     known_keys = known_keys or set()
     py_by_id = {r["id"]: r["steps"] for r in python["results"]}

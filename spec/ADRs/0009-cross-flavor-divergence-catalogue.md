@@ -590,7 +590,7 @@ child reaches `Constructed`. It does not say what happens when no reference to
 the waiting container remains (#1280).
 
 - **Rust**: a container's queued child steps and its settle callbacks hold the
-  container core through a `WeakComponentCore` (`langs/rust/src/runtime.rs`).
+  container core through a `WeakComponentCore` (`langs/rust/src/component_core.rs`).
   When the last handle and command of a waiting container drop, the core is
   freed and the transition is abandoned. The child still settles. The
   container publishes no terminal status: the hub carries only its
@@ -844,6 +844,49 @@ both directions. C# cannot declare variance on a class.
   `CommandDoubleOf<T>` and `RelayCommandOfBuilder<T>` keep an unannotated `T`.
 - **Reason**: the annotation breaks correct programs that widen a command, so
   it waits for the TypeScript 4.0 major (ADR-0413, #1985).
+
+### 2.49 `DerivedProperty` values stream (Rust)
+
+- **C#, Python, TypeScript and Swift**: the property has a separate stream for
+  `Values`. A subscriber that changes a source several times while it handles
+  its replayed value then receives each of the new values. After `Dispose()`,
+  the stream no longer holds a value.
+- **Rust**: `DerivedProperty::values()` and `value_changes()` are two views of
+  one stream, and only the first replays. The same subscriber receives only the
+  last of the new values, as it does on every replaying `ValueStream`. When
+  two threads change the value at the same time, both views can skip the value
+  that was replaced, as `value_changes()` already did (ADR-0209). A returned
+  handle can still read the last value with `value()` after `dispose()`, as a
+  `value_changes()` handle can.
+- **Reason**: the Rust stream already queues each value and delivers it in
+  order, so one stream gives chapter 15 §4.3 without a second copy of the value
+  (ADR-0450, #364).
+
+### 2.50 TypeScript ComponentVMBase.type default (deferred source break)
+
+- **C#, Swift and Rust**: the component base reports `ViewModelType.Component`,
+  so a leaf declares no type member. In Rust the value comes from the
+  `ComponentVm` that a struct holds.
+- **Python**: `ComponentVM` and `ComponentVMOf`, the bases of a leaf, report it.
+  `ComponentVMBase`, which is exported as a type bound, keeps `type` abstract.
+- **TypeScript (3.x)**: `type` is an abstract getter, so every `ComponentVMBase`
+  subclass declares it.
+- **TypeScript (4.0)**: a concrete getter returns `ViewModelType.Component`.
+- **Reason**: a concrete getter fails a subclass that declares the getter without
+  `override` under `noImplicitOverride` (TS4114), and a subclass that declares
+  `type` as a property (TS2610). It waits for the TypeScript 4.0 major
+  (ADR-0465, #1654, #2789).
+
+### 2.51 Hub disposal during a delivery (TypeScript)
+
+- **C#, Python, Swift and Rust**: a subscriber that disposes the hub during a
+  delivery ends the hub after that delivery. The remaining subscribers receive
+  the current message, and then the stream completes.
+- **TypeScript**: the stream completes at once. A subscriber that has not
+  received the current message receives completion and not the message.
+- **Reason**: an rxjs `Subject` stops its subscribers when it completes. ADR-0466
+  records the difference and changes no behavior. A later issue can align
+  TypeScript.
 
 ## 3. Rationale
 

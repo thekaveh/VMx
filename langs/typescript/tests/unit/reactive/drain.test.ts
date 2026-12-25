@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { captureRxUnhandledErrors } from "../../setup.js";
 import { MessageHub } from "../../../src/index.js";
-import { setReactiveDevelopmentDiagnostics } from "../../../src/reactive/diagnostics.js";
+import { developmentDiagnosticsFor, setReactiveDevelopmentDiagnostics } from "../../../src/reactive/diagnostics.js";
 import { ReactiveOverflowError } from "../../../src/reactive/errors.js";
-import { flushProducer, writeSources } from "../../../src/reactive/graph.js";
+import { flushProducer, type NodeOwner, ReactiveNode, writeSources } from "../../../src/reactive/graph.js";
 import {
   activateForTest,
   computedNode,
@@ -32,7 +32,7 @@ function thrownBy(fn: () => void): unknown {
   return undefined;
 }
 
-describe("drain (R8, R9, R16.10, R19.11)", () => {
+describe("drain (R8, R9, R16.10, R19)", () => {
   it("R9.2 a queued run is skipped when an effect's own write was read after it, and a reaction that read a value before its write runs again", () => {
     const vm = new TestVM("skip");
     const x = stateNode(vm, "x", 0);
@@ -201,6 +201,45 @@ describe("drain (R8, R9, R16.10, R19.11)", () => {
     expect(error).toBeInstanceOf(ReactiveOverflowError);
   });
 
+  it("R19.11 a re-entrant write by a second owner keeps the bound owner of the active drain", () => {
+    setReactiveDevelopmentDiagnostics(null);
+    /** A `relay` effect sets `counter`'s go once `relay`'s trigger is true; a `counter` effect counts to 12,000. */
+    const relayThenCount = (relay: TestVM, counter: TestVM): { error: unknown; count: unknown } => {
+      const trigger = stateNode(relay, "trigger", false);
+      const go = stateNode(counter, "go", false);
+      const count = stateNode(counter, "count", 0);
+      new StubEffect(relay.owner, () => {
+        if (read(trigger) === true) write(go, true);
+      }).start();
+      new StubEffect(counter.owner, () => {
+        if (read(go) !== true) return;
+        const current = read(count) as number;
+        if (current < 12_000) write(count, current + 1);
+      }).start();
+      const error = thrownBy(() => {
+        write(trigger, true);
+      });
+      return { error, count: peek(count) };
+    };
+    const quiet = new TestVM("quiet", undefined, false);
+    const loud = new TestVM("loud");
+
+    expect(relayThenCount(quiet, loud)).toEqual({ error: undefined, count: 12_000 });
+    expect(relayThenCount(loud, quiet).error).toBeInstanceOf(ReactiveOverflowError);
+  });
+
+  it("R19.11 a drain with no bound owner takes the Node default", () => {
+    setReactiveDevelopmentDiagnostics(null);
+    expect(developmentDiagnosticsFor(null)).toBe(true);
+    const free = new ReactiveNode("state", null, "free", 0, Object.is);
+    free.publish = () => {
+      const value = free.value as number;
+      if (value < 12_000) write(free, value + 1);
+    };
+
+    expect(() => writeSources([[free, 1]])).toThrow(ReactiveOverflowError);
+  });
+
   it("R8.3 each announcement is one helper call, hub message first; R9.7 inside hub.batch the local name is emitted at once and the hub message waits", () => {
     const vm = new TestVM("batch");
     const a = stateNode(vm, "a", 1);
@@ -254,6 +293,56 @@ describe("drain (R8, R9, R16.10, R19.11)", () => {
     ]);
 
     expect(events).toEqual(["Q:q1", "P:p1", "P:p2", "raise", "effect"]);
+  });
+
+  it("R9.6, R9.8 a producer flush counts its deliveries toward the development bound", () => {
+    /** Each delivery of p1 writes p1 again; the q1 observer flushes p, so the loop runs inside one flush. */
+    const flushLoop = (diagnostics: boolean): { error: unknown; p1: unknown } => {
+      setReactiveDevelopmentDiagnostics(diagnostics);
+      const q = new TestVM("q");
+      const p = new TestVM("p");
+      const q1 = stateNode(q, "q1", 0);
+      const p1 = stateNode(p, "p1", 0);
+      q.propertyChanged.subscribe((name) => {
+        if (name === "q1") flushProducer(p.owner);
+      });
+      p.propertyChanged.subscribe((name) => {
+        const current = peek(p1) as number;
+        if (name === "p1" && current < 12_000) write(p1, current + 1);
+      });
+      const error = thrownBy(() => {
+        writeSources([
+          [q1, 1],
+          [p1, 1],
+        ]);
+      });
+      return { error, p1: peek(p1) };
+    };
+
+    const on = flushLoop(true);
+    expect(on.error).toBeInstanceOf(ReactiveOverflowError);
+    expect((on.error as Error).message).toMatch(/cycle involving: TestVM\(p\)\.p1 x10001/);
+
+    const off = flushLoop(false);
+    expect(off.error).toBeUndefined();
+    expect(off.p1).toBe(12_000);
+  });
+
+  it("R9.6 a fan-out to many view-models with one class and name is delivered in full", () => {
+    setReactiveDevelopmentDiagnostics(true);
+    let delivered = 0;
+    const nodes: ReactiveNode[] = [];
+    for (let i = 0; i < 10_001; i += 1) {
+      const owner: NodeOwner = { disposing: false, label: "Row(row)", developmentDiagnostics: true };
+      const node = new ReactiveNode("state", owner, "s", 0, Object.is);
+      node.publish = () => {
+        delivered += 1;
+      };
+      nodes.push(node);
+    }
+
+    expect(writeSources(nodes.map((node) => [node, 1] as const))).toBe(true);
+    expect(delivered).toBe(10_001);
   });
 
   it("R16.10 a failing run goes to the stream-fed route, and the drain delivers the rest of the queue", async () => {

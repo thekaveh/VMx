@@ -7,8 +7,19 @@ use super::{
     DelayedTask, Notification, NotificationHub, NotificationReaction, RelayCommand, Scheduler,
     Subscription, SystemScheduler, ValueStream,
 };
-use crate::ReadOnlyValueStream;
+use crate::reactive::{library_operation, mutation_or, Natives, OperationKind, ReadSource};
+use crate::{ReadOnlyValueStream, VmxResult};
 use std::time::Duration;
+
+/// The native nodes of the notification view-models: the names that
+/// `property_changes` announces, so R15.1 makes them nodes (outside its
+/// table; #2168). The clock moves `remaining_time_ms` and `opacity` between
+/// announcements, so their nodes follow the announcements (each decay tick
+/// and the first resolution), not the clock.
+const IS_RESOLVED: &str = "is_resolved";
+const REMAINING_TIME_MS: &str = "remaining_time_ms";
+const OPACITY: &str = "opacity";
+const NATIVES: &[&str] = &[IS_RESOLVED, REMAINING_TIME_MS, OPACITY];
 
 /// Shared resolution, disposal and lifespan state of one rendered
 /// notification.
@@ -44,6 +55,7 @@ struct NotificationShared {
     /// Observes hub resolutions, so the clock stops at an external
     /// resolution, not at the next read (ADR-0197).
     hub_subscription: Mutex<Option<Subscription>>,
+    natives: Natives,
 }
 
 #[derive(Default)]
@@ -87,6 +99,7 @@ impl NotificationState {
                 lifespan_ms,
                 expiry_kind: expiry,
                 hub_subscription: Mutex::new(None),
+                natives: Natives::default(),
             }),
         };
         let observer = Arc::downgrade(&state.shared);
@@ -160,22 +173,42 @@ impl NotificationState {
                 return;
             }
         }
-        self.shared.changes.send("remaining_time_ms");
-        self.shared.changes.send("opacity");
+        // R15.2: the tick's names commit before they are sent.
+        self.shared.natives.publish(&NATIVES[1..], || {
+            self.shared.changes.send(REMAINING_TIME_MS);
+            self.shared.changes.send(OPACITY);
+        });
         self.start_ticks(interval_ms);
     }
 
-    /// Sends the names of a first resolution, in order. The caller invokes it
-    /// after the flags lock is released.
+    /// Sends the names of a first resolution, in order, as one library
+    /// publication. The caller committed them when it set `resolved`, and
+    /// invokes it after the flags lock is released.
     fn raise_resolved_changes(&self) {
-        for name in ["is_resolved", "remaining_time_ms", "opacity"] {
-            self.shared.changes.send(name);
-        }
+        library_operation(OperationKind::Publication, || {
+            for name in NATIVES {
+                self.shared.changes.send(name);
+            }
+        });
+    }
+
+    /// A first resolution, a library operation: the nodes commit when
+    /// `resolved` is set, before the hub delivers anything, and settle once
+    /// when it returns (R15.2).
+    fn resolution<R>(&self, body: impl FnOnce() -> R) -> R {
+        library_operation(OperationKind::Mutation, body)
     }
 
     /// Resolves the hub notification once with `reaction`, unless this VM
-    /// already resolved it or is disposed.
+    /// already resolved it or is disposed. Every verb and command reaches it,
+    /// so it is the library operation: inside an evaluation frame it is
+    /// refused and changes nothing, in the view-model or the hub (R5.7,
+    /// R16.7).
     fn resolve(&self, reaction: NotificationReaction) {
+        mutation_or("NotificationVm::resolve", (), || self.resolve_now(reaction));
+    }
+
+    fn resolve_now(&self, reaction: NotificationReaction) {
         let now = self.shared.scheduler.now();
         let should_resolve = {
             let mut flags = lock(&self.shared.flags);
@@ -190,6 +223,7 @@ impl NotificationState {
             }
         };
         if should_resolve {
+            self.shared.natives.commit(NATIVES);
             self.stop_clock();
             self.shared
                 .hub
@@ -202,6 +236,10 @@ impl NotificationState {
     /// `Approve` (spec/16 §6). A real timer can fire while the clock still
     /// reads a little before expiry, so this does not read the clock.
     fn expire(&self) {
+        self.resolution(|| self.expire_now());
+    }
+
+    fn expire_now(&self) {
         // `newly_resolved` is true for each branch that sets `resolved`.
         let (should_resolve, newly_resolved) = {
             let mut flags = lock(&self.shared.flags);
@@ -217,6 +255,9 @@ impl NotificationState {
                 (true, true)
             }
         };
+        if newly_resolved {
+            self.shared.natives.commit(NATIVES);
+        }
         self.stop_clock();
         if should_resolve {
             self.shared
@@ -231,6 +272,10 @@ impl NotificationState {
     /// Stops the clock when the hub has resolved the notification and this
     /// VM is neither resolved nor disposed.
     fn observe_hub_resolution(&self) {
+        self.resolution(|| self.observe_now());
+    }
+
+    fn observe_now(&self) {
         let now = self.shared.scheduler.now();
         let observed = {
             let mut flags = lock(&self.shared.flags);
@@ -247,12 +292,14 @@ impl NotificationState {
             }
         };
         if observed {
+            self.shared.natives.commit(NATIVES);
             self.stop_clock();
             self.raise_resolved_changes();
         }
     }
 
     fn is_resolved(&self) -> bool {
+        self.shared.natives.track(IS_RESOLVED);
         // The flags lock stays held across the hub read, so no disposal can
         // complete between the `disposed` check and that read (#1293).
         let flags = lock(&self.shared.flags);
@@ -270,6 +317,12 @@ impl NotificationState {
     }
 
     fn remaining_time_ms(&self) -> u64 {
+        self.shared.natives.track(REMAINING_TIME_MS);
+        self.remaining_now()
+    }
+
+    /// `remaining_time_ms`, read untracked: `opacity` is a node of its own.
+    fn remaining_now(&self) -> u64 {
         let now = self.shared.scheduler.now();
         if let Some(kept) = lock(&self.shared.flags).kept_remaining_ms {
             return kept;
@@ -281,10 +334,11 @@ impl NotificationState {
     }
 
     fn opacity(&self) -> f64 {
+        self.shared.natives.track(OPACITY);
         if self.shared.lifespan_ms == 0 {
             return 0.0;
         }
-        self.remaining_time_ms() as f64 / self.shared.lifespan_ms as f64
+        self.remaining_now() as f64 / self.shared.lifespan_ms as f64
     }
 
     /// Builds a command that resolves with `reaction`. It reports
@@ -294,6 +348,7 @@ impl NotificationState {
         let (action, predicate) = (self.clone(), self.clone());
         RelayCommand::new_shared(move || action.resolve(reaction))
             .with_can_execute(move || !lock(&predicate.shared.flags).disposed)
+            .untracked_predicate()
     }
 
     /// Claims disposal once. The first claim keeps the current resolved
@@ -316,6 +371,7 @@ impl NotificationState {
                 .kept_remaining_ms
                 .get_or_insert(self.live_remaining_ms(now));
         }
+        self.shared.natives.release();
         self.stop_clock();
         true
     }
@@ -510,10 +566,23 @@ impl NotificationVm {
     /// resolution stays authoritative, and a second call has no effect
     /// (`DISP-004`). Disposal never disposes the hub or the scheduler.
     pub fn dispose(&self) {
-        if self.state.claim_dispose() {
-            self.dismiss_command.dispose();
-            self.state.shared.changes.dispose();
-        }
+        // R5.7, R16.7: a disposal inside an evaluation frame is refused and
+        // changes nothing.
+        mutation_or("NotificationVm::dispose", (), || {
+            if self.state.claim_dispose() {
+                self.dismiss_command.dispose();
+                self.state.shared.changes.dispose();
+            }
+        });
+    }
+}
+
+impl ReadSource for NotificationVm {
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.state
+            .shared
+            .natives
+            .track_read("NotificationVm", NATIVES, name)
     }
 }
 
@@ -699,12 +768,24 @@ impl ConfirmationVm {
     /// no effect (`DISP-004`). Disposal never disposes the hub or the
     /// scheduler.
     pub fn dispose(&self) {
-        if self.notification_vm.state.claim_dispose() {
-            self.notification_vm.dismiss_command.dispose();
-            self.approve_command.dispose();
-            self.reject_command.dispose();
-            self.notification_vm.state.shared.changes.dispose();
-        }
+        mutation_or("ConfirmationVm::dispose", (), || {
+            if self.notification_vm.state.claim_dispose() {
+                self.notification_vm.dismiss_command.dispose();
+                self.approve_command.dispose();
+                self.reject_command.dispose();
+                self.notification_vm.state.shared.changes.dispose();
+            }
+        });
+    }
+}
+
+impl ReadSource for ConfirmationVm {
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.notification_vm
+            .state
+            .shared
+            .natives
+            .track_read("ConfirmationVm", NATIVES, name)
     }
 }
 

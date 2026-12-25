@@ -15,10 +15,20 @@ use super::{
 use crate::aggregates::{dispose_unowned_candidates, PopulationCandidate};
 use crate::collections::{into_item, MemberList};
 use crate::components::{BuilderLifecycleHook, ComponentCommands, LazyCommands};
+use crate::reactive::{
+    library_operation, lifecycle, mutation, mutation_or, Natives, OperationKind, ReadSource,
+    MEMBERSHIP,
+};
+use crate::reconcile::{reconcile_collection, Callbacks};
 use crate::selection_inputs::membership_section;
 use crate::{Message, Subscription, ValueStream};
 use crate::{MessageStream, ReadOnlyValueStream};
+use std::any::Any;
+use std::hash::Hash;
 use std::thread::{self, ThreadId};
+
+mod keyed;
+pub use keyed::{KeyedCompositeVm, KeyedRetention};
 
 type CurrentChangedCallback<T> = Arc<dyn Fn(Option<T>) + Send + Sync>;
 type CurrentSelector<T> = Arc<dyn Fn(Vec<T>) -> Option<T> + Send + Sync>;
@@ -131,6 +141,23 @@ struct CurrentCommit<T: VmNode> {
     lease: PublicationLease,
 }
 
+/// The key of a child that left, if it had one. Its last handle may run a user
+/// `Drop`, so the caller holds it until the membership gate is released.
+type LeftKey = Option<Arc<dyn Any + Send + Sync>>;
+
+/// What a wrapper of a composite learns about its members and `current`, by
+/// child id. Each call runs under the membership gate, in the section that
+/// commits the change and before anything publishes it. It must not call back.
+trait MemberObserver: Send + Sync {
+    /// An add admitted the child.
+    fn admitted(&self, id: usize);
+    /// The child left for good. The rollback of a failed change is no leave.
+    fn left(&self, id: usize) -> LeftKey;
+    /// `current` changed to this child, or was cleared. The clear of a destruct
+    /// and of a leave is not reported.
+    fn selected(&self, id: Option<usize>);
+}
+
 /// The state every selection path of a composite shares (spec/06 §4.3,
 /// ADR-0173). No selection path opens, joins or waits for a membership
 /// transaction. Each one validates and commits `current` and both current
@@ -146,6 +173,7 @@ struct CompositeSelection<T: VmNode> {
     dispose_requested: Arc<AtomicBool>,
     control: Arc<MembershipTransactionControl>,
     uncommitted: Arc<Mutex<UncommittedMembership>>,
+    observer: Option<Arc<dyn MemberObserver>>,
 }
 
 impl<T: VmNode> Clone for CompositeSelection<T> {
@@ -159,11 +187,42 @@ impl<T: VmNode> Clone for CompositeSelection<T> {
             dispose_requested: Arc::clone(&self.dispose_requested),
             control: Arc::clone(&self.control),
             uncommitted: Arc::clone(&self.uncommitted),
+            observer: self.observer.clone(),
         }
     }
 }
 
 impl<T: VmNode> CompositeSelection<T> {
+    /// Reports that an add admitted `child`. Call under the gate.
+    fn admitted_locked(&self, child: &T) {
+        if let Some(observer) = &self.observer {
+            observer.admitted(child.id());
+        }
+    }
+
+    /// Reports that `child` left. Call under the gate, where the change commits.
+    #[must_use = "the key must drop after the gate is released"]
+    fn left_locked(&self, child: &T) -> LeftKey {
+        self.observer.as_ref()?.left(child.id())
+    }
+
+    /// Commits a selection path's `next` as [`Self::commit_locked`] does, and
+    /// reports it. Call under the gate.
+    fn select_locked<D: Dispatcher>(
+        &self,
+        core: &ComponentCore<D>,
+        next: Option<T>,
+    ) -> Option<CurrentCommit<T>> {
+        let commit = self.commit_locked(next)?;
+        // A clear while `Destructing` precedes the destruct clear, or is it.
+        if commit.value.is_some() || core.status() != ConstructionStatus::Destructing {
+            if let Some(observer) = &self.observer {
+                observer.selected(commit.value.as_ref().map(VmNode::id));
+            }
+        }
+        Some(commit)
+    }
+
     /// Requested or deferred disposal (spec/06 §4.3 rule 3).
     fn disposal_pending(&self) -> bool {
         self.dispose_requested.load(Ordering::Acquire) || self.control.disposal_deferred()
@@ -273,18 +332,16 @@ impl<T: VmNode> CompositeSelection<T> {
     /// The detach clear (spec/06 §4.3 rule 6): clears `current` only while
     /// `removed` is still current. Call under the gate.
     fn clear_if_current_locked(&self, removed: &T) -> Option<CurrentCommit<T>> {
-        self.clear_if_current_id_locked(removed.id())
-    }
-
-    fn clear_if_current_id_locked(&self, id: usize) -> Option<CurrentCommit<T>> {
-        let is_current = lock(&self.current)
-            .as_ref()
-            .is_some_and(|current| current.id() == id);
-        if is_current {
+        if self.is_current_id(removed.id()) {
             self.commit_locked(None)
         } else {
             None
         }
+    }
+
+    fn is_current_id(&self, id: usize) -> bool {
+        let current = lock(&self.current);
+        current.as_ref().is_some_and(|current| current.id() == id)
     }
 
     /// The dispose clear (spec/06 §4.3 rule 9, ADR-0189): after the child
@@ -298,12 +355,25 @@ impl<T: VmNode> CompositeSelection<T> {
         core: &ComponentCore<D>,
         child_id: usize,
     ) -> VmxResult<()> {
+        library_operation(OperationKind::Mutation, || {
+            self.clear_for_disposed_child_now(core, child_id)
+        })
+    }
+
+    fn clear_for_disposed_child_now<D: Dispatcher>(
+        &self,
+        core: &ComponentCore<D>,
+        child_id: usize,
+    ) -> VmxResult<()> {
         let commit = {
             let _gate = lock(&self.gate);
-            if self.disposal_pending() || core.status() == ConstructionStatus::Disposed {
+            if self.disposal_pending()
+                || core.status() == ConstructionStatus::Disposed
+                || !self.is_current_id(child_id)
+            {
                 None
             } else {
-                self.clear_if_current_id_locked(child_id)
+                self.select_locked(core, None)
             }
         };
         commit.map_or(Ok(()), |commit| self.publish(core, commit))
@@ -311,7 +381,9 @@ impl<T: VmNode> CompositeSelection<T> {
 
     /// Publishes a committed change under its lease: the current flags, then
     /// `current`, then the callback. Ending the lease can run a disposal that
-    /// a callback deferred; its result is returned.
+    /// a callback deferred; its result is returned. `current` commits first,
+    /// with the flags that the commit committed (R15.2): a selection move is
+    /// one write of the three nodes, settled by the selection operation.
     fn publish<D: Dispatcher>(
         &self,
         core: &ComponentCore<D>,
@@ -324,6 +396,7 @@ impl<T: VmNode> CompositeSelection<T> {
             publish_value,
             lease,
         } = commit;
+        crate::reactive::commit_native(core, &["current"]);
         if publish_previous {
             if let Some(previous) = &previous {
                 previous.publish_current_flag(false);
@@ -354,6 +427,16 @@ impl<T: VmNode> CompositeSelection<T> {
         core: &ComponentCore<D>,
         selected: &T,
     ) -> VmxResult<()> {
+        library_operation(OperationKind::Mutation, || {
+            self.assign_selector_result_now(core, selected)
+        })
+    }
+
+    fn assign_selector_result_now<D: Dispatcher>(
+        &self,
+        core: &ComponentCore<D>,
+        selected: &T,
+    ) -> VmxResult<()> {
         let commit = {
             let _gate = lock(&self.gate);
             if self.disposal_pending()
@@ -362,7 +445,7 @@ impl<T: VmNode> CompositeSelection<T> {
             {
                 None
             } else {
-                self.commit_locked(Some(selected.clone()))
+                self.select_locked(core, Some(selected.clone()))
             }
         };
         commit.map_or(Ok(()), |commit| self.publish(core, commit))
@@ -370,11 +453,47 @@ impl<T: VmNode> CompositeSelection<T> {
 
     /// The destruct clear (spec/06 §5): no refusal, no wait, no skip.
     fn clear_for_destruct<D: Dispatcher>(&self, core: &ComponentCore<D>) -> VmxResult<()> {
+        library_operation(OperationKind::Mutation, || {
+            let commit = {
+                let _gate = lock(&self.gate);
+                self.commit_locked(None)
+            };
+            commit.map_or(Ok(()), |commit| self.publish(core, commit))
+        })
+    }
+
+    /// An async selection, when the dispatcher delivers it: it validates
+    /// again and drops silently when no longer valid.
+    fn deliver<D: Dispatcher>(
+        &self,
+        core: &ComponentCore<D>,
+        next: Option<T>,
+        require_constructed: bool,
+        expected_current_id: Option<usize>,
+    ) {
+        // A container disposed before the queued selection ran stays
+        // inert (disposal contract).
+        if core.status() == ConstructionStatus::Disposed {
+            return;
+        }
         let commit = {
             let _gate = lock(&self.gate);
-            self.commit_locked(None)
+            self.validate_locked(next.as_ref(), require_constructed, expected_current_id)
+                .ok()
+                .filter(|()| !Self::destructing_refuses_locked(core, next.as_ref()))
+                .and_then(|()| self.select_locked(core, next.clone()))
         };
-        commit.map_or(Ok(()), |commit| self.publish(core, commit))
+        if let Some(commit) = commit {
+            // No caller awaits a delivered selection, so a failure of
+            // its publication (such as a deferred dispose, ADR-0200
+            // §2.1) reaches `background_errors`, once.
+            let errors = core.background_errors();
+            let emission = errors.begin_emission();
+            if let Err(error) = self.publish(core, commit) {
+                errors.send(error);
+            }
+            drop(emission);
+        }
     }
 
     /// A selection call: the setter, `select_component`,
@@ -383,7 +502,8 @@ impl<T: VmNode> CompositeSelection<T> {
     /// delivery validates again and drops silently when no longer valid.
     /// While the composite is `Destructing`, a non-null selection that
     /// passes validation returns `Ok(())` and changes nothing; an async call
-    /// schedules nothing (rule 8, ADR-0188).
+    /// schedules nothing (rule 8, ADR-0188). Every caller runs it inside a
+    /// library mutation, which settles its commits once (R15.2).
     fn request<D: Dispatcher>(
         &self,
         core: &ComponentCore<D>,
@@ -405,42 +525,46 @@ impl<T: VmNode> CompositeSelection<T> {
             let selection = self.clone();
             let delivery_core = core.clone();
             core.dispatch(Box::new(move || {
-                // A container disposed before the queued selection ran stays
-                // inert (disposal contract).
-                if delivery_core.status() == ConstructionStatus::Disposed {
-                    return;
-                }
-                let commit = {
-                    let _gate = lock(&selection.gate);
-                    selection
-                        .validate_locked(next.as_ref(), require_constructed, expected_current_id)
-                        .ok()
-                        .filter(|()| {
-                            !Self::destructing_refuses_locked(&delivery_core, next.as_ref())
-                        })
-                        .and_then(|()| selection.commit_locked(next.clone()))
-                };
-                if let Some(commit) = commit {
-                    // No caller awaits a delivered selection, so a failure of
-                    // its publication (such as a deferred dispose, ADR-0200
-                    // §2.1) reaches `background_errors`, once.
-                    let errors = delivery_core.background_errors();
-                    let emission = errors.begin_emission();
-                    if let Err(error) = selection.publish(&delivery_core, commit) {
-                        errors.send(error);
-                    }
-                    drop(emission);
-                }
+                // R15.2: the delivered selection is one write of its own.
+                library_operation(OperationKind::Mutation, || {
+                    selection.deliver(
+                        &delivery_core,
+                        next,
+                        require_constructed,
+                        expected_current_id,
+                    );
+                });
             }));
             return Ok(());
         }
+        self.request_now(core, next, require_constructed, expected_current_id, || {
+            true
+        })
+    }
+
+    /// The synchronous form of [`Self::request`], also with async selection.
+    /// `still` runs under the gate, and `false` leaves `current` as it is.
+    fn request_now<D: Dispatcher>(
+        &self,
+        core: &ComponentCore<D>,
+        next: Option<T>,
+        require_constructed: bool,
+        expected_current_id: Option<usize>,
+        still: impl FnOnce() -> bool,
+    ) -> VmxResult<()> {
+        if core.status() == ConstructionStatus::Disposed {
+            return Err(VmxError::Disposed);
+        }
         let commit = {
             let _gate = lock(&self.gate);
+            if !still() {
+                return Ok(());
+            }
             self.validate_locked(next.as_ref(), require_constructed, expected_current_id)?;
             if Self::destructing_refuses_locked(core, next.as_ref()) {
                 return Ok(());
             }
-            self.commit_locked(next)
+            self.select_locked(core, next)
         };
         commit.map_or(Ok(()), |commit| self.publish(core, commit))
     }
@@ -594,6 +718,8 @@ pub struct CompositeVm<T: VmNode, D: Dispatcher = NullDispatcher> {
     /// Set by a modeled projection: a refused projection disposes its unowned
     /// candidates (spec/06 §6, ADR-0224, ADR-0286).
     projected: Arc<AtomicBool>,
+    /// Set while a reconcile runs (spec/06 §4.5 rule 2).
+    reconciling: Arc<AtomicBool>,
 }
 
 impl<T: VmNode> CompositeVm<T, NullDispatcher> {
@@ -618,6 +744,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         };
         let population = Arc::clone(&self.population);
         let projected = Arc::clone(&self.projected);
+        let reconciling = Arc::clone(&self.reconciling);
         let current = Arc::clone(&self.current);
         let auto_construct_on_add = Arc::clone(&self.auto_construct_on_add);
         let late_starts = self.late_starts.clone();
@@ -653,6 +780,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                 selection: selection.clone(),
                 population: Arc::clone(&population),
                 projected: Arc::clone(&projected),
+                reconciling: Arc::clone(&reconciling),
             };
             composite.reconstruct()
         })
@@ -677,9 +805,26 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         dispatcher: D,
         destruct_order: ChildOrder,
     ) -> Self {
-        let core = ComponentCore::new(name, hub.clone(), dispatcher);
-        let items: MemberList<T> =
-            MemberList::new(ObservableList::with_owner_name(core.id(), core.name(), hub));
+        Self::with_observer(name, hub, dispatcher, destruct_order, None)
+    }
+
+    fn with_observer(
+        name: impl Into<String>,
+        hub: MessageHub,
+        dispatcher: D,
+        destruct_order: ChildOrder,
+        observer: Option<Arc<dyn MemberObserver>>,
+    ) -> Self {
+        let core = ComponentCore::new("CompositeVm", name, hub.clone(), dispatcher);
+        let items: MemberList<T> = MemberList::new(
+            ObservableList::with_owner_name(core.id(), core.name(), hub)
+                .owned_by(crate::reactive::list_owner(&core)),
+        );
+        // R4.1 step 2: the activation cascade reaches the children.
+        let children = items.weak_reader();
+        crate::reactive::set_container_part(&core, move || {
+            children().iter().for_each(crate::reactive::activate_child);
+        });
         let current = Arc::new(Mutex::new(None));
         let async_selection = Arc::new(Mutex::new(false));
         let current_selector: Arc<Mutex<Option<CurrentSelector<T>>>> = Arc::new(Mutex::new(None));
@@ -698,6 +843,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             dispose_requested: Arc::clone(&dispose_requested),
             control: Arc::clone(&membership_transaction_control),
             uncommitted: Arc::new(Mutex::new(UncommittedMembership::default())),
+            observer,
         };
         let ownership = ParentRegistration::new_selectable(
             core.id(),
@@ -758,10 +904,13 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                             // Clear `current` only while the moved child is
                             // still current: a selection made after the
                             // detach stays (spec/06 §4.3 rule 6).
-                            let cleared = {
+                            let (_key, cleared) = {
                                 let _gate = lock(&commit_selection.gate);
                                 lock(&commit_selection.uncommitted).end_detach();
-                                commit_selection.clear_if_current_locked(&commit_removed)
+                                (
+                                    commit_selection.left_locked(&commit_removed),
+                                    commit_selection.clear_if_current_locked(&commit_removed),
+                                )
                             };
                             let Some(cleared) = cleared else {
                                 commit_items.publish_remove(index);
@@ -856,6 +1005,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             selection,
             population,
             projected,
+            reconciling: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -920,26 +1070,34 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Returns an ordered child snapshot.
     pub fn items(&self) -> Vec<T> {
+        crate::reactive::track_native(&self.core, MEMBERSHIP);
         self.items.to_vec()
     }
 
     /// Returns the child at `index`, if present.
     pub fn get(&self, index: usize) -> Option<T> {
+        crate::reactive::track_native(&self.core, MEMBERSHIP);
         self.items.get(index)
     }
 
     /// Returns the number of children.
     pub fn len(&self) -> usize {
+        crate::reactive::track_native(&self.core, MEMBERSHIP);
         self.items.len()
     }
 
     /// Reports whether the composite has no children.
     pub fn is_empty(&self) -> bool {
+        crate::reactive::track_native(&self.core, MEMBERSHIP);
         self.items.is_empty()
     }
 
     /// Appends a child, atomically transferring it from any previous parent.
     pub fn add(&self, item: T) -> VmxResult<()> {
+        mutation("CompositeVm::add()", || self.add_now(item))
+    }
+
+    fn add_now(&self, item: T) -> VmxResult<()> {
         let site = self.attach_site();
         let mut staged = self.selection.staging();
         attach_child(
@@ -947,7 +1105,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             &item,
             Slot::Append,
             Some(&mut staged),
-            |_| (),
+            |_| self.selection.admitted_locked(&item),
             |placed, ()| {
                 self.items.publish_add(placed.index);
                 Ok(())
@@ -992,6 +1150,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Inserts a child at `index` with atomic ownership transfer.
     pub fn insert(&self, index: usize, item: T) -> VmxResult<()> {
+        mutation("CompositeVm::insert()", || self.insert_now(index, item))
+    }
+
+    fn insert_now(&self, index: usize, item: T) -> VmxResult<()> {
         let site = self.attach_site();
         let mut staged = self.selection.staging();
         attach_child(
@@ -1010,6 +1172,23 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Removes a child, clearing ownership and current selection if needed.
     pub fn remove(&self, item: &T) -> VmxResult<()> {
+        self.remove_reporting(item, || true, &mut false)
+    }
+
+    /// [`Self::remove`], which sets `left` when the child leaves. `still` runs
+    /// under the gate, and `false` keeps the child.
+    fn remove_reporting(
+        &self,
+        item: &T,
+        still: impl FnOnce() -> bool,
+        left: &mut bool,
+    ) -> VmxResult<()> {
+        mutation("CompositeVm::remove()", || {
+            self.remove_now(item, still, left)
+        })
+    }
+
+    fn remove_now(&self, item: &T, still: impl FnOnce() -> bool, left: &mut bool) -> VmxResult<()> {
         self.reject_if_disposed()?;
         let transaction = begin_membership_transaction(
             &self.membership_transaction_active,
@@ -1019,13 +1198,16 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             let _gate = membership_section(&self.membership_gate);
             self.items
                 .position_where(|candidate| same_node(candidate, item))
+                .filter(|_| still())
                 .map(|index| {
                     let removed = self.items.remove_at_handle(index).expect("index checked");
+                    *left = true;
+                    let key = self.selection.left_locked(&removed);
                     let cleared = self.selection.clear_if_current_locked(&removed);
-                    (index, removed, cleared)
+                    (index, removed, cleared, key)
                 })
         };
-        let Some((index, removed, cleared)) = removed else {
+        let Some((index, removed, cleared, _key)) = removed else {
             return transaction.finish();
         };
         if removed
@@ -1045,19 +1227,24 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// membership gate is released, so its `Clone` runs with no gate held
     /// (#1925).
     pub fn remove_at(&self, index: usize) -> VmxResult<T> {
+        mutation("CompositeVm::remove_at()", || self.remove_at_now(index))
+    }
+
+    fn remove_at_now(&self, index: usize) -> VmxResult<T> {
         self.reject_if_disposed()?;
         let transaction = begin_membership_transaction(
             &self.membership_transaction_active,
             &self.membership_transaction_control,
         )?;
-        let (removed, cleared) = {
+        let (removed, cleared, _key) = {
             let _gate = membership_section(&self.membership_gate);
             let removed = self
                 .items
                 .remove_at_handle(index)
                 .ok_or_else(|| VmxError::InvalidArgument("index out of range".to_string()))?;
+            let key = self.selection.left_locked(&removed);
             let cleared = self.selection.clear_if_current_locked(&removed);
-            (removed, cleared)
+            (removed, cleared, key)
         };
         if removed
             .parent_handle()
@@ -1073,6 +1260,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Replaces and returns a child using atomic ownership transfer.
     pub fn replace(&self, index: usize, item: T) -> VmxResult<T> {
+        mutation("CompositeVm::replace()", || self.replace_now(index, item))
+    }
+
+    fn replace_now(&self, index: usize, item: T) -> VmxResult<T> {
         let site = self.attach_site();
         let mut staged = self.selection.staging();
         let displaced = attach_child(
@@ -1081,12 +1272,13 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             Slot::Replace(index),
             Some(&mut staged),
             |placed| {
-                placed
-                    .replaced
-                    .as_deref()
-                    .and_then(|old| self.selection.clear_if_current_locked(old))
+                let old = placed.replaced.as_deref();
+                (
+                    old.and_then(|old| self.selection.left_locked(old)),
+                    old.and_then(|old| self.selection.clear_if_current_locked(old)),
+                )
             },
-            |placed, cleared| {
+            |placed, (_key, cleared)| {
                 // Free `old` only after the clear, as `remove_at` does: a container
                 // that adopts it can then select it without this clear resetting its
                 // flag (COMP-006, #1219).
@@ -1112,6 +1304,12 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Moves a child without changing its ownership or selection state.
     pub fn move_item(&self, from_index: usize, to_index: usize) -> VmxResult<()> {
+        mutation("CompositeVm::move_item()", || {
+            self.move_item_now(from_index, to_index)
+        })
+    }
+
+    fn move_item_now(&self, from_index: usize, to_index: usize) -> VmxResult<()> {
         let transaction = begin_membership_transaction(
             &self.membership_transaction_active,
             &self.membership_transaction_control,
@@ -1136,12 +1334,16 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// nothing, while a membership transaction of this composite is open on
     /// any thread (spec/06 §4.2, ADR-0187).
     pub fn clear(&self) -> VmxResult<()> {
+        mutation("CompositeVm::clear()", || self.clear_now())
+    }
+
+    fn clear_now(&self) -> VmxResult<()> {
         self.reject_if_disposed()?;
         let transaction = begin_membership_transaction(
             &self.membership_transaction_active,
             &self.membership_transaction_control,
         )?;
-        let (removed, cleared) = {
+        let (removed, cleared, _keys) = {
             let _gate = membership_section(&self.membership_gate);
             for item in self.items.handles() {
                 if item
@@ -1152,13 +1354,17 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                 }
             }
             let removed = self.items.take_silent();
+            let keys: Vec<_> = removed
+                .iter()
+                .filter_map(|item| self.selection.left_locked(item))
+                .collect();
             // The current child is matched by its id, so no copy of it runs
             // under the gate (#1925).
             let current_id = lock(&self.current).as_ref().map(|current| current.id());
             let cleared = current_id
                 .and_then(|id| removed.iter().find(|item| item.id() == id))
                 .and_then(|current| self.selection.clear_if_current_locked(current));
-            (removed, cleared)
+            (removed, cleared, keys)
         };
         // `is_current` is published after the membership gate is released: a
         // subscriber may dispose this composite, which takes the gate (#749).
@@ -1178,6 +1384,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Returns the current child, if selected.
     pub fn current(&self) -> Option<T> {
+        crate::reactive::track_native(&self.core, "current");
         lock(&self.current).clone()
     }
 
@@ -1196,20 +1403,26 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// composite is `Destructing`, a value that passes these checks returns
     /// `Ok(())` and changes nothing (spec/06 §4.3 rule 8, ADR-0188).
     pub fn set_current(&self, item: Option<T>) -> VmxResult<()> {
-        self.selection.request(&self.core, item, false, None)
+        mutation("CompositeVm::set_current()", || {
+            self.selection.request(&self.core, item, false, None)
+        })
     }
 
     /// Selects a constructed child. Refusals follow [`Self::set_current`].
     pub fn select_component(&self, item: &T) -> VmxResult<()> {
-        self.selection
-            .request(&self.core, Some(item.clone()), true, None)
+        mutation("CompositeVm::select_component()", || {
+            self.selection
+                .request(&self.core, Some(item.clone()), true, None)
+        })
     }
 
     /// Deselects `item`, rejecting values that are not current. Refusals
     /// follow [`Self::set_current`] for `None`.
     pub fn deselect_component(&self, item: &T) -> VmxResult<()> {
-        self.selection
-            .request(&self.core, None, false, Some(item.id()))
+        mutation("CompositeVm::deselect_component()", || {
+            self.selection
+                .request(&self.core, None, false, Some(item.id()))
+        })
     }
 
     /// Reports whether [`Self::select_component`] would succeed now: `item` is
@@ -1311,13 +1524,101 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     where
         F: FnOnce(),
     {
-        self.items.batch_update_publishing(action, |reset| {
-            publish_in_membership_transaction(
-                &self.membership_transaction_active,
-                &self.membership_transaction_control,
-                Box::new(move || reset.publish()),
-            );
+        mutation_or("CompositeVm::batch_update()", (), || {
+            self.items.batch_update_publishing(action, |reset| {
+                publish_in_membership_transaction(
+                    &self.membership_transaction_active,
+                    &self.membership_transaction_control,
+                    Box::new(move || reset.publish()),
+                );
+            });
         });
+    }
+
+    /// Makes the children equal the snapshot `items`, matched by key (spec/06
+    /// §4.5, ADR-0451).
+    ///
+    /// A child whose key is missing from `items` is removed. A child whose key
+    /// is in `items` keeps its instance, moves to the place of its item, and
+    /// `update` receives both. `create` makes the child of a new key.
+    /// Everything runs in one batch, so this composite publishes one `Reset` when
+    /// its members or their order changed, and nothing otherwise. `current`
+    /// stays, unless its child is removed. After the batch,
+    /// each removed child is destructed when it is Constructed, and then
+    /// disposed.
+    ///
+    /// Every key is read once, before the first change. When `create`, `update`
+    /// or a change of the composite fails, the call stops there and keeps the
+    /// changes that it made. It publishes them, disposes the removed children,
+    /// and then returns that failure. A child that `create` returned and the
+    /// composite refused stays the caller's. A panic in a callback resumes after
+    /// the same steps.
+    ///
+    /// # Errors
+    ///
+    /// Before any change: [`VmxError::Disposed`] when the composite is disposed,
+    /// [`VmxError::OwnershipTransactionInProgress`] when a reconcile of it
+    /// already runs, and [`VmxError::InvalidArgument`] when two items or two
+    /// children have one key. Later, `Disposed` when a callback disposed the
+    /// composite, and `OwnershipTransactionInProgress` when something else changed
+    /// its children during the call.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vmx::{ComponentVm, CompositeVm, MessageHub, NullDispatcher};
+    ///
+    /// # fn main() -> vmx::VmxResult<()> {
+    /// let hub = MessageHub::new();
+    /// let palette: CompositeVm<ComponentVm<(u32, &str)>> = CompositeVm::new("palette");
+    /// let show = |items: &[(u32, &'static str)]| {
+    ///     palette.reconcile(
+    ///         items,
+    ///         |item| item.0,
+    ///         |child| child.model().0,
+    ///         |item| Ok(ComponentVm::with_model(item.1, *item, hub.clone(), NullDispatcher::new())),
+    ///         |child, item| {
+    ///             child.set_model(*item);
+    ///             Ok(())
+    ///         },
+    ///     )
+    /// };
+    /// show(&[(1, "barracks"), (2, "refinery")])?;
+    /// let refinery = palette.get(1).expect("a child for key 2");
+    /// show(&[(2, "refinery II"), (3, "radar")])?;
+    ///
+    /// assert_eq!(palette.get(0), Some(refinery.clone()));
+    /// assert_eq!(refinery.model(), (2, "refinery II"));
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn reconcile<I, K>(
+        &self,
+        items: &[I],
+        item_key: impl Fn(&I) -> K,
+        child_key: impl Fn(&T) -> K,
+        create: impl FnMut(&I) -> VmxResult<T>,
+        update: impl FnMut(&T, &I) -> VmxResult<()>,
+    ) -> VmxResult<()>
+    where
+        K: Eq + Hash,
+    {
+        // R5.7: refused inside an evaluation frame, else untracked. Each change of the children
+        // is a library mutation of its own open batch (R15.2).
+        lifecycle("CompositeVm::reconcile()", || {
+            reconcile_collection(
+                self,
+                &self.reconciling,
+                || self.status(),
+                items,
+                Callbacks {
+                    item_key,
+                    child_key,
+                    create,
+                    update,
+                },
+            )
+        })
     }
 
     /// Constructs children before completing the composite transition.
@@ -1408,6 +1709,11 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// first. It disposes no child until that hook returns (LIFE-015). A
     /// second `dispose()` returns `Ok(())` at once.
     pub fn dispose(&self) -> VmxResult<()> {
+        crate::reactive::lifecycle("dispose()", || self.dispose_now())
+    }
+
+    fn dispose_now(&self) -> VmxResult<()> {
+        self.core.start_reactive_disposal();
         self.core.abandon_child_settle();
         let snapshot = loop {
             let _gate = membership_section(&self.membership_gate);
@@ -1491,6 +1797,12 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         self.items.reader()
     }
 
+    /// The children, read untracked: for a view over the composite whose
+    /// own nodes follow it (R15.1).
+    pub(crate) fn peek_items(&self) -> Vec<T> {
+        self.items.to_vec()
+    }
+
     /// Returns the local collection-change stream of the children.
     ///
     /// Each effective mutation sends one `CollectionChangedMessage` here
@@ -1535,7 +1847,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Reports whether the composite is constructed.
     pub fn is_constructed(&self) -> bool {
-        self.status() == ConstructionStatus::Constructed
+        self.core.is_constructed()
     }
 
     /// Returns the current parent identity, when attached.
@@ -1580,7 +1892,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Toggles the composite's expanded state.
     pub fn toggle_expansion(&self) {
-        self.core.set_expanded(!self.core.is_expanded());
+        self.core.toggle_expanded();
     }
 
     /// Reports whether the composite is expanded.
@@ -1707,8 +2019,8 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// # Errors
     ///
     /// [`VmxError::OwnershipCycle`] when `member` is this composite (the same
-    /// identity) or an owner above it, reached through container parents and
-    /// member owners; [`VmxError::InconsistentParent`] when `member` has a
+    /// identity) or an owner above it, reached through container parents,
+    /// hierarchy parents and member owners; [`VmxError::InconsistentParent`] when `member` has a
     /// container parent or another view model registered it (ADR-0403); the
     /// error of disposing a late member.
     pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
@@ -1780,7 +2092,11 @@ pub enum FilteredCursorPolicy {
     Clear,
     /// Select the first remaining visible item.
     SnapToFirst,
-    /// Retain the current item only while it remains visible.
+    /// Deprecated alias of [`Clear`](Self::Clear), with the same behavior.
+    #[deprecated(
+        since = "0.37.0",
+        note = "behaves exactly like `Clear`; use `Clear` (ADR-0443)"
+    )]
     PreserveIfVisible,
 }
 
@@ -1855,7 +2171,16 @@ struct FilteredInner<T: VmNode, D: Dispatcher> {
     /// The source membership subscription. Its handler holds only a weak
     /// reference to this state, so the source never keeps the view alive.
     source_subscription: Mutex<Option<Subscription>>,
+    /// `visible` and `current`, which announce on `visible_changed` and
+    /// `changed`: native nodes by R15.1, outside its table (#2168).
+    natives: Natives,
 }
+
+/// The native nodes of [`FilteredCompositeVm`]: `visible` (also read by
+/// `visible_count`) and `current`.
+const VISIBLE: &str = "visible";
+const FILTERED_CURRENT: &str = "current";
+const FILTERED_NATIVES: &[&str] = &[VISIBLE, FILTERED_CURRENT];
 
 impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// Returns the source composite's family discriminator.
@@ -1975,6 +2300,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
                 changed: ValueStream::hot(()),
                 visible_changed: ValueStream::hot(()),
                 source_subscription: Mutex::new(None),
+                natives: Natives::default(),
             }),
         };
         filtered.reconcile_current();
@@ -2050,6 +2376,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// [`refresh_scores`](Self::refresh_scores), so `visible()` and
     /// [`current`](Self::current) always agree (COMP-061).
     pub fn visible(&self) -> Vec<T> {
+        self.inner.natives.track(VISIBLE);
         if *lock(&self.inner.disposed) {
             return lock(&self.inner.frozen).clone();
         }
@@ -2066,7 +2393,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
         let mut indexed = self
             .inner
             .source
-            .items()
+            .peek_items()
             .into_iter()
             .enumerate()
             .filter(|(_, item)| predicate(item))
@@ -2106,6 +2433,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// stays cleared until the next source change, predicate change, or
     /// refresh.
     pub fn current(&self) -> Option<T> {
+        self.inner.natives.track(FILTERED_CURRENT);
         self.reconcile_if_source_changed();
         lock(&self.inner.current).clone()
     }
@@ -2120,7 +2448,12 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     }
 
     fn source_member_ids(&self) -> Vec<usize> {
-        self.inner.source.items().iter().map(VmNode::id).collect()
+        self.inner
+            .source
+            .peek_items()
+            .iter()
+            .map(VmNode::id)
+            .collect()
     }
 
     /// Assigns a visible current item or clears it.
@@ -2128,6 +2461,13 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// A change of the current item sends one [`changed`](Self::changed)
     /// notification; assigning the current item again sends none.
     pub fn set_current(&self, item: Option<T>) -> VmxResult<()> {
+        // R5.7, R16.7: inside an evaluation frame it returns the write error.
+        mutation("FilteredCompositeVm::set_current", || {
+            self.set_current_now(item)
+        })
+    }
+
+    fn set_current_now(&self, item: Option<T>) -> VmxResult<()> {
         // A disposed projection stays frozen (disposal contract, DISP-006).
         if *lock(&self.inner.disposed) {
             return Ok(());
@@ -2152,11 +2492,21 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     where
         F: Fn(&T) -> bool + Send + Sync + 'static,
     {
-        if *lock(&self.inner.disposed) {
-            return;
-        }
-        replace_locked(&self.inner.predicate, Arc::new(predicate));
-        self.recompute();
+        self.mutation("FilteredCompositeVm::set_predicate", || {
+            replace_locked(&self.inner.predicate, Arc::new(predicate));
+            self.recompute();
+        });
+    }
+
+    /// A projection or cursor change, a library mutation (R5.7): refused
+    /// inside an evaluation frame, where it changes nothing (R16.7), and
+    /// inert on a disposed projection.
+    fn mutation(&self, operation: &str, body: impl FnOnce()) {
+        mutation_or(operation, (), || {
+            if !*lock(&self.inner.disposed) {
+                body();
+            }
+        });
     }
 
     /// Orders the visible items by `compare`, replacing any comparer, then
@@ -2170,11 +2520,10 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     where
         F: Fn(&T, &T) -> std::cmp::Ordering + Send + Sync + 'static,
     {
-        if *lock(&self.inner.disposed) {
-            return;
-        }
-        replace_locked(&self.inner.order, Some(Arc::new(compare)));
-        self.recompute();
+        self.mutation("FilteredCompositeVm::set_order", || {
+            replace_locked(&self.inner.order, Some(Arc::new(compare)));
+            self.recompute();
+        });
     }
 
     /// Removes the comparer, so the visible items return to source order (or
@@ -2182,11 +2531,10 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// and sends one [`changed`](Self::changed) notification. A disposed
     /// projection ignores the call.
     pub fn clear_order(&self) {
-        if *lock(&self.inner.disposed) {
-            return;
-        }
-        replace_locked(&self.inner.order, None);
-        self.recompute();
+        self.mutation("FilteredCompositeVm::clear_order", || {
+            replace_locked(&self.inner.order, None);
+            self.recompute();
+        });
     }
 
     /// Sets the policy for a current item hidden by filtering. The next
@@ -2202,14 +2550,14 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// [`changed`](Self::changed) notification. A predicate input change shows
     /// in [`visible`](Self::visible) only after this call (COMP-061).
     pub fn refresh(&self) {
-        self.recompute();
+        self.mutation("FilteredCompositeVm::refresh", || self.recompute());
     }
 
     /// Re-evaluates scores, reconciles current selection, and sends one
     /// [`changed`](Self::changed) notification. A score input change shows in
     /// [`visible`](Self::visible) only after this call.
     pub fn refresh_scores(&self) {
-        self.recompute();
+        self.mutation("FilteredCompositeVm::refresh_scores", || self.recompute());
     }
 
     /// Advances current within the visible projection. Past the last visible
@@ -2222,9 +2570,12 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// [`changed`](Self::changed) notification only when the current item
     /// changes.
     pub fn move_next_visible(&self) {
-        if *lock(&self.inner.disposed) {
-            return;
-        }
+        self.mutation("FilteredCompositeVm::move_next_visible", || {
+            self.move_next_now();
+        });
+    }
+
+    fn move_next_now(&self) {
         let visible = self.visible();
         if visible.is_empty() {
             self.assign_current(None);
@@ -2252,9 +2603,12 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// last. The rules for a missing or hidden current item match
     /// [`move_next_visible`](Self::move_next_visible).
     pub fn move_previous_visible(&self) {
-        if *lock(&self.inner.disposed) {
-            return;
-        }
+        self.mutation("FilteredCompositeVm::move_previous_visible", || {
+            self.move_previous_now();
+        });
+    }
+
+    fn move_previous_now(&self) {
         let visible = self.visible();
         if visible.is_empty() {
             self.assign_current(None);
@@ -2299,21 +2653,19 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// assert_eq!(view.current().map(|vm| vm.model()), Some(2));
     /// ```
     pub fn move_first_visible(&self) {
-        if *lock(&self.inner.disposed) {
-            return;
-        }
-        let first = self.visible().first().cloned();
-        self.assign_current(first);
+        self.mutation("FilteredCompositeVm::move_first_visible", || {
+            let first = self.visible().first().cloned();
+            self.assign_current(first);
+        });
     }
 
     /// Selects the last visible item, or clears current when nothing is
     /// visible. A disposed projection ignores the call.
     pub fn move_last_visible(&self) {
-        if *lock(&self.inner.disposed) {
-            return;
-        }
-        let last = self.visible().last().cloned();
-        self.assign_current(last);
+        self.mutation("FilteredCompositeVm::move_last_visible", || {
+            let last = self.visible().last().cloned();
+            self.assign_current(last);
+        });
     }
 
     /// Returns whether next on the last visible item selects the first, and
@@ -2335,9 +2687,10 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// the source subscription, and completes [`changed`](Self::changed) and
     /// [`visible_changed`](Self::visible_changed).
     pub fn dispose(&self) {
-        if *lock(&self.inner.disposed) {
-            return;
-        }
+        self.mutation("FilteredCompositeVm::dispose", || self.dispose_now());
+    }
+
+    fn dispose_now(&self) {
         // Apply a source change no reconciliation has seen yet, so the frozen
         // `current` is a member of the frozen `visible`. A predicate input
         // change needs no reconciliation: `current` is always in the cached
@@ -2346,6 +2699,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
         let visible = lock(&self.inner.visible).clone();
         replace_locked(&self.inner.frozen, visible);
         *lock(&self.inner.disposed) = true;
+        self.inner.natives.release();
         let subscription = lock(&self.inner.source_subscription).take();
         drop(subscription);
         self.inner.visible_changed.dispose();
@@ -2353,18 +2707,26 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     }
 
     /// Reconciles the current item, publishes the paging-source stream, and
-    /// sends one change notification.
+    /// sends one change notification. `visible`, and `current` when the
+    /// reconciliation moved it, commit before both sends (R15.2).
     fn recompute(&self) {
         if *lock(&self.inner.disposed) {
             return;
         }
-        self.reconcile_current();
-        self.inner.visible_changed.send(());
-        self.inner.changed.send(());
+        let names = if self.reconcile_current() {
+            FILTERED_NATIVES
+        } else {
+            &FILTERED_NATIVES[..1]
+        };
+        self.inner.natives.publish(names, || {
+            self.inner.visible_changed.send(());
+            self.inner.changed.send(());
+        });
     }
 
     /// Replaces the current item and sends one change notification when the
-    /// item changes. The replaced item is dropped after the lock is released.
+    /// item changes; `current` commits before it (R15.2). The replaced item
+    /// is dropped after the lock is released.
     fn assign_current(&self, next: Option<T>) {
         let previous = {
             let mut current = lock(&self.inner.current);
@@ -2374,27 +2736,42 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
             std::mem::replace(&mut *current, next)
         };
         drop(previous);
-        self.inner.changed.send(());
+        self.inner
+            .natives
+            .publish(&[FILTERED_CURRENT], || self.inner.changed.send(()));
     }
 
     /// Computes the projection once, stores it as the cached `visible`, and
     /// reconciles `current` against it. Every recompute, the constructor,
-    /// `with_order` and an unseen source change reach this method.
-    fn reconcile_current(&self) {
+    /// `with_order` and an unseen source change reach this method. Returns
+    /// whether `current` changed.
+    #[allow(deprecated)] // PreserveIfVisible is a deprecated alias of Clear (ADR-0443).
+    fn reconcile_current(&self) -> bool {
         replace_locked(&self.inner.source_ids, self.source_member_ids());
         let visible = self.compute_visible();
         replace_locked(&self.inner.visible, visible.clone());
-        let current_is_visible = lock(&self.inner.current)
-            .clone()
-            .is_some_and(|current| visible.iter().any(|item| same_node(item, &current)));
+        let previous = lock(&self.inner.current).clone();
+        let current_is_visible = previous
+            .as_ref()
+            .is_some_and(|current| visible.iter().any(|item| same_node(item, current)));
         if current_is_visible {
-            return;
+            return false;
         }
         let next = match *lock(&self.inner.cursor_policy) {
             FilteredCursorPolicy::Clear | FilteredCursorPolicy::PreserveIfVisible => None,
             FilteredCursorPolicy::SnapToFirst => visible.first().cloned(),
         };
+        let changed = !same_optional_node(previous.as_ref(), next.as_ref());
         replace_locked(&self.inner.current, next);
+        changed
+    }
+}
+
+impl<T: VmNode, D: Dispatcher> ReadSource for FilteredCompositeVm<T, D> {
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.inner
+            .natives
+            .track_read("FilteredCompositeVm", FILTERED_NATIVES, name)
     }
 }
 
@@ -2704,6 +3081,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         children_models: ModelFactory<M>,
         mapper: ChildModelMapper<M, T>,
     ) -> Self {
+        crate::reactive::set_class(&inner.core, "ModeledCompositeVm");
         let owner = inner.ownership.handle();
         let children: ChildrenFactory<T> = Arc::new(move || {
             let mut projected = Vec::new();
@@ -2913,6 +3291,23 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         self.inner.batch_update(action);
     }
 
+    /// Makes the children equal a snapshot, matched by key; see
+    /// [`CompositeVm::reconcile`].
+    pub fn reconcile<I, K>(
+        &self,
+        items: &[I],
+        item_key: impl Fn(&I) -> K,
+        child_key: impl Fn(&T) -> K,
+        create: impl FnMut(&I) -> VmxResult<T>,
+        update: impl FnMut(&T, &I) -> VmxResult<()>,
+    ) -> VmxResult<()>
+    where
+        K: Eq + Hash,
+    {
+        self.inner
+            .reconcile(items, item_key, child_key, create, update)
+    }
+
     /// Selects this composite through its owning selectable parent.
     pub fn select(&self) {
         self.inner.select();
@@ -3085,8 +3480,8 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
     /// # Errors
     ///
     /// [`VmxError::OwnershipCycle`] when `member` is this composite (the same
-    /// identity) or an owner above it, reached through container parents and
-    /// member owners; [`VmxError::InconsistentParent`] when `member` has a
+    /// identity) or an owner above it, reached through container parents,
+    /// hierarchy parents and member owners; [`VmxError::InconsistentParent`] when `member` has a
     /// container parent or another view model registered it (ADR-0403); the
     /// error of disposing a late member.
     pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {

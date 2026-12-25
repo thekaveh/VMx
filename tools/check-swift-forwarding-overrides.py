@@ -64,8 +64,11 @@ _PARENT_LINK = (
 _MEMBER_OWNER = (
     "member owner link; ownMember reads and writes it only on _ownershipIdentity (ADR-0403)"
 )
-_NOT_REVIEWED = (
-    "container or walk machinery; not reviewed for decorators when this check was added (#1933)"
+_SELF_ONLY = "called only on self"
+_AGGREGATE_OWNER = "called only on an aggregate's owner, which is the aggregate itself"
+_OWNERSHIP_PARENT = (
+    "called only on a child's ownership or parent link; a container links itself, "
+    "and the decorator forwards every mutator to the wrapped composite"
 )
 
 _BASE_RESERVED: dict[str, str] = {
@@ -90,13 +93,17 @@ _BASE_RESERVED: dict[str, str] = {
     "ownMemberRefusal": _MEMBER_OWNER,
     "_memberOwner": _MEMBER_OWNER,
     "_setMemberOwner": _MEMBER_OWNER,
-    "_abandonChildTransition": _NOT_REVIEWED,
-    "_commitUnlessDisposalRequested": _NOT_REVIEWED,
-    "_flipConstructedForSeal": _NOT_REVIEWED,
-    "_isDisposalRequested": _NOT_REVIEWED,
-    "_isInTransition": _NOT_REVIEWED,
-    "_transitionChildren": _NOT_REVIEWED,
-    "_transitionContainerChildren": _NOT_REVIEWED,
+    "_abandonChildTransition": _SELF_ONLY,
+    "_commitUnlessDisposalRequested": _AGGREGATE_OWNER,
+    "_flipConstructedForSeal": (
+        "called only on the container whose own construct walk seals; "
+        "the decorator forwards construct()"
+    ),
+    "_isDisposalRequested": (
+        "called only on an aggregate's owner and on _ownershipIdentity (ADR-0151)"
+    ),
+    "_transitionChildren": _SELF_ONLY,
+    "_transitionContainerChildren": _SELF_ONLY,
 }
 
 # decorator -> member -> reason. Each entry is a member the decorator leaves to
@@ -110,13 +117,20 @@ ALLOWLIST: dict[str, dict[str, str]] = {
         **_BASE_RESERVED,
         "lateChildProbeForTesting": _TEST_SEAM,
         "lateStartRecordCountForTesting": _TEST_SEAM,
-        "_exitBatch": _NOT_REVIEWED,
-        "_disposesRefusedPopulation": _NOT_REVIEWED,
-        "childDisposed": _NOT_REVIEWED,
-        "containsIdentity": _NOT_REVIEWED,
-        "detachForTransfer": _NOT_REVIEWED,
-        "ownershipOwner": _NOT_REVIEWED,
-        "ownershipOwnerParent": _NOT_REVIEWED,
+        "_exitBatch": (
+            "called only on a BatchUpdateHandle's owner; the decorator forwards "
+            "batchUpdate(), so the owner is the wrapped composite"
+        ),
+        "_disposesRefusedPopulation": _SELF_ONLY,
+        "_memberAdmittedLocked": _SELF_ONLY,
+        "_memberLeftLocked": _SELF_ONLY,
+        "_currentCommittedLocked": _SELF_ONLY,
+        "_lostKeyLocked": _SELF_ONLY,
+        "childDisposed": _OWNERSHIP_PARENT,
+        "containsIdentity": _OWNERSHIP_PARENT,
+        "detachForTransfer": _OWNERSHIP_PARENT,
+        "ownershipOwner": _OWNERSHIP_PARENT,
+        "ownershipOwnerParent": _OWNERSHIP_PARENT,
     },
 }
 

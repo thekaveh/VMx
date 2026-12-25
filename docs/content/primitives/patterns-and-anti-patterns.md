@@ -378,8 +378,7 @@ expect(mode.isActive("reconnecting")).toBe(true);
 expect(mode.activeKey).toBe("reconnecting");
 ```
 
-**Detected by:** a rule with type information on an enum field (proposed in
-#1684). No flavor ships this check yet.
+**Detected by:** review. VMx ships no analyzer rule for this shape (ADR-0438).
 
 ## 6.10.8. An Index Or Selection Flag Beside A Composite
 
@@ -420,8 +419,7 @@ expect(tabs.current).toBe(settings);
 expect(settings.isCurrent).toBe(true);
 ```
 
-**Detected by:** a syntax rule on field names (proposed in #1684). No flavor
-ships this check yet.
+**Detected by:** review. VMx ships no analyzer rule for this shape (ADR-0438).
 
 ## 6.10.9. An Own Disposed Flag
 
@@ -455,8 +453,8 @@ function isLive(vm: ComponentVMBase): boolean {
 }
 ```
 
-**Detected by:** a text search for the flag names in the inspection command
-proposed in #1685. No flavor ships this check yet.
+**Detected by:** review, or a text search for the flag names. VMx ships no
+inspection command (ADR-0439).
 
 ## 6.10.10. A Request Property Used As A Signal
 
@@ -492,8 +490,7 @@ const exportCommand = AsyncRelayCommand.builder()
   .build();
 ```
 
-**Detected by:** a syntax rule on names (proposed in #1684). No flavor ships this
-check yet.
+**Detected by:** review. VMx ships no analyzer rule for this shape (ADR-0438).
 
 ## 6.10.11. An Import From An Implementation Module
 
@@ -535,8 +532,9 @@ access control.
 from vmx import NULL_DISPATCHER, ComponentVMOf, Message, MessageHub, PropertyChangedMessage
 ```
 
-**Detected by:** an inspection of imports against the API baseline, proposed in
-#1685, and the sample check of #1677.
+**Detected by:** review, or a text search for `from vmx.` imports of modules that
+are not in the API baseline. #1677 adds a check for the VMx samples. VMx ships no
+inspection command (ADR-0439).
 
 ## 6.10.12. A Hub Created Inside A View-Model
 
@@ -592,8 +590,8 @@ class NavNodeVM extends HierarchicalVM<NavItem, NavNodeVM> {
 }
 ```
 
-**Detected by:** a syntax rule on hub construction in view-model constructors,
-proposed in #1684. Each hit needs reviewer judgment.
+**Detected by:** review; each hub construction needs a judgment. VMx ships no
+analyzer rule for this shape (ADR-0438).
 
 ## 6.10.13. Trigger A Command From Its Own Property Stream
 
@@ -683,6 +681,22 @@ try {
 } finally {
   batch.dispose();
 }
+```
+
+To keep unchanged children, reconcile by key instead (spec 06 §4.5, docs §6.9.10).
+
+<!-- checked-snippet: langs/typescript/tests/unit/compositeReconcileRecipe.test.ts#keyed-reconcile -->
+
+```typescript
+// One batch: `home` keeps its view-model and its selection, `log` is disposed.
+reconcile(tabs, models, {
+  itemKey: (model) => model.id,
+  childKey: (tab) => tab.model.id,
+  create: (model) => createTab(model),
+  update: (tab, model) => {
+    tab.model = model;
+  },
+});
 ```
 
 ## 6.10.17. A Composite With An Initial Selector And A Filtered View

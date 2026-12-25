@@ -62,6 +62,8 @@ public final class ExpandableState: Expandable, Collapsible, ExpansionTogglable 
     private var builtExpandCommand: RelayCommand?
     private var builtCollapseCommand: RelayCommand?
     private var builtToggleExpansionCommand: RelayCommand?
+    /// The native node `isExpanded` (R15.1, ReactiveObjectNodes.swift).
+    var _reactiveNatives = ReactiveObjectNatives()
 
     /// - Parameter initiallyExpanded: the starting expansion state (default
     ///   collapsed).
@@ -69,8 +71,9 @@ public final class ExpandableState: Expandable, Collapsible, ExpansionTogglable 
         self.expandedSubject = CurrentValueSubject(initiallyExpanded)
     }
 
-    /// Latest expansion state.
-    public var isExpanded: Bool { expandedSubject.value }
+    /// Latest expansion state. A native node: a read inside a frame is
+    /// tracked (R15.1).
+    public var isExpanded: Bool { _tracked("isExpanded", expandedSubject.value) }
 
     /// Emits each post-construction expansion transition (never replays the
     /// initial value — `dropFirst()` skips the behavior-subject's replay).
@@ -115,27 +118,27 @@ public final class ExpandableState: Expandable, Collapsible, ExpansionTogglable 
         return command
     }
 
-    public func canExpand() -> Bool { !expandedSubject.value }
+    public func canExpand() -> Bool { !isExpanded }
 
+    /// An expansion change is one library mutation (R5.7, R15.2): inside an
+    /// evaluation frame it traps; otherwise `isExpanded` commits before
+    /// `isExpandedChanged` delivers.
     public func expand() {
-        guard !disposed, !expandedSubject.value else { return }
-        expandedSubject.send(true)
+        ReactiveLibrary.trapping("expand()", .publication) { publishExpansion(true) }
     }
 
-    public func canCollapse() -> Bool { expandedSubject.value }
+    public func canCollapse() -> Bool { isExpanded }
 
+    /// An expansion change; see `expand()`.
     public func collapse() {
-        guard !disposed, expandedSubject.value else { return }
-        expandedSubject.send(false)
+        ReactiveLibrary.trapping("collapse()", .publication) { publishExpansion(false) }
     }
 
     public func canToggleExpansion() -> Bool { true }
 
     public func toggleExpansion() {
-        if expandedSubject.value {
-            collapse()
-        } else {
-            expand()
+        ReactiveLibrary.trapping("toggleExpansion()", .publication) {
+            publishExpansion(!expandedSubject.value)
         }
     }
 
@@ -144,23 +147,31 @@ public final class ExpandableState: Expandable, Collapsible, ExpansionTogglable 
     /// so `isExpandedChanged` and the commands' `canExecuteChanged` stay silent.
     /// After `dispose()` the call does nothing. `isExpanded` stays read-only.
     public func setExpanded(_ expanded: Bool) {
-        if expanded {
-            expand()
-        } else {
-            collapse()
-        }
+        ReactiveLibrary.trapping("setExpanded(_:)", .publication) { publishExpansion(expanded) }
     }
 
     /// Dispose the commands that were read, complete `isExpandedChanged`, and
     /// make later mutations inert. `isExpanded` retains its last reading.
-    /// Idempotent.
+    /// Idempotent. Inside an evaluation frame it traps (R5.7); the native
+    /// node is dropped (R15.1).
     public func dispose() {
-        guard !disposed else { return }
-        disposed = true
-        builtExpandCommand?.dispose()
-        builtCollapseCommand?.dispose()
-        builtToggleExpansionCommand?.dispose()
-        expandedSubject.send(completion: .finished)
+        ReactiveLibrary.trapping("dispose()", .call) {
+            guard !disposed else { return }
+            disposed = true
+            builtExpandCommand?.dispose()
+            builtCollapseCommand?.dispose()
+            builtToggleExpansionCommand?.dispose()
+            expandedSubject.send(completion: .finished)
+            _releaseNativeNodes()
+        }
+    }
+
+    /// Commits `isExpanded` and sends the new state, unless it holds already
+    /// or the helper is disposed.
+    private func publishExpansion(_ expanded: Bool) {
+        guard !disposed, expandedSubject.value != expanded else { return }
+        _commitNative(["isExpanded"])
+        expandedSubject.send(expanded)
     }
 
     // The closures hold the helper weakly, so the cached commands do not keep
@@ -170,14 +181,19 @@ public final class ExpandableState: Expandable, Collapsible, ExpansionTogglable 
         predicate: @escaping () -> Bool,
         task: @escaping () -> Void
     ) -> RelayCommand {
-        var builder = RelayCommand.builder().predicate(predicate).task(task)
+        var builder = RelayCommand.builder().predicate(predicate).task(task).untrackedPredicate()
         if !disposed {
             builder = builder.triggers(
                 isExpandedChanged.map { _ in () }.eraseToAnyPublisher()
             )
         }
         let command = builder.build()
-        if disposed { command.dispose() }
+        // The getter may run inside a computed, where `dispose()` traps (R5.7).
+        if disposed { command.disposeNow() }
         return command
     }
+}
+
+extension ExpandableState: ReactiveNamedNatives {
+    static var _reactiveNativeNames: [String: String] { ReactiveNatives.expansion }
 }

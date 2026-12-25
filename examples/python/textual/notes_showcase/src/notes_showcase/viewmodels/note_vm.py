@@ -107,10 +107,6 @@ class NoteVM(
 
     # ── Convenience accessors / proxies ────────────────────────────────────
     @property
-    def hub(self) -> MessageHubProto[Message]:
-        return self._hub
-
-    @property
     def note_id(self) -> str:
         return self.model.id
 

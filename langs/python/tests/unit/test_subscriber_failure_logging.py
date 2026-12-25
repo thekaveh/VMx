@@ -62,6 +62,13 @@ def test_derived_property_value_changed_failure_logs_channel(
     _assert_logged(caplog, "DerivedProperty.value_changed")
 
 
+def test_derived_property_values_failure_logs_channel(caplog: pytest.LogCaptureFixture) -> None:
+    dp = from_one(BehaviorSubject(0), lambda x: x * 10)
+    with caplog.at_level(logging.ERROR):
+        dp.values.subscribe(_raise_runtime)
+    _assert_logged(caplog, "DerivedProperty.values")
+
+
 def test_searchable_state_filtered_failure_logs_channel(caplog: pytest.LogCaptureFixture) -> None:
     state = SearchableState(
         items=lambda: ["apple", "banana"],

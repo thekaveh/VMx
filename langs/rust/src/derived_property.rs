@@ -6,9 +6,13 @@ use super::{
     lock, Arc, AtomicUsize, Condvar, Message, MessageHub, Mutex, Ordering, PropertyChangedMessage,
     ThreadId, ValueStream, ValueSubscription, VmxError, VmxResult,
 };
+use crate::reactive::{mutation, mutation_or, Natives, ReadSource};
 use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 use crate::{MessageStream, ReadOnlyValueStream};
+
+/// The native node of [`DerivedProperty`] (R15.1).
+const VALUE: &str = "value";
 
 #[derive(Default)]
 struct GateHolder {
@@ -107,6 +111,7 @@ pub struct DerivedProperty<T: Clone + PartialEq + Send + 'static> {
     write_back: Arc<dyn Fn(T) + Send + Sync>,
     disposed: Arc<Mutex<bool>>,
     source_subscriptions: Arc<Mutex<Vec<ValueSubscription>>>,
+    natives: Natives,
     #[cfg(test)]
     revisioned_commit_hook: Arc<Mutex<Option<RevisionedCommitHook>>>,
 }
@@ -183,6 +188,7 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
             write_back: Arc::new(|_| {}),
             disposed: Arc::new(Mutex::new(false)),
             source_subscriptions: Arc::new(Mutex::new(Vec::new())),
+            natives: Natives::default(),
             #[cfg(test)]
             revisioned_commit_hook: Arc::new(Mutex::new(None)),
         }
@@ -211,6 +217,7 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
             write_back: Arc::new(write_back),
             disposed: Arc::new(Mutex::new(false)),
             source_subscriptions: Arc::new(Mutex::new(Vec::new())),
+            natives: Natives::default(),
             #[cfg(test)]
             revisioned_commit_hook: Arc::new(Mutex::new(None)),
         }
@@ -375,6 +382,7 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
 
     /// Returns a snapshot of the current derived value.
     pub fn value(&self) -> T {
+        self.natives.track(VALUE);
         lock(&self.value).clone()
     }
 
@@ -404,6 +412,17 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
     /// publishes is the stored value. A subscriber may then receive a value
     /// equal to the last value it received.
     pub fn recompute<F>(&self, transform: F)
+    where
+        F: FnOnce(&T) -> T,
+    {
+        // R5.7, R16.7: refused inside an evaluation frame, where it changes
+        // nothing.
+        mutation_or("DerivedProperty::recompute", (), || {
+            self.recompute_now(transform);
+        });
+    }
+
+    fn recompute_now<F>(&self, transform: F)
     where
         F: FnOnce(&T) -> T,
     {
@@ -465,16 +484,19 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
     /// Publishes a committed value unless a newer commit exists, which then
     /// publishes its own value. So the last value published is the stored
     /// value, without a lock held across subscriber delivery (#751).
+    /// R15.2: `value` commits before either send delivers.
     fn publish(&self, (value, commit): (T, usize)) {
         let commits = self.commits.clone();
-        self.value_changes
-            .send_if(value, move || commits.load(Ordering::Acquire) == commit);
-        self.value_changed
-            .send(Message::PropertyChanged(PropertyChangedMessage {
-                sender_id: 0,
-                sender_name: "DerivedProperty".into(),
-                property_name: "value".into(),
-            }));
+        self.natives.publish(&[VALUE], || {
+            self.value_changes
+                .send_if(value, move || commits.load(Ordering::Acquire) == commit);
+            self.value_changed
+                .send(Message::PropertyChanged(PropertyChangedMessage {
+                    sender_id: 0,
+                    sender_name: "DerivedProperty".into(),
+                    property_name: VALUE.into(),
+                }));
+        });
     }
 
     fn revisioned_results(
@@ -531,6 +553,36 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
         self.value_changes.clone().into()
     }
 
+    /// Returns a typed stream that replays the current value to each new
+    /// subscriber and then delivers each later value (spec/15 §4.3, ADR-0450).
+    ///
+    /// It is the stream of [`value_changes`](Self::value_changes) with a
+    /// replay, so both deliver the same values in the same order, and the
+    /// `value_changes` subscribers receive each value first. A subscriber that
+    /// changes a source while it handles a value receives the new value next.
+    /// When a new subscriber changes a source more than once while it handles
+    /// the replayed value, it receives only the last of those values. A
+    /// subscription made after [`dispose`](Self::dispose) receives completion
+    /// only.
+    ///
+    /// ```
+    /// use std::sync::{Arc, Mutex};
+    /// use vmx::{DerivedProperty, ValueStream};
+    ///
+    /// let source = ValueStream::new(1);
+    /// let property = DerivedProperty::from_one(source.clone(), |v| v * 10);
+    /// let seen = Arc::new(Mutex::new(Vec::new()));
+    /// let sink = seen.clone();
+    /// let _subscription = property
+    ///     .values()
+    ///     .subscribe(move |value| sink.lock().unwrap().push(value));
+    /// source.send(2);
+    /// assert_eq!(*seen.lock().unwrap(), vec![10, 20]);
+    /// ```
+    pub fn values(&self) -> ReadOnlyValueStream<T> {
+        ReadOnlyValueStream::replaying(self.value_changes.clone())
+    }
+
     /// Reports whether `value` is accepted for write-back in the current state.
     pub fn can_set(&self, value: &T) -> bool {
         // Read the flag first: the validator runs without the lock held.
@@ -543,6 +595,11 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
     /// Returns [`VmxError::InvalidArgument`] when the property is read-only,
     /// disposed, or the configured validator rejects the candidate.
     pub fn set_value(&self, value: T) -> VmxResult<()> {
+        // R5.7, R16.7: inside an evaluation frame it returns the write error.
+        mutation("DerivedProperty::set_value", || self.write_back(value))
+    }
+
+    fn write_back(&self, value: T) -> VmxResult<()> {
         if *lock(&self.disposed) {
             return Err(VmxError::InvalidArgument(
                 "derived property is disposed".to_string(),
@@ -562,6 +619,10 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
     /// Disposal is idempotent. Subsequent recomputations are ignored and
     /// write-back requests are rejected.
     pub fn dispose(&self) {
+        mutation_or("DerivedProperty::dispose", (), || self.dispose_now());
+    }
+
+    fn dispose_now(&self) {
         let should_dispose = {
             // Set under the value lock, so a commit either finishes before
             // this returns or sees the flag (#751).
@@ -577,9 +638,19 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
         if !should_dispose {
             return;
         }
+        self.natives.release();
         lock(&self.source_subscriptions).clear();
+        // A replaying subscription made from now on gets completion only
+        // (ADR-0310), not a replay before it.
+        self.value_changes.refuse_new_subscriptions();
         self.value_changes.dispose();
         self.value_changed.dispose();
+    }
+}
+
+impl<T: Clone + PartialEq + Send + 'static> ReadSource for DerivedProperty<T> {
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        self.natives.track_read("DerivedProperty", &[VALUE], name)
     }
 }
 

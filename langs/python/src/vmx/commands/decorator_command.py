@@ -6,10 +6,13 @@ See spec/04-commands.md §Decorators and ADR-0012.
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from reactivex import Observable
 
+from vmx._reactive import native as _native
+from vmx._reactive.graph import in_frame
 from vmx.commands._disposal_signal import DisposalSignal
 from vmx.commands.protocols import Command, ReasonedCommand
 
@@ -66,6 +69,10 @@ class DecoratorCommand:
         return None if self._disposed else reason
 
     def execute(self, parameter: Any = None) -> None:
+        # Refused inside an evaluation frame, else untracked (R5.7).
+        if _native.active and in_frame():
+            _native.call("execute()", partial(DecoratorCommand.execute, self, parameter))
+            return
         if not self.can_execute(parameter):
             return
         if self._pre is not None:

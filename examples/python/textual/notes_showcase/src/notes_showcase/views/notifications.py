@@ -8,8 +8,8 @@ helper and subscribe through a tiny rebuild closure routed through the
 adapter — the widget class therefore touches no observables directly.
 
 Subscription hygiene (subscription ownership): the subscription returned
-by ``bind_property`` is collected into a ``CompositeDisposable`` and
-disposed in ``on_unmount`` so it doesn't outlive the widget.
+by ``bind_property`` is collected into a ``CompositeDisposable``.
+``BindingOwner`` disposes it at unmount so it doesn't outlive the widget.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from textual.containers import Vertical
 from textual.widgets import Static
 
 from notes_showcase.viewmodels.notifications_vm import NotificationsVM
-from notes_showcase.views.adapter import bind_property
+from notes_showcase.views.adapter import BindingOwner, bind_property
 
 
 def _summary(visible: object) -> str:
@@ -45,19 +45,15 @@ def _wire_bindings(view: NotificationsView) -> CompositeDisposable:
     )
 
 
-class NotificationsView(Vertical):
+class NotificationsView(BindingOwner, Vertical):
     """Stack of active notification rows (toast-style overlay)."""
 
     def __init__(self, vm: NotificationsVM) -> None:
         super().__init__(id="notifications")
         self._vm = vm
-        self._disposables: CompositeDisposable = CompositeDisposable()
 
     def compose(self) -> ComposeResult:
         yield Static("", id="notifications_render", classes="notification")
 
     def on_mount(self) -> None:
-        self._disposables = _wire_bindings(self)
-
-    def on_unmount(self) -> None:
-        self._disposables.dispose()
+        self.hold(_wire_bindings(self))

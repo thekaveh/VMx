@@ -150,6 +150,7 @@ module vmx
     async def execute_async(self, parameter: 'object' = None) -> 'None'
     property is_executing [get] -> bool
     def raise_can_execute_changed(self) -> 'None'
+    async def when_idle(self) -> 'None'
   class AsyncRelayCommandBuilder(object)
     def __init__(self, _task: 'Callable[[], Awaitable[None]] | None' = None, _predicate: 'Callable[[], bool] | None' = None, _triggers: 'tuple[rx.Observable[object], ...]' = <factory>, _throw_on_cancel: 'bool' = False, _blocked_reason: 'Callable[[], str | None] | None' = None) -> None
     def blocked_reason(self, callable_: 'Callable[[], str | None]') -> 'AsyncRelayCommandBuilder'
@@ -257,6 +258,24 @@ module vmx
   class ChildOrder(Enum)
     member INSERTION = 'insertion'
     member REVERSE = 'reverse'
+  class ChoiceOption(typing.Generic[~T])
+    def __init__(self, value: 'T', label: 'str', is_current: 'bool', is_enabled: 'bool', is_before_current: 'bool', is_after_current: 'bool') -> None
+    attribute is_after_current: bool
+    attribute is_before_current: bool
+    attribute is_current: bool
+    attribute is_enabled: bool
+    attribute label: str
+    attribute value: T
+  class ChoiceState(typing.Generic[~T])
+    def __init__(self, values: 'Sequence[T]', *, initial: 'T | _Unset' = <_Unset.UNSET: 'unset'>, label: 'Callable[[T], str] | None' = None, enabled: 'Callable[[T], bool] | None' = None) -> 'None'
+    def can_select(self, value: 'T') -> 'bool'
+    property current [get] -> T
+    property current_changed [get] -> Observable[T]
+    def dispose(self) -> 'None'
+    property options [get] -> tuple[ChoiceOption[T], ...]
+    def select(self, value: 'T') -> 'None'
+    property select_command [get] -> RelayCommandOf[T]
+    property values [get] -> tuple[T, ...]
   class CollectionChangedEvent(object)
     def __init__(self, action: 'str', new_items: 'tuple[object, ...]' = (), new_index: 'int' = -1, old_items: 'tuple[object, ...]' = (), old_index: 'int' = -1) -> None
     attribute action: str
@@ -524,6 +543,7 @@ module vmx
     def set_value(self, value: 'TValue') -> 'None'
     property value [get] -> TValue
     property value_changed [get] -> Observable[TValue]
+    property values [get] -> Observable[TValue]
   class DialogService(ABC)
     async def confirm(self, message: 'str', title: 'str | None' = None) -> 'bool'
     async def notify(self, message: 'str', title: 'str | None' = None, severity: 'NotificationSeverity' = <NotificationSeverity.INFO: 'info'>) -> 'None'
@@ -853,6 +873,52 @@ module vmx
   class IUpdatable(ABC, typing.Generic[~T])
     def can_update(self, item: 'T') -> 'bool'
     def update(self, item: 'T') -> 'None'
+  class KeyedCompositeVM(vmx.composites.composite_vm.CompositeVM[~VM], typing.Generic[~K, ~VM])
+    def __contains__(self, item: 'object') -> 'bool'
+    def __delitem__(self, index: 'int') -> 'None'
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
+    def __getitem__(self, index: 'int | slice') -> 'VM | list[VM]'
+    def __init__(self, name: 'str', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', *, retention: 'KeyedRetention' = <KeyedRetention.DISPOSE_INACTIVE: 'dispose_inactive'>) -> 'None'
+    def __iter__(self) -> 'Iterator[VM]'
+    def __len__(self) -> 'int'
+    def __setitem__(self, index: 'int', value: 'VM') -> 'None'
+    property active_key [get] -> K | None
+    def add(self, item: 'VM') -> 'None'
+    def append(self, item: 'VM') -> 'None'
+    def batch_update(self) -> 'BatchUpdateHandle'
+    def can_select_component(self, vm: 'VM') -> 'bool'
+    def clear(self) -> 'None'
+    def close(self, key: 'K') -> 'bool'
+    def contains_child(self, vm: '_ComponentVMBase') -> 'bool'
+    def copy_to(self, target: 'list[VM]', array_index: 'int') -> 'None'
+    property count [get] -> int
+    property current [get/set] -> VM | None
+    property current_child [get] -> object | None
+    def deselect_child(self, vm: '_ComponentVMBase') -> 'None'
+    def deselect_component(self, vm: 'VM') -> 'None'
+    def detach_for_transfer(self, vm: '_ComponentVMBase') -> '_ParentTransfer'
+    def dispose(self) -> 'None'
+    def get(self, key: 'K') -> 'VM | None'
+    def index(self, value: 'VM', start: 'int' = 0, stop: 'int | None' = None) -> 'int'
+    def index_of(self, item: 'VM') -> 'int'
+    def insert(self, index: 'int', item: 'VM') -> 'None'
+    def move(self, from_index: 'int', to_index: 'int') -> 'None'
+    property on_collection_changed [get] -> rx.Observable[CollectionChangedEvent]
+    def open(self, key: 'K', create: 'Callable[[K], VM]') -> 'VM'
+    property owner [get] -> _ComponentVMBase
+    property owner_parent [get] -> _ParentCompositeVM | None
+    def remove(self, item: 'VM') -> 'bool'
+    def remove_at(self, index: 'int') -> 'None'
+    def select_child(self, vm: '_ComponentVMBase') -> 'None'
+    def select_component(self, vm: 'VM') -> 'None'
+    def snapshot(self) -> 'tuple[VM, ...]'
+    def subscribe_membership(self, callback: 'Callable[[], None]') -> 'DisposableBase'
+    property supports_child_selection [get] -> bool
+    property type [get] -> ViewModelType
+  class KeyedRetention(str, Enum)
+    member DISPOSE_INACTIVE = 'dispose_inactive'
+    member RETAIN_ALL = 'retain_all'
   class KeyedServicedObservableCollection(vmx.collections._serviced_base._ServicedCollectionBase[~T], typing.Generic[~TKey, ~T])
     def __delitem__(self, index: 'int | slice') -> 'None'
     def __getitem__(self, index: 'int | slice') -> 'T | list[T]'
@@ -1159,6 +1225,8 @@ module vmx
     property on_collection_changed [get] -> rx.Observable[CollectionChangedEvent]
     property on_property_changed [get] -> rx.Observable[str]
     property refresh_command [get] -> AsyncRelayCommand
+    def reset(self) -> 'None'
+    def restore(self, items: 'Iterable[TVM]', next_token: 'TToken | None') -> 'None'
   class TransactionalMessageHubProto(vmx.services.message_hub.MessageHubProto[-TMessage], typing.Protocol[-TMessage])
     def batch(self) -> 'AbstractContextManager[None]'
   class TreeSelection(typing.Generic[~TVM])
@@ -1206,6 +1274,7 @@ module vmx
     def remove_at(self, index: 'int') -> 'None'
   __min_spec_version__: str
   __version__: str
+  def children_of(node: 'ComponentVMProto') -> 'Iterator[ComponentVMProto]'
   def confirm(command: 'Command', confirm_callback: 'Callable[[], Awaitable[bool]]') -> 'ConfirmationDecoratorCommand'
   def confirm_with_dialog_service(command: 'Command', dialog_service: 'DialogService', prompt: 'str') -> 'ConfirmationDecoratorCommand'
   def find(root: 'ComponentVMProto', predicate: 'Callable[[ComponentVMProto], bool]') -> 'ComponentVMProto | None'
@@ -1220,6 +1289,8 @@ module vmx
   def observe_property(source: 'TSource', property_name: 'str', getter: 'Callable[[TSource], Any] | None' = None, *, equality: 'Callable[[Any, Any], bool] | None' = None) -> 'rx.Observable[Any]'
   def precede_with(command: 'Command', other: 'Command') -> 'CompositeCommand'
   def property_value_changed_messages_for(hub: 'Any', source: 'Any', property_name: 'str') -> 'Observable[Any]'
+  def reconcile(collection: 'VmCollectionProto[VM]', items: 'Iterable[ItemT]', *, item_key: 'Callable[[ItemT], K]', child_key: 'Callable[[VM], K]', create: 'Callable[[ItemT], VM]', update: 'Callable[[VM, ItemT], None] | None' = None) -> 'None'
+  def submit_background(coroutine: 'Coroutine[Any, Any, T]') -> 'Future[T]'
   def subscribe_value(source: 'TSource', selector: 'Callable[[TSource], TValue]', callback: 'Callable[[TValue, TValue], None]', *, equality: 'Callable[[TValue, TValue], bool] | None' = None, fire_immediately: 'bool' = False) -> 'DisposableBase'
   def succeed_with(command: 'Command', other: 'Command') -> 'CompositeCommand'
   def walk(root: 'ComponentVMProto') -> 'Iterator[ComponentVMProto]'
@@ -1254,6 +1325,8 @@ module vmx.builders
   BuilderValidationError = vmx.BuilderValidationError
 
 module vmx.capabilities
+  ChoiceOption = vmx.ChoiceOption
+  ChoiceState = vmx.ChoiceState
   ExpandableState = vmx.ExpandableState
   Filterable = vmx.Filterable
   IApprovable = vmx.IApprovable
@@ -1298,6 +1371,7 @@ module vmx.collections
   ServicedObservableCollection = vmx.ServicedObservableCollection
   TokenPagedComposition = vmx.TokenPagedComposition
   VmCollectionProto = vmx.VmCollectionProto
+  reconcile = vmx.reconcile
 
 module vmx.commands
   AsyncRelayCommand = vmx.AsyncRelayCommand
@@ -1382,6 +1456,8 @@ module vmx.composites
   class CompositeVMProto(vmx.collections.protocols.SelectableVmCollectionProto[+VM_co], Protocol, typing.Generic[+VM_co])
   FilteredCompositeVM = vmx.FilteredCompositeVM
   FilteredCursorPolicy = vmx.FilteredCursorPolicy
+  KeyedCompositeVM = vmx.KeyedCompositeVM
+  KeyedRetention = vmx.KeyedRetention
   ScoredFilteredCompositeVM = vmx.ScoredFilteredCompositeVM
 
 module vmx.composites.builders
@@ -1531,6 +1607,7 @@ module vmx.services
   RxDispatcher = vmx.RxDispatcher
   TransactionalMessageHubProto = vmx.TransactionalMessageHubProto
   def null_message_hub_of(message_type: 'type[TMessage]') -> 'TransactionalMessageHubProto[TMessage]'
+  submit_background = vmx.submit_background
 
 module vmx.state
   AsyncResourceError = vmx.AsyncResourceError
@@ -1580,6 +1657,7 @@ module vmx.testing
   def record_property_changes(hub: 'MessageHubProto[Any]', *, sender: 'object | None' = None, property_name: 'str | None' = None) -> 'PropertyChangeRecorder'
 
 module vmx.tree
+  children_of = vmx.children_of
   find = vmx.find
   walk = vmx.walk
   walk_expanded = vmx.walk_expanded

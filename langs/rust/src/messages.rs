@@ -617,6 +617,12 @@ impl MessageHub {
         }
     }
 
+    /// Whether this hub applies the development drain bound. The reactive
+    /// nodes of a view-model follow its hub's switch (R19.11).
+    pub(crate) fn development_diagnostics(&self) -> bool {
+        self.inner.development_diagnostics
+    }
+
     /// Starts recording the messages this hub accepts, keeping the newest
     /// `capacity` of them.
     ///
@@ -1134,6 +1140,9 @@ impl MessageHub {
     }
 
     fn drain(&self, current: ThreadId) {
+        // R5.8: a delivery runs untracked, so an observer never records into
+        // the frame of the code that sent.
+        let _untracked = crate::reactive::untracked_delivery();
         let bounded = self.inner.development_diagnostics;
         let mut delivered = 0usize;
         let mut message_types = HashSet::new();
@@ -1470,6 +1479,18 @@ struct PropertyChangedStreamInner {
     disposed: bool,
     active_notifications: usize,
     teardown_pending: bool,
+    first_subscribe: FirstSubscribe,
+}
+
+/// The action that the first subscription to a view-model's stream runs:
+/// the activation of R4.2 (b). Only a component core sets one; a
+/// collection's stream has none.
+#[derive(Default)]
+enum FirstSubscribe {
+    #[default]
+    Unset,
+    Pending(Box<dyn FnOnce() + Send>),
+    Done,
 }
 
 impl PropertyChangedStream {
@@ -1485,10 +1506,45 @@ impl PropertyChangedStream {
         inner.next_subscription_id += 1;
         let id = inner.next_subscription_id;
         inner.subscribers.insert(id, Arc::new(handler));
-        PropertyChangedSubscription {
+        self.admitted(inner, id)
+    }
+
+    /// The subscription `id` that `inner` just admitted. The first one runs
+    /// the first-subscribe action, after the lock is released (R4.2 b).
+    fn admitted(
+        &self,
+        mut inner: MutexGuard<'_, PropertyChangedStreamInner>,
+        id: usize,
+    ) -> PropertyChangedSubscription {
+        let first = std::mem::replace(&mut inner.first_subscribe, FirstSubscribe::Done);
+        drop(inner);
+        let subscription = PropertyChangedSubscription {
             id,
             stream: Arc::downgrade(&self.inner),
+        };
+        if let FirstSubscribe::Pending(action) = first {
+            action();
         }
+        subscription
+    }
+
+    /// Sets the action that the first subscription runs, once and with no
+    /// lock held (R4.2 b). It does nothing once an action is set or the
+    /// stream has had a subscription.
+    pub(crate) fn on_first_subscribe(&self, action: impl FnOnce() + Send + 'static) {
+        let mut inner = lock(&self.inner);
+        if matches!(inner.first_subscribe, FirstSubscribe::Unset) {
+            inner.first_subscribe = FirstSubscribe::Pending(Box::new(action));
+        }
+    }
+
+    /// Whether a first-subscribe action is waiting (tests only).
+    #[cfg(test)]
+    pub(crate) fn has_first_subscribe(&self) -> bool {
+        matches!(
+            lock(&self.inner).first_subscribe,
+            FirstSubscribe::Pending(_)
+        )
     }
 
     /// Returns the number of live change handlers on this stream, so a test
@@ -1522,6 +1578,28 @@ impl PropertyChangedStream {
         let id = inner.next_subscription_id;
         inner.subscribers.insert(id, Arc::new(handler));
         inner.completion_subscribers.insert(id, completion);
+        self.admitted(inner, id)
+    }
+
+    /// Registers only `completion`, which runs when the stream completes, or
+    /// at once when it completed already. It is no subscription to the names,
+    /// so it never runs the first-subscribe action (R4.2 b): the release of a
+    /// view-model's announcement nodes uses it (R15.3).
+    pub(crate) fn on_complete(
+        &self,
+        completion: impl Fn() + Send + Sync + 'static,
+    ) -> PropertyChangedSubscription {
+        let mut inner = lock(&self.inner);
+        if inner.disposed {
+            drop(inner);
+            completion();
+            return PropertyChangedSubscription::noop();
+        }
+        inner.next_subscription_id += 1;
+        let id = inner.next_subscription_id;
+        inner
+            .completion_subscribers
+            .insert(id, Arc::new(completion));
         PropertyChangedSubscription {
             id,
             stream: Arc::downgrade(&self.inner),

@@ -391,6 +391,54 @@ final class FormFailureAtomicUpdateTests: XCTestCase {
             log.notices, expectedNotices(later, "errorsChanged", "PropertyChanged(model)"))
     }
 
+    /// A reset called from a validator of another update commits at once. Its notifications
+    /// join the outer update's queue, and the interrupted assignment commits nothing
+    /// (spec/20 §5.6 rule 6).
+    func testNestedResetFromAValidatorWinsOverTheOuterAssignment() {
+        let hub = MessageHub()
+        var form: FormVM<String>!
+        var log: AtomicNotificationLog!
+        var reenter = true
+        form = FormVM(
+            initial: "a",
+            persister: { _ in },
+            hub: hub,
+            strict: true,
+            validators: [
+                "name": { candidate in
+                    if candidate == "x", reenter, let form {
+                        reenter = false
+                        form.reset("y")
+                        log.record("nested reset returned", form)
+                    }
+                    return candidate.isEmpty ? "required" : nil
+                }
+            ]
+        )
+        form.setModel("dirty")
+        log = AtomicNotificationLog(form, hub: hub)
+
+        form.setModel("x")
+
+        let reset = AtomicFormState(
+            model: "y", snapshot: "y", errors: [:],
+            isDirty: false, isValid: true, canExecute: false
+        )
+        XCTAssertFalse(reenter, "the validator reset the form")
+        XCTAssertEqual(
+            AtomicFormState(form), reset, "the nested reset is the newest committed state")
+        XCTAssertEqual(
+            log.notices,
+            expectedNotices(
+                reset,
+                "nested reset returned",
+                "canExecuteChanged",
+                "PropertyChanged(model)"
+            ),
+            "the reset publishes once, after it returns, and the outer call publishes nothing"
+        )
+    }
+
     /// FORM-037 — an assignment nested in deny's preparation wins over the revert, which
     /// commits and publishes nothing.
     func testForm037_nestedAssignmentDuringDenyPreparationWins() {

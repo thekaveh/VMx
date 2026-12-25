@@ -2,9 +2,10 @@ import { Observable, Subject } from "rxjs";
 import type { Subscription } from "rxjs";
 import type { IMessageHub } from "../services/messageHub.js";
 import { CollectionChangedMessage } from "../messages/collectionChanged.js";
-import type { ObservableMembershipSource } from "./observableMembership.js";
+import { MEMBERSHIP, type ObservableMembershipSource } from "./observableMembership.js";
 import { emittedIndex, indexOutOfRange } from "./emittedIndex.js";
 import { resolveSpliceStart } from "./spliceStart.js";
+import { copyItems, nativeTracking, operate } from "../reactive/nativeSwitch.js";
 
 export { CollectionChangedMessage };
 
@@ -39,20 +40,24 @@ export class ServicedObservableCollection<T>
   }
 
   get length(): number {
+    nativeTracking?.track(this, "length");
     return this.#items.length;
   }
 
   /** Return the item at *index*. */
   at(index: number): T | undefined {
+    nativeTracking?.track(this, "length");
     return this.#items.at(index);
   }
 
   /** Return a shallow copy of the backing array. */
   toArray(): T[] {
+    nativeTracking?.track(this, "length");
     return [...this.#items];
   }
 
   [Symbol.iterator](): IterableIterator<T> {
+    nativeTracking?.track(this, "length");
     return this.#items[Symbol.iterator]();
   }
 
@@ -65,9 +70,11 @@ export class ServicedObservableCollection<T>
   }
 
   // ── Mutations ───────────────────────────────────────────────────────────
+  // While native tracking is on, a mutation inside an evaluation frame throws before it changes anything (R5.7).
 
   /** Append *item* to the end. */
   push(item: T): void {
+    nativeTracking?.refuse("push()");
     const index = this.#items.length;
     this.#items.push(item);
     this.#emit(CollectionChangedMessage.forAdd(this, item, index));
@@ -75,6 +82,7 @@ export class ServicedObservableCollection<T>
 
   /** Remove and return the last item, or undefined if empty. */
   pop(): T | undefined {
+    nativeTracking?.refuse("pop()");
     if (this.#items.length === 0) return undefined;
     const index = this.#items.length - 1;
     const item = this.#items[index] as T;
@@ -85,6 +93,7 @@ export class ServicedObservableCollection<T>
 
   /** Remove the first indexOf match for *item*. */
   remove(item: T): boolean {
+    nativeTracking?.refuse("remove()");
     const index = this.#items.indexOf(item);
     if (index === -1) return false;
     this.removeAt(index);
@@ -93,6 +102,7 @@ export class ServicedObservableCollection<T>
 
   /** Remove the item at *index*. */
   removeAt(index: number): void {
+    nativeTracking?.refuse("removeAt()");
     index = this.#validateIndex(index);
     const item = this.#items[index] as T;
     this.#items.splice(index, 1);
@@ -105,6 +115,7 @@ export class ServicedObservableCollection<T>
    * For single-item operations (no inserts, count=1) emits a Remove.
   */
   splice(start: number, deleteCount?: number, ...newItems: T[]): T[] {
+    nativeTracking?.refuse("splice()");
     const lengthBeforeSplice = this.#items.length;
     const deleteCountProvided = arguments.length >= 2;
     const removed = deleteCountProvided
@@ -132,6 +143,7 @@ export class ServicedObservableCollection<T>
 
   /** Replace the item at *index*, emitting even when the value is identical. */
   replace(index: number, newItem: T): void {
+    nativeTracking?.refuse("replace()");
     index = this.#validateIndex(index);
     const oldItem = this.#items[index] as T;
     this.#items[index] = newItem;
@@ -147,7 +159,8 @@ export class ServicedObservableCollection<T>
 
   /** Replace the complete contents from a snapshot of *items*. */
   replaceAll(items: Iterable<T>): void {
-    const snapshot = [...items];
+    nativeTracking?.refuse("replaceAll()");
+    const snapshot = copyItems(items);
     if (this.#items.length === 0 && snapshot.length === 0) return;
     this.#items = snapshot;
     this.#emit(CollectionChangedMessage.forReset(this));
@@ -155,6 +168,7 @@ export class ServicedObservableCollection<T>
 
   /** Move an item using pre-move source and destination indices. */
   move(fromIndex: number, toIndex: number): void {
+    nativeTracking?.refuse("move()");
     fromIndex = this.#validateIndex(fromIndex);
     toIndex = this.#validateIndex(toIndex);
     if (fromIndex === toIndex) return;
@@ -169,6 +183,7 @@ export class ServicedObservableCollection<T>
 
   /** Remove all items. */
   clear(): void {
+    nativeTracking?.refuse("clear()");
     if (this.#items.length === 0) return;
     this.#items.length = 0;
     this.#emit(CollectionChangedMessage.forReset(this));
@@ -177,10 +192,21 @@ export class ServicedObservableCollection<T>
   // ── Internal ────────────────────────────────────────────────────────────
 
   #emit(msg: CollectionChangedMessage<T>): void {
+    operate(null, this, Self.#publish, msg);
+  }
+
+  static #publish<V>(
+    this: void,
+    collection: ServicedObservableCollection<V>,
+    msg: CollectionChangedMessage<V>,
+  ): void {
+    // R15.2: the native node commits before the delivery.
+    nativeTracking?.commit(collection, MEMBERSHIP);
     // 1. Notify local subscribers.
-    this.#subject.next(msg);
-    // 2. Publish to hub (when present).
-    this.#hub?.send(msg);
+    collection.#subject.next(msg);
+    // 2. Publish to hub (when present), after the producer flush (R9.8).
+    nativeTracking?.flush(collection);
+    collection.#hub?.send(msg);
   }
 
   /** Rejects an index outside the items; returns it with -0 as +0 (#769). */
@@ -195,3 +221,6 @@ export class ServicedObservableCollection<T>
     return emittedIndex(index);
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof ServicedObservableCollection = ServicedObservableCollection;

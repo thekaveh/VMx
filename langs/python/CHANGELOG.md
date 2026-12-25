@@ -18,6 +18,14 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- `children_of(node)` (in `vmx.tree` and `vmx`) yields the children that `walk`, `find` and `walk_expanded` visit below one node, in walk order. The walks read children only through it, so a custom tree view or parent map needs no copy of the child rule (spec/13 §2.1, ADR-0464, #1653, `UTIL-007`).
+
+- `DerivedProperty` gains `values`, a stream that replays the current value to each new subscriber and then delivers each later value, the first one included. Each value arrives after its `value_changed` emission, in the order in which the property stored it, also when a subscriber changes a source during a delivery. The stream completes on `dispose()`, and a later subscriber receives completion only (spec/15 §4.3, ADR-0450, #364). Failures of its subscribers are logged on the channel `DerivedProperty.values`. `DPROP-018` to `DPROP-020` conformance tests cover it.
+
+- `TokenPagedComposition.restore(items, next_token)` installs saved items and their token without a fetch, and `reset()` returns to the never-loaded state. Both supersede a load or refresh in flight and publish the steps of a replacing refresh, and neither changes a disposed pager. With `cleanup_item`, the pager owns the restored items (spec/21 §6.2, ADR-0454, `COL-099`..`COL-101`, #1624).
+
+- `vmx.submit_background(coroutine)` (also in `vmx.services`) schedules a coroutine on the VMx shared background loop, the daemon thread `vmx-asyncio-runner`, and returns a `concurrent.futures.Future` (ADR-0429, #574). The loop's lifetime does not change.
+
 Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
 
 Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
@@ -99,6 +107,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 - `FORM-009` conformance test for the awaited approve of a clean strict form (ADR-0291, #1803).
 
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
+
+- `HIER-053` and `ARES-022` conformance tests: a `HierarchicalVM` node and an `AsyncResourceVM` report `ViewModelType.COMPONENT` (ADR-0465, #1654). No source change: Python already reported it.
 
 - `ARES-021` conformance test: a `reset()` whose cleanup callback starts a load publishes one `state` change, the load's own (ADR-0410, #2747). No source change: Python already published only while the reset was the latest change.
 
@@ -262,6 +272,14 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - `value_or(fallback)` on each async resource state class returns the carried value or the fallback (spec/23 §2, ADR-0362, `ARES-020`, #378).
 
+- `ChoiceState(values, initial=..., label=..., enabled=...)` holds one value among a fixed list, for a segmented control or a group of option cards. `select(value)` changes `current` and emits it on `current_changed`, `select_command` selects its parameter, and `options` gives one `ChoiceOption` for each value, with its label, its state and its place beside the current value. An `enabled` function can block values. The helper publishes nothing on a hub; its owner forwards `current_changed`. `CHOICE-001` to `CHOICE-005` cover it (spec/14 §5, ADR-0449, #2181).
+
+- `reconcile(collection, items, item_key=..., child_key=..., create=..., update=...)` makes the children of a `CompositeVM` or a `GroupVM` equal a snapshot of items, matched by key: it removes the children without an item, moves and updates the known ones, and creates the new ones. One batch covers all changes, so the collection publishes one `reset`, or nothing when its members and their order stay. A kept child keeps its instance and `current`. Each removed child is destructed when it is Constructed, and then disposed, after the `reset`. Duplicate keys, a disposed collection and a nested reconcile are refused before any change. `COMP-067` to `COMP-069` cover it (spec/06 §4.5, ADR-0451, #578).
+
+- `KeyedCompositeVM[K, VM]` is a composite that opens one child per key: a tab, a mode or a selected kind. `open(key, create)` selects the child of a key, or creates, adds, constructs and selects a new one. With the default `KeyedRetention.DISPOSE_INACTIVE`, the previous child is then removed, destructed when it is Constructed, and disposed; `RETAIN_ALL` keeps it. A failed create or construct keeps the previous child. `get(key)` and `active_key` read the keys, and `close(key)` ends a child. A child that leaves in another way loses its key and is not disposed. A reconstruct selects the active key again. `KEYED-001` to `KEYED-005` cover it (spec/06 §10, ADR-0452, #618).
+
+- `AsyncRelayCommand.when_idle()` waits until the run in flight has settled: its body has ended, `is_executing` is False and the completion `can_execute_changed` was sent. It replaces a poll of `is_executing` before a restart or a disposal: call `cancel()`, await `when_idle()`, then `dispose()`. It never raises a failure of the run, returns at once on an idle or disposed idle command, and can be awaited on any event loop (spec/04 §10.7, ADR-0468, `CMD-029`, `CMD-030`, #1617).
+
 ### Changed
 
 - **BREAKING:** the tree walks read `components()` only from VMx aggregates; define `__iter__` to list a view-model's children (ADR-0402, #1612). Before, `walk`, `walk_expanded` and `find` also read a `components()` method from any view-model without `__iter__`; such a view-model that is not an aggregate is now a leaf (spec/13 §2).
@@ -391,10 +409,14 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - `AsyncRelayCommand` documents that it ignores a passed parameter (ADR-0416, #1595).
 
+- Document that an empty `FileFilter` extension list means no restriction
+  (ADR-0444).
+
 ### Deprecated
 
 - `from_many` is deprecated; use `from_sources` (ADR-0327, #1586). It warns with `DeprecationWarning` and is removed in the major release after the one that ships this marker.
 - View-model constructors take the builder's option names: `model`, `children`, `current`, `child_model_to_child_view_model` and `component_1` to `component_6` (ADR-0325, #1593). The old keywords `initial_model`, `children_factory`, `current_selector`, `child_model_to_child_vm` and `factory1` to `factory6` still work and raise `DeprecationWarning`; the major release after the one that ships this warning removes them.
+- `FilteredCursorPolicy.PRESERVE_IF_VISIBLE` is deprecated: it behaves exactly like `CLEAR`, so use `CLEAR`. A filtered or scored view that takes it warns with `DeprecationWarning`. `COMP-033` now covers all three policies (ADR-0443, #1764).
 
 ### Fixed
 
@@ -1176,6 +1198,8 @@ A fixed aggregate slot refuses a view-model that another view-model registered w
 - `FilteredCompositeVM` delivers its `Reset` and then `on_changed` to every subscriber when one raises, and raises the first failure after both steps. Before, one raising `Reset` subscriber skipped the later ones and `on_changed`, also when a source mutation caused the recompute (spec/06 §9, #2784).
 
 - A `CompositeVM` or `GroupVM` batch `Reset` that waited for a membership transaction, and failed after the operation that ended the transaction failed, is now logged at level `ERROR` on the `CompositeVM.collection_changed` or `GroupVM.collection_changed` channel. The operation's own error is still the one raised. Before, the `Reset` failure was dropped (spec 06 §4.1, spec 07 §5, ADR-0408, `COMP-066`, `GRP-019`, #2592).
+
+- `attach_many` rejects a repeated incoming instance once when a key selector fails while the existing tree is indexed. Before, each copy of the instance got a `SELECTOR_FAILED` rejection; the classify phase already rejected it once (`HIER-029`, ADR-0281 rule 2, #2983).
 
 ## [3.29.0] — unreleased source version
 

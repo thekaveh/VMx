@@ -1795,4 +1795,12 @@ public sealed class AsyncResourceVMConformanceTests
         foreach (var (state, expected) in cases)
             state.ValueOr("fallback").Should().Be(expected);
     }
+
+    [Fact, Trait("Conformance", "ARES-022")]
+    public void ARES_022_Reports_The_Component_Type()
+    {
+        using var vm = Create(new TestHub(), _ => Task.FromResult(1));
+
+        vm.Type.Should().Be(ViewModelType.Component);
+    }
 }

@@ -12,7 +12,7 @@ import XCTest
 
 @testable import VMx
 
-final class FluentCommandTests: XCTestCase {
+class FluentCommandTests: XCTestCase {
 
     // MARK: - Helpers
 

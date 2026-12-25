@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
+using VMx.Reactive;
 
 namespace VMx.Collections;
 
@@ -88,7 +89,8 @@ public sealed class ItemReplacedEventArgs<T> : EventArgs
 public sealed class ObservableList<T> :
     IReadOnlyList<T>,
     INotifyCollectionChanged,
-    INotifyPropertyChanged
+    INotifyPropertyChanged,
+    INativeNodeSource
 {
     private readonly List<T> _items = [];
     private int _batchDepth;
@@ -118,63 +120,92 @@ public sealed class ObservableList<T> :
     public event PropertyChangedEventHandler? PropertyChanged;
 
     // ── IReadOnlyList<T> ──────────────────────────────────────────────────────
+    // The contents are one native node of registered reactive state (R15.1):
+    // Count, the indexer and enumeration read it.
+
+    private List<T> TrackedItems
+    {
+        get
+        {
+            if (ReactiveGraph.NativeTracking) NativeNodes.Track(this, nameof(Count));
+            return _items;
+        }
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        if (name is not nameof(Count)) return false;
+        _ = TrackedItems;
+        return true;
+    }
 
     /// <inheritdoc/>
-    public int Count => _items.Count;
+    public int Count => TrackedItems.Count;
 
     /// <inheritdoc/>
-    public T this[int index] => _items[index];
+    public T this[int index] => TrackedItems[index];
 
     /// <inheritdoc/>
-    public IEnumerator<T> GetEnumerator() => _items.GetEnumerator();
+    public IEnumerator<T> GetEnumerator() => TrackedItems.GetEnumerator();
 
-    IEnumerator IEnumerable.GetEnumerator() => _items.GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => TrackedItems.GetEnumerator();
 
     // ── Mutations ─────────────────────────────────────────────────────────────
 
+    // Each mutation is one library operation: it is refused inside an
+    // evaluation frame (R5.7), and it settles once, after its own events
+    // (R15.2). The commits inside an open batch settle when the batch closes.
+    private void Mutate<TState>(string operation, TState state, Action<ObservableList<T>, TState> body)
+        => ReactiveGraph.LibraryOperation(operation, MutationKind, (Self: this, State: state, Body: body),
+            static s => s.Body(s.Self, s.State));
+
+    private LibraryOperationKind MutationKind
+        => _batchDepth > 0 ? LibraryOperationKind.Batched : LibraryOperationKind.Publication;
+
     /// <summary>Append <paramref name="item"/> to the end of the list.</summary>
-    public void Add(T item)
+    public void Add(T item) => Mutate("Add()", item, static (self, added) =>
     {
-        int index = _items.Count;
-        _items.Add(item);
-        OnAdded(item, index);
-    }
+        int index = self._items.Count;
+        self._items.Add(added);
+        self.OnAdded(added, index);
+    });
 
     /// <summary>Insert <paramref name="item"/> at <paramref name="index"/>.</summary>
-    public void Insert(int index, T item)
+    public void Insert(int index, T item) => Mutate("Insert()", (Index: index, Item: item), static (self, s) =>
     {
-        _items.Insert(index, item);
-        OnAdded(item, index);
-    }
+        self._items.Insert(s.Index, s.Item);
+        self.OnAdded(s.Item, s.Index);
+    });
 
     /// <summary>
     /// Remove the first occurrence of <paramref name="item"/>.
     /// Returns <see langword="true"/> if found and removed.
     /// </summary>
     public bool Remove(T item)
-    {
-        int idx = _items.IndexOf(item);
-        if (idx < 0) return false;
-        _items.RemoveAt(idx);
-        OnRemoved(item, idx);
-        return true;
-    }
+        => ReactiveGraph.LibraryOperation("Remove()", MutationKind, (Self: this, Item: item), static s =>
+        {
+            int idx = s.Self._items.IndexOf(s.Item);
+            if (idx < 0) return false;
+            s.Self._items.RemoveAt(idx);
+            s.Self.OnRemoved(s.Item, idx);
+            return true;
+        });
 
     /// <summary>Remove the item at <paramref name="index"/>.</summary>
-    public void RemoveAt(int index)
+    public void RemoveAt(int index) => Mutate("RemoveAt()", index, static (self, at) =>
     {
-        T item = _items[index];
-        _items.RemoveAt(index);
-        OnRemoved(item, index);
-    }
+        T item = self._items[at];
+        self._items.RemoveAt(at);
+        self.OnRemoved(item, at);
+    });
 
     /// <summary>Replace the item at <paramref name="index"/> with <paramref name="newItem"/>.</summary>
-    public void Replace(int index, T newItem)
+    public void Replace(int index, T newItem) => Mutate("Replace()", (Index: index, Item: newItem), static (self, s) =>
     {
-        T oldItem = _items[index];
-        _items[index] = newItem;
-        OnReplaced(newItem, oldItem, index);
-    }
+        T oldItem = self._items[s.Index];
+        self._items[s.Index] = s.Item;
+        self.OnReplaced(s.Item, oldItem, s.Index);
+    });
 
     /// <summary>
     /// Replace the complete contents with a snapshot of <paramref name="items"/>.
@@ -184,27 +215,30 @@ public sealed class ObservableList<T> :
     public void ReplaceAll(IEnumerable<T> items)
     {
         ThrowHelper.ThrowIfNull(items, nameof(items));
-        var snapshot = new List<T>(items);
-        int oldCount = _items.Count;
-        if (oldCount == 0 && snapshot.Count == 0) return;
+        Mutate("ReplaceAll()", items, static (self, replacement) =>
+        {
+            var snapshot = new List<T>(replacement);
+            int oldCount = self._items.Count;
+            if (oldCount == 0 && snapshot.Count == 0) return;
 
-        _items.Clear();
-        _items.AddRange(snapshot);
-        OnReset(countChanged: oldCount != snapshot.Count);
+            self._items.Clear();
+            self._items.AddRange(snapshot);
+            self.OnReset(countChanged: oldCount != snapshot.Count);
+        });
     }
 
     /// <summary>Remove all items and emit <see cref="Reset"/> (and <c>Count</c> when it changed).</summary>
-    public void Clear()
+    public void Clear() => Mutate("Clear()", 0, static (self, _) =>
     {
-        bool countChanged = _items.Count > 0;
-        _items.Clear();
+        bool countChanged = self._items.Count > 0;
+        self._items.Clear();
         // Clearing an empty list is a no-op: emit neither Reset nor Count
         // (ADR-0037 §2.2, mirroring the empty-batch precedent).
         // spec/21 §3.3: PropertyChanged("Count") fires after every mutation
         // that changes Count. Inside a batch the batch-exit path emits it.
         if (countChanged)
-            OnReset(countChanged: true);
-    }
+            self.OnReset(countChanged: true);
+    });
 
     // ── Batch update ──────────────────────────────────────────────────────────
 
@@ -213,7 +247,12 @@ public sealed class ObservableList<T> :
     /// returned token is disposed. On dispose of the outermost scope (ref-counted),
     /// a single <see cref="Reset"/> fires if any mutations occurred.
     /// </summary>
-    public IDisposable BatchUpdate() => new BatchToken(this);
+    public IDisposable BatchUpdate()
+    {
+        // R5.7: opening a batch is a library operation; closing it is not refused.
+        ReactiveGraph.RefuseInFrame("BatchUpdate()");
+        return new BatchToken(this);
+    }
 
     private sealed class BatchToken : IDisposable
     {
@@ -238,12 +277,26 @@ public sealed class ObservableList<T> :
                 int finalCount = _owner._items.Count;
                 _owner._mutatedInBatch = false;
                 // Emit Count notification only if count actually changed (spec §3.3).
-                _owner.RaiseReset(countChanged: finalCount != _owner._countAtBatchStart);
+                // R15.2: one publication, which settles the commits of the batch after it.
+                ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Publication,
+                    (Owner: _owner, CountChanged: finalCount != _owner._countAtBatchStart),
+                    static s => s.Owner.RaiseReset(s.CountChanged));
             }
         }
     }
 
     // ── Internal helpers ──────────────────────────────────────────────────────
+
+    // R15.2: commits the native node of a stored change before its first event,
+    // also inside a batch, so that a read there is fresh. Returns true when an
+    // open batch defers the events to its exit.
+    private bool CommitOrDefer()
+    {
+        if (ReactiveGraph.NativeTracking) NativeNodes.Commit(this, nameof(Count));
+        if (_batchDepth == 0) return false;
+        _mutatedInBatch = true;
+        return true;
+    }
 
     // Each step runs every handler of its event, even when one throws. A
     // failure skips neither CollectionChanged nor the Count notification of the
@@ -251,7 +304,7 @@ public sealed class ObservableList<T> :
     // (spec/21 §3.3).
     private void OnAdded(T item, int index)
     {
-        if (_batchDepth > 0) { _mutatedInBatch = true; return; }
+        if (CommitOrDefer()) return;
 
         ExceptionDispatchInfo? firstFailure =
             FanOut.Raise(ItemAdded, handler => handler(this, new ItemAddedEventArgs<T>(item, index)));
@@ -264,7 +317,7 @@ public sealed class ObservableList<T> :
 
     private void OnRemoved(T item, int index)
     {
-        if (_batchDepth > 0) { _mutatedInBatch = true; return; }
+        if (CommitOrDefer()) return;
 
         ExceptionDispatchInfo? firstFailure =
             FanOut.Raise(ItemRemoved, handler => handler(this, new ItemRemovedEventArgs<T>(item, index)));
@@ -277,7 +330,7 @@ public sealed class ObservableList<T> :
 
     private void OnReplaced(T newItem, T oldItem, int index)
     {
-        if (_batchDepth > 0) { _mutatedInBatch = true; return; }
+        if (CommitOrDefer()) return;
 
         ExceptionDispatchInfo? firstFailure = FanOut.Raise(
             ItemReplaced,
@@ -292,8 +345,7 @@ public sealed class ObservableList<T> :
 
     private void OnReset(bool countChanged)
     {
-        if (_batchDepth > 0) { _mutatedInBatch = true; return; }
-        RaiseReset(countChanged);
+        if (!CommitOrDefer()) RaiseReset(countChanged);
     }
 
     private void RaiseReset(bool countChanged)

@@ -2,6 +2,8 @@ import { Observable, Subject } from "rxjs";
 
 import { type CollectionChangedEvent, makeCollectionChangedEvent } from "./collectionChangedEvent.js";
 import { emittedIndex, indexOutOfRange } from "./emittedIndex.js";
+import { MEMBERSHIP } from "./observableMembership.js";
+import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
 
 // ── Payload shapes ────────────────────────────────────────────────────────────
 
@@ -104,25 +106,31 @@ export class ObservableList<T> {
   // ── Length ───────────────────────────────────────────────────────────────────
 
   get length(): number {
+    nativeTracking?.track(this, "length");
     return this.#items.length;
   }
 
   at(index: number): T | undefined {
+    nativeTracking?.track(this, "length");
     return this.#items.at(index);
   }
 
   toArray(): T[] {
+    nativeTracking?.track(this, "length");
     return [...this.#items];
   }
 
   [Symbol.iterator](): IterableIterator<T> {
+    nativeTracking?.track(this, "length");
     return this.#items[Symbol.iterator]();
   }
 
   // ── Mutations ────────────────────────────────────────────────────────────────
+  // While native tracking is on, a mutation inside an evaluation frame throws before it changes anything (R5.7).
 
   /** Append an item to the end of the list. */
   push(item: T): void {
+    nativeTracking?.refuse("push()");
     const index = this.#items.length;
     this.#items.push(item);
     this.#onAdded(item, index);
@@ -134,6 +142,7 @@ export class ObservableList<T> {
    * silently normalize/clamp while the emitted payload carried the raw index.
    */
   insert(index: number, item: T): void {
+    nativeTracking?.refuse("insert()");
     index = this.#integralIndex(index);
     if (index < 0 || index > this.#items.length) {
       throw indexOutOfRange(index);
@@ -144,6 +153,7 @@ export class ObservableList<T> {
 
   /** Remove and return the last item, or undefined if empty. */
   pop(): T | undefined {
+    nativeTracking?.refuse("pop()");
     if (this.#items.length === 0) return undefined;
     const index = this.#items.length - 1;
     const item = this.#itemAt(index);
@@ -157,6 +167,7 @@ export class ObservableList<T> {
    * Throws RangeError if index is out of range.
    */
   removeAt(index: number): void {
+    nativeTracking?.refuse("removeAt()");
     index = this.#integralIndex(index);
     if (index < 0 || index >= this.#items.length) {
       throw indexOutOfRange(index);
@@ -171,6 +182,7 @@ export class ObservableList<T> {
    * Returns true if the item was found and removed, false otherwise.
    */
   remove(item: T): boolean {
+    nativeTracking?.refuse("remove()");
     const index = this.#items.indexOf(item);
     if (index === -1) return false;
     this.#items.splice(index, 1);
@@ -183,6 +195,7 @@ export class ObservableList<T> {
    * Throws RangeError if index is out of range.
    */
   replace(index: number, newItem: T): void {
+    nativeTracking?.refuse("replace()");
     index = this.#integralIndex(index);
     if (index < 0 || index >= this.#items.length) {
       throw indexOutOfRange(index);
@@ -198,29 +211,30 @@ export class ObservableList<T> {
    * followed by "Count" only when the cardinality changed.
    */
   replaceAll(items: Iterable<T>): void {
+    operate("replaceAll()", this, Self.#replaceAll, items);
+  }
+
+  static #replaceAll<V>(this: void, list: ObservableList<V>, items: Iterable<V>): void {
     const snapshot = [...items];
-    const oldCount = this.#items.length;
+    const oldCount = list.#items.length;
     if (oldCount === 0 && snapshot.length === 0) return;
 
-    this.#items = snapshot;
-    this.#onReset();
-    if (oldCount !== snapshot.length && this.#batchDepth === 0) {
-      this.#propertyChanged.next("Count");
-    }
+    list.#items = snapshot;
+    if (list.#markedInBatch()) return;
+    nativeTracking?.commit(list, MEMBERSHIP);
+    list.#emitReset();
+    // Compared after the deliveries: the snapshot is the live array, which an observer can change.
+    if (oldCount !== snapshot.length) list.#propertyChanged.next("Count");
   }
 
   /** Remove all items and emit reset (and "Count" when it changed). */
   clear(): void {
-    const countChanged = this.#items.length > 0;
-    this.#items.length = 0;
+    nativeTracking?.refuse("clear()");
     // Clearing an empty list is a no-op: emit neither Reset nor Count
     // (ADR-0037 §2.2, mirroring the empty-batch precedent).
-    if (countChanged) this.#onReset();
-    // spec/21 §3.3: PropertyChanged("Count") fires after every mutation
-    // that changes Count. Inside a batch the batch-exit path emits it.
-    if (countChanged && this.#batchDepth === 0) {
-      this.#propertyChanged.next("Count");
-    }
+    if (this.#items.length === 0) return;
+    this.#items.length = 0;
+    if (!this.#markedInBatch()) this.#publish(this.#reset, undefined, true);
   }
 
   // ── Batch ────────────────────────────────────────────────────────────────────
@@ -232,24 +246,32 @@ export class ObservableList<T> {
    * also fires (spec §3.3).
    */
   withBatch(callback: () => void): void {
-    if (this.#batchDepth === 0) {
-      this.#countAtBatchStart = this.#items.length;
+    // One write (R15.2). The writes of the callback, which is user code, deliver as they happen.
+    operate("withBatch()", this, Self.#withBatch, callback, "mutation");
+  }
+
+  static #withBatch<V>(this: void, list: ObservableList<V>, callback: () => void): void {
+    if (list.#batchDepth === 0) {
+      list.#countAtBatchStart = list.#items.length;
     }
-    this.#batchDepth++;
+    list.#batchDepth++;
     try {
       callback();
     } finally {
-      this.#batchDepth--;
-      if (this.#batchDepth === 0 && this.#mutatedInBatch) {
-        const finalCount = this.#items.length;
-        this.#mutatedInBatch = false;
-        this.#reset.next();
-        this.#collectionChanged.next(makeCollectionChangedEvent("reset"));
-        // Emit Count notification only if count actually changed (spec §3.3).
-        if (finalCount !== this.#countAtBatchStart) {
-          this.#propertyChanged.next("Count");
-        }
+      list.#batchDepth--;
+      if (list.#batchDepth === 0 && list.#mutatedInBatch) {
+        const finalCount = list.#items.length;
+        list.#mutatedInBatch = false;
+        operate(null, list, Self.#emitBatch, finalCount);
       }
+    }
+  }
+
+  static #emitBatch<V>(this: void, list: ObservableList<V>, finalCount: number): void {
+    list.#emitReset();
+    // Emit Count notification only if count actually changed (spec §3.3).
+    if (finalCount !== list.#countAtBatchStart) {
+      list.#propertyChanged.next("Count");
     }
   }
 
@@ -279,41 +301,49 @@ export class ObservableList<T> {
   }
 
   #onAdded(item: T, index: number): void {
-    if (this.#batchDepth > 0) {
-      this.#mutatedInBatch = true;
-      return;
-    }
-    this.#itemAdded.next({ item, index });
-    this.#collectionChanged.next(makeCollectionChangedEvent("reset"));
-    this.#propertyChanged.next("Count");
+    if (!this.#markedInBatch()) this.#publish(this.#itemAdded, { item, index }, true);
   }
 
   #onRemoved(item: T, index: number): void {
-    if (this.#batchDepth > 0) {
-      this.#mutatedInBatch = true;
-      return;
-    }
-    this.#itemRemoved.next({ item, index });
-    this.#collectionChanged.next(makeCollectionChangedEvent("reset"));
-    this.#propertyChanged.next("Count");
+    if (!this.#markedInBatch()) this.#publish(this.#itemRemoved, { item, index }, true);
   }
 
   #onReplaced(newItem: T, oldItem: T, index: number): void {
-    if (this.#batchDepth > 0) {
-      this.#mutatedInBatch = true;
-      return;
-    }
-    this.#itemReplaced.next({ newItem, oldItem, index });
-    this.#collectionChanged.next(makeCollectionChangedEvent("reset"));
     // Count does not change on replace — no propertyChanged("Count")
+    if (!this.#markedInBatch()) this.#publish(this.#itemReplaced, { newItem, oldItem, index }, false);
   }
 
-  #onReset(): void {
-    if (this.#batchDepth > 0) {
-      this.#mutatedInBatch = true;
-      return;
-    }
+  #emitReset(): void {
     this.#reset.next();
     this.#collectionChanged.next(makeCollectionChangedEvent("reset"));
   }
+
+  /** Marks an open batch as mutated; its exit emits. Returns false outside a batch. */
+  #markedInBatch(): boolean {
+    if (this.#batchDepth === 0) return false;
+    this.#mutatedInBatch = true;
+    // R15.2: committed here, so reads inside the batch are fresh; the batch settles once, when it exits.
+    nativeTracking?.commit(this, MEMBERSHIP);
+    return true;
+  }
+
+  /** Publishes one mutation; with native tracking on, as one library operation (R15.2). */
+  #publish<E>(granular: Subject<E>, event: E, countChanged: boolean): void {
+    const native = nativeTracking;
+    if (native === null) this.#emit(granular, event, countChanged);
+    else native.run(null, "publication", () => {
+      this.#emit(granular, event, countChanged);
+    });
+  }
+
+  /** The commit, the granular event, the any-change signal, then "Count" when it changed (spec/21 §3.2, §3.3). */
+  #emit<E>(granular: Subject<E>, event: E, countChanged: boolean): void {
+    nativeTracking?.commit(this, MEMBERSHIP);
+    granular.next(event);
+    this.#collectionChanged.next(makeCollectionChangedEvent("reset"));
+    if (countChanged) this.#propertyChanged.next("Count");
+  }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof ObservableList = ObservableList;

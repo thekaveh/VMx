@@ -1,13 +1,14 @@
 //! A `FormVm` holds no lock while a consumer callback runs (spec/20 §5.1,
-//! §5.3, §5.4 and §5.5, ADR-0215, #1427, #1452, #1426).
+//! §5.3, §5.4, §5.5 and §5.6, ADR-0215, #1427, #1452, #617, #1426).
 //!
 //! Another thread's call proceeds while a preparation runs, and the overtaken
 //! update runs again as a new call. A `dispose()` from another thread during
 //! a preparation defers its teardown until the preparing call returns.
 //! Another thread's edit during the post-persist commit commits at once, and
-//! the reset overwrites it. A call in its own pre-publication window does not
-//! wait for another thread's scope. Every cross-thread wait is bounded, so a
-//! regression fails instead of hanging.
+//! the reset overwrites it. Another thread's reset there supersedes the
+//! commit. A call in its own pre-publication window does not wait for another
+//! thread's scope. Every cross-thread wait is bounded, so a regression fails
+//! instead of hanging.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -343,6 +344,100 @@ fn a_set_model_during_the_reset_validation_is_overwritten_by_the_reset() {
 #[test]
 fn a_revert_during_the_reset_validation_is_overwritten_by_the_reset() {
     check_post_persist_edit(Edit::Revert, Blocked::Validator);
+}
+
+/// Approves with `try_approve` on thread A while `blocked` waits, and resets
+/// the form to 7 on thread B. The reset commits after the approval's first
+/// supersede check, so only the second check, at settlement step 1, sees it
+/// (spec/20 §5.6 rule 7).
+fn check_post_persist_reset(blocked: Blocked) {
+    let entered = Signal::new();
+    let release = Signal::new();
+    let gate = {
+        let (entered, release) = (entered.clone(), release.clone());
+        Arc::new(once(move || {
+            entered.raise();
+            assert!(
+                release.wait_for_release(),
+                "the test never released the callback"
+            );
+        }))
+    };
+    let form = FormVm::builder()
+        .initial(0)
+        .persister(|_| Ok(()))
+        .reset_on_approved({
+            let gate = Arc::clone(&gate);
+            move |_| {
+                if matches!(blocked, Blocked::Reset) {
+                    gate();
+                }
+                Ok(RESET)
+            }
+        })
+        .validator("value", {
+            let gate = Arc::clone(&gate);
+            move |model: &i32| {
+                if *model == RESET && matches!(blocked, Blocked::Validator) {
+                    gate();
+                }
+                None
+            }
+        })
+        .build()
+        .unwrap();
+    let approved = Arc::new(Mutex::new(Vec::new()));
+    let _approved = form.subscribe_approved({
+        let approved = Arc::clone(&approved);
+        move |model| approved.lock().unwrap().push(model)
+    });
+    form.set_model(5);
+    let approving = thread::spawn({
+        let form = form.clone();
+        move || form.try_approve()
+    });
+    assert!(entered.wait(), "the post-persist callback never ran");
+    let returned = Signal::new();
+    thread::spawn({
+        let (form, returned) = (form.clone(), returned.clone());
+        move || {
+            form.reset(7);
+            returned.raise();
+        }
+    });
+    let reset_returned = returned.wait();
+    release.raise();
+    let outcome = approving.join().unwrap();
+    assert!(
+        reset_returned || returned.wait(),
+        "the reset never returned"
+    );
+
+    assert!(
+        reset_returned,
+        "the reset waited for the post-persist commit"
+    );
+    assert_eq!(outcome, Ok(false), "a superseded approval reports false");
+    assert_eq!(
+        *approved.lock().unwrap(),
+        [5],
+        "the approval still reports the model it saved"
+    );
+    assert_eq!(form.model(), 7);
+    assert_eq!(form.snapshot(), 7);
+    assert!(!form.is_dirty());
+}
+
+/// #617 — another thread's reset while the reset callback runs supersedes the post-persist commit
+#[test]
+fn a_reset_during_the_reset_callback_supersedes_the_post_persist_commit() {
+    check_post_persist_reset(Blocked::Reset);
+}
+
+/// #617 — another thread's reset while the reset model's validator runs supersedes the post-persist commit
+#[test]
+fn a_reset_during_the_reset_validation_supersedes_the_post_persist_commit() {
+    check_post_persist_reset(Blocked::Validator);
 }
 
 /// Thread B holds an update scope while its `errors_changed` observer waits.

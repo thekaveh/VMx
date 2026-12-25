@@ -4,6 +4,10 @@
  * See spec/21-collections.md §11, ADR-0324 and COL-095..COL-097.
  */
 import { Subject, type Observable } from "rxjs";
+import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
+
+/** The native node of the keys: `items`, `count` and `contains()` read it (R15.1). */
+const ITEMS: readonly string[] = ["items"];
 
 /**
  * Holds the selected keys of a collection in selection order (spec/21 §11).
@@ -33,11 +37,13 @@ export class SelectionSet<TKey> {
 
   /** The selected keys in selection order: a newly selected key is last. */
   get items(): readonly TKey[] {
+    nativeTracking?.track(this, "items");
     return [...this.#keys];
   }
 
   /** The number of selected keys. */
   get count(): number {
+    nativeTracking?.track(this, "items");
     return this.#keys.size;
   }
 
@@ -51,14 +57,19 @@ export class SelectionSet<TKey> {
 
   /** True when `key` is selected. */
   contains(key: TKey): boolean {
+    nativeTracking?.track(this, "items");
     return this.#keys.has(key);
   }
+
+  // While native tracking is on, a mutation inside an evaluation frame throws before it changes anything, and one that
+  // calls user code or a query runs untracked (R5.7).
 
   /**
    * Selects `key`. Returns true when this changed the set, and false when `key`
    * was already selected or after {@link dispose}.
    */
   add(key: TKey): boolean {
+    nativeTracking?.refuse("add()");
     if (this.#disposed || this.#keys.has(key)) return false;
     this.#keys.add(key);
     this.#emit();
@@ -70,6 +81,7 @@ export class SelectionSet<TKey> {
    * `key` was not selected or after {@link dispose}.
    */
   remove(key: TKey): boolean {
+    nativeTracking?.refuse("remove()");
     if (this.#disposed || !this.#keys.delete(key)) return false;
     this.#emit();
     return true;
@@ -81,11 +93,15 @@ export class SelectionSet<TKey> {
    * it returns false.
    */
   toggle(key: TKey): boolean {
-    if (this.contains(key)) {
-      this.remove(key);
+    return operate("toggle()", this, Self.#toggle, key);
+  }
+
+  static #toggle<K>(this: void, set: SelectionSet<K>, key: K): boolean {
+    if (set.contains(key)) {
+      set.remove(key);
       return false;
     }
-    return this.add(key);
+    return set.add(key);
   }
 
   /**
@@ -94,16 +110,20 @@ export class SelectionSet<TKey> {
    * {@link dispose}.
    */
   addRange(keys: Iterable<TKey>): void {
+    operate("addRange()", this, Self.#addRange, keys);
+  }
+
+  static #addRange<K>(this: void, set: SelectionSet<K>, keys: Iterable<K>): void {
     // Read the keys before the disposal check: an iterator may dispose the set.
     const incoming = [...keys];
-    if (this.#disposed) return;
+    if (set.#disposed) return;
     let added = false;
     for (const key of incoming) {
-      if (this.#keys.has(key)) continue;
-      this.#keys.add(key);
+      if (set.#keys.has(key)) continue;
+      set.#keys.add(key);
       added = true;
     }
-    if (added) this.#emit();
+    if (added) set.#emit();
   }
 
   /**
@@ -112,11 +132,15 @@ export class SelectionSet<TKey> {
    * order, or after {@link dispose}.
    */
   replace(keys: Iterable<TKey>): void {
+    operate("replace()", this, Self.#replace, keys);
+  }
+
+  static #replace<K>(this: void, set: SelectionSet<K>, keys: Iterable<K>): void {
     // Read the keys before the disposal check: an iterator may dispose the set.
     const next = new Set(keys);
-    if (this.#disposed || sameOrder(this.#keys, next)) return;
-    this.#keys = next;
-    this.#emit();
+    if (set.#disposed || sameOrder(set.#keys, next)) return;
+    set.#keys = next;
+    set.#emit();
   }
 
   /**
@@ -125,13 +149,17 @@ export class SelectionSet<TKey> {
    * was removed, and does nothing after {@link dispose}.
    */
   retain(keep: (key: TKey) => boolean): void {
-    if (this.#disposed) return;
-    const dropped = [...this.#keys].filter((key) => !keep(key));
+    operate("retain()", this, Self.#retain, keep);
+  }
+
+  static #retain<K>(this: void, set: SelectionSet<K>, keep: (key: K) => boolean): void {
+    if (set.#disposed) return;
+    const dropped = [...set.#keys].filter((key) => !keep(key));
     let removed = false;
     for (const key of dropped) {
-      if (this.#keys.delete(key)) removed = true;
+      if (set.#keys.delete(key)) removed = true;
     }
-    if (removed) this.#emit();
+    if (removed) set.#emit();
   }
 
   /**
@@ -139,6 +167,7 @@ export class SelectionSet<TKey> {
    * after {@link dispose}, it does nothing.
    */
   clear(): void {
+    nativeTracking?.refuse("clear()");
     if (this.#disposed || this.#keys.size === 0) return;
     this.#keys.clear();
     this.#emit();
@@ -149,29 +178,44 @@ export class SelectionSet<TKey> {
    * every later operation a no-op. Idempotent.
    */
   dispose(): void {
-    if (this.#disposed) return;
-    this.#disposed = true;
-    this.#keys = new Set<TKey>();
-    this.#pending = [];
-    this.#changes.complete();
+    operate("dispose()", this, Self.#dispose);
+  }
+
+  static #dispose<K>(this: void, set: SelectionSet<K>): void {
+    if (set.#disposed) return;
+    set.#disposed = true;
+    const emptied = set.#keys.size > 0;
+    set.#keys = new Set<K>();
+    nativeTracking?.release(set, emptied ? ITEMS : undefined);
+    set.#pending = [];
+    set.#changes.complete();
   }
 
   // Delivers the items after the changes already being delivered. A subscriber
   // that changes the set re-entrantly queues its change behind this one.
   #emit(): void {
-    this.#pending.push(this.items);
-    if (this.#emitting) return;
-    this.#emitting = true;
+    operate(null, this, Self.#publish);
+  }
+
+  static #publish<K>(this: void, set: SelectionSet<K>): void {
+    // R15.2: also a re-entrant change commits here, before its value waits.
+    nativeTracking?.commit(set, ITEMS);
+    set.#pending.push(set.items);
+    if (set.#emitting) return;
+    set.#emitting = true;
     try {
-      while (this.#pending.length > 0 && !this.#disposed) {
-        this.#changes.next(this.#pending.shift() as readonly TKey[]);
+      while (set.#pending.length > 0 && !set.#disposed) {
+        set.#changes.next(set.#pending.shift() as readonly K[]);
       }
     } finally {
-      this.#emitting = false;
-      if (this.#disposed) this.#pending = [];
+      set.#emitting = false;
+      if (set.#disposed) set.#pending = [];
     }
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof SelectionSet = SelectionSet;
 
 // True when both sets hold the same keys in the same order. A Set stores each
 // key once and normalizes -0 to +0, so Object.is compares keys as a Set does.

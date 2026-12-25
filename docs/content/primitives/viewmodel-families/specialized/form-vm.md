@@ -834,7 +834,7 @@ form = FormVM(
         # Fail fast: the URL rule runs only when the field is not empty.
         "endpoint": first_error(
             lambda m: "Required" if not m.endpoint.strip() else None,
-            lambda m: None if m.endpoint.startswith(("http://", "https://")) else "Not a URL",
+            lambda m: None if re.fullmatch(r"https?://\S+", m.endpoint) else "Not a URL",
         ),
         "port": when(
             lambda m: m.custom_port,
@@ -853,8 +853,9 @@ validator in about 25 lines, with no dependency: the recipe declares the
 part of the interface it reads. An issue path becomes a dotted key such as
 `address.city` or `tags.1`; an issue without a path has the key `""`; the
 first issue for a key wins. FormVM validators are synchronous, so the
-validator throws for a schema that returns a `Promise`, and the form is
-not built. Labels, units and other field metadata stay in the application.
+validator throws for a schema that returns a `Promise` or another thenable,
+and the form is not built. Labels, units and other field metadata stay in
+the application.
 
 <!-- checked-snippet: langs/typescript/tests/unit/forms/standardSchemaRecipe.test.ts#standard-schema -->
 
@@ -883,7 +884,7 @@ interface StandardSchemaV1 {
 function schemaValidator<TM>(schema: StandardSchemaV1): ModelValidator<TM> {
   return (model) => {
     const result = schema["~standard"].validate(model);
-    if (result instanceof Promise) {
+    if ("then" in result) {
       throw new Error("FormVM validators are synchronous; this schema is asynchronous");
     }
     const errors = new Map<string, string>();

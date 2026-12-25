@@ -51,6 +51,7 @@ export type {
 export { makeCollectionChangedEvent } from "./collections/collectionChangedEvent.js";
 export { BatchUpdateHandle, type IBatchable } from "./collections/batchUpdateHandle.js";
 export type { IVmCollection, ISelectableVmCollection } from "./collections/vmCollection.js";
+export { reconcile, type ReconcileOptions } from "./collections/reconcile.js";
 export type { ObservableMembershipSource } from "./collections/observableMembership.js";
 export {
   AggregateChangeReason,
@@ -186,6 +187,11 @@ export {
   CompositeVMOfBuilder,
 } from "./composites/compositeVMOf.js";
 export {
+  KeyedCompositeVM,
+  KeyedRetention,
+  type KeyedCompositeVMOptions,
+} from "./composites/keyedCompositeVM.js";
+export {
   FilteredCompositeVM,
   FilteredCursorPolicy,
   type FilteredCompositeOptions,
@@ -231,7 +237,7 @@ export { ForwardingCompositeVM } from "./forwarding/forwardingCompositeVM.js";
 export { ForwardingVMBase } from "./forwarding/forwardingVMBase.js";
 
 // Tree utilities
-export { walk, find, walkExpanded } from "./tree/walk.js";
+export { walk, find, walkExpanded, childrenOf } from "./tree/walk.js";
 
 // Hierarchical VM (spec v2.1)
 export {
@@ -274,6 +280,13 @@ export { FormRevertedMessage } from "./messages/formReverted.js";
 
 // Expandable state helper (spec v2.0)
 export { ExpandableState } from "./capabilities/expandableState.js";
+
+// Choice state helper (spec v3.30)
+export {
+  ChoiceState,
+  type ChoiceOption,
+  type ChoiceStateOptions,
+} from "./capabilities/choiceState.js";
 
 // Searchable state helper (spec v2.0)
 export {

@@ -12,7 +12,10 @@ export type NotificationSeverity = "info" | "warning" | "error";
 export interface FileFilter {
   /** Human-readable label, e.g. `"Image files"`. */
   readonly description: string;
-  /** File extension patterns, e.g. `["*.png", "*.jpg"]`. */
+  /**
+   * Wildcard patterns, `"*."` plus an extension, e.g. `["*.png", "*.tar.gz"]`.
+   * An empty list means no restriction.
+   */
   readonly extensions: readonly string[];
 }
 

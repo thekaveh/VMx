@@ -1,9 +1,10 @@
 """Conformance-ID vocabulary shared by the coverage checker and its reusers.
 
-The conformance checkers agree on this module: the catalog parser for the
-`### XXX-NNN` headings of `spec/12-conformance.md`, the marker patterns for each
-flavor's test source, comment masking, and the per-text marker readers. The
-directory scrapers and the coverage report stay in `check-conformance-coverage.py`.
+The conformance checkers agree on this module: the catalog parsers for the
+`### XXX-NNN` headings and the `> Exemptions:` lines of `spec/12-conformance.md`,
+the marker patterns for each flavor's test source, comment masking, and the
+per-text marker readers. The directory scrapers and the coverage report stay in
+`check-conformance-coverage.py`.
 
 Tools import it by name. The name has no hyphen, so no tool loads another tool's
 script by file path.
@@ -56,6 +57,111 @@ def parse_catalog_ids(catalog_path: Path) -> set[str]:
         for prefix, catalog_id in _heading_ids(catalog_path)
         if prefix not in SCENARIO_PREFIXES
     }
+
+
+# Flavor names of a `> Exemptions:` line, in the order the line lists them, with
+# the flavor keys of the checkers.
+EXEMPTION_FLAVORS = {
+    "C#": "csharp",
+    "Python": "python",
+    "TypeScript": "typescript",
+    "Swift": "swift",
+    "Rust": "rust",
+}
+# Catalog section 2.1 defines the kinds.
+EXEMPTION_KINDS = ("structural", "single-thread", "not-applicable", "variant", "debug-only")
+
+_EXEMPTION_LINE = re.compile(r"> Exemptions: (.+)\.")
+# Any line meant as an exemption line, so that a misspelled one is a problem and
+# not silent prose.
+_EXEMPTION_LIKE = re.compile(r"\s*(?:>\s*exemptions?\b|exemptions?\s*:)", re.IGNORECASE)
+_THEMATIC_BREAK = re.compile(r"_{3,}")
+
+
+def _parse_exemption_line(text: str) -> dict[str, tuple[str, ...]]:
+    match = _EXEMPTION_LINE.fullmatch(text)
+    if match is None:
+        raise ValueError(
+            "the exemption line does not have the form "
+            "`> Exemptions: <Flavor> <kind>[, <kind>]; <Flavor> <kind>.`"
+        )
+    order = list(EXEMPTION_FLAVORS)
+    exemptions: dict[str, tuple[str, ...]] = {}
+    last = -1
+    for part in match.group(1).split("; "):
+        flavor, _, kind_list = part.partition(" ")
+        if flavor not in EXEMPTION_FLAVORS:
+            raise ValueError(f"unknown flavor {flavor!r} in the exemption line")
+        if order.index(flavor) <= last:
+            raise ValueError(
+                f"flavor {flavor} is repeated or out of order in the exemption line; "
+                f"the order is {', '.join(order)}"
+            )
+        last = order.index(flavor)
+        kinds = tuple(kind_list.split(", "))
+        for kind in kinds:
+            if kind not in EXEMPTION_KINDS:
+                raise ValueError(f"unknown exemption kind {kind!r} for {flavor}")
+        if len(set(kinds)) < len(kinds):
+            raise ValueError(f"the exemption line repeats a kind for {flavor}")
+        exemptions[EXEMPTION_FLAVORS[flavor]] = kinds
+    return exemptions
+
+
+def scan_catalog_exemptions(
+    lines: list[str],
+) -> tuple[dict[str, dict[str, tuple[str, ...]]], list[tuple[int, str]]]:
+    """Return the exemptions per catalog ID, and each bad exemption line.
+
+    The first value maps an ID to ``{flavor key: kinds}``. The second lists
+    ``(line number, message)``. An exemption line is the last text of its `###`
+    entry; only a thematic break may follow it. Fenced blocks are not read, and
+    trailing spaces do not matter.
+    """
+    exemptions: dict[str, dict[str, tuple[str, ...]]] = {}
+    problems: list[tuple[int, str]] = []
+    entry: str | None = None
+    has_line = fenced = False
+    for number, raw_line in enumerate(lines, start=1):
+        text = raw_line.rstrip()
+        if text.lstrip().startswith("```"):
+            fenced = not fenced
+        elif fenced:
+            continue
+        elif text.startswith("#"):
+            match = ID_PATTERN.search(text) if text.startswith(_HEADING_PREFIX) else None
+            entry = match.group(0) if match else None
+            has_line = False
+            continue
+        if not text or _THEMATIC_BREAK.fullmatch(text):
+            continue
+        is_exemption = _EXEMPTION_LIKE.match(text) is not None
+        if has_line:
+            what = "a second exemption line" if is_exemption else "text after its exemption line"
+            problems.append((number, f"{entry} has {what}"))
+            has_line = False
+        elif is_exemption and entry is None:
+            problems.append((number, "exemption line outside a catalog entry"))
+        elif is_exemption and entry is not None:
+            has_line = True
+            try:
+                exemptions[entry] = _parse_exemption_line(text)
+            except ValueError as error:
+                problems.append((number, f"{entry}: {error}"))
+    return exemptions, problems
+
+
+def parse_catalog_exemptions(catalog_path: Path) -> dict[str, dict[str, tuple[str, ...]]]:
+    """Return ``{ID: {flavor key: kinds}}`` from the catalog's `> Exemptions:` lines.
+
+    Raises ValueError with the path and line number of the first bad line.
+    """
+    lines = catalog_path.read_text(encoding="utf-8").splitlines()
+    exemptions, problems = scan_catalog_exemptions(lines)
+    if problems:
+        number, message = problems[0]
+        raise ValueError(f"{catalog_path}:{number}: {message}")
+    return exemptions
 
 
 def parse_scenario_ids(catalog_path: Path) -> set[str]:

@@ -46,11 +46,12 @@ var chain = Own(new CompositeDisposable());
 DeleteCommand = delete.Confirm(confirm, chain).SucceedWith(refresh, chain);
 ```
 
-`AsyncRelayCommand` is also a base command in every flavor (`IAsyncCommand :
-ICommand`). It can be stored wherever a command is expected and wrapped by the
-composite and decorator commands. Through that base surface, `Execute` starts
-fire-and-forget execution without waiting for the async body. Failures surface
-on the command's error channel.
+`AsyncRelayCommand` is also a base command in every flavor. C# and TypeScript
+type it as `IAsyncCommand : ICommand`, Swift as `AsyncCommand: Command`; in
+Python and Rust it is a concrete command class. It can be stored wherever a
+command is expected and wrapped by the composite and decorator commands. Through
+that base surface, `Execute` starts fire-and-forget execution without waiting for
+the async body. Failures surface on the command's error channel.
 
 ## 6.3.3. Lifecycle And Messaging
 
@@ -530,6 +531,114 @@ function inOrder(save: IAsyncCommand, refresh: IAsyncCommand): AsyncRelayCommand
 - The same shape works in C# (`await save.ExecuteAsync(null, token)`), Python
   (`await save.execute_async()`) and Swift (`try await save.executeAsync()`). In Rust, start
   each step with `as_async()` and `wait()` on its `AsyncValue` before starting the next.
+
+### 6.3.6.6. Awaited And Confirmed Save And Delete Per Item
+
+`ModeledCrudCommands` runs synchronous actions over a composite's current child (spec 06 §7).
+When each item saves and deletes itself, and the caller must await the result, give each item its
+own commands (ADR-0431):
+
+<!-- checked-snippet: langs/typescript/tests/unit/awaitedCrudRecipe.test.ts#awaited-confirmed-crud -->
+
+```typescript
+const saveCommand = AsyncRelayCommand.builder()
+  .task(async () => {
+    await repository.save(note);
+  })
+  .build();
+const deleteCommand = AsyncRelayCommand.builder()
+  .task(async (signal) => {
+    // Read the dialog service when the user deletes, not when the note is built.
+    const confirmed = await services.dialog.confirm(`Delete "${note.title}"?`);
+    if (!confirmed || signal.aborted) return;
+    await repository.delete(note.id);
+  })
+  .build();
+```
+
+Read the dialog service inside the task, so a service replaced after the item is built is the one
+asked. Asking inside the task also opens only one prompt when the user clicks twice
+([§6.3.6.3](#6363-confirming-async-work) has the cancellation rules and the other flavors).
+
+### 6.3.6.7. Labelled Actions
+
+A VMx command has no label and no id. For an action bar or a menu, keep a record of your own
+that pairs display text with a command. VMx ships no such record
+([ADR-0456](../../../spec/ADRs/0456-no-labelled-command-record.md)).
+
+=== "C#"
+
+    ```csharp
+    using System.Windows.Input;
+
+    public sealed record ActionVM(string Label, ICommand Command);
+    ```
+
+=== "Python"
+
+    ```python
+    from dataclasses import dataclass
+
+    from vmx import Command
+
+
+    @dataclass(frozen=True, slots=True)
+    class ActionVM:
+        label: str
+        command: Command
+    ```
+
+=== "TypeScript"
+
+    ```ts
+    import type { ICommand } from "@thekaveh/vmx";
+
+    export interface ActionVM {
+      readonly label: string;
+      readonly command: ICommand;
+    }
+    ```
+
+=== "Swift"
+
+    ```swift
+    import VMx
+
+    struct ActionVM: Equatable {
+        let label: String
+        let command: any Command
+
+        // `Command` is not `Equatable`, so compare the command instance.
+        static func == (lhs: ActionVM, rhs: ActionVM) -> Bool {
+            lhs.label == rhs.label && lhs.command === rhs.command
+        }
+    }
+    ```
+
+=== "Rust"
+
+    ```rust
+    pub struct Action {
+        pub label: String,
+        pub command: std::sync::Arc<dyn vmx::Command>,
+    }
+    ```
+
+- The view reads `CanExecute` on the command, and reads it again on each `CanExecuteChanged`.
+  The [blocked reason](#6351-blocked-reason) also stays on the command.
+- The label is application text. A localized application resolves it with its own `ILocalizer`
+  (spec 17 §2).
+- The record owns nothing. The view-model that builds a command disposes it.
+- Give the record more fields when your view needs them, such as an id or a group. Key gestures
+  and their hints stay in the host
+  ([ADR-0423](../../../spec/ADRs/0423-no-key-binding-table-package.md)).
+
+The Notes Workspace apps build their action bars from such a record:
+
+- C#: [ActionVM.cs](../../../examples/csharp/avalonia/NotesShowcase/ViewModels/ActionVM.cs)
+- Python: [action_vm.py](../../../examples/python/textual/notes_showcase/src/notes_showcase/viewmodels/action_vm.py)
+- TypeScript: [actionVM.ts](../../../examples/typescript/react/notes-showcase/src/viewmodels/actionVM.ts)
+- Swift: [ActionVM.swift](../../../examples/swift/notes-showcase/Sources/NotesShowcaseCore/ViewModels/ActionVM.swift)
 
 ## 6.3.7. Common Pitfalls
 

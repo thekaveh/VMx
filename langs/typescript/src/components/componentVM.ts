@@ -7,6 +7,7 @@ import { NullDispatcher } from "../services/nullDispatcher.js";
 import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
 import { patchState } from "../builders/builderState.js";
+import { markLibraryClass } from "../reactive/library.js";
 
 const optionHub = Symbol("optionHub");
 const optionDispatcher = Symbol("optionDispatcher");
@@ -39,6 +40,12 @@ export interface ComponentVMOptions {
  * See spec/05-component-vm.md §Variants.
  */
 export class ComponentVM extends ComponentVMBase {
+  // Registered reactive state: the members of this class are library names (R3.3). The class declares no
+  // constructor, so it marks itself at definition (src/reactive/library.ts).
+  static {
+    markLibraryClass(this.prototype);
+  }
+
   get type(): ViewModelType {
     return ViewModelType.Component;
   }

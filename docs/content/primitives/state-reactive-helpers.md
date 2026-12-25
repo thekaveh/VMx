@@ -18,6 +18,10 @@ The main helpers in this area are:
 - `FormVM<TM>` for snapshot/revert/approve flows
 - `AsyncResourceVM<T>` for cancellable Idle/Loading/Ready/Error acquisition
 
+`DiscriminatorVM` and `FormVM` are coordinators with their own pages under
+[Specialized ViewModels & Coordinators](viewmodel-families/specialized/index.md).
+This page covers how they compose with the other helpers.
+
 Most of these primitives are composed inside a larger VM. `AsyncResourceVM`
 is itself a component VM and may be the outer binding boundary for one remote
 or otherwise expensive value.
@@ -707,6 +711,7 @@ class StreamedResultsVM<T> extends ComponentVMOf<StreamState<T>> {
 
   /** Starts a new stream. It ends the previous one and clears its items. */
   async start(): Promise<void> {
+    if (this.status === ConstructionStatus.Disposed) return;
     const run = this.#begin();
     this.#replace({ status: "streaming", items: [] });
     try {
@@ -738,13 +743,17 @@ class StreamedResultsVM<T> extends ComponentVMOf<StreamState<T>> {
 
   /** Ends the stream and clears its items, as a change of context does. */
   reset(): void {
+    if (this.status === ConstructionStatus.Disposed) return;
     this.#begin();
     this.#run = null;
     this.#replace({ status: "idle", items: [] });
   }
 
   protected override _onDispose(): void {
-    this.reset();
+    this.#run?.abort();
+    this.#run = null;
+    // The model cannot change once disposed, so release the items directly.
+    this.model.items.forEach((item) => this.#options.release?.(item));
     super._onDispose();
   }
 
@@ -775,7 +784,8 @@ class StreamedResultsVM<T> extends ComponentVMOf<StreamState<T>> {
   never shown.
 - **Partial failure.** A failure keeps the items that arrived, with the error.
 - **Owned items.** `release` runs once for each item that leaves the
-  view-model, including at disposal.
+  view-model, including at disposal. After disposal, `start()`, `stop()` and
+  `reset()` do nothing.
 
 This recipe runs as `langs/typescript/tests/unit/streamedResultsRecipe.test.ts`.
 
@@ -801,6 +811,440 @@ from a component view-model that holds the progress state and a gated cancel
    runs the task owns it, cancels it on request and drains it before dispose.
 1. **Do not reuse `AsyncResourceVM` for progress.** Its cancellation restores the
    saved stable state (chapter 23 §7), so a cancelled job would show no outcome.
+
+### 6.5.3.10. Model Runtime Views
+
+A view of a running language model composes shipped types. VMx has no tensor,
+tokenizer or chart type. Create no view-model per token, head or cell. For the
+generated text, use [Streamed Results](#6538-streamed-results).
+
+- **Attention slices.** One `AsyncResourceVM` holds the shown slice. The key is
+  a field that the loader reads when a load starts. `show` calls `refresh()`,
+  which loads from `Idle` and reloads otherwise, so the newest key wins during a
+  scrub. `RetainPrevious` keeps the last slice on screen, and `cleanupValue`
+  releases each dropped slice once, stale ones included. Call `show` only when
+  the key changes, because the same key also starts a new load. Label the view
+  from the key of the slice it draws. While a load runs, or after one fails,
+  that is still the last slice.
+- **Lazy layers.** Each layer row owns one resource and calls `ensureLoaded()`
+  when the row expands. The call starts nothing while a load runs or after one
+  succeeds, and it retries after an error. A `DiscriminatorVM` picks the stage
+  that the view draws, with no load. A new run gets a new view-model, so no layer
+  shows data of another run.
+
+<!-- checked-snippet: langs/typescript/tests/unit/llmRuntimeViewRecipes.test.ts#attention-slices -->
+
+```typescript
+/** One slice of the attention tensor: a layer and a head. */
+interface SliceKey {
+  readonly layer: number;
+  readonly head: number;
+}
+
+/** A loaded slice. `release` frees its buffer. */
+interface AttentionSlice {
+  readonly key: SliceKey;
+  readonly weights: Float32Array;
+  release(): void;
+}
+
+interface AttentionApi {
+  slice(key: SliceKey, signal: AbortSignal): Promise<AttentionSlice>;
+}
+
+/** One resource for the shown slice; the newest key wins. */
+class AttentionVM extends ComponentVMBase {
+  readonly slice: AsyncResourceVM<AttentionSlice>;
+  #key: SliceKey;
+
+  constructor(api: AttentionApi, first: SliceKey, hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ name: "attention", hub, dispatcher });
+    this.#key = first;
+    this.slice = this.ownMember(
+      new AsyncResourceVM<AttentionSlice>({
+        name: "attention.slice",
+        hub,
+        dispatcher,
+        // The loader reads the key when the load starts.
+        loader: (signal) => api.slice(this.#key, signal),
+        // The last slice stays on screen while the next one loads.
+        retention: AsyncResourceRetention.RetainPrevious,
+        // Each slice the resource drops, stale ones included, is released once.
+        cleanupValue: (slice) => slice.release(),
+      }),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  show(key: SliceKey): void {
+    this.#key = key;
+    // Loads from Idle; otherwise a reload supersedes the running load (ADR-0302).
+    void this.slice.refresh();
+  }
+}
+```
+
+The lazy layers:
+
+<!-- checked-snippet: langs/typescript/tests/unit/llmRuntimeViewRecipes.test.ts#lazy-layers -->
+
+```typescript
+type Stage = "attention" | "mlp" | "residual";
+
+/** One layer's activations for one run, with one array per stage. */
+type LayerActivations = Readonly<Record<Stage, Float32Array>>;
+
+interface ActivationsApi {
+  layer(run: string, layer: number, signal: AbortSignal): Promise<LayerActivations>;
+}
+
+/** A layer row that loads its activations the first time it expands. */
+class LayerVM extends ComponentVMBase {
+  readonly expansion = this.own(new ExpandableState());
+  readonly activations: AsyncResourceVM<LayerActivations>;
+
+  constructor(api: ActivationsApi, run: string, layer: number, hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ name: `layer-${layer}`, hub, dispatcher });
+    this.activations = this.ownMember(
+      new AsyncResourceVM<LayerActivations>({
+        name: `layer-${layer}.activations`,
+        hub,
+        dispatcher,
+        loader: (signal) => api.layer(run, layer, signal),
+      }),
+    );
+    // ensureLoaded() starts nothing in Loading or Ready, so a later expansion
+    // loads nothing; after an Error it retries.
+    this.own(
+      this.expansion.isExpandedChanged.subscribe((expanded) => {
+        if (expanded) void this.activations.ensureLoaded();
+      }),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+}
+
+/** One run: its layers and the stage the view draws. A new run is a new view-model. */
+class RunActivationsVM extends ComponentVMBase {
+  readonly stage = this.own(new DiscriminatorVM<Stage>("residual"));
+  readonly layers: readonly LayerVM[];
+
+  constructor(api: ActivationsApi, run: string, layerCount: number, hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ name: `run-${run}`, hub, dispatcher });
+    this.layers = Array.from({ length: layerCount }, (_, layer) =>
+      this.ownMember(new LayerVM(api, run, layer, hub, dispatcher)),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+}
+```
+
+These recipes run as `langs/typescript/tests/unit/llmRuntimeViewRecipes.test.ts`.
+
+### 6.5.3.11. High-Rate Series
+
+A live series, such as a training loss, can gain thousands of points a second.
+Bound the work in three places:
+
+- **Ingestion.** Append each chunk in one batch scope. The batch sends one
+  `Reset` and no `ItemAdded` (spec 21 §3.5), so sample the reset signal.
+- **Drawing.** Draw at most once per interval, after a change, with the operator
+  of the flavor's reactive library. Rust streams have no time operators, so a
+  `DelayedTask` schedules the draw, and only when none is pending
+  ([ADR-0440](../../../spec/ADRs/0440-rust-streams-sample-with-delayed-task.md)).
+  The draw runs on the scheduler that you pass.
+- **Reading.** Draw a fixed number of buckets. Each bucket keeps its minimum,
+  maximum and last value, so a spike stays visible. The bucket function is
+  application code.
+
+The list keeps every point. To bound its memory, use a
+[bounded tail](builders-collections-tree-utilities.md#6791-appending-chunks-and-bounded-tails),
+which also sends one `Reset` per chunk.
+
+| Flavor     | Batch scope                    | Reset signal                                         | Draw at most once per interval                        |
+| ---------- | ------------------------------ | ---------------------------------------------------- | ----------------------------------------------------- |
+| C#         | `using (points.BatchUpdate())` | `Reset` event, through `Observable.FromEventPattern` | `Sample(interval, scheduler)`                         |
+| Python     | `with points.batch_update():`  | `on_reset`                                           | `ops.sample(interval, scheduler=scheduler)`           |
+| TypeScript | `points.withBatch(...)`        | `reset`                                              | `auditTime(interval, scheduler)`                      |
+| Swift      | `points.withBatch { ... }`     | `reset`                                              | `throttle(for:scheduler:latest:)` with `latest: true` |
+| Rust       | `points.batch_update(...)`     | `reset()`                                            | `DelayedTask`, scheduled when not pending             |
+
+The TypeScript recipe:
+
+<!-- checked-snippet: langs/typescript/tests/unit/highRateSeriesRecipe.test.ts#high-rate-series -->
+
+```typescript
+interface Point {
+  readonly step: number;
+  readonly value: number;
+}
+
+interface Bucket {
+  readonly step: number;
+  readonly min: number;
+  readonly max: number;
+  readonly last: number;
+}
+
+/** Appends one arriving chunk in one batch: one reset, at most one Count. */
+function ingest(points: ObservableList<Point>, chunk: readonly Point[]): void {
+  points.withBatch(() => {
+    for (const point of chunk) points.push(point);
+  });
+}
+
+/** At most `count` buckets, each with the minimum, maximum and last value. */
+function bucketSeries(points: readonly Point[], count: number): Bucket[] {
+  const size = Math.max(1, Math.ceil(points.length / count));
+  const buckets: Bucket[] = [];
+  points.forEach(({ step, value }, index) => {
+    const open = buckets.at(-1);
+    if (open === undefined || index % size === 0) {
+      buckets.push({ step, min: value, max: value, last: value });
+    } else {
+      buckets[buckets.length - 1] = {
+        step: open.step,
+        min: Math.min(open.min, value),
+        max: Math.max(open.max, value),
+        last: value,
+      };
+    }
+  });
+  return buckets;
+}
+
+/** Draws at most once per interval, from the latest list, after a change. */
+function drawSampled(
+  points: ObservableList<Point>,
+  intervalMs: number,
+  buckets: number,
+  scheduler: SchedulerLike,
+  draw: (view: Bucket[]) => void,
+): Subscription {
+  return points.reset
+    .pipe(auditTime(intervalMs, scheduler))
+    .subscribe(() => draw(bucketSeries(points.toArray(), buckets)));
+}
+```
+
+The Rust recipe:
+
+<!-- checked-snippet: langs/rust/tests/high_rate_series_recipe.rs#rust-high-rate-series -->
+
+```rust
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Point {
+    step: u64,
+    value: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Bucket {
+    step: u64,
+    min: f64,
+    max: f64,
+    last: f64,
+}
+
+/// Appends one arriving chunk in one batch: one reset, at most one `Count`.
+fn ingest(points: &ObservableList<Point>, chunk: &[Point]) {
+    points.batch_update(|| chunk.iter().for_each(|point| points.push(*point)));
+}
+
+/// At most `count` buckets, each with the minimum, maximum and last value.
+fn bucket_series(points: &[Point], count: usize) -> Vec<Bucket> {
+    let size = points.len().div_ceil(count.max(1)).max(1);
+    points
+        .chunks(size)
+        .map(|chunk| Bucket {
+            step: chunk[0].step,
+            min: chunk.iter().map(|p| p.value).fold(f64::INFINITY, f64::min),
+            max: chunk
+                .iter()
+                .map(|p| p.value)
+                .fold(f64::NEG_INFINITY, f64::max),
+            last: chunk[chunk.len() - 1].value,
+        })
+        .collect()
+}
+
+/// Draws at most once per interval, from the latest list, after a change.
+/// Rust streams have no time operators, so a `DelayedTask` samples the
+/// reset signal. Keep both returned values for the life of the view.
+fn draw_sampled(
+    points: &ObservableList<Point>,
+    interval: Duration,
+    buckets: usize,
+    scheduler: impl Scheduler,
+    draw: impl Fn(Vec<Bucket>) + Send + Sync + 'static,
+) -> (DelayedTask, EventSubscription) {
+    let task = DelayedTask::new(scheduler);
+    let (sampler, list, draw) = (task.clone(), points.clone(), Arc::new(draw));
+    let subscription = points.reset().subscribe(move |_| {
+        // A second `schedule` restarts the delay (DLY-002): schedule only when idle.
+        if !sampler.is_pending() {
+            let (list, draw) = (list.clone(), Arc::clone(&draw));
+            sampler.schedule(interval, move || {
+                draw(bucket_series(&list.to_vec(), buckets))
+            });
+        }
+    });
+    (task, subscription)
+}
+```
+
+### 6.5.3.12. Ticks And Interpolation
+
+A game or a simulation runs fixed ticks, such as 20 per second, and draws
+frames between them. VMx ships no tick clock and no playback type
+([ADR-0460](../../../spec/ADRs/0460-no-playback-clock-type.md)). A small
+application class reads the `now()` of the injected scheduler (spec 11 §6.1).
+It tells the host which ticks are due, and how far the time is between two
+ticks:
+
+<!-- checked-snippet: langs/typescript/tests/unit/tickClockRecipe.test.ts#tick-clock -->
+
+```typescript
+/**
+ * A fixed-step tick clock on the injected scheduler. The host runs the ticks
+ * that `due()` returns, then reads `alpha` to draw. Nothing here publishes.
+ */
+class TickClock {
+  readonly #scheduler: SchedulerLike;
+  readonly #ticksPerSecond: number;
+  readonly #maxCatchUp: number;
+  #startedAt: number;
+  #readAt: number;
+  #taken = 0;
+  #dropped = 0;
+
+  constructor(scheduler: SchedulerLike, ticksPerSecond: number, maxCatchUp: number) {
+    if (!(ticksPerSecond > 0 && ticksPerSecond < Infinity)) {
+      throw new RangeError("ticksPerSecond must be a positive number");
+    }
+    if (!Number.isInteger(maxCatchUp) || maxCatchUp < 1) {
+      throw new RangeError("maxCatchUp must be a whole number of 1 or more");
+    }
+    this.#scheduler = scheduler;
+    this.#ticksPerSecond = ticksPerSecond;
+    this.#maxCatchUp = maxCatchUp;
+    this.#startedAt = this.#readAt = scheduler.now();
+  }
+
+  /**
+   * Takes the ticks to run now: at most `maxCatchUp`, and older ones are
+   * dropped. A lockstep game passes the number of ticks that have their orders;
+   * the others stay due.
+   */
+  due(ready = Infinity): number {
+    const owed = Math.floor(this.#owed());
+    const late = Math.max(owed - this.#maxCatchUp, 0);
+    const run = Math.min(owed - late, ready);
+    this.#dropped += late;
+    this.#taken += late + run;
+    return run;
+  }
+
+  /** 0 when the last tick was due, 1 one tick length later. Never above 1. */
+  get alpha(): number {
+    return Math.min(this.#owed(), 1);
+  }
+
+  /** Ticks that `due()` skipped because the host fell behind. */
+  get dropped(): number {
+    return this.#dropped;
+  }
+
+  /** The time since the start, in ticks, less the ticks already taken. */
+  #owed(): number {
+    const now = this.#scheduler.now();
+    // A system clock can be set back. Count no time then, or the game stops
+    // until the clock reaches its old time again.
+    if (now < this.#readAt) this.#startedAt -= this.#readAt - now;
+    this.#readAt = now;
+    const elapsed = ((now - this.#startedAt) * this.#ticksPerSecond) / 1_000;
+    return Math.max(elapsed - this.#taken, 0);
+  }
+}
+
+/** The values of the previous and the current tick. `T` is never mutated. */
+class Sampled<T> {
+  #previous: T;
+  #current: T;
+
+  constructor(value: T) {
+    this.#previous = value;
+    this.#current = value;
+  }
+
+  /** A jump, such as a spawn: both samples take the value, so nothing slides. */
+  snap(value: T): void {
+    this.#previous = value;
+    this.#current = value;
+  }
+
+  /** Call on every tick, also when the value did not change. */
+  advance(next: T): void {
+    this.#previous = this.#current;
+    this.#current = next;
+  }
+
+  /** The value to draw at `alpha`, from the previous to the current sample. */
+  at(alpha: number, lerp: (from: T, to: T, t: number) => T): T {
+    return lerp(this.#previous, this.#current, alpha);
+  }
+}
+```
+
+On each frame, the host runs the due ticks and then draws. Here `world` is the
+simulation and `lerp` interpolates between two numbers:
+
+<!-- checked-snippet: langs/typescript/tests/unit/tickClockRecipe.test.ts#tick-clock-frame -->
+
+```typescript
+const clock = new TickClock(scheduler, 20, 5); // 20 ticks per second
+const position = new Sampled(world.x);
+
+function frame(): void {
+  for (let ticks = clock.due(); ticks > 0; ticks -= 1) {
+    world.step(); // the simulation never reads the clock
+    position.advance(world.x); // the presenter projects each tick
+  }
+  draw(position.at(clock.alpha, lerp));
+}
+```
+
+- **One clock.** `DelayedTask` takes the same scheduler (§6.5.3.2), so no second
+  timer exists. A test injects a virtual-time scheduler and advances it.
+- **Nothing per frame.** A view reads `alpha` and `Sampled.at` when it draws. The
+  presenter publishes only when a tick changes a value, as
+  [A Game View Layer On VMx](../integration/game-view-layer.md) shows.
+- **Even motion.** `alpha` counts from the time when the last tick was due, not
+  from the frame that ran it. A drawn value then moves at a steady speed at any
+  frame rate, one tick behind the simulation.
+- **No extrapolation.** `alpha` stops at 1. In a lockstep game, pass the number
+  of ticks that have their orders to `due()`. While a tick waits, it stays due
+  and the view holds the current value.
+- **Every tick.** Call `advance` for each value on each tick, also when it did
+  not change. After a skipped call, the view plays the last step again.
+- **Jumps.** Call `snap` for a spawn or a teleport, so the value does not slide
+  across the view.
+- **The simulation never reads the clock.** `alpha` and `Sampled` belong to the
+  view. A simulation that read them would depend on the frame rate.
+- **Pauses.** To pause the game, inject a scheduler that the host advances, and
+  stop advancing it. A real-time scheduler keeps running, so the first frame
+  after a pause runs up to `maxCatchUp` ticks and counts the others in `dropped`.
+- **Other flavors.** The same arithmetic applies; the ADR names the type of a
+  time difference in each flavor.
 
 ## 6.5.4. Reactive Search Sources
 
@@ -859,12 +1303,18 @@ its owner. That matters especially for `DerivedProperty`, `SearchableState`,
 initialization-token patterns: subscribe once, multicast value changes, and tear
 down cleanly on disposal.
 
-In C#, Python, Swift, and TypeScript, a `DerivedProperty` stores its first value
-without a value-changed emission (DPROP-009). A binding that subscribes before
-that value arrives must therefore also observe initialization, or it shows the
-unseeded state until a later, different value. The TypeScript React adapter's
-`useDerivedProperty` does this through an internal core seam. Rust constructs
-derived properties with their initial value, so it has no unseeded state.
+A `DerivedProperty` has two streams (chapter 15 §4.3,
+[ADR-0450](../../../spec/ADRs/0450-derived-property-values-stream.md)):
+
+- **`Values`** (`values` in Python, TypeScript and Swift, `values()` in Rust)
+  replays the current value to each new subscriber and then delivers each later
+  value. Bind a view or another derived property to it.
+- **`ValueChanged`** delivers changes only. It does not emit the first value
+  (`DPROP-009`), so a binding that uses it can miss a first value that arrives
+  later. Use it to count or forward changes.
+
+The `useDerivedProperty` hook of the React adapter follows the first value and
+each change by itself. A Rust derived property always has a value.
 
 The [Disposal Contract](disposal-contract.md) inventories which helpers expose
 disposal, which last values remain readable, and which streams complete.
@@ -1189,7 +1639,7 @@ class ReducerVM<S, A, E> extends ComponentVMOf<S> {
   }
 
   dispatch(action: A): void {
-    if (this.status === ConstructionStatus.Disposed) return; // late results end here
+    if (this.#disposed()) return; // late results end here
     this.#queue.push(action);
     if (this.#draining) return; // a dispatch from a subscriber waits its turn
     this.#draining = true;
@@ -1198,7 +1648,12 @@ class ReducerVM<S, A, E> extends ComponentVMOf<S> {
         // A throwing reducer leaves the state as it was and drops the queue.
         const [state, effects] = this.#reduce(this.model, next);
         this.model = state; // ComponentVMOf publishes only when state !== model
-        for (const effect of effects) this.#run(effect, (result) => this.dispatch(result));
+        for (const effect of effects) {
+          if (this.#disposed()) break;
+          this.#run(effect, (result) => this.dispatch(result));
+        }
+        // A subscriber or an effect disposed the view-model: end the drain.
+        if (this.#disposed()) this.#queue.length = 0;
       }
     } catch (error) {
       this.#queue.length = 0;
@@ -1206,6 +1661,11 @@ class ReducerVM<S, A, E> extends ComponentVMOf<S> {
     } finally {
       this.#draining = false;
     }
+  }
+
+  /** A method call, so TypeScript does not narrow `status` inside the drain. */
+  #disposed(): boolean {
+    return this.status === ConstructionStatus.Disposed;
   }
 }
 ```
@@ -1231,7 +1691,9 @@ const note = new ReducerVM({
 - **One publication per change.** A reducer that returns the same state object
   publishes nothing; `model` publishes only when the reference changes.
 - **Stale and late results.** Each effect carries a request id, and a result
-  for another id changes nothing. A result after disposal is dropped.
+  for another id changes nothing. A result after disposal is dropped. A
+  disposal during a drain ends it: no queued action applies and no effect
+  starts.
 - **No implicit history.** VMx records nothing and offers no undo. Keep
   history as explicit actions in the application.
 
@@ -1241,7 +1703,7 @@ This recipe runs as `langs/typescript/tests/unit/reducerRecipe.test.ts`.
 
 VMx ships no replay facility, and the DevTools bridge ignores incoming
 messages (ADR-0392). State that changes only through a pure reducer
-(§6.5.5.4) replays without help. Record the actions the reducer accepts,
+(§6.5.5.5) replays without help. Record the actions the reducer accepts,
 effect results included:
 
 <!-- checked-snippet: langs/typescript/tests/unit/reducerRecipe.test.ts#replay-record -->
@@ -1312,13 +1774,83 @@ refresh$.next(); // gross.value is now 120
 For state registered with a view-model, use the registered computed
 `invalidate()` of ADR-0234 instead; it lands with chapter 24.
 
+### 6.5.5.8. Choice State
+
+`ChoiceState` holds one value among a fixed list, for a segmented control or a
+group of option cards (spec 14 §5, ADR-0449). `Select(value)` changes `Current`
+and emits it once on `CurrentChanged`. It does nothing for the current value, for
+a value outside the list, and for a value that `enabled` rejects. `Options` gives
+one row for each value: its label, whether it is current or enabled, and whether
+it stands directly before or after the current one. `SelectCommand` takes the
+value as its parameter. The helper owns that command and disposes it.
+
+The helper publishes nothing to a message hub. Its owner forwards
+`currentChanged` to its own property names. The helper also does not observe what
+`enabled` reads. So the owner raises the command and republishes the rows when
+that input changes:
+
+<!-- checked-snippet: langs/typescript/tests/unit/choiceStateRecipes.test.ts#choice-forwarder -->
+
+```typescript
+type Range = "day" | "week" | "month";
+
+class ChartVM extends ComponentVMBase {
+  #hasMonthData = false;
+  readonly #range = this.own(
+    new ChoiceState<Range>(["day", "week", "month"], {
+      label: (range) => range.toUpperCase(),
+      enabled: (range) => range !== "month" || this.#hasMonthData,
+    }),
+  );
+  // The helper owns its command; the owner only re-exports it.
+  readonly selectRange = this.#range.selectCommand;
+
+  constructor(name: string, hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ name, hub, dispatcher });
+    // The forwarder: the owner publishes its own property names (spec 14 rule 6).
+    this.own(
+      this.#range.currentChanged.subscribe(() => {
+        this._notifyPropertyChanged("range");
+        this._notifyPropertyChanged("rangeOptions");
+      }),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  get range(): Range {
+    return this.#range.current;
+  }
+
+  get rangeOptions(): readonly ChoiceOption<Range>[] {
+    return this.#range.options;
+  }
+
+  /** An input of `enabled` changed, and the helper does not observe it. */
+  monthDataLoaded(): void {
+    this.#hasMonthData = true;
+    this.selectRange.raiseCanExecuteChanged();
+    this._notifyPropertyChanged("rangeOptions");
+  }
+}
+```
+
+A view renders `rangeOptions` and binds each row to `selectRange` with the row's
+`value`. For several selected values, use
+[`SelectionSet`](builders-collections-tree-utilities.md). For one active key with
+modal frames, use
+[`DiscriminatorVM`](viewmodel-families/specialized/discriminator-vm.md).
+
 ## 6.5.6. Cross-Language Surface
 
 | Helper                    | Key surface                                                            |
 | ------------------------- | ---------------------------------------------------------------------- |
 | `SearchableState<TItem>`  | search term, filtered view, force-search                               |
 | `ExpandableState`         | expanded flag, expand/collapse/toggle/set + commands                   |
-| `DerivedProperty<TValue>` | value, value-changed, optional write-back                              |
+| `ChoiceState<T>`          | values, current value, option rows, select + command                   |
+| `DerivedProperty<TValue>` | value, value-changed, replaying values stream, optional write-back     |
 | `DiscriminatorVM<TKey>`   | active key, modal depth, clear/open/close helpers                      |
 | `FormVM<TM>`              | model, snapshot, dirty/valid state, approve/deny                       |
 | `AsyncResourceVM<T>`      | state, load/reload/cancel commands, refresh/ensureLoaded/reset intents |

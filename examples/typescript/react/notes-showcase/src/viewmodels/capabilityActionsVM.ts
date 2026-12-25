@@ -82,10 +82,6 @@ export class CapabilityActionsVM extends ComponentVMBase {
     return ViewModelType.Component;
   }
 
-  get hub(): IMessageHub {
-    return this._hub;
-  }
-
   get focusedVM(): object | null {
     return this.#focusedGetter();
   }

@@ -87,6 +87,23 @@ impl<T> Outcome<T> {
 
 type Continuation<T> = Box<dyn FnOnce(Outcome<T>) + Send + 'static>;
 
+/// The continuations of a handle that has settled, not yet run.
+pub(crate) struct SettledContinuations<T> {
+    outcome: Outcome<T>,
+    continuations: Vec<Continuation<T>>,
+}
+
+impl<T: Clone> SettledContinuations<T> {
+    /// Runs each continuation on the calling thread, in registration order,
+    /// and isolates a panic of each.
+    pub(crate) fn run(self) {
+        for continuation in self.continuations {
+            let outcome = self.outcome.clone();
+            let _ = catch_unwind(AssertUnwindSafe(|| continuation(outcome)));
+        }
+    }
+}
+
 struct AsyncValueState<T> {
     outcome: Option<Outcome<T>>,
     wakers: Vec<Waker>,
@@ -164,10 +181,30 @@ impl<T: Clone + Send + 'static> AsyncValue<T> {
     }
 
     fn settle(&self, outcome: Outcome<T>) -> bool {
+        let Some(settled) = self.settle_waiters(outcome) else {
+            return false;
+        };
+        settled.run();
+        true
+    }
+
+    /// Resolves the handle and wakes its waiters, but leaves its continuations
+    /// to the caller. `None` when the handle has already settled.
+    pub(crate) fn resolve_waiters(&self, value: T) -> Option<SettledContinuations<T>> {
+        self.settle_waiters(Outcome::Value(value))
+    }
+
+    /// True when the caller has the only clone of a handle that has no
+    /// continuation, so nobody can observe its settlement.
+    pub(crate) fn is_unobserved(&self) -> bool {
+        Arc::strong_count(&self.inner) == 1 && self.pending_continuation_count() == 0
+    }
+
+    fn settle_waiters(&self, outcome: Outcome<T>) -> Option<SettledContinuations<T>> {
         let (wakers, continuations) = {
             let mut state = lock(&self.inner.state);
             if state.outcome.is_some() {
-                return false;
+                return None;
             }
             state.outcome = Some(outcome.clone());
             (
@@ -179,11 +216,10 @@ impl<T: Clone + Send + 'static> AsyncValue<T> {
         for waker in wakers {
             let _ = catch_unwind(AssertUnwindSafe(|| waker.wake()));
         }
-        for continuation in continuations {
-            let outcome = outcome.clone();
-            let _ = catch_unwind(AssertUnwindSafe(|| continuation(outcome)));
-        }
-        true
+        Some(SettledContinuations {
+            outcome,
+            continuations,
+        })
     }
 
     /// Returns the resolved value without blocking, or `None` while pending

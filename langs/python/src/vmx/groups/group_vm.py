@@ -25,6 +25,8 @@ from typing_extensions import deprecated
 from vmx._first_failure import run_every_step
 from vmx._indexes import _reject_bool_index
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import in_frame
 from vmx._refusals import child_is_none
 from vmx._renamed_keywords import resolve_optional
 from vmx._subscriber_failures import FanOutSubject
@@ -50,6 +52,7 @@ from vmx.components._container_helpers import (
     join_if_pending,
     maybe_auto_construct,
     release_membership_transaction_locked,
+    run_mutation,
     seal_or_next_late,
     wait_for_foreign_transaction_locked,
 )
@@ -217,8 +220,15 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         """
         return completes_after_dispose(self._collection_changed_subject)
 
+    # The membership is one native node of registered reactive state (R15.1):
+    # count, len(), iteration, item access, in and snapshot() read it, and
+    # index(), index_of() and copy_to() read it through snapshot(). It commits
+    # where the children list changes (index_add).
+
     def snapshot(self) -> tuple[VM, ...]:
         """Return the current ordered child-membership snapshot."""
+        if _native.active:
+            _native.track(self, "count")
         with self._membership_gate:
             return tuple(self._children)
 
@@ -226,9 +236,20 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         """Subscribe to payload-free structural child-membership pulses."""
         return self.on_collection_changed.subscribe(lambda _event: callback())
 
+    def _reactive_children(self) -> tuple[VM, ...]:
+        """The activation cascade visits the children in order (R4.1 step 2).
+
+        It does not call ``snapshot()``, which a subclass may override: a hub
+        helper activates its sender (R4.2 f), and it needs no member of it.
+        """
+        with self._membership_gate:
+            return tuple(self._children)
+
     # ── MutableSequence-like interface ───────────────────────────────────────
 
     def __len__(self) -> int:
+        if _native.active:
+            _native.track(self, "count")
         with self._membership_gate:
             return len(self._children)
 
@@ -236,6 +257,8 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         return iter(self.snapshot())
 
     def __contains__(self, item: object) -> bool:
+        if _native.active:
+            _native.track(self, "count")
         with self._membership_gate:
             return is_indexed_member(self._member_index, item)
 
@@ -246,10 +269,22 @@ class GroupVM(Generic[VM], _ComponentVMBase):
     def __getitem__(self, index: slice) -> list[VM]: ...
 
     def __getitem__(self, index: int | slice) -> VM | list[VM]:
+        if _native.active:
+            _native.track(self, "count")
         with self._membership_gate:
             return self._children[index]
 
+    # Each structural change below is one library mutation while native
+    # tracking is on (R5.7, R15.2): refused inside an evaluation frame before it
+    # changes anything, run untracked, and settled once when it returns.
+
     def __setitem__(self, index: int, value: VM) -> None:
+        if _native.active:
+            run_mutation(self, "__setitem__()", partial(self._set_item, index, value))
+            return
+        self._set_item(index, value)
+
+    def _set_item(self, index: int, value: VM) -> None:
         _reject_bool_index(index)
         # Emit the actual position; a negative index counts from the end
         # (mirrors insert/remove_at and ObservableList).
@@ -301,6 +336,9 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         )
 
     def __delitem__(self, index: int) -> None:
+        if _native.active:
+            run_mutation(self, "__delitem__()", partial(self.remove_at, index))
+            return
         self.remove_at(index)
 
     def index(self, value: VM, start: int = 0, stop: int | None = None) -> int:
@@ -339,6 +377,12 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         The emitted ``new_index`` is the actual insertion position (stdlib
         semantics: negatives count from the end, out-of-range clamps).
         """
+        if _native.active:
+            run_mutation(self, "insert()", partial(self._insert, index, item))
+            return
+        self._insert(index, item)
+
+    def _insert(self, index: int, item: VM) -> None:
         _reject_bool_index(index)
         parent = self._as_parent()
         if item is None:
@@ -370,6 +414,12 @@ class GroupVM(Generic[VM], _ComponentVMBase):
 
     def add(self, item: VM) -> None:
         """Append *item* to the end of the children list."""
+        if _native.active:
+            run_mutation(self, "add()", partial(self._add, item))
+            return
+        self._add(item)
+
+    def _add(self, item: VM) -> None:
         parent = self._as_parent()
         if item is None:
             raise child_is_none()
@@ -402,6 +452,11 @@ class GroupVM(Generic[VM], _ComponentVMBase):
 
         Holds the membership transaction through publication (ADR-0264).
         """
+        if _native.active:
+            return run_mutation(self, "remove()", partial(self._remove, item))
+        return self._remove(item)
+
+    def _remove(self, item: VM) -> bool:
         begin_membership_transaction(self)
         succeeded = False
         try:
@@ -427,6 +482,12 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         ``ObservableList.remove_at``). Holds the membership transaction through
         publication (ADR-0264).
         """
+        if _native.active:
+            run_mutation(self, "remove_at()", partial(self._remove_at, index))
+            return
+        self._remove_at(index)
+
+    def _remove_at(self, index: int) -> None:
         _reject_bool_index(index)
         begin_membership_transaction(self)
         succeeded = False
@@ -443,6 +504,12 @@ class GroupVM(Generic[VM], _ComponentVMBase):
 
     def clear(self) -> None:
         """Remove all children. Holds the membership transaction through publication (ADR-0264)."""
+        if _native.active:
+            run_mutation(self, "clear()", self._clear)
+            return
+        self._clear()
+
+    def _clear(self) -> None:
         begin_membership_transaction(self)
         succeeded = False
         try:
@@ -465,6 +532,12 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         Move is a membership change (chapter 07 §1.1), so it holds the membership
         transaction through publication (ADR-0264).
         """
+        if _native.active:
+            run_mutation(self, "move()", partial(self._move, from_index, to_index))
+            return
+        self._move(from_index, to_index)
+
+    def _move(self, from_index: int, to_index: int) -> None:
         begin_membership_transaction(self)
         succeeded = False
         try:
@@ -508,6 +581,9 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         disposed, a single ``CollectionChangedEvent(action='reset')`` is emitted
         iff at least one mutation occurred while any batch was open.
         """
+        # R5.7: opening a batch is refused inside an evaluation frame; closing it is not.
+        if _native.active:
+            return _native.run("batch_update()", partial(enter_batch, self))
         return enter_batch(self)
 
     def _exit_batch(self) -> None:
@@ -593,6 +669,12 @@ class GroupVM(Generic[VM], _ComponentVMBase):
 
     def dispose(self) -> None:
         """Dispose cascade (LIFE-013): depth-first dispose each child, then self."""
+        # R5.7: refused inside an evaluation frame before anything changes, else untracked.
+        if _native.active and in_frame():
+            _native.call("dispose()", lambda: GroupVM.dispose(self))
+            return
+        # Disposal starts here, also when a transaction defers the rest (R3.4, R13.3 step 1).
+        self._reactive_disposal_started = True
         with self._membership_condition:
             if self._dispose_requested:
                 return

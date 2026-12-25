@@ -31,6 +31,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 from collections.abc import Callable
+from functools import partial
 from typing import Generic, TypeVar
 
 import reactivex as rx
@@ -38,6 +39,8 @@ from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import in_frame
 from vmx._subscriber_failures import FanOutSubject, log_stream_fed_failure
 
 T = TypeVar("T")
@@ -134,7 +137,15 @@ class _RelayCore(Generic[T]):
             return None
 
     def execute(self, parameter: T) -> None:
-        """Invoke the task with *parameter* if and only if ``can_execute()`` is True."""
+        """Invoke the task with *parameter* if and only if ``can_execute()`` is True.
+
+        While native tracking of registered reactive state is on, an execution
+        is refused inside an evaluation frame and runs untracked in any other
+        frame (R5.7). The task's writes settle as they happen (R15.2).
+        """
+        if _native.active and in_frame():
+            _native.call("execute()", partial(self.execute, parameter))
+            return
         if not self.can_execute(parameter):
             return
         if self._task is not None:

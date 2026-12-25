@@ -2,10 +2,10 @@
 
 This document enumerates every stable conformance test identifier in the form
 `XXX-NNN`. Each of the five language flavors MUST implement every library ID
-in its conformance suite before it can be marked stable. [`README.md`](README.md)
-names the suite directory of each flavor. The `THEME-00x` IDs are
-application-level scenarios implemented by the four UI-backed flagship
-examples.
+in its conformance suite before it counts as catalog-complete (ADR-0463).
+[`README.md`](README.md) names the suite directory of each flavor. The
+`THEME-00x` IDs are application-level scenarios implemented by the four
+UI-backed flagship examples.
 
 CI runs two checks on the library IDs. `tools/check-conformance-coverage.py`
 finds a test marker for each ID in each flavor's test sources.
@@ -15,44 +15,73 @@ the THEME IDs.
 
 ## 1. Identifier prefixes
 
-| Prefix      | Area                                                   | File                                          |
-| ----------- | ------------------------------------------------------ | --------------------------------------------- |
-| `LIFE-NNN`  | Lifecycle state machine                                | `02-lifecycle.md`                             |
-| `DISP-NNN`  | Cross-cutting disposal invariant                       | `01-concepts.md` and the owning chapters      |
-| `HUB-NNN`   | Message hub                                            | `03-messages.md`                              |
-| `PROP-NNN`  | Property change notifications                          | `03-messages.md`                              |
-| `SUBV-NNN`  | SubscribeValue selected-state subscription             | `03-messages.md`                              |
-| `CMD-NNN`   | Commands                                               | `04-commands.md`                              |
-| `CVM-NNN`   | ComponentVM (incl. modeled, readonly)                  | `05-component-vm.md`                          |
-| `COMP-NNN`  | CompositeVM                                            | `06-composite-vm.md`                          |
-| `GRP-NNN`   | GroupVM                                                | `07-group-vm.md`                              |
-| `AGG-NNN`   | AggregateVM                                            | `08-aggregate-vm.md`                          |
-| `FWD-NNN`   | Forwarding decorators                                  | `09-forwarding.md`                            |
-| `BLD-NNN`   | Builders                                               | `10-builders.md`                              |
-| `THR-NNN`   | Threading & schedulers                                 | `11-threading.md`                             |
-| `DLY-NNN`   | Delayed work: scheduler and `DelayedTask`              | `11-threading.md`                             |
-| `UTIL-NNN`  | Tree utilities (spec v1.1)                             | `13-tree-utilities.md`                        |
-| `CAP-NNN`   | Capability micro-interfaces                            | `14-capabilities.md`                          |
-| `NULL-NNN`  | Null-object service variants                           | `03-messages.md` + `11-threading.md`          |
-| `DPROP-NNN` | Derived properties                                     | `15-derived-properties.md`                    |
-| `CMDD-NNN`  | Command decorators (spec v2.0)                         | `04-commands.md`                              |
-| `NOTIF-NNN` | Notification sub-package (hub v2.0; render VMs v2.1)   | `16-notifications.md`                         |
-| `EXP-NNN`   | Expand / collapse state                                | `05-component-vm.md` + `13-tree-utilities.md` |
-| `LOC-NNN`   | Localization hooks                                     | `17-localization.md`                          |
-| `COL-NNN`   | Collection primitives (spec v2.1)                      | `21-collections.md`                           |
-| `AGCH-NNN`  | Dynamic aggregate change stream (spec v3.18)           | `21-collections.md`                           |
-| `SRCH-NNN`  | SearchableState source reactivity, timing and failures | `06-composite-vm.md`                          |
-| `HIER-NNN`  | HierarchicalVM (recursive tree VM, spec v2.1)          | `18-hierarchical-vm.md`                       |
-| `DIA-NNN`   | IDialogService (host modal interactions, v2.1)         | `19-dialogs.md`                               |
-| `FORM-NNN`  | FormVM (snapshot/revert lifecycle, v2.1)               | `20-form-vm.md`                               |
-| `DISC-NNN`  | DiscriminatorVM (single active-key coordinator)        | `22-discriminator-vm.md`                      |
-| `ARES-NNN`  | AsyncResourceVM (single async value, spec v3.20)       | `23-async-resource-vm.md`                     |
-| `THEME-NNN` | Theme as a VM concern (scenario contract, v2.4)        | `proposals/2026-06-02-theme-vm-scenario.md`   |
+| Prefix       | Area                                                   | File                                          |
+| ------------ | ------------------------------------------------------ | --------------------------------------------- |
+| `LIFE-NNN`   | Lifecycle state machine                                | `02-lifecycle.md`                             |
+| `DISP-NNN`   | Cross-cutting disposal invariant                       | `01-concepts.md` and the owning chapters      |
+| `HUB-NNN`    | Message hub                                            | `03-messages.md`                              |
+| `PROP-NNN`   | Property change notifications                          | `03-messages.md`                              |
+| `SUBV-NNN`   | SubscribeValue selected-state subscription             | `03-messages.md`                              |
+| `CMD-NNN`    | Commands                                               | `04-commands.md`                              |
+| `CVM-NNN`    | ComponentVM (incl. modeled, readonly)                  | `05-component-vm.md`                          |
+| `COMP-NNN`   | CompositeVM                                            | `06-composite-vm.md`                          |
+| `GRP-NNN`    | GroupVM                                                | `07-group-vm.md`                              |
+| `AGG-NNN`    | AggregateVM                                            | `08-aggregate-vm.md`                          |
+| `FWD-NNN`    | Forwarding decorators                                  | `09-forwarding.md`                            |
+| `BLD-NNN`    | Builders                                               | `10-builders.md`                              |
+| `THR-NNN`    | Threading & schedulers                                 | `11-threading.md`                             |
+| `DLY-NNN`    | Delayed work: scheduler and `DelayedTask`              | `11-threading.md`                             |
+| `UTIL-NNN`   | Tree utilities (spec v1.1)                             | `13-tree-utilities.md`                        |
+| `CAP-NNN`    | Capability micro-interfaces                            | `14-capabilities.md`                          |
+| `NULL-NNN`   | Null-object service variants                           | `03-messages.md` + `11-threading.md`          |
+| `DPROP-NNN`  | Derived properties                                     | `15-derived-properties.md`                    |
+| `CMDD-NNN`   | Command decorators (spec v2.0)                         | `04-commands.md`                              |
+| `NOTIF-NNN`  | Notification sub-package (hub v2.0; render VMs v2.1)   | `16-notifications.md`                         |
+| `EXP-NNN`    | Expand / collapse state                                | `05-component-vm.md` + `13-tree-utilities.md` |
+| `LOC-NNN`    | Localization hooks                                     | `17-localization.md`                          |
+| `COL-NNN`    | Collection primitives (spec v2.1)                      | `21-collections.md`                           |
+| `AGCH-NNN`   | Dynamic aggregate change stream (spec v3.18)           | `21-collections.md`                           |
+| `SRCH-NNN`   | SearchableState source reactivity, timing and failures | `06-composite-vm.md`                          |
+| `HIER-NNN`   | HierarchicalVM (recursive tree VM, spec v2.1)          | `18-hierarchical-vm.md`                       |
+| `DIA-NNN`    | IDialogService (host modal interactions, v2.1)         | `19-dialogs.md`                               |
+| `FORM-NNN`   | FormVM (snapshot/revert lifecycle, v2.1)               | `20-form-vm.md`                               |
+| `DISC-NNN`   | DiscriminatorVM (single active-key coordinator)        | `22-discriminator-vm.md`                      |
+| `ARES-NNN`   | AsyncResourceVM (single async value, spec v3.20)       | `23-async-resource-vm.md`                     |
+| `CHOICE-NNN` | ChoiceState (one value among N, spec v3.30)            | `14-capabilities.md`                          |
+| `KEYED-NNN`  | KeyedCompositeVM (one child per key, spec v3.30)       | `06-composite-vm.md`                          |
+| `THEME-NNN`  | Theme as a VM concern (scenario contract, v2.4)        | `proposals/2026-06-02-theme-vm-scenario.md`   |
 
 Each source chapter (e.g., `02-lifecycle.md`) has a Conformance section that
 maps its IDs to the sections that state the rules. The Given/When/Then behavior
 of an ID is stated only in this catalog. When you add an ID, add its entry here
 and add the ID to the source chapter's Conformance section.
+
+Every library ID tests the area that its prefix names above. The primitives
+below are also tested under other prefixes; each row lists those IDs. The
+`LIFE`, `BLD`, `THR`, `CAP`, `NULL` and `DISP` areas cut across the primitives,
+so their IDs get no row.
+
+| Primitive                                                              | Own prefix    | IDs under other prefixes                                             |
+| ---------------------------------------------------------------------- | ------------- | -------------------------------------------------------------------- |
+| `SearchableState<T>`                                                   | `SRCH`        | `COMP-014`..`COMP-018`, `GRP-007`..`GRP-010`, `COL-021`, `HIER-013`  |
+| `ModeledCrudCommands<VM>`                                              | —             | `COMP-019`..`COMP-024`, `COMP-056`, `HIER-014`                       |
+| `FilteredCompositeVM<VM>`, `ScoredFilteredCompositeVM<VM>`             | —             | `COMP-028`..`COMP-037`, `COMP-059`..`COMP-065`, `COL-084`, `COL-085` |
+| `CompositeVM<VM>`, `GroupVM<VM>` (shared VM collection, ch. 01 §1.4)   | `COMP`, `GRP` | `COL-032`..`COL-039`                                                 |
+| `GroupVM<VM>` (ownership transfer and disposal, ch. 07 §1)             | `GRP`         | `COMP-038`..`COMP-041`, `COMP-049`, `COMP-057`                       |
+| `CompositeCommand`, `DecoratorCommand`, `ConfirmationDecoratorCommand` | `CMDD`        | `CMD-008`..`CMD-011`, `DIA-008`                                      |
+| `SubscribeValue`                                                       | `SUBV`        | `FWD-007`                                                            |
+| `ExpandableState`, `walk_expanded`                                     | `EXP`         | `UTIL-004`, `UTIL-006`, `HIER-012`                                   |
+| `IDialogService`                                                       | `DIA`         | `FORM-010`                                                           |
+| `TreeSelection` (ch. 18 §10)                                           | —             | `HIER-033`..`HIER-040`, `HIER-046`                                   |
+| `ChangeSet<TKey>` (ch. 21 §10)                                         | —             | `COL-088`..`COL-092`, `COL-098`                                      |
+| `SelectionSet<TKey>` (ch. 21 §11)                                      | —             | `COL-095`..`COL-098`                                                 |
+
+A new public primitive that has its own chapter or chapter section gets a new
+prefix and a row in the prefix table. An addition to an existing primitive keeps
+that primitive's prefix. A primitive tested under another prefix gets a row in
+the table above. A primitive added before this rule keeps its IDs, as
+`TreeSelection`, `ChangeSet` and `SelectionSet` do (ADR-0164, ADR-0309,
+ADR-0324).
 
 ## 2. Reading entries
 
@@ -70,6 +99,24 @@ Within Given/When/Then prose:
 - An entry with no operation under test has the line `**When** (setup only)` between
   its **Given** and **Then** lines. Its **Then** clauses hold right after the **Given**
   setup.
+- An entry that exempts a flavor ends with one line
+  `> Exemptions: <Flavor> <kind>[, <kind>]; <Flavor> <kind>.` Flavors are written
+  `C#`, `Python`, `TypeScript`, `Swift` and `Rust`, in that order. The prose of the
+  entry explains each exemption. The kinds are:
+  - `structural`: the failure or state that a clause needs cannot occur in that
+    flavor, and its test asserts that structure or the clauses that remain.
+  - `single-thread`: the flavor runs on one thread, so a cross-thread clause does
+    not apply, or the test checks it on that thread.
+  - `not-applicable`: the flavor has no member that a clause names, so its test
+    skips that clause.
+  - `variant`: the flavor checks a clause through another member or observable that
+    the entry names.
+  - `debug-only`: the flavor's test, or its assertions, compile only in debug
+    builds.
+- These are not exemptions: per-flavor error types, idiomatic member names, and
+  propagation outcomes that a clause states as expected results. A clause that adds
+  a rule for one flavor's own member or type, such as Python slices in `COL-062`,
+  does not exempt the other flavors.
 
 Type and method names follow the spec convention (PascalCase for types/properties/builder
 methods; lowercase for primitive operations like `construct()` / `select()`). Each
@@ -408,6 +455,8 @@ frees both
 
 > Normatively defined in `02-lifecycle.md §7.1`. See ADR-0403.
 
+> Exemptions: Swift variant.
+
 ______________________________________________________________________
 
 ## 4. Message hub (`HUB-NNN`)
@@ -524,6 +573,8 @@ deadlock by escaping only the actual wait cycle
 The two cross-hub clauses apply to the multi-threaded flavors (C#, Python,
 Swift, Rust). TypeScript runs on one thread, so only the same-hub clauses apply.
 
+> Exemptions: TypeScript single-thread.
+
 ### HUB-014 — The development drain bound reports a publish cycle
 
 Per spec/03-messages.md §3.3 and ADR-0268.
@@ -536,6 +587,8 @@ sends every message it receives back to the hub
 (C# and Swift: a `DEBUG` build; Rust: `debug_assertions`; Python: a hub built
 with `development_diagnostics=True`; TypeScript: a hub built with
 `developmentDiagnostics: true`. Swift reports through its diagnostic handler.)
+
+> Exemptions: C# debug-only; Swift debug-only; Rust debug-only.
 
 ### HUB-015 — A hub with development diagnostics off delivers a long finite drain
 
@@ -852,6 +905,8 @@ form does not apply
 
 > Spec: `04-commands.md` §4 and §4.3, `03-messages.md` §3.6, ADR-0191.
 
+> Exemptions: Swift structural; Rust variant.
+
 ### CMD-022 — An externally cancelled async execution stays in flight until its body ends
 
 **Given** an `AsyncRelayCommand` whose body, once cancelled, waits for a release signal before it ends
@@ -863,6 +918,8 @@ form does not apply
 > awaiting task; C# cancels the token passed to `ExecuteAsync`; TypeScript aborts the signal passed to
 > `executeAsync`; Swift cancels the `Task` that awaits `executeAsync()`; Rust has no external cancellation
 > and tests the drop of the `JoinHandle` that `execute_async` returns.
+
+> Exemptions: Rust variant.
 
 ### CMD-023 — a failing start observer does not cancel the run
 
@@ -884,6 +941,8 @@ form does not apply
 structure
 
 > Spec: `04-commands.md` §2, ADR-0293.
+
+> Exemptions: Swift structural.
 
 ### CMD-025 — disposing a live concrete command notifies `CanExecuteChanged` once
 
@@ -946,6 +1005,32 @@ has started, and then returns `"busy"`, and whose task waits for a release
 **Then** `BlockedReason()` is `"busy"`
 
 > Spec: `04-commands.md §5.1` and §10.2, ADR-0330.
+
+### CMD-029 — The settlement awaitable completes after the cancelled run has settled
+
+**Given** an `AsyncRelayCommand` whose run is in flight, and whose body, once
+cancelled, waits for a release in its cancellation handler
+**When** `Cancel()` is called and then `WhenIdleAsync()`, before the release
+**Then** the wait has not completed, and `IsExecuting` is `true`
+**When** the release is given
+**Then** the wait completes, and raises no cancellation
+**And** by then the handler has finished, `IsExecuting` is `false`, and the
+completion `CanExecuteChanged` has been raised
+
+> Spec: `04-commands.md §10.7`, ADR-0468. The member is `when_idle` in Python and Rust,
+> and `whenIdle` in TypeScript and Swift.
+
+### CMD-030 — The settlement awaitable completes at once on an idle command
+
+**Given** an `AsyncRelayCommand` that has never run and one whose run has
+completed, each with a `CanExecuteChanged` subscriber
+**When** `WhenIdleAsync()` is called
+**Then** the wait completes at once, and the subscriber observes no notification
+**When** the command is disposed, and then `WhenIdleAsync()` is called
+**Then** the wait completes at once, and the subscriber has observed only the one
+disposal notification (ADR-0311)
+
+> Spec: `04-commands.md §10.7`, ADR-0468.
 
 ______________________________________________________________________
 
@@ -1031,6 +1116,8 @@ Per spec/05-component-vm.md §2.3 and ADR-0223.
 **When** its local-only raise primitive is invoked (not Rust, which has no such
 primitive)
 **Then** the VM-local channel does not emit
+
+> Exemptions: Rust not-applicable.
 
 ### CVM-010 — Modeled components explicitly republish the retained model
 
@@ -1120,6 +1207,8 @@ the title, and a `"Model"` observer that trims the body
 published exactly once
 
 > Spec: `05-component-vm.md` §3, `05-component-vm.md` §3.2, ADR-0282, ADR-0396.
+
+> Exemptions: Swift structural.
 
 ### CVM-014 — A typed property stream emits the current value during subscribe
 
@@ -1464,6 +1553,8 @@ propagates and `member` keeps its status
 
 (Added in spec 3.30.0 per ADR-0407.)
 
+> Exemptions: Swift structural.
+
 ______________________________________________________________________
 
 ## 11. Forwarding (`FWD-NNN`)
@@ -1541,6 +1632,8 @@ receives no message
 and the local-only raise primitive again
 **Then** neither channel emits
 
+> Exemptions: Rust not-applicable.
+
 ### FWD-007 — Sender-filter helpers match a decorator by its canonical identity
 
 Per spec/03-messages.md §7.1, §7.2 and §7.4, spec/09-forwarding.md §1 and ADR-0233.
@@ -1555,6 +1648,8 @@ value calls back once with the new value (Rust: `subscribe_value` given `outer`'
 `id()` calls back once)
 **When** the model of `other` is written
 **Then** no helper given `outer` emits for that message
+
+> Exemptions: Rust not-applicable.
 
 ______________________________________________________________________
 
@@ -1613,6 +1708,8 @@ equivalent fluent builder path
 **And** where the options type can represent a partial service pair, each
 supplied service is retained until normal builder validation, preserving the
 builder's validation order and missing-field diagnostic
+
+> Exemptions: Rust structural.
 
 ______________________________________________________________________
 
@@ -1711,6 +1808,8 @@ three times
 > Spec: `13-tree-utilities.md` §2, ADR-0401. Rust refuses to add `n` to
 > `favorites` with `InconsistentParent` (ADR-0009 §2.46), so `n` has one path.
 
+> Exemptions: Rust structural.
+
 ### UTIL-006 — A view-model contributes children through its tree-children hook
 
 **Given** a view-model `Panel` that is not a container, aggregate or `HierarchicalVM` and whose
@@ -1722,6 +1821,25 @@ and `walk(D)` yields only `D`
 > Spec: `13-tree-utilities.md` §2 and §5, ADR-0402. The hook is C#
 > `IEnumerable<IComponentVM>`, Python `__iter__`, TypeScript `[Symbol.iterator]`,
 > Swift `TreeChildrenProviding` and Rust `TreeNode::try_children_nodes`.
+
+### UTIL-007 — `children_of` lists the children that `walk` visits
+
+**Given** a `CompositeVM` `root` with children: leaf `a`, a `GroupVM` `group` (children `g1`, `g2`),
+an `AggregateVM3` `agg` (components `s1`, `s2`, `s3`), a `HierarchicalVM` node `t` (one child `c`)
+and a view-model `panel` whose tree-children hook (`UTIL-006`) yields leaf `p`
+**And** an `AggregateVM3` built with three component factories and not yet constructed
+**When** `children_of` is read for that aggregate
+**Then** it yields nothing
+**When** `root` is constructed and `children_of` is read for each node of `root`
+**Then** it yields `[a, group, agg, t, panel]` for `root`, `[g1, g2]` for `group`, `[s1, s2, s3]` for
+`agg`, `[c]` for `t`, `[p]` for `panel`, and nothing for `a`
+**And** `root` followed by the pre-order closure of `children_of` equals `walk(root)`
+**When** `children_of` is read for a `HierarchicalVM` node whose children factory returns `[c2, c2]`
+**Then** the read reports the hydration error that `UTIL-004` names
+
+> Spec: `13-tree-utilities.md` §2.1, ADR-0464. The accessor is C# `Tree.ChildrenOf`,
+> Python `children_of`, TypeScript and Swift `childrenOf`, and Rust
+> `TreeNodeRef::try_children_nodes`.
 
 ______________________________________________________________________
 
@@ -2059,6 +2177,8 @@ structure and the delivery to both subscribers
 
 > Spec: `15-derived-properties.md` §4.1, `03-messages.md` §3.6, ADR-0191.
 
+> Exemptions: Swift structural.
+
 ### DPROP-014 — `Value` raises until every source has emitted, and the first value is silent
 
 **Given** a `DerivedProperty<int>` from two sources `s1` and `s2` that hold no
@@ -2075,6 +2195,8 @@ value, with transform `(a, b) => a + b`, and a subscriber to `ValueChanged`
 computed value at construction without an emission
 
 > Spec: `15-derived-properties.md` §2.1, ADR-0272.
+
+> Exemptions: Rust structural.
 
 ______________________________________________________________________
 
@@ -2093,6 +2215,8 @@ the failure type `Never`.
 
 > Spec: `15-derived-properties.md` §4.2, ADR-0358.
 
+> Exemptions: Swift structural; Rust variant.
+
 ______________________________________________________________________
 
 ### DPROP-016 — A failing or completing source keeps the last value
@@ -2106,6 +2230,8 @@ ______________________________________________________________________
 
 > Spec: `15-derived-properties.md` §4.2, ADR-0358.
 
+> Exemptions: Swift structural; Rust structural.
+
 ______________________________________________________________________
 
 ### DPROP-017 — Equality follows the flavor's comparison
@@ -2117,6 +2243,64 @@ Rust, and `NaN`, `0`, `-0` in TypeScript
 **And** a second instance equal by value is published in TypeScript only.
 
 > Spec: `15-derived-properties.md` §6, ADR-0358.
+
+______________________________________________________________________
+
+### DPROP-018 — `Values` replays the current value, then delivers each later value
+
+**Given** a `DerivedProperty<int>` over one source that has not emitted (in Rust, a source that
+holds `0`), a `Values` subscriber A that fails after it records each value, and a
+`ValueChanged` subscriber C
+**When** the source emits `1` twice, a `Values` subscriber B attaches, and the source emits `2`
+**Then** B receives `1` during its subscribe call
+**And** A and B each receive `1` and then `2`, once each (in Rust, A first receives `0`)
+**And** C receives `2` only (in Rust, `1` and `2`)
+**And** C receives `2` before A and B do, and `Value` is `2` in each of these callbacks
+**And** no failure reaches the code that made the source emit
+**And** Swift, whose `values` has the failure type `Never`, asserts that structure.
+
+> Spec: `15-derived-properties.md` §4.3, ADR-0450.
+
+> Exemptions: Swift structural.
+
+______________________________________________________________________
+
+### DPROP-019 — `Values` completes at disposal and adds no source subscription
+
+**Given** a `DerivedProperty<int>` over one source, whose `Value` is `7`, and two `Values`
+subscribers
+**When** the source completes
+**Then** neither subscriber has completed, and a new `Values` subscriber receives `7`
+**When** `Dispose()` is called twice
+**Then** each subscriber receives completion once, after its last value
+**And** a `Values` subscriber made after disposal receives completion only
+**And** the source was subscribed once in total. A Rust source does not report its
+subscriptions, so Rust asserts that the `values()` subscriptions ran no transform.
+**When** the first of two `Values` subscribers of another property disposes that property while
+it receives a value
+**Then** both subscribers receive that value and then completion, once each.
+
+> Spec: `15-derived-properties.md` §4.3, ADR-0450.
+
+> Exemptions: Rust variant.
+
+______________________________________________________________________
+
+### DPROP-020 — `Values` keeps the stored order when a subscriber changes a source
+
+**Given** a `DerivedProperty<int>` over one source, whose `Value` is `1`, two `Values`
+subscribers A and B, and a `ValueChanged` subscriber C
+**When** the source emits `2`, and A makes it emit `3` while A receives `2`
+**Then** A and B each receive `1`, `2` and `3` in that order, and C receives `2` and `3`
+**And** A receives `3` only after its callback for `2` has returned
+**When** the source emits `4`, and C makes it emit `5` while C receives `4`
+**Then** A and B each receive `4` and then `5`
+**When** the source emits `6`, and C and A each add a `Values` subscriber while they receive `6`
+**Then** each new subscriber receives `6` once
+**When** a new `Values` subscriber makes the source emit `7` while it receives the replayed `6`
+**Then** it receives `6` and then `7`, and A and B each receive `7` once.
+
+> Spec: `15-derived-properties.md` §4.3, ADR-0450.
 
 ______________________________________________________________________
 
@@ -2211,6 +2395,8 @@ subscriber observes the inner exception on `errors` (not Swift: a Swift
 `Command.execute()` cannot throw, so Swift tests the throwing-`confirm` clause
 only; ADR-0184)
 
+> Exemptions: Swift structural.
+
 ### CMDD-011 — Disposed composite and decorator commands are inert
 
 Per spec/04-commands.md §8.4 and ADR-0134.
@@ -2251,6 +2437,8 @@ disposes the decorator
 **And** a decorator whose inner command throws still invokes its post-action once
 and the exception propagates (not Swift: a Swift `Command.execute()` cannot
 throw; ADR-0184)
+
+> Exemptions: Swift structural.
 
 ### CMDD-014 — Awaited confirmation completes when an async inner completes
 
@@ -2377,6 +2565,8 @@ recording, where `c2`'s task throws (Rust: panics)
 (not Swift: a Swift `Command.execute()` cannot throw; ADR-0184. The Swift test
 asserts that `c1`, `c2` and `c3` run in that order.)
 
+> Exemptions: Swift structural.
+
 ### CMDD-021 — A decorator reports its inner command's blocked reason
 
 Per spec/04-commands.md §8.2, §8.3 and ADR-0331.
@@ -2414,6 +2604,8 @@ Per spec/04-commands.md §8.4 and ADR-0354.
 the inner panic payload. Swift: neither the inner command nor the post-action can
 throw (ADR-0184); the Swift test asserts that the post-action runs exactly once,
 after the inner command.)
+
+> Exemptions: Swift structural.
 
 ______________________________________________________________________
 
@@ -2637,6 +2829,8 @@ the scheduler, as chapter 16 §6 states.
 A flavor whose subscribers cannot throw (Swift, chapter 03 §3.6) asserts the
 same timeline with no failing subscriber or handler.
 
+> Exemptions: Swift structural.
+
 ### NOTIF-022 — A failing `Pending` subscriber drops no snapshot
 
 **Given** a hub with `n1` posted and `Pending` subscribers S0, S1 (resolves `n1` when
@@ -2651,6 +2845,8 @@ receives the same snapshots in the same order. Whether the post raises is the
 call-fed route of §3.6 (C# and Python raise, TypeScript and Rust return normally).
 
 > Spec: `03-messages.md` §3.6, `16-notifications.md` §2.3, ADR-0274.
+
+> Exemptions: Swift structural.
 
 ### NOTIF-023 — A failing `Pending` subscriber takes the call-fed route of `Post`, `Resolve` and `Dispose` — spec v3.30.0
 
@@ -2674,6 +2870,8 @@ same timeline with no failing subscriber.
 
 > Spec: `03-messages.md` §3.6, `16-notifications.md` §2.3, ADR-0278.
 
+> Exemptions: Swift structural.
+
 ### NOTIF-024 — A cross-thread notification-hub wait joins the wait-for graph — spec v3.30.0
 
 **Given** a `NotificationHub` with `n1` and `n2` posted, a `MessageHub` M, and a
@@ -2689,6 +2887,8 @@ subscriber returns before its snapshot is delivered, and that the snapshot follo
 the current one.
 
 > Spec: `03-messages.md` §4.1, `16-notifications.md` §2, ADR-0280.
+
+> Exemptions: TypeScript single-thread.
 
 ### NOTIF-025 — A `NotificationVM` decay tick raises `RemainingTime`, then `Opacity` — spec v3.30.0
 
@@ -2739,7 +2939,7 @@ This section holds the `COMP` IDs added after §8 and the `SRCH` IDs. Their
 subjects are search and filtering, modeled CRUD commands, builder hooks,
 filtered views, ownership transfer, and hub publication. Others are construct
 walks, selection during membership changes, and `SearchableState` source
-changes and failures. Chapter 06 §10 maps each ID to its rule.
+changes and failures. Chapter 06 §11 maps each ID to its rule.
 
 ### COMP-014 — SearchableState defaults to empty search term
 
@@ -2865,6 +3065,8 @@ current child has its current flag set
 
 The last two clauses do not apply to TypeScript, which has one thread (`11-threading.md`).
 
+> Exemptions: TypeScript single-thread.
+
 ### COMP-027 — Adding a child sets its `Parent`; removing clears it
 
 **Given** a `Constructed` `CompositeVM<VM>` `composite` and a separately-built,
@@ -2913,11 +3115,17 @@ because `c` no longer has a `Parent` to delegate to
 
 ### COMP-033 — filtered cursor policies
 
-**Given** a filtered composite view whose current item becomes filtered out
-**When** the cursor policy is snap-to-first
-**Then** `Current` moves to the first visible item
-**And when** the cursor policy is clear
-**Then** `Current` becomes null
+**Given** a filtered composite view with a visible current item
+**When** a recompute keeps that item visible
+**Then** `Current` is unchanged under every cursor policy
+**When** a recompute filters that item out
+**Then** under snap-to-first `Current` moves to the first visible item
+**And** under clear and under preserve-if-visible (a deprecated alias of clear)
+`Current` becomes null
+**When** a snap-to-first view's `Current` is set to null and a recompute follows
+**Then** `Current` is the first visible item
+
+> Spec: `06-composite-vm.md` §9, ADR-0443.
 
 ### COMP-034 — visible navigation
 
@@ -3030,6 +3238,8 @@ flavors) items, with replacement keeping the flavor's local decomposition
 the committed membership
 **And** `Clear()` on an empty composite raises no local event and publishes nothing
 
+> Exemptions: Rust not-applicable.
+
 ### COMP-043 — Composite batches publish one hub Reset
 
 **Given** a composite `p` with hub `H` and a recorder on `H`
@@ -3112,6 +3322,8 @@ with no change)
 stream of `p`, and of the destination of the transfer, are unchanged by the
 refused calls
 **And** after the open transaction ends, the same calls succeed
+
+> Exemptions: TypeScript single-thread.
 
 ### COMP-049 — A disposal requested during a change suppresses its hub message
 
@@ -3317,6 +3529,8 @@ still the one named when the prompt opened.
 
 > Spec: `06-composite-vm.md` §9, ADR-0306.
 
+> Exemptions: Swift structural.
+
 ### COMP-060 — A comparer breaks score ties on a scored view
 
 **Given** a `ScoredFilteredCompositeVM` over the source `p(1, "d")`, `q(2, "c")`, `r(2, "a")` and `s(1, "b")`, each given as (score, name), with no comparer
@@ -3406,6 +3620,66 @@ closes
 **And** in Swift, where subscribers cannot fail, the failed add delivers the deferred `Reset`
 once
 
+> Exemptions: Swift structural.
+
+### COMP-067 — Reconcile adds, updates in place, moves and removes by key, with one Reset
+
+**Given** a constructed `CompositeVM<VM>` with `AutoConstructOnAdd(true)` and the children `a`, `b` and `c`,
+and items whose key is the name of a child
+**When** it is reconciled with the items `c`, `b`, `d`
+**Then** the children are `c`, `b`, `d`, all `Constructed`, and `c` and `b` are the same instances as before
+**And** `update` ran for `c` and then `b`, and `create` ran only for `d`
+**And** the composite publishes one local `Reset` and then one hub `Reset`, after the last `update` or `create`
+**And** `a` is `Disposed`
+**When** another such composite is reconciled with `a`, `b`, `c`
+**Then** `update` runs for each child, and the composite publishes nothing
+**When** another such composite is reconciled with `a`, `c`, `b`
+**Then** the children are the same instances in that order, none was destructed or disposed, and the composite
+publishes one `Reset`
+**When** another such composite is reconciled with no items, twice
+**Then** the first call removes and disposes every child with one `Reset`, and the second publishes nothing
+
+> Spec: `06-composite-vm.md` §4.5, ADR-0451.
+
+### COMP-068 — Reconcile keeps Current and disposes removed children after the batch
+
+**Given** the composite of `COMP-067` with `b` as `Current`, and one record of the messages of the composite and
+of the destruct and dispose hooks of the children
+**When** it is reconciled with `c`, `b`, `a`
+**Then** `Current` is still `b`, and the composite published no `Current` message
+**When** it is reconciled with `c`, `a`
+**Then** `Current` is null
+**And** the record is, in order: the `Current` message, the updates of `c` and `a`, the local `Reset`, the hub
+`Reset`, the destruct of `b` and the dispose of `b`
+**When** another such composite, whose child `a` is `Destructed` and whose child `b` fails in its destruct hook, is
+reconciled with no items
+**Then** `a` is disposed with no destruct, `b` and `c` are destructed and disposed, and the call raises the
+failure of `b`
+**When** another such composite is reconciled with `b`, `z`, and `create` returns the removed child `a`
+**Then** the children are `b` and `a`, and `a` was neither destructed nor disposed
+
+> Spec: `06-composite-vm.md` §4.5, ADR-0451.
+
+### COMP-069 — Reconcile refuses duplicate keys and stops at a failure
+
+**Given** the composite of `COMP-067`
+**When** it is reconciled with two items of one key, or with a `childKey` that gives two children one key
+**Then** the call raises the duplicate-key error, `create` and `update` do not run, and nothing changes
+**When** it is reconciled with `b`, `x`, `y`, `c`, and `create` fails for `y`
+**Then** the children are `b`, `x`, `c`, the composite publishes one `Reset`, `a` is disposed, and the call raises
+the failure of `create`
+**When** another such composite is reconciled with `a`, `b`, `x`, and the construct hook of the new child fails
+**Then** the children are `a` and `b`, `c` is disposed, the new child is `Destructed` and not disposed, and the call
+raises the failure of the insert
+**When** `update` reconciles the same composite
+**Then** that nested call raises the re-entrant error before it reads a key, and the outer call completes
+**When** `update` adds a child to the composite
+**Then** the outer call raises the changed-collection error
+**When** a disposed composite is reconciled
+**Then** the call raises the disposed error, and no callback runs
+
+> Spec: `06-composite-vm.md` §4.5, ADR-0451.
+
 ### SRCH-001 — source signal refreshes an unchanged search term
 
 **Given** a `SearchableState` over `["one"]` with an optional source-change
@@ -3453,6 +3727,8 @@ or is disposed
 **When** the supplier changes and explicit `search()` is invoked
 **Then** the latest projection remains available and a new filtered notification
 is produced where the flavor exposes a pushed filtered output
+
+> Exemptions: Swift structural; Rust structural.
 
 ### SRCH-006 — disposal cancels source observation exactly once
 
@@ -3504,6 +3780,8 @@ structure
 
 > Spec: `06-composite-vm.md` §8.2, `03-messages.md` §3.6, ADR-0191.
 
+> Exemptions: Swift structural; Rust variant.
+
 ### SRCH-010 — a failed post-subscribe reconcile releases the source signal
 
 **Given** a `SearchableState` whose item supplier succeeds on its first read and
@@ -3519,6 +3797,8 @@ fails
 > checks that the panic reaches the caller and that a later source message
 > does not read the supplier. Swift, whose reconcile cannot fail, checks that a
 > released helper stops listening to the signal.
+
+> Exemptions: Swift structural; Rust variant.
 
 ______________________________________________________________________
 
@@ -3630,6 +3910,8 @@ that `COMP-048` lists
 `g` are unchanged by the refused calls
 **And** after the open transaction ends, the same calls succeed
 
+> Exemptions: TypeScript single-thread.
+
 ### GRP-017 — A failed group add returns a background child to `Destructed`
 
 **Given** a `GroupVM<VM>` `g` built with `AutoConstructOnAdd(true)`, and a
@@ -3678,6 +3960,8 @@ Per spec/07-group-vm.md §5, spec/03-messages.md §3.6 rule 4, and ADR-0266 and 
 `vmx_channel` is `GroupVM.collection_changed`
 **And** in Swift, where subscribers cannot fail, the failed add delivers the deferred `Reset`
 once
+
+> Exemptions: Swift structural.
 
 ______________________________________________________________________
 
@@ -3784,6 +4068,8 @@ fails on every value, a second subscriber attached after it, and its
 subscribers cannot fail, so Swift attaches an ordinary first subscriber
 
 > Spec: `05-component-vm.md` §8.1, `03-messages.md` §3.6, ADR-0275.
+
+> Exemptions: Swift structural.
 
 ### EXP-010 — SetExpanded sets the expansion to a given value
 
@@ -4260,6 +4546,8 @@ Swift reject every negative index
 **And** all flavors reject indices at or above the count according to their
 documented bounds behavior without partial mutation or publication
 
+> Exemptions: Rust structural.
+
 ### COL-050 — serviced replacement is explicit and atomic
 
 **Given** a `ServicedObservableCollection<T>` containing `[a, b]`
@@ -4538,6 +4826,8 @@ is sent after the local delivery
 TypeScript, Swift, and Rust return normally (Swift subscribers cannot fail;
 Swift asserts this structurally)
 
+> Exemptions: Swift structural.
+
 ### COL-067 — dictionary events and the hub message follow the key-view updates
 
 **Given** an `ObservableDictionary` with a hub and the entries `("a", 1)` and
@@ -4596,6 +4886,8 @@ event
 > Spec: `21-collections.md` §2.5, `01-concepts.md` §1.4, `03-messages.md` §3.6,
 > ADR-0191.
 
+> Exemptions: Swift structural.
+
 ### COL-070 — dictionary key views give callers no mutator
 
 **Given** an `ObservableDictionary` with the entries `("a", 1)` and `("b", 2)`
@@ -4611,6 +4903,8 @@ runtime check for an absent member
 **And** Rust binds each view to the declared `ReadOnlyObservableList` type,
 which has no mutator, and checks that an edit to a `to_vec()` snapshot leaves
 `keys1()`, `keys2()`, and `entries()` unchanged
+
+> Exemptions: Swift variant; Rust variant.
 
 ### COL-071 — a duplicate dictionary `Add` fails and changes nothing
 
@@ -4660,6 +4954,8 @@ structure
 > Spec: `21-collections.md` §2.5, §3.3, §4.6, `03-messages.md` §3.6,
 > ADR-0220.
 
+> Exemptions: Swift structural.
+
 ### COL-073 — a failing token-paging subscriber skips no later notification step
 
 **Given** a `TokenPagedComposition` with a `Reset` subscriber that fails on every
@@ -4678,6 +4974,8 @@ Swift and Rust return normally, and Swift, whose subscribers cannot fail, assert
 that structure
 
 > Spec: `21-collections.md` §6.2, §8, `03-messages.md` §3.6, ADR-0239.
+
+> Exemptions: Swift structural.
 
 ### COL-074 — a page move clamps a stale index before it picks its target
 
@@ -4725,6 +5023,8 @@ first page
 **And** a delivered source change that clamps the index records `PageCount`,
 `CurrentPageIndex`, `Items`
 **And** `Count` is never recorded; names follow the flavor idiom (chapter 21 §5.7)
+
+> Exemptions: Swift variant; Rust variant.
 
 ### COL-077 — a token pager never disposes the items it holds or drops
 
@@ -4785,6 +5085,8 @@ item of that page is `Destructed`
 > Swift's callback cannot throw, so its test asserts the order of the calls only.
 > Spec: `21-collections.md` §6.2 and §8, ADR-0301.
 
+> Exemptions: Swift structural.
+
 ### COL-082 — the collection-changed stream fires once for each effective change, after the granular event and before Count
 
 **Given** an `ObservableList` and a `ReadOnlyObservableList` over it, each observed by a recorder that logs the granular events, the collection-changed stream and the `Count` notification in order
@@ -4805,6 +5107,8 @@ item of that page is `Destructed`
 
 > Swift subscribers cannot fail (`21-collections.md` §3.3), so the Swift test covers the batch part only and says so in its comment.
 > Spec: `21-collections.md` §3.3, §3.5 and §8, ADR-0220 and ADR-0304.
+
+> Exemptions: Swift structural.
 
 ### COL-084 — a filtered view publishes a collection Reset after each recompute
 
@@ -4836,6 +5140,8 @@ item of that page is `Destructed`
 
 > Spec: `21-collections.md` §5.1, §5.6 and §8, ADR-0308. In Swift and Rust, the source change is a `setSource(_:)` or `set_source` call (§5.2).
 
+> Exemptions: Swift not-applicable, variant; Rust not-applicable, variant.
+
 ### COL-087 — Refresh re-reads an unobserved source, and a refresh after disposal changes nothing
 
 **Given** a `PagedComposition` over a factory source of 10 items with page size 3 and page index 3, and a recorder of the `PageCount`, `CurrentPageIndex` and `Items` notifications
@@ -4845,6 +5151,8 @@ item of that page is `Destructed`
 **And** after `Dispose`, a further `Refresh()` changes no state and publishes nothing
 
 > Spec: `21-collections.md` §5.2, §5.6 and §5.7, ADR-0308. In Swift and Rust, the same shrink is made in the stored copy with `setSource(_:)` or `set_source`, and the same notifications fire.
+
+> Exemptions: Swift variant; Rust variant.
 
 ### COL-088 — change-set marks coalesce per key
 
@@ -4960,6 +5268,66 @@ each signal and value.
 
 > Spec: `03-messages.md` §3.6, `21-collections.md` §10.3 and §11.2, ADR-0398.
 
+> Exemptions: Swift structural.
+
+### COL-099 — restore installs a saved prefix without a fetch
+
+**Given** a token-paged composition that has loaded a page, and recorders on its
+collection, property and command signals
+**When** `Restore([x1, x2], "t2")` is called
+**Then** `fetch_next` is not called, `Items` is `[x1, x2]`, `CurrentToken` is
+`"t2"` and `HasMore` is true
+**And** one `Reset` is published, then the `Items`, `CurrentToken` and `HasMore`
+property notifications in that order, and then both commands re-signal
+`CanExecuteChanged`; a second call with equal values publishes the same sequence
+**And** the next load calls `fetch_next("t2")` and appends its page
+**And** after `Restore([x1], null)`, `HasMore` is false and
+`LoadMoreCommand.CanExecute` is false
+**And** on an empty accumulator, `Restore([], "t5")` publishes that sequence
+without the `Reset`, and the next load calls `fetch_next("t5")`
+**And** a refresh compares its first page with the restored items, as `COL-065`
+states for loaded items
+**And** with auto-construct-on-add enabled, a restored component VM keeps its status
+**And** in C#, Python and TypeScript, a collection that fails while it is copied
+changes nothing and publishes nothing, and a load in flight still commits
+
+> Spec: `21-collections.md` §6.2 and §8, ADR-0454.
+
+### COL-100 — reset returns to the never-loaded state
+
+**Given** a token-paged composition that has loaded its terminal page
+**When** `Reset()` is called
+**Then** `Items` is empty, `CurrentToken` is terminal/null, `HasMore` is true and
+`LoadMoreCommand.CanExecute` is true
+**And** one `Reset` is published, then the `Items`, `CurrentToken` and `HasMore`
+property notifications in that order, and then both commands re-signal
+`CanExecuteChanged`
+**And** the next load calls `fetch_next(null)` and commits its page
+**And** `Reset()` on a composition that never loaded publishes that sequence
+without the `Reset`
+
+> Spec: `21-collections.md` §6.2 and §8, ADR-0454.
+
+### COL-101 — restore and reset supersede work in flight and are inert after disposal
+
+**Given** a token-paged composition with items, a `cleanupItem` callback, and a load
+or a refresh in flight whose fetch is held
+**When** `Restore([x1], "t2")` is called, or in a second case `Reset()`, and then the
+fetch returns a page or fails
+**Then** `Items`, `CurrentToken` and `HasMore` keep the values that the call set, and
+the composition publishes nothing after the steps of the call
+**And** the superseded command stays in flight until its fetch ends, and a failed
+fetch takes the failure route that `COL-094` states
+**And** the callback receives each displaced item once, after the re-signal step, and
+then each item of the superseded page once
+**And** a call from inside `fetch_next` supersedes the load that runs it
+**And** a call from inside a notification of another `Restore` commits, and its state
+stands
+**And** after `dispose()`, both calls change nothing and publish nothing, and the
+callback receives each item given to `Restore` once
+
+> Spec: `21-collections.md` §6.2 and §8, ADR-0454.
+
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
 
 ### HIER-001 — Recursive generic constraint compiles
@@ -4973,6 +5341,8 @@ each signal and value.
 `HierarchicalVm<M, N>` (ADR-0202): in a three-level tree, the nodes that
 `children()`, `parent()` and `path()` return expose their `N` through
 `node_data()`, with no downcast and no side table
+
+> Exemptions: Rust variant.
 
 ### HIER-002 — `Parent` is null for root, non-null for non-root
 
@@ -5111,6 +5481,8 @@ but no `Model`
 Python, TypeScript, Swift)
 **When** `.Build()` is called
 **Then** the exception message identifies the VM factory
+
+> Exemptions: Rust not-applicable.
 
 ### HIER-016 — `HierarchicalVMBuilder<M, VM>` repeated identical Build calls
 
@@ -5456,6 +5828,8 @@ that structure and the delivery to both subscribers
 
 > Spec: `18-hierarchical-vm.md` §10.3, `03-messages.md` §3.6, ADR-0191, ADR-0277.
 
+> Exemptions: Swift structural.
+
 ### HIER-047 — A root that gains a parent hands its parked items to the new structural root
 
 **Given** detached root `A` that parked `X` (parent key `P`) and root `R`
@@ -5537,6 +5911,16 @@ ones included, and neither read throws
 
 > Spec: `18-hierarchical-vm.md` §10, ADR-0401. Rust refuses `favorites.Add(a)`
 > with `InconsistentParent`, and `a` keeps its tree parent (ADR-0009 §2.46).
+
+> Exemptions: Rust structural.
+
+### HIER-053 — A node reports the Component view-model type
+
+**Given** a `HierarchicalVM` node whose class declares no `Type`
+**When** its `Type` is read
+**Then** it is `Component`
+
+> Spec: `18-hierarchical-vm.md` §2, ADR-0465.
 
 ## 26. DIA — IDialogService (chapter 19) — spec v2.1
 
@@ -5687,6 +6071,8 @@ resolves to `r` and the modal keeps `r` (first result wins, DIA-012)
 **When** a subscriber joins the dismissal signal
 **Then** it receives `r` at once, then completion
 **And** with two subscribers before the dismissal, where the first fails, the second still receives `r` and `Dismiss` returns normally (Swift: subscribers cannot fail)
+
+> Exemptions: Swift structural.
 
 ## 27. FORM — FormVM (chapter 20) — spec v2.1
 
@@ -5867,6 +6253,8 @@ surface and checks that the form builds and runs without a supplied hub
 **And** `form.Snapshot == m0` (the flavor default snapshotter is applied — chapter 20 §3)
 **And** `form.ApproveCommand.CanExecute() == true` regardless of `IsDirty`
 (strict defaults to `false`)
+
+> Exemptions: C# variant; Python variant; TypeScript variant; Swift variant.
 
 ### FORM-014 — Disposed form is inert
 
@@ -6159,6 +6547,8 @@ notification
 
 > Spec: `20-form-vm.md §5.4`, ADR-0144.
 
+> Exemptions: Swift structural.
+
 ### FORM-037 — a nested assignment from a validator wins
 
 **Given** a `FormVM<TM>` whose validator, on seeing candidate `a`, calls
@@ -6247,6 +6637,8 @@ both paths the first replay panic resumes from the call, `approve()` or
 (ADR-0185).
 
 > Spec: `20-form-vm.md §5.3/§5.4`, ADR-0174, ADR-0185.
+
+> Exemptions: Swift structural; Rust variant.
 
 ### FORM-041 — a nested update notifies after it returns
 
@@ -6362,6 +6754,8 @@ once after them.
 
 > Spec: `20-form-vm.md §5.4`, ADR-0216.
 
+> Exemptions: Swift structural; Rust variant, debug-only.
+
 ### FORM-045 — an update runs the dirty comparisons only in strict mode
 
 **Given** a strict `FormVM<TM>` with model `x` whose equality counts its calls,
@@ -6387,6 +6781,8 @@ The test reads no `IsDirty` and no `CanExecute()` between the calls it counts.
 Swift equality cannot fail, so the Swift test checks the call counts only.
 
 > Spec: `20-form-vm.md §5.2/§5.4`, ADR-0216.
+
+> Exemptions: Swift structural.
 
 ### FORM-046 — a deny sends its hub messages before `CanExecuteChanged`
 
@@ -6435,6 +6831,8 @@ no `FormRevertedMessage`
 Swift callbacks cannot throw, so the Swift test covers the disposal clause only.
 
 > Spec: `20-form-vm.md §5.6`, ADR-0332.
+
+> Exemptions: Swift structural.
 
 ### FORM-049 — A reset during an in-flight approval supersedes the post-persist commit
 
@@ -6687,6 +7085,8 @@ For flavors whose hub contract is single-threaded, a re-entrant disposal call
 MUST satisfy the same at-most-once observable result; this ID does not add a
 thread-safety guarantee to that flavor.
 
+> Exemptions: TypeScript single-thread.
+
 ### DISP-004 — interaction-owner disposal completes once and preserves the first result
 
 **Given** disposable form, modal, or notification interaction owners
@@ -6844,6 +7244,8 @@ without an aggregate event or failure of the aggregate or other members
 **And** only final removal followed by re-add creates one fresh subscription
 and epoch
 
+> Exemptions: Swift structural; Rust structural.
+
 ### AGCH-005 — Reset rebuilds membership transactionally
 
 **Given** an aggregate whose source can replace or clear its contents with a
@@ -6982,6 +7384,8 @@ disposal began, and a call-out that disposes the aggregate during a
 reconciliation (a selected `subscribe`, a selector, the source snapshot, or the
 teardown of a removed member). The reconciliation then releases what it staged
 and delivers only completion (ADR-0240)
+
+> Exemptions: TypeScript single-thread; Rust structural.
 
 ## 32. Async resource viewmodel (`ARES-NNN`) — spec v3.20
 
@@ -7227,6 +7631,14 @@ that load's change
 **Then** the counter holds exactly one `State` change since the call
 **And** `State` is `Loading`
 
+### ARES-022 — An async resource reports the Component view-model type
+
+**Given** an async resource VM
+**When** its `Type` is read
+**Then** it is `Component`
+
+> Spec: `23-async-resource-vm.md` §2, ADR-0465.
+
 ______________________________________________________________________
 
 ## 33. Delayed work (`DLY-NNN`) — spec v3.30
@@ -7305,3 +7717,229 @@ due time
 
 Swift actions cannot fail. The Swift test shows that the action type is a
 non-throwing closure and that a second schedule after a run still runs.
+
+> Exemptions: Swift structural.
+
+______________________________________________________________________
+
+## 34. Choice state (`CHOICE-NNN`) — spec v3.30
+
+Chapter 14 §5 and ADR-0449 define `ChoiceState`, which holds one value among a
+fixed list of values. It implements no capability interface, so its IDs do not
+use the `CAP` prefix.
+
+### CHOICE-001 — ChoiceState starts at the first value or at a valid initial value
+
+**Given** the values a, b and c
+**When** one `ChoiceState` is created without `initial`, and one with `initial` b
+and an `enabled` that is false for b
+**Then** `Current` is a in the first and b in the second, and `Values` is a, b, c
+in both
+**And** `Values` stays a, b, c when the caller then changes the list that it
+passed. Rust takes ownership of the list, so its caller has none to change
+**When** a `ChoiceState` is created with an empty list, with a, b, a, and with
+`initial` z
+**Then** each construction fails with the error that ADR-0449 names for the flavor
+
+> Spec: `14-capabilities.md` §5.1, ADR-0449.
+
+> Exemptions: Rust structural.
+
+### CHOICE-002 — ChoiceState emits once per effective selection, in order
+
+**Given** a `ChoiceState` over a, b, c and d with `enabled` false for d, and two
+subscribers to `CurrentChanged`
+**Then** no subscriber has received a value
+**And** `CanSelect` is true for a, b and c, and false for d and for z
+**When** `Select` is called with b, b, z and d
+**Then** `Current` is b, and each subscriber received only b
+**When** `Select(c)` is called, and the subscriber that receives c first calls
+`Select(a)` during that delivery
+**Then** each subscriber received b, c, a, and `Current` is a
+
+> Spec: `14-capabilities.md` §5.2, ADR-0449.
+
+### CHOICE-003 — ChoiceState option rows describe the values around the current one
+
+**Given** a `ChoiceState` over a, b and c with `initial` b, a `label` that gives
+A, B and C, and `enabled` false for c
+**When** `Options` is read
+**Then** the rows are a, b and c with the labels A, B and C
+**And** `IsCurrent` is true only for b, `IsEnabled` only for a and b,
+`IsBeforeCurrent` only for a, and `IsAfterCurrent` only for c
+**When** a is selected
+**Then** `IsCurrent` is true only for a, `IsAfterCurrent` only for b, and
+`IsBeforeCurrent` for no row
+**When** c becomes enabled and is selected
+**Then** `IsCurrent` is true only for c, `IsBeforeCurrent` only for b, and
+`IsAfterCurrent` for no row
+**When** c becomes disabled
+**Then** `Current` stays c, and the row of c is current and not enabled
+**And** without `label`, the label of a string value is that string
+
+> Spec: `14-capabilities.md` §5.1, §5.2 and §5.3, ADR-0449.
+
+### CHOICE-004 — The ChoiceState select command selects its parameter
+
+**Given** a `ChoiceState` over a, b and c with `enabled` false for c, a subscriber
+to `CurrentChanged` that fails on every value, and then a subscriber to
+`CanExecuteChanged` of the `SelectCommand`
+**Then** `SelectCommand.CanExecute(p)` equals `CanSelect(p)` for a, b, c and z
+**When** `SelectCommand.Execute` is called with c, z and a
+**Then** `Current` stays a, and no `CanExecuteChanged` was raised
+**When** `SelectCommand.Execute(b)` is called
+**Then** `Current` is b, and `CanExecuteChanged` was raised once
+**When** `Select(a)` is called
+**Then** it returns normally, and `CanExecuteChanged` was raised once more
+**And** each failure takes the stream-fed route of chapter 03 §3.6; Swift
+subscribers cannot fail, so Swift attaches an ordinary one
+**And** every read of `SelectCommand` returns the same command
+
+> Spec: `14-capabilities.md` §5.2 and §5.4, `03-messages.md` §3.6, ADR-0449.
+
+> Exemptions: Swift structural.
+
+### CHOICE-005 — ChoiceState disposal completes the stream once and makes it inert
+
+**Given** a `ChoiceState` over a, b and c with `initial` b, whose `SelectCommand`
+was read, and a subscriber to `CurrentChanged`
+**When** `Dispose()` is called twice, and then `Select(c)` and
+`SelectCommand.Execute(c)`
+**Then** the subscriber received one completion and no value
+**And** `Current` is b and `Values` is a, b, c
+**And** `CanSelect(c)` and `SelectCommand.CanExecute(c)` are false, and no row is
+enabled
+**And** a subscriber attached after disposal receives only a completion
+**And** on a second helper that is disposed before its command is read, the
+command read after disposal is inert too
+
+> Spec: `14-capabilities.md` §5.5, ADR-0449.
+
+______________________________________________________________________
+
+## 35. Keyed composite (`KEYED-NNN`) — spec v3.30
+
+Chapter 06 §10 and ADR-0452 define `KeyedCompositeVM`, a composite that opens one
+child per key. In these entries a page is a child that records its construct,
+destruct and dispose hooks.
+
+### KEYED-001 — Open selects the child of a key, or creates, adds and selects a new one
+
+**Given** a `Constructed` `KeyedCompositeVM` with `RetainAll`, and a subscriber to
+its collection changes that reads `TryGet("a")` during the `Add`
+**When** `Open("a", create)` is called
+**Then** `create` ran once, with "a", and `Open` returned its page
+**And** the page is a `Constructed` member and is `Current`, `ActiveKey` is "a",
+and `TryGet("a")` returns the page, also in the subscriber
+**And** `TryGet("b")` is null
+**When** `Open("b", create)` and then `Open("a", create)` are called
+**Then** the last call returned the first page without a call of `create`, and
+`ActiveKey` is "a"
+**When** a page is added with `Add` and becomes `Current`
+**Then** `ActiveKey` is null
+**When** `Current` is set to null
+**Then** `ActiveKey` is null, and the composite still has the three children
+**When** a second composite that is not constructed opens "a" and is then
+constructed
+**Then** the page was `Current` and `Destructed` before the construct, and it is
+`Current` and `Constructed` after it
+
+> Spec: `06-composite-vm.md` §10, ADR-0452.
+
+### KEYED-002 — DisposeInactive ends the previous child after the switch, and RetainAll keeps it
+
+**Given** a `Constructed` `KeyedCompositeVM` with the default retention, whose page
+"a" is open, and one record of its hub messages and of the hooks of the pages
+**When** `Open("b", create)` is called
+**Then** the record is, in order: the construct of "b", the `Add`, one `Current`
+message, the `Remove`, the destruct of "a" and the dispose of "a"
+**And** "a" is `Disposed` and no member, `TryGet("a")` is null, and "b" is
+`Current`
+**When** `Current` is set to null, and then `Open("c", create)` is called
+**Then** "b" is still a `Constructed` member with its key
+**When** `Current` is set to the page "b"
+**Then** "c" is still a `Constructed` member with its key
+**When** `Open("c", create)` is called
+**Then** `create` did not run, and "b" is `Disposed` and no member
+**When** `Open("d", create)` is called, and a subscriber to the `Current` message
+makes "c" current again
+**Then** "c" stays `Current`, `Constructed` and keyed, and "d" is a member
+**When** a second composite with the default retention opens "a", is destructed,
+opens "b" and is constructed again
+**Then** "a" is `Disposed` and no member, `TryGet("a")` is null, and "b" is the only
+member, `Current` and `Constructed`
+**When** a composite with `RetainAll` opens "a" and then "b"
+**Then** "a" is a `Constructed` member that is not `Current`, and `TryGet("a")`
+returns it
+
+> Spec: `06-composite-vm.md` §10, ADR-0452.
+
+### KEYED-003 — A failed create or construct keeps the previous child
+
+**Given** a `Constructed` `KeyedCompositeVM` with the default retention, whose page
+"a" is open
+**When** `Open("b", create)` is called with a `create` that fails
+**Then** the call raises that failure
+**When** it is called with a `create` whose page fails in its construct hook
+**Then** the call raises the failure of the add, and the page is `Disposed` and has
+no parent
+**When** it is called with a `create` that returns the page "a"
+**Then** the call raises the duplicate-child error, and "a" is not disposed
+**When** it is called with a `create` that returns a child of another composite,
+and the construct hook of that child fails
+**Then** the call raises the failure of the add, and the child is back in the other
+composite and is not disposed
+**And** after each of these calls "a" is the only member, `Current`, `Constructed`
+and keyed, `TryGet("b")` is null, and the composite published nothing
+**When** a page "b" opens, and the destruct hook of "a" fails
+**Then** the call raises that failure, "b" is `Current` and keyed, and "a" is
+`Disposed` and no member
+
+> Spec: `06-composite-vm.md` §10, ADR-0452.
+
+### KEYED-004 — Close ends a child, and a child that leaves in another way loses its key
+
+**Given** a `Constructed` `KeyedCompositeVM` with `RetainAll` and the open pages "a"
+to "f", of which "f" is `Current`
+**When** `Close("x")`, `Close("a")` and `Close("f")` are called
+**Then** they return false, true and true
+**And** "a" and "f" are no members, and each was destructed and then disposed
+**And** `Current` and `ActiveKey` are null
+**When** "b" leaves through `Remove`, "c" through an index replacement, "d" through
+an `Add` to another composite, and "e" through `Clear`
+**Then** `TryGet` is null for each of these keys, and none of the pages was
+destructed or disposed
+**When** these four pages are added again with `Add`, and "d" becomes `Current`
+**Then** `TryGet` is still null for each of the keys, and `ActiveKey` is null
+**And** `Open("b", create)` calls `create`
+**When** the composite is disposed
+**Then** `TryGet("b")` and `ActiveKey` are null, and `Close("b")` returns false
+**And** `Open("b", create)` raises the refusal of an add after disposal, and the
+page that `create` returned is `Disposed`
+
+> Spec: `06-composite-vm.md` §4.4 and §10, ADR-0452.
+
+### KEYED-005 — One Open or Close at a time, and a reconstruct restores the active key
+
+**Given** a `Constructed` `KeyedCompositeVM` with `RetainAll`, whose page "a" is open
+**When** `Open("b", create)` is called with a `create` that calls `Open("c")` and
+`Close("a")`
+**Then** each inner call raises the re-entrant error, no page "c" was created, and
+"a" is still open
+**And** the outer call returns the page "b"
+**When** `Open("c", create)` runs on one thread, and another thread calls
+`Open("d")` and `Close("a")` before `create` returns
+**Then** each call of the other thread raises the re-entrant error and changes
+nothing
+**When** `Open("a", create)` and then `Reconstruct()` are called
+**Then** `Current` is the page "a", `ActiveKey` is "a", and every page is
+`Constructed`
+**When** `Current` is set to null, and `Reconstruct()` is called
+**Then** `Current` is null
+**When** `Open("a", create)` and `Destruct()` are called, "a" is removed, and
+`Construct()` is called
+**Then** `Current` is null
+
+> Spec: `06-composite-vm.md` §3.2 and §10, ADR-0452.
+
+> Exemptions: TypeScript single-thread.

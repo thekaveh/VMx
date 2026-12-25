@@ -1,5 +1,6 @@
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
+using VMx.Lifecycle;
 
 namespace VMx.Components;
 
@@ -32,12 +33,32 @@ internal static class UnownedCandidates
             if (candidate is null) continue;
             var identity = candidate.GetOwnershipIdentity();
             if (!seen.Add(identity)) continue;
-            if (candidate.GetParent() is not null) continue;
-            if (candidate.GetMemberOwner() is not null) continue;
-            if (ComponentOwnership.IsInProgress(identity)) continue;
+            if (HasOwner(candidate)) continue;
             if (ComponentOwnership.IsOwnerOnChain(parent, identity)) continue;
             ExceptionDispatchInfo? ignored = null;
             FirstFailure.Capture(ref ignored, candidate.Dispose);
         }
     }
+
+    /// <summary>
+    /// Ends the life of a child that a library operation removed from its container: destructs
+    /// it when it is Constructed, and then disposes it. A child that has an owner again is
+    /// skipped (spec/06 §4.5 rule 9 and §10 rule 4). Both steps run, and
+    /// <paramref name="failure"/> keeps the first failure.
+    /// </summary>
+    internal static void Retire(IComponentVM child, ref ExceptionDispatchInfo? failure)
+    {
+        if (HasOwner(child)) return;
+        if (child.Status == ConstructionStatus.Constructed) FirstFailure.Capture(ref failure, child.Destruct);
+        FirstFailure.Capture(ref failure, child.Dispose);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="vm"/> has a parent or a member owner, or an ownership
+    /// transaction holds it.
+    /// </summary>
+    internal static bool HasOwner(IComponentVM vm)
+        => vm.GetParent() is not null
+            || vm.GetMemberOwner() is not null
+            || ComponentOwnership.IsInProgress(vm.GetOwnershipIdentity());
 }

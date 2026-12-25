@@ -16,6 +16,12 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Added
 
+- `UTIL-007` conformance test: `TreeNodeRef::try_children_nodes` is the tree child accessor, which lists the children that `walk`, `find` and `walk_expanded` visit below one node. Its signature and results do not change (spec/13 §2.1, ADR-0464, #1653).
+
+- `DerivedProperty` gains `values()`, a stream that replays the current value to each new subscriber and then delivers each later value. Each value arrives after its `value_changes()` emission, in the order in which the property stored it, also when a subscriber changes a source during a delivery. The stream completes on `dispose()`, and a later subscriber receives completion only (spec/15 §4.3, ADR-0450, #364). It is a replaying view of the `value_changes()` stream. A subscriber that changes the value several times while it handles its replayed value receives only the last of those values. `DPROP-018` to `DPROP-020` conformance tests cover it.
+
+- `TokenPagedComposition::restore(items, next_token)` installs saved items and their token without a call to the loader, and `reset()` returns to the never-loaded state. Both supersede a load or refresh in flight and publish the steps of a replacing refresh, and neither changes a disposed pager. With `with_cleanup_item`, the pager owns the restored items (spec/21 §6.2, ADR-0454, `COL-099`..`COL-101`, #1624). A call that cannot wait for another thread's commit, because the wait would close a wait-for cycle, commits at once and is not discarded.
+
 Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
 
 Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
@@ -95,6 +101,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 - `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
 
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
+
+- `HIER-053` and `ARES-022` conformance tests: a `HierarchicalVm` node and an `AsyncResourceVm` report `ViewModelType::Component` (ADR-0465, #1654). No source change: Rust already reported it.
 
 - `ARES-021` conformance test: a `reset` whose cleanup callback starts a load publishes one `state` change, the load's own (ADR-0410, #2747). No source change: Rust already published only while the reset was the latest change.
 
@@ -210,7 +218,17 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `ARES-020` conformance test for the value-or accessor (ADR-0362, #378). No source change.
 
+- `ChoiceState<T>` holds one value among a fixed list, for a segmented control or a group of option cards. `select(value)` changes `current()` and emits it on `current_changed()`, `select_command()` selects its parameter, and `options()` gives one `ChoiceOption<T>` for each value, with its label, its state and its place beside the current value. `with_initial`, `with_label` and `with_enabled` set the initial value, the labels and the values that can be selected. The helper publishes nothing on a hub; its owner forwards `current_changed()`. `CHOICE-001` to `CHOICE-005` cover it (spec/14 §5, ADR-0449, #2181).
+
+- `reconcile(&items, item_key, child_key, create, update)` on `CompositeVm`, `GroupVm`, `ModeledCompositeVm` and `ForwardingCompositeVm` makes the children equal a snapshot of items, matched by key: it removes the children without an item, moves and updates the known ones, and creates the new ones. One batch covers all changes, so the collection publishes one `Reset`, or nothing when its members and their order stay. A kept child keeps its instance and `current`. Each removed child is destructed when it is Constructed, and then disposed, after the `Reset`. Duplicate keys, a disposed collection and a nested reconcile are refused before any change. `COMP-067` to `COMP-069` cover it (spec/06 §4.5, ADR-0451, #578).
+
+- `KeyedCompositeVm<K, T, D>` wraps a `CompositeVm` that opens one child per key: a tab, a mode or a selected kind. `open(key, create)` selects the child of a key, or creates, adds, constructs and selects a new one. With `KeyedRetention::DisposeInactive`, the default of the enum, the previous child is then removed, destructed when it is Constructed, and disposed; `RetainAll` keeps it. A failed create or construct keeps the previous child. `get_by_key(&key)` and `active_key()` read the keys, and `close(&key)` ends a child. A child that leaves in another way, also through `as_composite()`, loses its key and is not disposed. A reconstruct selects the active key again. `KEYED-001` to `KEYED-005` cover it (spec/06 §10, ADR-0452, #618).
+
+- `AsyncRelayCommand::when_idle()` returns an `AsyncValue<()>` that resolves when the execution in flight has settled: its action has ended, `is_executing()` is false and the completion `can_execute_changed` message was sent. It replaces a poll of `is_executing()` before a restart or a disposal: call `cancel()`, wait for `when_idle()`, then `dispose()`. The handle carries no failure and no panic of the action, and it is already resolved on an idle or disposed idle command. Each call returns a handle of its own (spec/04 §10.7, ADR-0468, `CMD-029`, `CMD-030`, #1617).
+
 ### Changed
+
+- Internal: `runtime.rs` is split into per-area modules (errors, lifecycle, messages, services, tree, membership, child walks, component core), the crate root re-exports each public item by name instead of a glob, the `FormVm` engine types moved to `forms/engine.rs`, the notification view-models to `notification_vms.rs` and `Localizer` to `localization.rs`. Public paths are unchanged (#1950).
 
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). Rust already re-raises the deferred publication's panic after the transaction window closes; no source change.
 
@@ -311,6 +329,13 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
   its page is stored, and the worker's own commit may still store the page later.
 
 - **Breaking:** Getters of private change channels return subscribe-only handles, so a caller can subscribe but can no longer `send` on or `dispose` a channel that the type owns (ADR-0399, #1846). The new `MessageStream` wraps a `MessageHub` (`subscribe`, `subscribe_with_completion`, `record`), and the new `ReadOnlyValueStream<T>` wraps a `ValueStream<T>` (`value`, `subscribe`, `subscribe_with_completion`); each converts from the writable type with `From`. Getters that returned `MessageHub` now return `MessageStream`: `can_execute_changed()` on `RelayCommand`, `RelayCommandOf<T>` and `AsyncRelayCommand`, the deprecated `errors()` on `AsyncRelayCommand` and `ConfirmationDecoratorCommand`, `collection_changed()` on `ObservableList`, `ReadOnlyObservableList`, `ServicedObservableCollection`, `KeyedServicedObservableCollection`, `ObservableMultiDictionary`, `CompositeVm`, `ModeledCompositeVm` and `GroupVm`, `DerivedProperty::value_changed()`, `ExpandableState::expanded_changed()`, the deprecated `FormVm::errors_changed()` and `FormVm::approve_errors()`, `SearchableState::filtered_changed()`, `DiscriminatorVm::active_changed()` and `NotificationHub::pending_changed()`. Getters that returned `ValueStream<T>` now return `ReadOnlyValueStream<T>`: `DerivedProperty::value_changes()`, `ExpandableState::expansion_changes()`, `FilteredCompositeVm::changed()` and `visible_changed()`, `FormVm::error_map_changes()`, `DiscriminatorVm::active_key_changes()`, `TreeSelection::current_changed()`, `pending_stream()` on `NotificationHub` and `NullNotificationHub`, `property_changes()` on `NotificationVm` and `ConfirmationVm`, `SelectionSet::changed()` and `ChangeSet::pending()`. The trait methods `Command::can_execute_changed`, `CommandOf<T>::can_execute_changed` and `NotificationHubApi::pending_stream` change the same way. The `trigger` and `trigger_when` steps of the three command builders take `impl Into<MessageStream>`, and `DerivedProperty::from_one` to `from_five`, `from_sources` and `from_sources_with_write_back` take `impl Into<ReadOnlyValueStream<S>>` sources, so a `MessageHub`, a `ValueStream` or a returned handle is accepted. The `hub()` getters still return the shared `MessageHub`.
+
+- `FileFilter::extensions` holds wildcard patterns such as `*.rs`, as in the
+  other flavors. An empty list means no restriction (ADR-0444).
+
+### Deprecated
+
+- `FilteredCursorPolicy::PreserveIfVisible` is deprecated: it behaves exactly like `Clear`, so use `Clear`. `COMP-033` now covers all three policies (ADR-0443, #1764).
 
 ### Removed
 
@@ -594,6 +619,8 @@ A fixed aggregate slot refuses a view model that another view model registered w
 
 - A modeled leaf publishes `modeled_hint` once when a nested assignment keeps the committed hint. The setter compares with the last hint published, not with the outer call's committed hint (ADR-0396, #2737).
 
+- A modeled leaf's first assignment computes the hint of the replaced initial model before it installs the new model, so a hinter that panics for the initial model changes nothing. Before, the new model stayed installed with no `model` notification and no `on_model_changed` call. The last published hint is now stored only for the current model generation, so two concurrent writers can no longer leave the hint of an older model stored (`CVM-013`, ADR-0396, #2982).
+
 - A hub handler that a later handler detaches during the same message drops before the next subscriber runs, so a subscription it owns is skipped for that message, as the #766 rule requires. Before, the handler lived until the message ended, and that subscription still received it (`hub_drops_a_handler_detached_by_a_later_handler_before_the_next_subscriber_runs`, #2499, #2738).
 
 - `attach_many` rejects a resent parked item once when its key or parent-key selector fails, in the classify phase and in the index phase. Before, the parked copy and the incoming copy each got a `SelectorFailed` rejection (`HIER-029`, ADR-0281, #2739).
@@ -601,6 +628,8 @@ A fixed aggregate slot refuses a view model that another view model registered w
 - `CompositeCommand::blocked_reason` stops at the child whose reason read disposes the composite and returns `None`, so no later child reason is read. Before, it read every child first (spec 04 §8.4, #2552, #2740).
 
 - `FilteredCompositeVm::with_order` ignores a call on a disposed view, and on a live view runs a projection recompute: it resets the current item to the start state and sends `visible_changed` and `changed`, so a `from_filtered` pager shows the new order. Before, it changed a disposed view's frozen current item, and a live reorder sent no notification (spec/06 §9, #2564, #2741).
+
+- `attach_many` rejects a repeated incoming instance once when a key selector fails while the existing tree is indexed. Before, each copy of the instance got a `SelectorFailed` rejection; the classify phase already rejected it once (`HIER-029`, ADR-0281 rule 2, #2983).
 
 ## [0.36.0] — unreleased source version
 

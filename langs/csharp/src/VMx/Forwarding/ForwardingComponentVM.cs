@@ -2,6 +2,7 @@
 using System.ComponentModel;
 using System.Windows.Input;
 using VMx.Components;
+using VMx.Reactive;
 using VMx.Services;
 
 namespace VMx.Forwarding;
@@ -175,6 +176,37 @@ public abstract class ForwardingComponentVM<M> : IComponentVM<M>, IComponentVMIn
     /// <exception cref="InvalidOperationException">The wrapped VM, followed through any VMx forwarding decorators, is not a VMx <c>ComponentVMBase</c>.</exception>
     protected void RaisePropertyChanged(string propertyName) => _membership.RaisePropertyChanged(propertyName);
 
+    // ── Registered reactive state (R3.8, §4.3) ─────────────────────────────
+    // The decorator's own nodes; their activation, disposal and announcements
+    // follow the canonical ownership identity (ADR-0124, ADR-0221).
+
+    /// <summary>Registers public state <paramref name="name"/> (R3.1).</summary>
+    internal State<T> ObservableState<T>(string name, T initial, IEqualityComparer<T>? comparer = null)
+        => ReactiveRegistration.ObservableState(_membership.Reactive, name, initial, comparer);
+
+    /// <summary>A private signal (R3.11).</summary>
+    internal Signal<T> Signal<T>(T initial, IEqualityComparer<T>? comparer = null)
+        => ReactiveRegistration.Signal(_membership.Reactive, initial, comparer);
+
+    /// <summary>Registers computed <paramref name="name"/> (R3.2).</summary>
+    internal Computed<T> Computed<T>(string name, Func<T> evaluate, IEqualityComparer<T>? comparer = null)
+        => ReactiveRegistration.Computed(_membership.Reactive, name, evaluate, comparer);
+
+    /// <summary>A private memo (R3.11).</summary>
+    internal Memo<T> Memo<T>(Func<T?, T> evaluate, IEqualityComparer<T>? comparer = null)
+        => ReactiveRegistration.Memo(_membership.Reactive, evaluate, comparer);
+
+    /// <summary>One write that evaluates the registered computeds <paramref name="names"/> again (R6.1).</summary>
+    internal void Invalidate(params string[] names) => ReactiveRegistration.Invalidate(_membership.Reactive, names);
+
+#pragma warning disable CA1822 // §4.3 declares the scope helpers as instance members, like the other helpers.
+    /// <summary>Runs <paramref name="body"/> as one change (R7).</summary>
+    internal void Change(Action body) => ReactiveGraph.Change(body);
+
+    /// <summary>Runs <paramref name="body"/> as one change (R7) and returns its result.</summary>
+    internal TResult Change<TResult>(Func<TResult> body) => ReactiveGraph.Change(body);
+#pragma warning restore CA1822
+
     IParentCompositeVM? IComponentVMInternals.Parent => _membership.Parent;
 
     IComponentVM IComponentVMInternals.OwnershipIdentity => _membership.OwnershipIdentity;
@@ -198,5 +230,9 @@ public abstract class ForwardingComponentVM<M> : IComponentVM<M>, IComponentVMIn
     Task? IComponentVMInternals.TryJoinDestructAsync() => _membership.TryJoinDestructAsync();
 
     bool IComponentVMInternals.ConstructInFlightOrConstructed() => _membership.ConstructInFlightOrConstructed();
+
+    IReactiveHost? IComponentVMInternals.DecoratorHost => _membership.ReactiveHost;
+
+    IComponentVM? IComponentVMInternals.Wrapped => _membership.Wrapped;
 }
 #pragma warning restore CA1051

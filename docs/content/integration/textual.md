@@ -310,3 +310,48 @@ signal comes once for each change, including a `replace` and a same-length
   the Notes-Showcase Textual flagship: full `WorkspaceVM` and `ThemeVM` with
   `bind_property` / `bind_command` helpers and the `bind_data_table` grid
   bridge.
+
+## 9.5.6. Release Bindings At Unmount
+
+The widgets of §9.5.3 and §9.5.4 dispose their bindings in a hand-written
+`on_unmount`. A widget that forgets this leaves each VM with a reference to a
+dead widget. With the mixin below, for example
+`class StatusBarView(BindingOwner, Horizontal)`, the widget passes each binding
+to `hold` in `on_mount`, and the mixin disposes them at unmount, even when the
+widget defines its own `on_unmount`. A binding that arrives after unmount, for
+example from a task that finishes late, is disposed at once.
+
+<!-- checked-snippet: examples/python/textual/notes_showcase/src/notes_showcase/views/adapter/lifetime.py#binding-owner -->
+
+```python
+class BindingOwner:
+    """Mix into a Textual widget: the bindings it holds are disposed at unmount.
+
+    Call ``hold`` in ``on_mount``, which runs again when the widget is mounted again.
+
+    Textual calls the ``_on_unmount`` handler of every class in the widget's
+    MRO, so a subclass may define its own ``on_unmount`` without calling
+    ``super()``. ``event.prevent_default()`` in that handler skips the disposal.
+    """
+
+    _vm_bindings: CompositeDisposable | None = None
+
+    def hold(self, *bindings: DisposableBase) -> None:
+        """Keeps each binding until this widget unmounts; after that, disposes it at once."""
+        held = self._vm_bindings
+        if held is None or (held.is_disposed and cast(Widget, self).is_attached):
+            held = self._vm_bindings = CompositeDisposable()  # first mount, or mounted again
+        for binding in bindings:
+            held.add(binding)  # a disposed set disposes what is added to it
+
+    def _on_unmount(self) -> None:
+        if self._vm_bindings is None:
+            self._vm_bindings = CompositeDisposable()
+        self._vm_bindings.dispose()
+```
+
+VMx publishes no Textual package
+([ADR-0437](../../../spec/ADRs/0437-no-textual-adapter-package-yet.md)). Copy this
+class and the imports of its module,
+`examples/python/textual/notes_showcase/src/notes_showcase/views/adapter/lifetime.py`,
+into the application.

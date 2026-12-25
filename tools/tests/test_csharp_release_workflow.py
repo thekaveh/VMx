@@ -134,3 +134,35 @@ def test_release_verifies_public_frameworks_before_release_notes() -> None:
     assert "needs: csharp-verify-published" in jobs
     assert "tools/render-csharp-release-notes.py" in commands
     assert "gh release create" in "\n".join(run_commands(jobs))
+
+
+def test_release_attaches_the_conformance_evidence_of_its_test_job() -> None:
+    # #1715: the test job records its one cell; the release job attaches the files and a matrix.
+    release = _workflow("release.yml")
+    test_job = workflow_job(release, "csharp-build")
+    release_job = workflow_job(release, "csharp-release-notes")
+    test = "\n".join(run_commands(test_job))
+    commands = "\n".join(run_commands(release_job))
+    name = "conformance-evidence-csharp-ubuntu-latest"
+
+    assert "--logger trx --results-directory langs/csharp/TestResults" in test
+    assert "check-conformance-execution.py --flavor csharp" in test
+    assert f"--evidence {name}.json" in test
+    assert '--commit "$GITHUB_SHA"' in test
+    assert (
+        f"          name: {name}\n          path: {name}.json\n          if-no-files-found: error\n"
+    ) in test_job
+    assert (
+        "          pattern: conformance-evidence-csharp-*\n          merge-multiple: true\n"
+        "          path: /tmp/conformance-evidence\n"
+    ) in release_job
+    assert (
+        "render-conformance-matrix.py --flavor csharp --evidence-dir /tmp/conformance-evidence"
+        ' --commit "$GITHUB_SHA"'
+        " --output /tmp/conformance-evidence/conformance-matrix-csharp.md"
+    ) in commands
+    assert 'gh release create "$tag" /tmp/conformance-evidence/*' in commands
+    order = ("pattern: conformance-evidence", "render-conformance-matrix.py", "gh release create")
+    assert sorted(order, key=release_job.index) == list(order)
+    for job in (test_job, release_job):
+        assert "id-token: write" not in job

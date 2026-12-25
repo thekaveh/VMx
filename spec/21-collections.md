@@ -1159,6 +1159,9 @@ TokenPagedComposition<TVM, TToken>:
     LoadMoreCommand : AsyncRelayCommand     # fetches CurrentToken, appends returned items
     RefreshCommand  : AsyncRelayCommand     # fetches from initial token; replaces or retains accumulator (§6.2)
 
+    Restore(items, nextToken)               # installs saved items and their token without a fetch (§6.2)
+    Reset()                                 # returns to the state before the first load (§6.2)
+
     CollectionChanged                       # reset event after effective accumulator mutations
     PropertyChanged                         # Items / CurrentToken / HasMore changes
 ```
@@ -1246,6 +1249,32 @@ refresh or another load committed a terminal token after the command admitted
 the run, is not an operation start: it MUST NOT call `fetch_next`, mutate
 state, publish notifications, or supersede any operation.
 
+`Restore(items, nextToken)` replaces `Items` with a copy of `items` and
+`CurrentToken` with `nextToken` without calling `fetch_next`. The composition
+then counts as loaded, so `HasMore` is false when `nextToken` is terminal. The
+caller passes the token that continues after the last of the items. `Reset()`
+empties `Items`, clears `CurrentToken` and makes `HasMore` true, as before the
+first load (`COL-099`..`COL-101`, ADR-0454). These rules apply to both calls:
+
+- Each call is an operation start that supersedes every load and refresh in
+  flight. It starts and commits in one step, so no other operation comes between.
+  VMx does not cancel a superseded run: its command stays in flight until the
+  fetch ends (chapter 04 §10.2), and a failed fetch still takes that command's
+  failure route.
+- Each call publishes the property and re-signal sequence above, also when the
+  values are equal. One `Reset` comes first when the accumulator held an item
+  before the call or holds one after it. The failing-subscriber rule above
+  applies, and C# and Python rethrow the first failure to the caller of the call.
+- `Restore` copies `items` before it starts. A collection that fails while it is
+  copied changes nothing and supersedes nothing.
+- `Restore` does not auto-construct: the caller passes each item in the status
+  that it wants. A later refresh compares its first page with the restored items,
+  as with loaded items.
+- After disposal, neither call mutates state or publishes notifications.
+- A Rust call waits for another thread's commit, as a load does. When the wait is
+  refused, the call commits and publishes at once, and it is not discarded
+  (chapter 03 §4.1).
+
 When auto-construction is enabled and returned items are VMx component VMs,
 they are constructed before the reset event is emitted. C# enables it with the
 `autoConstructOnAdd` constructor parameter, Python with
@@ -1285,7 +1314,12 @@ item that the composition still holds, as spec 23 §9 requires for cleanup:
 - an item of a fetched page that the composition does not commit: a page of a
   refresh that keeps the accumulator, a page of a stale, failed or post-dispose
   operation, or a page whose auto-construct rolled back;
-- an item that the composition holds when it is disposed.
+- an item that the composition holds when it is disposed;
+- an item that `Restore` or `Reset` displaces from the accumulator, and an item given
+  to `Restore` after disposal, which the composition does not hold (ADR-0454).
+
+Each item given to `Restore` is one ownership unit too. A caller that passes the
+callback MUST NOT give `Restore` an item that the composition still holds.
 
 The callback runs after the notification steps of the operation that releases the
 unit, and outside any lock that the composition holds. An operation that publishes no
@@ -1372,6 +1406,7 @@ behavior of each ID.
 | `COL-088`..`COL-092`                                                                              | §10 `ChangeSet<TKey>` (ADR-0309)                                                                               |
 | `COL-095`..`COL-097`                                                                              | §11 `SelectionSet<TKey>` (ADR-0324)                                                                            |
 | `COL-098`                                                                                         | §10.3 and §11.2 failing subscribers (ADR-0191, ADR-0398)                                                       |
+| `COL-099`..`COL-101`                                                                              | §6.2 `Restore` and `Reset` of `TokenPagedComposition<TVM, TToken>` (ADR-0454)                                  |
 | `AGCH-001`..`AGCH-012`                                                                            | §9 dynamic aggregate change stream (ADR-0098, ADR-0192, ADR-0214)                                              |
 | `DISP-006`                                                                                        | §2.6, §5.6 and §6 repeated disposal of the collection, paging, batch, aggregate and projection helpers         |
 

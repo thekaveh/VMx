@@ -199,7 +199,7 @@ private final class TryApprovalRun: @unchecked Sendable {
     }
 }
 
-final class FormApprovalAdmissionTests: XCTestCase {
+class FormApprovalAdmissionTests: XCTestCase {
     private var cancellables: Set<AnyCancellable> = []
 
     override func tearDown() {
@@ -850,6 +850,26 @@ final class FormApprovalAdmissionTests: XCTestCase {
         let disposed = try await form.tryApproveAsync()
         XCTAssertFalse(disposed, "FORM-052: a disposed form refuses the call")
         XCTAssertEqual(calls.value, 0, "FORM-052: a disposed form never runs the persister")
+    }
+
+    /// FORM-052 — disposal while the persister is blocked suppresses the commit, so
+    /// tryApproveAsync returns false.
+    func testForm052_disposalDuringTheApprovalReturnsFalse() async throws {
+        let probe = GatedPersister()
+        let form = FormVM(
+            initial: "initial",
+            persister: { (model: String) in try await probe.persist(model) }
+        )
+        form.setModel("saved")
+        let run = TryApprovalRun(form, "suppressed try-approval")
+        await fulfillment(of: [probe.arrivals(1)], timeout: hangGuard)
+
+        form.dispose()
+        probe.release()
+        await fulfillment(of: [run.finished], timeout: hangGuard)
+        XCTAssertNil(run.error)
+        XCTAssertEqual(run.result, false, "FORM-052: disposal suppresses the commit")
+        XCTAssertEqual(form.snapshot, "initial", "FORM-052: nothing is committed")
     }
 
     /// FORM-052 — a persister failure makes tryApproveAsync throw the persister's error, as

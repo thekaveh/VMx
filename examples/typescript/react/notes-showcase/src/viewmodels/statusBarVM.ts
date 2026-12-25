@@ -124,10 +124,6 @@ export class StatusBarVM extends ComponentVMBase {
     return ViewModelType.Component;
   }
 
-  get hub(): IMessageHub {
-    return this._hub;
-  }
-
   get notebooks(): NotebooksRootVM {
     return this.#notebooks;
   }

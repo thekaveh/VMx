@@ -1,4 +1,4 @@
-"""ARES-001..021 — AsyncResourceVM conformance (spec chapter 23)."""
+"""ARES-001..022 — AsyncResourceVM conformance (spec chapter 23)."""
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from vmx import (
     Message,
     MessageHub,
     PropertyChangedMessage,
+    ViewModelType,
 )
 
 
@@ -2145,3 +2146,12 @@ def test_ares_020_value_or_follows_the_state_shape() -> None:
     ]
     for state, expected in states:
         assert state.value_or("fallback") == expected, state
+
+
+@pytest.mark.conformance("ARES-022")
+def test_ares_022_reports_the_component_type() -> None:
+    async def loader() -> int:
+        return 1
+
+    with _vm(loader) as vm:
+        assert vm.type is ViewModelType.COMPONENT

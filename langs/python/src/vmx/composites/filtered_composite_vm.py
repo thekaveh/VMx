@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import inspect
+import warnings
 from collections.abc import Callable, Iterator
 from enum import Enum
+from functools import partial
 from typing import Any, Generic, TypeVar
 
 import reactivex as rx
@@ -11,6 +14,8 @@ from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import ReactiveNode, in_evaluation
 from vmx._subscriber_failures import FanOutSubject
 from vmx.collections.collection_changed import CollectionChangedEvent
 from vmx.components.base import _ComponentVMBase
@@ -20,9 +25,33 @@ VM = TypeVar("VM", bound=_ComponentVMBase)
 
 
 class FilteredCursorPolicy(str, Enum):
+    """Cursor policy of a filtered view (spec/06 §9).
+
+    ``PRESERVE_IF_VISIBLE`` is deprecated: it behaves exactly like ``CLEAR``
+    (ADR-0443). Passing it to a view emits a ``DeprecationWarning``.
+    """
+
     SNAP_TO_FIRST = "snap_to_first"
     CLEAR = "clear"
     PRESERVE_IF_VISIBLE = "preserve_if_visible"
+
+
+def _warn_preserve_if_visible() -> None:
+    # The warning names the first frame outside vmx and typing. A fixed
+    # stacklevel would name library code, which Python hides by default, when
+    # the scored view or an alias such as FilteredCompositeVM[ItemVM] runs the
+    # constructor.
+    level, frame = 1, inspect.currentframe()
+    while frame is not None:
+        if str(frame.f_globals.get("__name__")).partition(".")[0] not in ("vmx", "typing"):
+            break
+        level, frame = level + 1, frame.f_back
+    warnings.warn(
+        "FilteredCursorPolicy.PRESERVE_IF_VISIBLE behaves exactly like CLEAR "
+        "and is deprecated; use FilteredCursorPolicy.CLEAR (ADR-0443)",
+        DeprecationWarning,
+        stacklevel=level,
+    )
 
 
 class FilteredCompositeVM(Generic[VM]):
@@ -38,6 +67,14 @@ class FilteredCompositeVM(Generic[VM]):
     Items that compare equal keep source order (spec/06 §9, COMP-059).
     """
 
+    # The projection and current are native nodes of registered reactive state,
+    # ``visible`` and ``current`` (R15.1). A mutation is one library operation:
+    # it is refused inside an evaluation frame (R5.7), and commits the nodes
+    # that it changes before it publishes (R15.2).
+
+    # The native nodes that frames read, made on demand (vmx._reactive.native).
+    _native_nodes: dict[str, ReactiveNode] | None = None
+
     def __init__(
         self,
         source: CompositeVM[VM],
@@ -47,6 +84,8 @@ class FilteredCompositeVM(Generic[VM]):
         key: Callable[[VM], Any] | None = None,
         reverse: bool = False,
     ) -> None:
+        if cursor_policy == FilteredCursorPolicy.PRESERVE_IF_VISIBLE:
+            _warn_preserve_if_visible()
         self._source = source
         self._predicate = predicate or (lambda _: True)
         self._cursor_policy = cursor_policy
@@ -59,25 +98,47 @@ class FilteredCompositeVM(Generic[VM]):
         self._changed: Subject[None] = FanOutSubject()
         self._collection_changed: Subject[CollectionChangedEvent] = FanOutSubject()
         self._disposed = False
-        self._subscription = source.on_collection_changed.subscribe(lambda _: self._recompute())
+        self._subscription = source.on_collection_changed.subscribe(
+            lambda _: self.__source_changed()
+        )
         try:
-            self._recompute()
+            if _native.active:
+                # A frame that builds the view does not depend on the source (R5.7).
+                _native.mutate(None, self._recompute)
+            else:
+                self._recompute()
         except BaseException:
             # Detach before the failure propagates, so the unreachable filter
             # never runs again (#1324).
-            self.dispose()
+            if _native.active and in_evaluation():
+                self.__dispose()  # dispose() is refused there (R5.7).
+            else:
+                self.dispose()
             raise
+
+    def __source_changed(self) -> None:
+        # The source causes this, so a failure of the drain does not reach it.
+        if _native.active:
+            _native.mutate(None, self._recompute, stream_fed=True)
+            return
+        self._recompute()
 
     @property
     def visible(self) -> tuple[VM, ...]:
+        if _native.active:
+            _native.track_object(self, "visible")
         return tuple(self._visible)
 
     @property
     def visible_count(self) -> int:
+        if _native.active:
+            _native.track_object(self, "visible")
         return len(self._visible)
 
     @property
     def current(self) -> VM | None:
+        if _native.active:
+            _native.track_object(self, "current")
         return self._current
 
     @current.setter
@@ -104,9 +165,17 @@ class FilteredCompositeVM(Generic[VM]):
         return completes_after_dispose(self._collection_changed)
 
     def __iter__(self) -> Iterator[VM]:
+        if _native.active:
+            _native.track_object(self, "visible")
         return iter(tuple(self._visible))
 
     def set_predicate(self, predicate: Callable[[VM], bool]) -> None:
+        if _native.active:
+            _native.mutate("set_predicate()", partial(self.__set_predicate, predicate))
+            return
+        self.__set_predicate(predicate)
+
+    def __set_predicate(self, predicate: Callable[[VM], bool]) -> None:
         # A disposed projection stays frozen (disposal contract, DISP-006).
         if self._disposed:
             return
@@ -131,9 +200,18 @@ class FilteredCompositeVM(Generic[VM]):
         nothing. A throwing predicate leaves ``Visible`` and ``Current`` unchanged
         and propagates the error.
         """
+        if _native.active:
+            _native.mutate("refresh()", self._recompute)
+            return
         self._recompute()
 
     def set_key(self, key: Callable[[VM], Any] | None, *, reverse: bool = False) -> None:
+        if _native.active:
+            _native.mutate("set_key()", partial(self.__set_key, key, reverse))
+            return
+        self.__set_key(key, reverse)
+
+    def __set_key(self, key: Callable[[VM], Any] | None, reverse: bool) -> None:
         # A disposed projection stays frozen (disposal contract, DISP-006).
         if self._disposed:
             return
@@ -148,7 +226,10 @@ class FilteredCompositeVM(Generic[VM]):
             raise
         self._recompute(visible)
 
+    # move_to_..._visible() changes nothing except through this method.
     def set_current(self, item: VM | None) -> None:
+        if _native.active:
+            _native.refuse("set_current()")
         if self._disposed:
             return
         if item is not None and self._visible_index(item) < 0:
@@ -156,6 +237,10 @@ class FilteredCompositeVM(Generic[VM]):
         if self._current is item:
             return
         self._current = item
+        if _native.active:
+            with _native.publication(self, "current"):
+                self._changed.on_next(None)
+            return
         self._changed.on_next(None)
 
     def move_to_next_visible(self) -> None:
@@ -212,6 +297,7 @@ class FilteredCompositeVM(Generic[VM]):
         if self._disposed:
             return
         self._visible = self._ordered_visible() if visible is None else visible
+        previous = self._current
         if self._current is None or self._visible_index(self._current) < 0:
             if self._cursor_policy in (
                 FilteredCursorPolicy.CLEAR,
@@ -220,6 +306,10 @@ class FilteredCompositeVM(Generic[VM]):
                 self._current = None
             else:
                 self._current = self._visible[0] if self._visible else None
+        if _native.active:
+            _native.commit_object(
+                self, "visible", *(("current",) if self._current is not previous else ())
+            )
         # Both steps run even when a subscriber of the first raises; the first failure is
         # re-raised after the second (spec/06 §9, #2784).
         _run_disposal_steps(self._publish_reset, self._publish_changed)
@@ -240,9 +330,17 @@ class FilteredCompositeVM(Generic[VM]):
         )
 
     def dispose(self) -> None:
+        if _native.active:
+            _native.mutate("dispose()", self.__dispose)
+            return
+        self.__dispose()
+
+    def __dispose(self) -> None:
         if self._disposed:
             return
         self._disposed = True
+        if _native.active:
+            _native.release_object(self)
         _run_disposal_steps(
             self._subscription.dispose,
             self._changed.on_completed,

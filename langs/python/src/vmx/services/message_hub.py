@@ -16,6 +16,8 @@ from reactivex.abc import DisposableBase, ObserverBase
 from reactivex.disposable import Disposable
 from typing_extensions import TypeVar
 
+from vmx._reactive import native as _native
+from vmx._reactive.graph import is_tracking, untracked
 from vmx._subscriber_failures import log_stream_fed_failure
 from vmx._wait_for_graph import WAITS
 from vmx.messages.protocols import Message
@@ -460,6 +462,11 @@ class MessageHub(Generic[_THubMessage]):
             raise drain_error
 
     def _drain(self) -> None:
+        # R5.8: while native tracking is on, a delivery runs untracked, so an observer
+        # never records into the frame of the code that sent.
+        if _native.active and is_tracking():
+            untracked(self._drain)
+            return
         caller = get_ident()
         delivered = 0
         message_types: set[str] = set()

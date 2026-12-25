@@ -73,7 +73,7 @@ class ReducerVM<S, A, E> extends ComponentVMOf<S> {
   }
 
   dispatch(action: A): void {
-    if (this.status === ConstructionStatus.Disposed) return; // late results end here
+    if (this.#disposed()) return; // late results end here
     this.#queue.push(action);
     if (this.#draining) return; // a dispatch from a subscriber waits its turn
     this.#draining = true;
@@ -82,7 +82,12 @@ class ReducerVM<S, A, E> extends ComponentVMOf<S> {
         // A throwing reducer leaves the state as it was and drops the queue.
         const [state, effects] = this.#reduce(this.model, next);
         this.model = state; // ComponentVMOf publishes only when state !== model
-        for (const effect of effects) this.#run(effect, (result) => this.dispatch(result));
+        for (const effect of effects) {
+          if (this.#disposed()) break;
+          this.#run(effect, (result) => this.dispatch(result));
+        }
+        // A subscriber or an effect disposed the view-model: end the drain.
+        if (this.#disposed()) this.#queue.length = 0;
       }
     } catch (error) {
       this.#queue.length = 0;
@@ -90,6 +95,11 @@ class ReducerVM<S, A, E> extends ComponentVMOf<S> {
     } finally {
       this.#draining = false;
     }
+  }
+
+  /** A method call, so TypeScript does not narrow `status` inside the drain. */
+  #disposed(): boolean {
+    return this.status === ConstructionStatus.Disposed;
   }
 }
 // docs-snippet:end reducer
@@ -202,5 +212,30 @@ describe("reducer recipe", () => {
     expect(replay(recorded.length)).toEqual(note.model);
     expect(replay(3)).toMatchObject({ saving: null, error: "offline" });
     expect(pending).toHaveLength(2);
+  });
+
+  it("starts no effect after a subscriber disposes the view-model", () => {
+    const pending: NoteEffect[] = [];
+    const { note } = makeNote((effect) => void pending.push(effect));
+    note.propertyChanged.subscribe((name) => {
+      if (name === "model" && note.model.text === "a") {
+        note.dispatch({ type: "save" }); // queued behind the edit
+        note.dispose();
+      }
+    });
+    note.dispatch({ type: "edit", text: "a" });
+    expect(pending).toEqual([]);
+  });
+
+  it("drops the queued actions when the reducer throws", () => {
+    const { note } = makeNote(() => {});
+    note.propertyChanged.subscribe((name) => {
+      if (name === "model" && note.model.text === "a") {
+        note.dispatch({ type: "boom" } as unknown as NoteAction);
+        note.dispatch({ type: "edit", text: "b" }); // dropped with the queue
+      }
+    });
+    expect(() => note.dispatch({ type: "edit", text: "a" })).toThrow();
+    expect(note.model.text).toBe("a");
   });
 });

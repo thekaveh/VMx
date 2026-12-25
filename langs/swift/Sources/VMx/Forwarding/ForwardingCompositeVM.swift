@@ -35,6 +35,8 @@ open class ForwardingCompositeVM<Child: ComponentVMBase>: CompositeVM<Child> {
             hub: wrapped.hub,
             dispatcher: wrapped.dispatcher
         )
+        // R3.8: the identity's activation cascade reaches this decorator.
+        _followReactiveIdentity()
     }
 
     // spec/09 §1-2 (FWD-002/FWD-004): the decorator and the wrapped composite
@@ -122,6 +124,9 @@ open class ForwardingCompositeVM<Child: ComponentVMBase>: CompositeVM<Child> {
         _wrapped._awaitSettle(from: transient, callback)
     }
     override func _cancelSettleWait(_ id: UInt64) { _wrapped._cancelSettleWait(id) }
+    override func _isInTransition(_ transient: ConstructionStatus) -> Bool {
+        _wrapped._isInTransition(transient)
+    }
 
     // ── Selection (ComponentVMBase) ─────────────────────────────────────
     // Parented, the decorator is the child its parent holds: select through
@@ -152,6 +157,7 @@ open class ForwardingCompositeVM<Child: ComponentVMBase>: CompositeVM<Child> {
     // ── Collection surface ──────────────────────────────────────────────
     open override var count: Int { _wrapped.count }
     open override func at(_ index: Int) -> Child { _wrapped.at(index) }
+    override func _childIfPresent(at index: Int) -> Child? { _wrapped._childIfPresent(at: index) }
     // Forward snapshot() too: every mutation goes to _wrapped, so the inherited
     // CompositeVM.snapshot() (which reads this decorator's own always-empty
     // children array) would report zero members and break the

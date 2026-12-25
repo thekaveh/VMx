@@ -32,15 +32,15 @@ resource cancellation.
 
 ## 6.8.2. The Seven Disposal Families
 
-| Family                        | Representative surfaces                                                                | Cross-cutting ID | Detailed coverage                                                                                                                                                                                                              |
-| ----------------------------- | -------------------------------------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| VM and owner cascades         | Component, composite, group, aggregate, hierarchy, forwarding                          | `DISP-001`       | `AGG-007`, `AGG-008`, `COMP-045`, `COMP-049`, `COMP-050`, `CVM-009`, `CVM-016`, `HIER-030`, `HIER-038`, `HIER-041`, `HIER-045`, `LIFE-004`, `LIFE-005`, `LIFE-006`, `LIFE-012`, `LIFE-013`, `LIFE-018`, `LIFE-021`, `LIFE-022` |
-| Commands                      | Relay, async relay, composite/decorator, modeled CRUD                                  | `DISP-002`       | `CMD-013`, `CMD-016`, `CMD-025`, `CMD-028`, `CMDD-011`..`CMDD-013`, `CMDD-017`, `CMDD-019`                                                                                                                                     |
-| Hubs and services             | Message hub, notification hub                                                          | `DISP-003`       | `HUB-004`, `HUB-012`, `NOTIF-017`, `NOTIF-020`, `SUBV-003`                                                                                                                                                                     |
-| Interaction owners            | Form, modal, notification rendering VMs                                                | `DISP-004`       | `DIA-011`, `FORM-014`, `FORM-028`, `FORM-034`, `FORM-048`, `FORM-038`, `FORM-042`, `NOTIF-017`, `NOTIF-018`, `NOTIF-019`                                                                                                       |
-| Reactive helpers              | Derived property, expansion/search state, discriminator, delayed task, `TreeSelection` | `DISP-005`       | `DLY-004`, `DPROP-011`, `EXP-008`, `HIER-040`, `SRCH-006`                                                                                                                                                                      |
-| Collection/projection helpers | Batch handles, paging, filtered projections, disposable collections                    | `DISP-006`       | `COMP-013`, `COMP-035`, `GRP-006`                                                                                                                                                                                              |
-| Async resource owners         | AsyncResourceVM loader, commands, and accepted value                                   | `ARES-010..011`  | —                                                                                                                                                                                                                              |
+| Family                        | Representative surfaces                                                                               | Cross-cutting ID | Detailed coverage                                                                                                                                                                                                                                                    |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| VM and owner cascades         | Component, composite, group, aggregate, hierarchy, forwarding                                         | `DISP-001`       | `AGG-007`, `AGG-008`, `COMP-045`, `COMP-049`, `COMP-050`, `COMP-068`, `CVM-009`, `CVM-016`, `HIER-030`, `HIER-038`, `HIER-041`, `HIER-045`, `KEYED-002`, `KEYED-004`, `LIFE-004`, `LIFE-005`, `LIFE-006`, `LIFE-012`, `LIFE-013`, `LIFE-018`, `LIFE-021`, `LIFE-022` |
+| Commands                      | Relay, async relay, composite/decorator, modeled CRUD                                                 | `DISP-002`       | `CMD-013`, `CMD-016`, `CMD-025`, `CMD-028`, `CMDD-011`..`CMDD-013`, `CMDD-017`, `CMDD-019`                                                                                                                                                                           |
+| Hubs and services             | Message hub, notification hub                                                                         | `DISP-003`       | `HUB-004`, `HUB-012`, `NOTIF-017`, `NOTIF-020`, `SUBV-003`                                                                                                                                                                                                           |
+| Interaction owners            | Form, modal, notification rendering VMs                                                               | `DISP-004`       | `DIA-011`, `FORM-014`, `FORM-028`, `FORM-034`, `FORM-048`, `FORM-038`, `FORM-042`, `NOTIF-017`, `NOTIF-018`, `NOTIF-019`                                                                                                                                             |
+| Reactive helpers              | Derived property, expansion/search state, discriminator, delayed task, `ChoiceState`, `TreeSelection` | `DISP-005`       | `CHOICE-005`, `DLY-004`, `DPROP-011`, `DPROP-019`, `EXP-008`, `HIER-040`, `SRCH-006`                                                                                                                                                                                 |
+| Collection/projection helpers | Batch handles, paging, filtered projections, disposable collections                                   | `DISP-006`       | `COMP-013`, `COMP-035`, `GRP-006`                                                                                                                                                                                                                                    |
+| Async resource owners         | AsyncResourceVM loader, commands, and accepted value                                                  | `ARES-010..011`  | —                                                                                                                                                                                                                                                                    |
 
 `AggregateChangeStream` disposal is covered by `AGCH-010`.
 
@@ -171,8 +171,9 @@ flavor-specific difference.
 | Notification hub                                                               | Pending stream completes once with no final snapshot; waiters resolve `Pending` | Post resolves `Pending`; resolve is inert; a new `Pending` subscription only completes    | Pending queue and waiters                                                                                                                                                                          | —                         |
 | `NotificationVM`, `ConfirmationVM`                                             | Property-change stream completes once                                           | —                                                                                         | Timers, pending subscription, commands                                                                                                                                                             | Last render state         |
 | `ModalVM`                                                                      | Idempotent dismiss; completion resolves once                                    | —                                                                                         | Waiters                                                                                                                                                                                            | First result              |
-| `DerivedProperty`                                                              | Value-change stream completes once                                              | No recompute emission                                                                     | Source subscriptions                                                                                                                                                                               | Last value                |
+| `DerivedProperty`                                                              | Value-change and values streams complete once                                   | No recompute emission                                                                     | Source subscriptions                                                                                                                                                                               | Last value                |
 | `ExpandableState`                                                              | Expansion stream completes once                                                 | Mutations and commands are inert                                                          | Expansion subscribers; expand, collapse, and toggle commands that were read                                                                                                                        | Last expansion value      |
+| `ChoiceState`                                                                  | Change stream completes once                                                    | Select and the select command are inert                                                   | Change subscribers; the select command if it was read                                                                                                                                              | Last current value        |
 | `TreeSelection`                                                                | Change stream completes once, without a value                                   | `Current` is null; select and clear are inert                                             | Hub subscriptions on the watched path; never a node                                                                                                                                                | —                         |
 | `SelectionSet<TKey>`                                                           | Change stream completes once, without a value                                   | The selection is emptied; add, remove, toggle and the other operations are inert          | No hub subscriptions; no source                                                                                                                                                                    | —                         |
 | `SearchableState`                                                              | Search streams complete once                                                    | Setters and search are inert                                                              | Search and source subscriptions                                                                                                                                                                    | Search term reads empty   |
@@ -194,6 +195,7 @@ or selection change: add, insert, remove, remove by index, replace, clear,
 move, or a selection. These changes can refuse after disposal; the flavor
 exceptions below state the result in each flavor. The refusal of `add`,
 `remove`, `clear` and `move` is normative as `COMP-057` (chapter 06 §4.4).
+A disposed `KeyedCompositeVM` finds no child by its key, as `KEYED-004` (chapter 06 §10) states.
 A refused `CompositeVMOf` projection disposes the candidates nobody owns, as `COMP-058` (chapter 06 §6) states.
 That cleanup, like the cleanup of a failed aggregate population, skips a
 view-model that another view-model registered as its member, and an aggregate
@@ -225,8 +227,8 @@ flavor unless the exceptions below say otherwise.
   child that is already current, which changes nothing.
 - `RelayCommand`, `RelayCommand<T>` and `AsyncRelayCommand` raise one final
   `CanExecuteChanged` once they are inert (ADR-0311).
-- The message stream is `Messages`; the derived-property stream is
-  `ValueChanged`. Post-dispose `DerivedProperty<T>` writes follow the
+- The message stream is `Messages`; the derived-property streams are
+  `ValueChanged` and `Values`. Post-dispose `DerivedProperty<T>` writes follow the
   type-specific validator contract.
 - `NotificationVM` and `ConfirmationVM` stop their property-change surface.
   Later resolution paths are inert.
@@ -263,6 +265,9 @@ flavor unless the exceptions below say otherwise.
   `page_size` and `current_page_index` writes and the four move calls change no
   state and emit nothing (ADR-0214). After disposal, `refresh()` also changes
   nothing and publishes nothing (`COL-087`, ADR-0308).
+- `restore` and `reset` on a disposed `TokenPagedComposition` change nothing and
+  publish nothing. With `cleanup_item`, the pager releases the items given to
+  `restore`, because it does not hold them (`COL-101`, ADR-0454).
 - `ChangeSet` clears its marks and completes `Pending` on disposal; a later mark
   or take changes nothing (`COL-092`, ADR-0309).
 - `SelectionSet` empties its keys and completes `Changed` on disposal; a later
@@ -277,6 +282,23 @@ flavor unless the exceptions below say otherwise.
   triggers are released. `NotificationHub` `post`, `resolve` and `dispose` rethrow the
   first `Pending` subscriber failure after the hub state is committed (chapter 03 §3.6
   call-fed route, ADR-0278, `NOTIF-023`).
+
+`execute()` returns no awaitable. To wait for its run, await `when_idle()` on the async
+relay command. It returns when the body has ended, `is_executing` is false and the
+completion notification was sent, and it never raises a failure of the run:
+
+<!-- checked-snippet: langs/python/tests/unit/commands/test_when_idle_recipe.py#when-idle -->
+
+```python
+# execute() started a run of query_command, and it can still be in flight.
+# Shutdown: cancel, wait until the run has settled, then dispose.
+query_command.cancel()
+await query_command.when_idle()
+query_command.dispose()
+```
+
+The body of the run must not await its own `when_idle()`, because the run settles only
+after the body ends (spec 04 §10.7, ADR-0468).
 
 ### 6.8.5.3. TypeScript
 
@@ -377,10 +399,13 @@ flavor unless the exceptions below say otherwise.
   error subscribers. Confirmation and execution are inert.
 - `DerivedProperty`, `ExpandableState`, `SearchableState`, and
   `DiscriminatorVm` dispose their hubs once instead of completing streams.
-  `DiscriminatorVm` also disposes its key stream. `DerivedProperty` recompute
-  is inert.
+  `DiscriminatorVm` also disposes its key stream. `DerivedProperty` also
+  completes the typed stream of `value_changes()` and `values()`, and its
+  recompute is inert.
 - `TreeSelection` disposes its `current_changed` value stream once. Clones
   share the disposed state.
+- `ChoiceState` disposes its `current_changed` value stream once. Clones share
+  the disposed state.
 - `FilteredCompositeVm` covers predicate and scored projections. It captures
   the frozen projection once, releases its source subscription, and completes
   its `changed()` stream.
@@ -429,7 +454,7 @@ run can still be in its cleanup when `dispose()` returns.
 
 An owner that must wait for its work keeps each awaitable that it starts. At
 shutdown it cancels the work, awaits those awaitables, then disposes. VMx has
-no drain member for this (ADR-0419).
+no drain member for a view-model (ADR-0419).
 
 <!-- checked-snippet: langs/python/tests/unit/commands/test_drain_before_dispose_recipe.py#drain-before-dispose -->
 
@@ -443,6 +468,11 @@ export_command.cancel()
 await asyncio.gather(run, return_exceptions=True)
 export_command.dispose()
 ```
+
+A command that `execute()` started gives the owner no awaitable. `AsyncRelayCommand`
+has a wait for that run: `WhenIdleAsync()` in C#, `when_idle()` in Python and Rust, and
+`whenIdle()` in TypeScript and Swift. [The Python section](#6852-python) shows it in the
+same shutdown order.
 
 A disposed `AsyncResourceVM` ignores a late loader result (spec 23 §10), so a
 loader releases its own application resources in `finally`.

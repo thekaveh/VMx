@@ -36,9 +36,11 @@ import Foundation
 /// Errors from `HierarchicalVM` structural changes.
 ///
 /// - `invalidReparent`: `reparentChild(_:)` would create a cycle (HIER-018):
-///   the child is `self` or one of `self`'s ancestors.
+///   the child is `self` or one of `self`'s ancestors. `addChild` and
+///   `reparentChild` also report it for a child that has an owner.
 /// - `invalidFactoryOutput`: the lazy children factory returned invalid output,
-///   or a structural change re-entered while children were loading (HIER-032).
+///   such as a child that has an owner, or a structural change re-entered
+///   while children were loading (HIER-032).
 ///   `addChild` and `removeChild` return it; `reparentChild` throws it.
 /// - `disposed`: a structural call reached a disposed node, or would take a
 ///   child out of a disposed parent (spec/18 §7.1, ADR-0190, HIER-041).
@@ -144,8 +146,21 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     /// Weak to break the ARC retain cycle: a parent holds strong references to
     /// its children (via the materialized `children` array), so the upward link
     /// must be weak or the whole subtree would leak. `TVM: AnyObject`, so `weak`
-    /// is well-formed.
-    public private(set) weak var parent: TVM?
+    /// is well-formed. A native node: a read inside a frame is tracked
+    /// (R15.1), and `depth`, `isRoot`, `isFirst`, `isLast` and `path` are
+    /// tracked through it. `parentLink` stores the link. The `weak` keyword
+    /// and the private setter are kept only so that the public API digest
+    /// stays identical: the property used to be stored.
+    public private(set) weak var parent: TVM? {
+        get {
+            _trackNative("parent")
+            return parentLink
+        }
+        set { parentLink = newValue }
+    }
+
+    /// The weak parent link behind `parent`; the library reads it untracked.
+    private weak var parentLink: TVM?
 
     /// Lazily-populated, cached children. `nil` until first materialization.
     private var _children: [TVM]?
@@ -237,13 +252,16 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     public var isRoot: Bool { parent == nil }
 
     /// Distance from the root. Root is 0; a child is `parent.depth + 1`.
+    /// Inside a frame it reads the `parent` node of this node and of each
+    /// ancestor (R5.2, R15.1).
     public var depth: Int {
         var count = 0
-        var ancestor = parent
+        var ancestor = parentLink
         while let current = ancestor {
             count += 1
-            ancestor = node(current).parent
+            ancestor = node(current).parentLink
         }
+        trackParentChain()
         return count
     }
 
@@ -266,8 +284,39 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
 
     /// Materializes children after atomically validating the complete factory
     /// snapshot. Invalid output leaves the hierarchy unchanged and can be retried.
+    /// A read of the native `children` node (R15.1); `children` and `isLeaf`
+    /// read it through this call.
     public func tryChildren() -> Result<[TVM], HierarchyError> {
+        _tracked("children", materializedChildren())
+    }
+
+    /// The cached children, materialized first when there are none. The
+    /// factory runs untracked, and a getter is not refused inside an
+    /// evaluation frame (R5.7).
+    private func materializedChildren() -> Result<[TVM], HierarchyError> {
         if let cached = _children { return .success(cached) }
+        if let probe = ReactiveThread.current.probe {
+            // R19.1: a development check does not change the tree. It reads
+            // the children that a read attaches, and detaches them at its end.
+            let result = materializeChildren()
+            if case .success(let children) = result {
+                probe.onEnd { withExtendedLifetime(children) { self.detachCachedChildren() } }
+            }
+            return result
+        }
+        return ReactiveLibrary.run(.mutation) {
+            let result = materializeChildren()
+            // R4.2 c: children that materialize under an activated node are
+            // activated at once.
+            if case .success(let materialized) = result {
+                _activateAttached(materialized.map { node($0) })
+            }
+            return result
+        }
+    }
+
+    /// Runs the children factory and stores its output once it is valid.
+    private func materializeChildren() -> Result<[TVM], HierarchyError> {
         if materializingChildren {
             materializationReentered = true
             return .failure(.invalidFactoryOutput)
@@ -292,13 +341,17 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
             let identity = ObjectIdentifier(child)
             guard seen.insert(identity).inserted,
                 child !== top,
-                node(child).parent == nil
+                node(child).parentLink == nil,
+                // R11.3: a view-model that has an owner is refused before
+                // any parent is set.
+                node(child)._ownershipIdentity._memberOwner == nil
             else {
                 return .failure(.invalidFactoryOutput)
             }
         }
         for child in materialized {
-            node(child).parent = selfNode
+            node(child).parentLink = selfNode
+            node(child)._commitNative(["parent"])
             restampSubtree(child, root: top)
         }
         _children = materialized
@@ -336,8 +389,29 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     }
 
     /// Cached root-first path `[root, …, self]`. Built by walking up the
-    /// `parent` chain on first access, then cached.
+    /// `parent` chain on first access, then cached. Inside a frame it reads
+    /// the `parent` node of each node on the path, also on a cache hit
+    /// (R5.2, R15.1).
     public var path: [TVM] {
+        let nodes = cachedPath()
+        trackParentChain()
+        return nodes
+    }
+
+    /// Records a read of the `parent` node of this node and of each ancestor
+    /// in the running frame: the chain that `depth` and `path` follow, also
+    /// when `path` comes from its cache. With the switch off, or outside every
+    /// frame, it costs one switch read.
+    private func trackParentChain() {
+        guard Reactive.nativeTracking, ReactiveTracking.isTracking else { return }
+        var current: TVM? = selfNode
+        while let vm = current {
+            node(vm)._trackNative("parent")
+            current = node(vm).parentLink
+        }
+    }
+
+    private func cachedPath() -> [TVM] {
         if let cached = _pathCache {
             let nodes = cached.compactMap(\.value)
             if nodes.count == cached.count { return nodes }
@@ -380,11 +454,19 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     ///
     /// Returns `.failure(.disposed)` and changes nothing when this node or the
     /// child's current parent is disposed (spec/18 §7.1, HIER-041).
+    ///
+    /// Inside an evaluation frame it traps (R5.7, R16.7), as `removeChild`,
+    /// `attachMany`, `invalidateChildren` and `invalidateSubtree` do;
+    /// `reparentChild` throws. A structural call is one write of the native
+    /// nodes it commits (R15.2).
     @discardableResult
     public func addChild(_ child: TVM) -> Result<Void, HierarchyError> {
-        if rejectStructuralReentry() { return .failure(.invalidFactoryOutput) }
-        if isDisposedNode { return .failure(.disposed) }
-        return attachChild(child, explicitReparent: false)
+        ReactiveLibrary.trap("addChild(_:)")
+        return ReactiveLibrary.run(.mutation) {
+            if rejectStructuralReentry() { return .failure(.invalidFactoryOutput) }
+            if isDisposedNode { return .failure(.disposed) }
+            return attachChild(child, explicitReparent: false)
+        }
     }
 
     /// Removes `child` from this node's children list, clears its parent, invalidates
@@ -397,10 +479,15 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     /// (spec/18 §7.1, HIER-041).
     @discardableResult
     public func removeChild(_ child: TVM) -> Result<Void, HierarchyError> {
+        ReactiveLibrary.trap("removeChild(_:)")
+        return ReactiveLibrary.run(.mutation) { detachChild(child) }
+    }
+
+    private func detachChild(_ child: TVM) -> Result<Void, HierarchyError> {
         if rejectStructuralReentry() { return .failure(.invalidFactoryOutput) }
         if isDisposedNode { return .failure(.disposed) }
         let current: [TVM]
-        switch tryChildren() {
+        switch materializedChildren() {
         case .success(let children):
             current = children
         case .failure(let error):
@@ -408,15 +495,19 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         }
         guard let idx = current.firstIndex(where: { $0 === child }) else { return .success(()) }
         _children!.remove(at: idx)
+        _commitNative(["children"])
         setHierarchicalParent(of: child, to: nil, notify: false)
-        hub.send(
-            TreeStructureChangedMessage(
-                sender: selfNode,
-                senderName: name,
-                change: .removed,
-                affected: node(child),
-                index: idx
-            ))
+        // R9.8: the structure message is a send of this node.
+        _libraryPublication {
+            hub.send(
+                TreeStructureChangedMessage(
+                    sender: selfNode,
+                    senderName: name,
+                    change: .removed,
+                    affected: node(child),
+                    index: idx
+                ))
+        }
         // The structure message goes first; the child's Parent message follows,
         // so a change made by a Parent subscriber is published after it (ADR-0284).
         notifyParentChanged(of: child)  // → PropertyChangedMessage
@@ -434,13 +525,11 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     ///   HIER-041). On rejection the tree is completely unchanged and no
     ///   message is published.
     public func reparentChild(_ child: TVM) throws {
-        if rejectStructuralReentry() { throw HierarchyError.invalidFactoryOutput }
-        if isDisposedNode { throw HierarchyError.disposed }
-        switch attachChild(child, explicitReparent: true) {
-        case .success:
-            return
-        case .failure(let error):
-            throw error
+        try ReactiveLibrary.refuse("reparentChild(_:)")
+        try ReactiveLibrary.run(.mutation) {
+            if rejectStructuralReentry() { throw HierarchyError.invalidFactoryOutput }
+            if isDisposedNode { throw HierarchyError.disposed }
+            try attachChild(child, explicitReparent: true).get()
         }
     }
 
@@ -450,13 +539,17 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     ) -> Result<Void, HierarchyError> {
         // Already our child → no-op (parity with C#/Python/TS): re-appending would
         // reorder the sibling list and emit a spurious `.reparented` message.
-        if node(child).parent === selfNode { return .success(()) }
+        if node(child).parentLink === selfNode { return .success(()) }
         // HIER-041: a disposed parent keeps its child list.
-        if let oldParent = node(child).parent, node(oldParent).isDisposedNode {
+        if let oldParent = node(child).parentLink, node(oldParent).isDisposedNode {
             return .failure(.disposed)
         }
         // HIER-018: child is self or one of self's ancestors → cycle (ADR-0248 R2).
-        if createsCycle(child) {
+        // R11.3: a child that has an owner is refused the same way, before any
+        // change. Like the rest of a structural call, the check is not
+        // synchronized; `member(_:)` checks the hierarchical parent under the
+        // child's ownership gate.
+        if createsCycle(child) || node(child)._ownershipIdentity._memberOwner != nil {
             return .failure(.invalidReparent)
         }
 
@@ -464,12 +557,12 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         // leave the child detached from its original parent.
         // Report invalid lazy factory output as a failure rather than trapping
         // in the fail-fast `children` accessor (spec/18 §6).
-        if _children == nil, case .failure(let error) = tryChildren() {
+        if _children == nil, case .failure(let error) = materializedChildren() {
             return .failure(error)
         }
-        let oldParent = node(child).parent
+        let oldParent = node(child).parentLink
         if let oldParent, node(oldParent)._children == nil,
-            case .failure(let error) = node(oldParent).tryChildren()
+            case .failure(let error) = node(oldParent).materializedChildren()
         {
             return .failure(error)
         }
@@ -479,8 +572,10 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         let newIndex = _children!.count
         if let oldParent, let oldIndex {
             node(oldParent)._children!.remove(at: oldIndex)
+            node(oldParent)._commitNative(["children"])
         }
         _children!.append(child)
+        _commitNative(["children"])
         setHierarchicalParent(of: child, to: selfNode, notify: false)
         // HIER-047: items parked while the child was a structural root join the
         // receiver's structural root. This runs only after the link succeeded.
@@ -489,17 +584,23 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
             node(child).parkedAttachItems.removeAll()
         }
         let reparented = explicitReparent || oldParent != nil
-        hub.send(
-            TreeStructureChangedMessage(
-                sender: selfNode,
-                senderName: name,
-                change: reparented ? .reparented : .added,
-                affected: node(child),
-                index: reparented ? -1 : newIndex
-            ))
+        // R9.8: the structure message is a send of this node.
+        _libraryPublication {
+            hub.send(
+                TreeStructureChangedMessage(
+                    sender: selfNode,
+                    senderName: name,
+                    change: reparented ? .reparented : .added,
+                    affected: node(child),
+                    index: reparented ? -1 : newIndex
+                ))
+        }
         // The structure message goes first; the child's Parent message follows,
         // so a change made by a Parent subscriber is published after it (ADR-0284).
         notifyParentChanged(of: child)  // → PropertyChangedMessage
+        // R4.2 c: a child added, reparented or attached by a batch under an
+        // activated node is activated.
+        _activateAttached([node(child)])
         return .success(())
     }
 
@@ -514,14 +615,14 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     private func createsCycle(_ child: TVM) -> Bool {
         if child === selfNode { return true }
         let receiverRoot = treeRoot()
-        if node(child).parent == nil {
+        if node(child).parentLink == nil {
             return child === receiverRoot
         }
         if node(child).treeRoot() !== receiverRoot { return false }
-        var ancestor = parent
+        var ancestor = parentLink
         while let current = ancestor {
             if current === child { return true }
-            ancestor = node(current).parent
+            ancestor = node(current).parentLink
         }
         return false
     }
@@ -541,6 +642,19 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         keyOf: (TVM) throws -> Key,
         parentKeyOf: (TVM) throws -> Key?,
         onMissingParent: MissingParentPolicy = .park
+    ) -> BatchAttachResult<TVM> {
+        ReactiveLibrary.trap("attachMany(_:keyOf:parentKeyOf:onMissingParent:)")
+        return ReactiveLibrary.run(.mutation) {
+            attachBatch(
+                items, keyOf: keyOf, parentKeyOf: parentKeyOf, onMissingParent: onMissingParent)
+        }
+    }
+
+    private func attachBatch<Key: Hashable>(
+        _ items: [TVM],
+        keyOf: (TVM) throws -> Key,
+        parentKeyOf: (TVM) throws -> Key?,
+        onMissingParent: MissingParentPolicy
     ) -> BatchAttachResult<TVM> {
         if rejectStructuralReentry() {
             return rejectAll(items, detail: "children factory structural reentry")
@@ -631,12 +745,12 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
                 }
             } catch {
                 root.parkedAttachItems.append(contentsOf: parked)
-                // A resent parked instance is in both lists; it is rejected
-                // once, as parked (HIER-029).
-                let parkedItems = Set(parked.map { ObjectIdentifier($0) })
-                let resentFree = items.filter { !parkedItems.contains(ObjectIdentifier($0)) }
+                // A parked instance and a repeated incoming instance are each
+                // rejected once (HIER-029, ADR-0281 rule 2).
+                var seen = Set(parked.map { ObjectIdentifier($0) })
+                let fresh = items.filter { seen.insert(ObjectIdentifier($0)).inserted }
                 rejections.append(
-                    contentsOf: (parked + resentFree).map {
+                    contentsOf: (parked + fresh).map {
                         BatchAttachRejection(
                             item: $0,
                             reason: .selectorFailed,
@@ -699,7 +813,7 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
                     rejections.append(BatchAttachRejection(item: item, reason: .duplicateBatchKey))
                     continue
                 }
-                if node(item).parent != nil {
+                if node(item).parentLink != nil {
                     rejections.append(BatchAttachRejection(item: item, reason: .alreadyAttached))
                     continue
                 }
@@ -832,24 +946,42 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     /// invokes the children factory again. Invalidating an unmaterialized node
     /// is a no-op. A disposed node returns without a change (spec/18 §7.1,
     /// HIER-041).
+    ///
+    /// The detached children's `parent` and this node's `children` commit
+    /// before the message, although no `parent` message is sent (R15.2).
     public func invalidateChildren() {
+        ReactiveLibrary.trap("invalidateChildren()")
+        ReactiveLibrary.run(.mutation) { dropChildren() }
+    }
+
+    private func dropChildren() {
         if rejectStructuralReentry() { return }
         if isDisposedNode { return }
-        guard let cached = _children else { return }
-        for child in cached {
+        guard _children != nil else { return }
+        detachCachedChildren()
+        _commitNative(["children"])
+        // R9.8: the message is a send of this node.
+        _libraryPublication {
+            hub.send(
+                PropertyChangedMessage(
+                    sender: selfNode,
+                    senderName: name,
+                    propertyName: "children"
+                ))
+        }
+    }
+
+    /// Clears the child cache and the parent links that lead to this node.
+    private func detachCachedChildren() {
+        for child in _children ?? [] {
             let childNode = node(child)
-            guard childNode.parent === selfNode else { continue }
-            childNode.parent = nil
+            guard childNode.parentLink === selfNode else { continue }
+            childNode.parentLink = nil
+            childNode._commitNative(["parent"])
             // A detached child is the root of its own tree (ADR-0247 D1).
             restampSubtree(child, root: child)
         }
         _children = nil
-        hub.send(
-            PropertyChangedMessage(
-                sender: selfNode,
-                senderName: name,
-                propertyName: "children"
-            ))
     }
 
     /// Drops cached children for this node and all materialized descendants.
@@ -857,9 +989,12 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     /// its own cache, but its materialized children are still visited
     /// (spec/18 §7.1, HIER-041).
     public func invalidateSubtree() {
-        if rejectStructuralReentry() { return }
-        if isDisposedNode { return }
-        invalidateMaterializedSubtree()
+        ReactiveLibrary.trap("invalidateSubtree()")
+        ReactiveLibrary.run(.mutation) {
+            if rejectStructuralReentry() { return }
+            if isDisposedNode { return }
+            invalidateMaterializedSubtree()
+        }
     }
 
     /// Drops the materialized caches below and at this node, children first.
@@ -888,7 +1023,7 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
             } else {
                 // All children are done, so this node's cache is dropped last.
                 let finished = frames.removeLast()
-                node(finished.vm).invalidateChildren()
+                node(finished.vm).dropChildren()
             }
         }
     }
@@ -908,7 +1043,7 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     private func treeRoot() -> TVM {
         if let root = rootLink { return root }
         var current = selfNode
-        while let parent = node(current).parent { current = parent }
+        while let parent = node(current).parentLink { current = parent }
         return current
     }
 
@@ -970,7 +1105,7 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         var current: TVM? = selfNode
         while let vm = current {
             chain.append(vm)
-            current = node(vm).parent
+            current = node(vm).parentLink
         }
         chain.reverse()
         return chain
@@ -985,7 +1120,7 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         let childNode = node(child)
         // Skip when parent is already newParent (compare by reference identity).
         let alreadySame: Bool = {
-            switch (childNode.parent, newParent) {
+            switch (childNode.parentLink, newParent) {
             case (.none, .none): return true
             case (.some(let a), .some(let b)): return a === b
             default: return false
@@ -993,7 +1128,8 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         }()
         if alreadySame { return }
 
-        childNode.parent = newParent
+        childNode.parentLink = newParent
+        childNode._commitNative(["parent"])
         // The moved subtree takes the root of its new parent, or stands alone
         // as a root when it is detached (ADR-0247 D1).
         restampSubtree(child, root: newParent.map { node($0).treeRoot() } ?? child)
@@ -1001,15 +1137,17 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     }
 
     /// Publishes `PropertyChangedMessage("parent")` with `sender == child` on the
-    /// child's hub.
+    /// child's hub: a send of the child (R9.8).
     private func notifyParentChanged(of child: TVM) {
         let childNode = node(child)
-        childNode.hub.send(
-            PropertyChangedMessage(
-                sender: child,
-                senderName: childNode.name,
-                propertyName: "parent"
-            ))
+        childNode._libraryPublication {
+            childNode.hub.send(
+                PropertyChangedMessage(
+                    sender: child,
+                    senderName: childNode.name,
+                    propertyName: "parent"
+                ))
+        }
     }
 
     /// Stamps `vm` and every materialized descendant with `root` and clears
@@ -1024,6 +1162,30 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
             if let kids = currentNode._children { pending.append(contentsOf: kids) }
         }
     }
+}
+
+// MARK: - Activation cascade (R4.1 step 2, R4.2 d)
+
+extension HierarchicalVM: ReactiveMaterializedChildren {
+    /// The materialized children; a lazy node lists none, so the activation
+    /// cascade materializes nothing.
+    var reactiveMaterializedChildren: [ComponentVMBase] {
+        _children?.map { node($0) } ?? []
+    }
+}
+
+// MARK: - Owner links (R11.3)
+
+/// A view-model that can have a hierarchical parent. `HierarchicalVM` is
+/// generic, so the member refusal and the owner-cycle walk of
+/// `ComponentVMBase` read the parent through this protocol (R11.3).
+protocol _HierarchicalNode: AnyObject {
+    /// The hierarchical parent, read untracked; `nil` for a root.
+    var _hierarchicalParentNode: ComponentVMBase? { get }
+}
+
+extension HierarchicalVM: _HierarchicalNode {
+    var _hierarchicalParentNode: ComponentVMBase? { parentLink.map { node($0) } }
 }
 
 /// A weak reference to one node of a cached hierarchical path.

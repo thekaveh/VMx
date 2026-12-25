@@ -7,6 +7,7 @@ using VMx.Commands;
 using VMx.Components;
 using VMx.Internal;
 using VMx.Lifecycle;
+using VMx.Reactive;
 
 namespace VMx.Collections;
 
@@ -28,8 +29,13 @@ public sealed record TokenPage<TVM, TToken>(IReadOnlyList<TVM> Items, TToken? Ne
 public sealed class TokenPagedComposition<TVM, TToken> :
     INotifyCollectionChanged,
     INotifyPropertyChanged,
-    IDisposable
+    IDisposable,
+    INativeNodeSource
 {
+    // The announced properties, in order. Each is a native node of registered
+    // reactive state (R15.1).
+    private static readonly string[] s_properties = [nameof(Items), nameof(CurrentToken), nameof(HasMore)];
+
     private readonly Func<TToken?, Task<TokenPage<TVM, TToken>>> _fetchNext;
     private readonly bool _autoConstructOnAdd;
     private readonly Func<IReadOnlyList<TVM>, IReadOnlyList<TVM>, bool> _pagesEqual;
@@ -85,11 +91,24 @@ public sealed class TokenPagedComposition<TVM, TToken> :
             .Build();
     }
 
+    private void TrackNative(string name)
+    {
+        if (ReactiveGraph.NativeTracking && IsLive()) NativeNodes.Track(this, name);
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        if (Array.IndexOf(s_properties, name) < 0) return false;
+        TrackNative(name);
+        return true;
+    }
+
     /// <summary>Accumulated items loaded so far.</summary>
     public IReadOnlyList<TVM> Items
     {
         get
         {
+            TrackNative(nameof(Items));
             lock (_gate)
             {
                 return _items.ToArray();
@@ -102,6 +121,7 @@ public sealed class TokenPagedComposition<TVM, TToken> :
     {
         get
         {
+            TrackNative(nameof(CurrentToken));
             lock (_gate)
             {
                 return _currentToken;
@@ -114,6 +134,7 @@ public sealed class TokenPagedComposition<TVM, TToken> :
     {
         get
         {
+            TrackNative(nameof(HasMore));
             lock (_gate)
             {
                 return HasMoreLocked();
@@ -126,6 +147,36 @@ public sealed class TokenPagedComposition<TVM, TToken> :
 
     /// <summary>Refetches the first page, then replaces the accumulator or keeps it with a matching continuation (spec 21 §6.2).</summary>
     public AsyncRelayCommand RefreshCommand { get; }
+
+    /// <summary>
+    /// Replaces <see cref="Items"/> with a copy of <paramref name="items"/> and
+    /// <see cref="CurrentToken"/> with <paramref name="nextToken"/>. It fetches nothing. The
+    /// composition then counts as loaded, so <see cref="HasMore"/> tells whether
+    /// <paramref name="nextToken"/> is a token. A load or refresh in flight is superseded: its
+    /// page is not committed. The items are not auto-constructed. With a <c>cleanupItem</c>
+    /// callback, the composition owns each given item as it owns a fetched one, so do not pass
+    /// an item that it still holds. After <see cref="Dispose"/> nothing changes and the given
+    /// items are only released (spec 21 §6.2, ADR-0454).
+    /// </summary>
+    public void Restore(IEnumerable<TVM> items, TToken? nextToken)
+    {
+        ThrowHelper.ThrowIfNull(items, nameof(items));
+        // The copy comes first and outside the lock, so an enumerable that throws changes
+        // nothing and runs under no lock.
+        ReactiveGraph.LibraryOperation("Restore()", LibraryOperationKind.Publication,
+            (Self: this, Items: items, NextToken: nextToken),
+            static s => s.Self.Replace(s.Items.ToArray(), s.NextToken, loaded: true));
+    }
+
+    /// <summary>
+    /// Returns to the never-loaded state: no items, no token, and <see cref="HasMore"/> is
+    /// true. It fetches nothing, and it supersedes a load or refresh in flight as
+    /// <see cref="Restore"/> does. After <see cref="Dispose"/> it does nothing (spec 21 §6.2,
+    /// ADR-0454).
+    /// </summary>
+    public void Reset()
+        => ReactiveGraph.LibraryOperation("Reset()", LibraryOperationKind.Publication, this,
+            static self => self.Replace([], default, loaded: false));
 
     /// <inheritdoc/>
     public event NotifyCollectionChangedEventHandler? CollectionChanged;
@@ -181,10 +232,7 @@ public sealed class TokenPagedComposition<TVM, TToken> :
         }
         // A page with no items mutates nothing, so it publishes no Reset; the
         // property notifications and the command signal still follow (spec/21 §6.2, ADR-0287).
-        if (additions.Length == 0)
-            NotifyPropertiesIfLive()?.Throw();
-        else
-            NotifyResetIfLive();
+        Publish(reset: additions.Length > 0);
     }
 
     private async Task RefreshAsync()
@@ -265,7 +313,7 @@ public sealed class TokenPagedComposition<TVM, TToken> :
         {
             try
             {
-                NotifyPropertiesIfLive()?.Throw();
+                Publish(reset: false);
             }
             finally
             {
@@ -276,12 +324,44 @@ public sealed class TokenPagedComposition<TVM, TToken> :
         {
             try
             {
-                NotifyResetIfLive();
+                Publish(reset: true);
             }
             finally
             {
                 CleanupItems(displaced);
             }
+        }
+    }
+
+    // The commit of Restore and Reset. The operation start and the state change are one step
+    // under the lock, so no other operation comes between them.
+    private void Replace(TVM[] items, TToken? nextToken, bool loaded)
+    {
+        // Released at the end: the displaced accumulator, or the given items when the
+        // composition is disposed and holds none of them (ADR-0454).
+        TVM[] released;
+        bool committed;
+        lock (_gate)
+        {
+            committed = !_disposed;
+            released = committed ? _items.ToArray() : items;
+            if (committed)
+            {
+                ++_operationGeneration;
+                _items.Clear();
+                _items.AddRange(items);
+                _currentToken = nextToken;
+                _loadedOnce = loaded;
+            }
+        }
+        try
+        {
+            // An accumulator that was empty and stays empty is not mutated (ADR-0287).
+            if (committed) Publish(reset: released.Length > 0 || items.Length > 0);
+        }
+        finally
+        {
+            CleanupItems(released);
         }
     }
 
@@ -325,6 +405,19 @@ public sealed class TokenPagedComposition<TVM, TToken> :
         }
     }
 
+    // Publishes a committed operation as one library operation (R15.2): the native
+    // nodes commit outside the lock and before the first delivery. A load
+    // reports through its command's task, so a failure of an observer of a
+    // dependent does not fail it.
+    private void Publish(bool reset)
+        => ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Publication, (Self: this, Reset: reset),
+            static s =>
+            {
+                if (ReactiveGraph.NativeTracking) NativeNodes.Commit(s.Self, s_properties);
+                if (s.Reset) s.Self.NotifyResetIfLive();
+                else s.Self.NotifyPropertiesIfLive()?.Throw();
+            }, streamFed: true);
+
     // Each step runs every handler it reaches, even when one throws, so a failing
     // subscriber skips no later step (spec/21 §6.2, ADR-0239, ADR-0220 rule 1). The
     // first failure is rethrown after the last step (ADR-0191 rule 5).
@@ -343,7 +436,7 @@ public sealed class TokenPagedComposition<TVM, TToken> :
     private ExceptionDispatchInfo? NotifyPropertiesIfLive()
     {
         ExceptionDispatchInfo? firstFailure = null;
-        foreach (var name in new[] { nameof(Items), nameof(CurrentToken), nameof(HasMore) })
+        foreach (var name in s_properties)
         {
             if (!IsLive()) return firstFailure;
             ExceptionDispatchInfo? failure = FanOut.Raise(
@@ -403,6 +496,10 @@ public sealed class TokenPagedComposition<TVM, TToken> :
 
     /// <inheritdoc/>
     public void Dispose()
+        => ReactiveGraph.LibraryOperation("Dispose()", LibraryOperationKind.Publication, this,
+            static self => self.DisposeCore());
+
+    private void DisposeCore()
     {
         TVM[] held;
         lock (_gate)
@@ -411,6 +508,7 @@ public sealed class TokenPagedComposition<TVM, TToken> :
             _disposed = true;
             held = _items.ToArray();
         }
+        if (ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
         try
         {
             // Best-effort teardown: a throwing command dispose must not skip the

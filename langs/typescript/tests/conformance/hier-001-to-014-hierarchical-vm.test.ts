@@ -825,3 +825,23 @@ describe("HIER-014", () => {
     crud.dispose();
   });
 });
+
+// ---------------------------------------------------------------------------
+// HIER-053 — A node reports the Component view-model type
+// ---------------------------------------------------------------------------
+
+/** Declares no `type`, so it reports the value of `HierarchicalVM` (ADR-0465). */
+class PlainNode extends HierarchicalVM<string, PlainNode> {}
+
+describe("HIER-053", () => {
+  it("a node whose class declares no type reports Component", () => {
+    const node = new PlainNode({
+      model: "m",
+      childrenFactory: () => [],
+      hub: makeHub(),
+      dispatcher: makeDispatcher(),
+    });
+
+    expect(node.type).toBe(ViewModelType.Component);
+  });
+});

@@ -8,8 +8,12 @@ import type { CollectionChangedEvent } from "../collections/collectionChangedEve
 import type { BatchUpdateHandle } from "../collections/batchUpdateHandle.js";
 import type { IMessageHub } from "../services/messageHub.js";
 import { NullDispatcher } from "../services/nullDispatcher.js";
+import { markLibraryClass } from "../reactive/library.js";
 import { forwardingParentOf, setForwardingParent } from "./forwardingParents.js";
 import { ForwardingVMBase } from "./forwardingVMBase.js";
+
+/** Set once the first instance has marked this library class for registered reactive state (R3.3). */
+let libraryClassMarked = false;
 
 /**
  * ForwardingCompositeVM<VM> — forwarding decorator for CompositeVMBase<VM>.
@@ -33,6 +37,7 @@ export class ForwardingCompositeVM<VM extends ComponentVMBase> extends Forwardin
       hub: wrapped.hub,
       dispatcher: NullDispatcher.INSTANCE,
     });
+    libraryClassMarked ||= markLibraryClass(Self.prototype);
     this._wrapped = wrapped;
   }
 
@@ -109,3 +114,6 @@ export class ForwardingCompositeVM<VM extends ComponentVMBase> extends Forwardin
   move(fromIndex: number, toIndex: number): void { this._wrapped.move(fromIndex, toIndex); }
   batchUpdate(): BatchUpdateHandle { return this._wrapped.batchUpdate(); }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof ForwardingCompositeVM = ForwardingCompositeVM;

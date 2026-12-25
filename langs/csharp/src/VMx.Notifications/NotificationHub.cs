@@ -33,6 +33,19 @@ public sealed class NotificationHub : INotificationHub, IDisposable
         }
     }
 
+    // One entry per subscription. An observer that subscribes twice has two entries,
+    // so disposing one subscription removes only that subscription. The entry only
+    // forwards: it does not detach a subscriber that throws (ADR-0274).
+    private sealed class PendingEntry(IObserver<IReadOnlyList<Notification>> observer)
+        : IObserver<IReadOnlyList<Notification>>
+    {
+        public void OnNext(IReadOnlyList<Notification> value) => observer.OnNext(value);
+
+        public void OnError(Exception error) => observer.OnError(error);
+
+        public void OnCompleted() => observer.OnCompleted();
+    }
+
     // Serializes a new subscriber's replay with the deliveries, so a newer snapshot
     // reaches that subscriber only after its replay (#2776). Lock order: take
     // _deliveryGate first and _lock second; never take _deliveryGate while holding
@@ -59,6 +72,7 @@ public sealed class NotificationHub : INotificationHub, IDisposable
 
     private IDisposable SubscribePending(IObserver<IReadOnlyList<Notification>> observer)
     {
+        var entry = new PendingEntry(observer);
         bool completionOnly;
         // The replay runs under the delivery gate, so a snapshot that another thread
         // delivers reaches this observer only after its replay (#2776).
@@ -70,7 +84,7 @@ public sealed class NotificationHub : INotificationHub, IDisposable
                 completionOnly = _disposed || _completed;
                 current = _current;
                 if (!completionOnly)
-                    _observers = _observers.Append(observer).ToArray();
+                    _observers = _observers.Append(entry).ToArray();
             }
             if (!completionOnly)
             {
@@ -85,7 +99,7 @@ public sealed class NotificationHub : INotificationHub, IDisposable
                 {
                     // A failing replay leaves Subscribe with no subscription handle, so the
                     // observer must not stay in the list (#2782).
-                    Unsubscribe(observer);
+                    Unsubscribe(entry);
                     throw;
                 }
                 finally
@@ -100,7 +114,7 @@ public sealed class NotificationHub : INotificationHub, IDisposable
             observer.OnCompleted();
             return Disposable.Empty;
         }
-        return Disposable.Create(() => Unsubscribe(observer));
+        return Disposable.Create(() => Unsubscribe(entry));
     }
 
     private void Unsubscribe(IObserver<IReadOnlyList<Notification>> observer)

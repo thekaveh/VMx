@@ -98,6 +98,34 @@ discovery and dynamic fan-in, use `AggregateChangeStream` (ADR-0098).
 For a game's per-tick view layer with thousands of entities, see
 [A Game View Layer On VMx](game-view-layer.md).
 
+### 9.1.3.1. 3D Scenes And Renderers
+
+VMx ships no 3D scene package
+([ADR-0459](../../../spec/ADRs/0459-no-3d-scene-package.md)). A 3D host builds
+its scene view-models from the shipped primitives and keeps this boundary:
+
+- **View-models hold authored and chosen state:** keys, names, kinds, parents
+  and sibling order, local transforms, the visible, locked and selectable
+  flags, asset keys, the selection and the active tool.
+- **The renderer holds what it can compute again:** world transforms, bounds,
+  culling, evaluated geometry and loaded GPU resources.
+- **Per-frame data stays in the host.** Pointer rays, hover candidates,
+  interpolated transforms and camera motion never go through the hub. A
+  renderer reads view-model state only after the update that changed it has
+  returned.
+- **Host answers arrive as plain data.** A pick result reaches a view-model as
+  an entity key, or none, through an ordinary command. A measured viewport size
+  arrives as a number. Never pass a renderer object. A key can be stale, so
+  ignore one that the view-model no longer holds.
+- **Removing a node.** A hierarchy node does not own its children (spec 18 §3).
+  Detach it with `removeChild`, then dispose it and its descendants with
+  [Disposing A Subtree](../primitives/viewmodel-families/hierarchical-family.md#6274-disposing-a-subtree).
+
+When a view-model asks the host for a pick, make the host's answer the loader
+of an `AsyncResourceVM` and call `refresh()` for each pick. `load()` starts only
+the first one. `refresh()` starts from any state, and a late answer to an older
+pick changes nothing (spec 23 §6).
+
 ## 9.1.4. Republished Models Keep Their Reference
 
 `republishModel()` announces a model that was mutated in place. The announced
@@ -443,3 +471,171 @@ ADR, `spec/ADRs/0394-focus-requests-are-an-app-owned-recipe.md`, says why VMx
 ships no intent type.
 
 This recipe runs as `langs/typescript/tests/unit/focusRequestRecipe.test.ts`.
+
+## 9.1.13. Large Entity Sets
+
+Do not give each of thousands of entities its own view-model. Each one costs a
+lifecycle and its own messages, and [§9.14.4](game-view-layer.md#9144-three-designs-and-their-cost)
+gives measurements. Keep one plain row per entity in an application store. Mark
+each real change in a [`ChangeSet`](../primitives/builders-collections-tree-utilities.md#6713-change-set),
+and let the renderer pack its own buffer from the changes. VMx ships no dense
+numeric column and no entity table
+([ADR-0457](../../../spec/ADRs/0457-no-dense-column-or-entity-table.md)).
+
+The store skips a write that changes nothing:
+
+<!-- checked-snippet: langs/typescript/tests/unit/entityStoreRecipe.test.ts#entity-store -->
+
+```typescript
+/** One row per entity. A write that changes nothing marks nothing. */
+class EntityStore<K, Row> {
+  readonly changes = new ChangeSet<K>();
+  readonly #rows = new Map<K, Row>();
+  readonly #equals: (a: Row, b: Row) => boolean;
+
+  constructor(equals: (a: Row, b: Row) => boolean) {
+    this.#equals = equals;
+  }
+
+  get(key: K): Row | undefined {
+    return this.#rows.get(key);
+  }
+
+  keys(): Iterable<K> {
+    return this.#rows.keys();
+  }
+
+  /** Pass a new row for each change. A row that was changed in place equals itself. */
+  set(key: K, row: Row): void {
+    const previous = this.#rows.get(key);
+    if (previous !== undefined && this.#equals(previous, row)) return;
+    this.#rows.set(key, row);
+    if (previous === undefined) this.changes.markAdded(key);
+    else this.changes.markChanged(key);
+  }
+
+  delete(key: K): void {
+    if (this.#rows.delete(key)) this.changes.markRemoved(key);
+  }
+
+  dispose(): void {
+    this.changes.dispose();
+  }
+}
+```
+
+The buffer keeps one slot per entity. A slot belongs to the renderer, and it
+changes when a removal moves the last entity:
+
+<!-- checked-snippet: langs/typescript/tests/unit/entityStoreRecipe.test.ts#instance-buffer -->
+
+```typescript
+/**
+ * A renderer-owned buffer with `stride` floats per entity, packed without holes:
+ * a removal moves the last entity into the freed slot. `apply` writes only the
+ * slots that a taken diff touches, and then reports each of them once.
+ */
+class InstanceBuffer<K, Row> {
+  readonly data: Float32Array;
+  readonly #stride: number;
+  readonly #write: (row: Row, out: Float32Array, offset: number) => void;
+  readonly #slotOf = new Map<K, number>();
+  readonly #keyAt: K[] = [];
+
+  constructor(options: {
+    readonly capacity: number;
+    readonly stride: number;
+    readonly write: (row: Row, out: Float32Array, offset: number) => void;
+  }) {
+    this.#stride = options.stride;
+    this.#write = options.write;
+    this.data = new Float32Array(options.capacity * options.stride);
+  }
+
+  /** The number of entities to draw. */
+  get count(): number {
+    return this.#keyAt.length;
+  }
+
+  apply(
+    diff: ChangeSetDiff<K>,
+    rowOf: (key: K) => Row | undefined,
+    upload: (start: number, count: number) => void,
+  ): void {
+    const stride = this.#stride;
+    const touched = new Set<number>();
+    for (const key of diff.removed) {
+      const slot = this.#slotOf.get(key);
+      if (slot === undefined) continue;
+      const last = this.#keyAt.length - 1;
+      const moved = this.#keyAt.pop() as K;
+      this.#slotOf.delete(key);
+      if (slot === last) continue;
+      this.data.copyWithin(slot * stride, last * stride, (last + 1) * stride);
+      this.#keyAt[slot] = moved;
+      this.#slotOf.set(moved, slot);
+      touched.add(slot);
+    }
+    for (const key of [...diff.added, ...diff.changed]) {
+      const row = rowOf(key);
+      if (row === undefined) continue; // Deleted after the take: the next diff removes it.
+      const slot = this.#slotOf.get(key) ?? this.#append(key);
+      this.#write(row, this.data, slot * stride);
+      touched.add(slot);
+    }
+    for (const slot of touched) {
+      if (slot < this.count) upload(slot * stride, stride);
+    }
+  }
+
+  #append(key: K): number {
+    const slot = this.#keyAt.length;
+    // A typed array ignores a write past its end, so a full buffer must fail here.
+    if ((slot + 1) * this.#stride > this.data.length) throw new RangeError("The buffer is full.");
+    this.#keyAt.push(key);
+    this.#slotOf.set(key, slot);
+    return slot;
+  }
+}
+```
+
+The host takes the changes once per rendered frame, so several simulation ticks
+become one upload:
+
+<!-- checked-snippet: langs/typescript/tests/unit/entityStoreRecipe.test.ts#entity-tick -->
+
+```typescript
+const store = new EntityStore<number, Unit>((a, b) => a.x === b.x && a.y === b.y);
+const buffer = new InstanceBuffer<number, Unit>({
+  capacity: 10_000,
+  stride: 2,
+  write: (unit, out, offset) => {
+    out[offset] = unit.x;
+    out[offset + 1] = unit.y;
+  },
+});
+// Once per rendered frame: take everything that changed since the last frame.
+const frame = (): void => {
+  buffer.apply(store.changes.take(), (id) => store.get(id), uploadRange);
+};
+```
+
+- **One take per frame.** `take` empties the set, so a second take in the same
+  frame gets nothing. With several buffers, take once and pass the same diff to
+  each one.
+- **A new buffer starts from all keys.** Apply a diff with `[...store.keys()]` as
+  `added` to a buffer that starts late, or to a larger one that replaces a full
+  buffer.
+- **Draw `buffer.count` entities.** In three.js, `upload` calls
+  `attribute.addUpdateRange(start, count)`. After `apply`, set
+  `attribute.needsUpdate = true` and `mesh.count = buffer.count`.
+- **Dispose the store with its owner.** Disposal ends the `pending` stream of the
+  change set.
+
+The frame loop sets the pace here. A view without a frame loop can sample, as
+[High-Rate Series](../primitives/state-reactive-helpers.md#65311-high-rate-series)
+shows. Keep view-models for what the user acts on, such as a selection panel:
+[A Game View Layer On VMx](game-view-layer.md) shows these facades and the
+commands.
+
+This recipe runs as `langs/typescript/tests/unit/entityStoreRecipe.test.ts`.

@@ -3,6 +3,10 @@ import type { IMessageHub } from "../services/messageHub.js";
 import { CollectionChangedMessage } from "../messages/collectionChanged.js";
 import { ObservableList } from "./observableList.js";
 import { ReadOnlyObservableList } from "./readOnlyObservableList.js";
+import { nativeTracking } from "../reactive/nativeSwitch.js";
+
+/** The native node of the entries: `size`, iteration and every entry read record it (R15.1). */
+const ENTRIES: readonly string[] = ["size"];
 
 // ── Payload shapes ────────────────────────────────────────────────────────────
 
@@ -191,10 +195,13 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
 
   /** Total number of entries. */
   get size(): number {
+    nativeTracking?.track(this, "size");
     return this.#keyOrder.length;
   }
 
   // ── Mutations ────────────────────────────────────────────────────────────────
+  // While native tracking is on, each mutation is one library operation with its key-view changes (R5.7, R15.2). The
+  // entries commit where they are stored, before the key views notify; each key view commits its own node.
 
   /**
    * Insert or replace an entry.
@@ -203,17 +210,27 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
    * To guard against overwriting an existing entry, use {@link add} instead.
    */
   set(key1: TKey1, key2: TKey2, value: TValue): void {
+    const native = nativeTracking;
+    if (native === null) this.#set(key1, key2, value);
+    else native.run("set()", "publication", () => {
+      this.#set(key1, key2, value);
+    });
+  }
+
+  #set(key1: TKey1, key2: TKey2, value: TValue): void {
     this.#requireKeys(key1, key2);
     const entry = this.#entryAt(key1, key2);
     if (entry !== undefined) {
       const oldValue = entry.value;
       entry.value = value;
+      nativeTracking?.commit(this, ENTRIES);
       // 1. Local granular event first.
       this.#itemReplaced.next({ key1, key2, newValue: value, oldValue });
       // 2. Publish to hub (if present). Element type includes both keys so
       //    subscribers can recover which entry was replaced. The position is
       //    read now, as for an Add: a local subscriber may have moved or
       //    removed the entry (ADR-0193).
+      nativeTracking?.flush(this); // R9.8
       this.#hub?.send(
         CollectionChangedMessage.forReplace<DictionaryEntry<TKey1, TKey2, TValue>>(
           this,
@@ -235,6 +252,14 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
    * Mirrors `Add()` in C# and `add()` in Python, which both throw on duplicate keys.
    */
   add(key1: TKey1, key2: TKey2, value: TValue): void {
+    const native = nativeTracking;
+    if (native === null) this.#add(key1, key2, value);
+    else native.run("add()", "publication", () => {
+      this.#add(key1, key2, value);
+    });
+  }
+
+  #add(key1: TKey1, key2: TKey2, value: TValue): void {
     this.#requireKeys(key1, key2);
     if (this.#entryAt(key1, key2) !== undefined) {
       throw new Error(`Key (${String(key1)}, ${String(key2)}) already exists`);
@@ -247,6 +272,12 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
    * Returns true if found and removed, false if absent.
    */
   delete(key1: TKey1, key2: TKey2): boolean {
+    const native = nativeTracking;
+    if (native === null) return this.#delete(key1, key2);
+    return native.run("delete()", "publication", () => this.#delete(key1, key2));
+  }
+
+  #delete(key1: TKey1, key2: TKey2): boolean {
     this.#requireKeys(key1, key2);
     const bucket = this.#data.get(key1);
     const entry = bucket?.get(key2);
@@ -263,6 +294,7 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
     }
     this.#keyOrder.splice(orderIndex, 1);
     this.#version += 1;
+    nativeTracking?.commit(this, ENTRIES);
 
     // Count both axes before either key view notifies: drop a key from its
     // view only when its count reaches 0.
@@ -279,6 +311,7 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
     this.#itemRemoved.next({ key1, key2, value });
     // 2. Publish to hub (if present). Element type includes both keys so
     //    subscribers can recover which entry was removed.
+    nativeTracking?.flush(this); // R9.8
     this.#hub?.send(
       CollectionChangedMessage.forRemove<DictionaryEntry<TKey1, TKey2, TValue>>(
         this,
@@ -294,6 +327,7 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
    * Returns undefined if absent.
    */
   get(key1: TKey1, key2: TKey2): TValue | undefined {
+    nativeTracking?.track(this, "size");
     this.#requireKeys(key1, key2);
     return this.#entryAt(key1, key2)?.value;
   }
@@ -306,6 +340,7 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
     key1: TKey1,
     key2: TKey2,
   ): { found: boolean; value: TValue | undefined } {
+    nativeTracking?.track(this, "size");
     this.#requireKeys(key1, key2);
     const entry = this.#entryAt(key1, key2);
     if (entry !== undefined) {
@@ -316,6 +351,7 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
 
   /** Returns true if an entry exists for (key1, key2). */
   has(key1: TKey1, key2: TKey2): boolean {
+    nativeTracking?.track(this, "size");
     this.#requireKeys(key1, key2);
     return this.#entryAt(key1, key2) !== undefined;
   }
@@ -325,10 +361,19 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
    * An empty clear emits nothing.
    */
   clear(): void {
+    const native = nativeTracking;
+    if (native === null) this.#clear();
+    else native.run("clear()", "publication", () => {
+      this.#clear();
+    });
+  }
+
+  #clear(): void {
     if (this.#keyOrder.length === 0) return;
     this.#data.clear();
     this.#keyOrder.length = 0;
     this.#version += 1;
+    nativeTracking?.commit(this, ENTRIES);
     this.#key1Counts.clear();
     this.#key2Counts.clear();
     // Keys2 first, so a keys1 subscriber sees the cleared keys2, as on add (#1075).
@@ -337,6 +382,7 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
     // 1. Local event first.
     this.#reset.next();
     // 2. Publish to hub (if present).
+    nativeTracking?.flush(this); // R9.8
     this.#hub?.send(CollectionChangedMessage.forReset(this));
   }
 
@@ -347,6 +393,7 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
    * Each item is [key1, key2, value].
    */
   [Symbol.iterator](): IterableIterator<[TKey1, TKey2, TValue]> {
+    nativeTracking?.track(this, "size");
     const keyOrder = this.#keyOrder;
     let index = 0;
     return {
@@ -507,6 +554,7 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
     }
     bucket.set(key2, entry);
     const version = ++this.#version;
+    nativeTracking?.commit(this, ENTRIES);
 
     // Count both axes before either key view notifies.
     const key1Count = this.#key1Counts.get(key1) ?? 0;
@@ -523,6 +571,7 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
     this.#itemAdded.next({ key1, key2, value });
     // 2. Publish to hub (if present). Element type includes both keys + value
     //    so hub subscribers can recover the full identity of the added entry.
+    nativeTracking?.flush(this); // R9.8
     this.#hub?.send(
       CollectionChangedMessage.forAdd<DictionaryEntry<TKey1, TKey2, TValue>>(
         this,

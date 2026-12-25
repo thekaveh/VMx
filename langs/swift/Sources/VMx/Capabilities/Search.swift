@@ -39,6 +39,8 @@ public final class SearchableState<T>: Searchable {
     private let forceSearchSubject = PassthroughSubject<Void, Never>()
     private var subscription: AnyCancellable?
     private var disposed = false
+    /// The native node `searchTerm` (R15.1, ReactiveObjectNodes.swift).
+    var _reactiveNatives = ReactiveObjectNatives()
 
     /// - Parameters:
     ///   - items: lazily-read source of items (re-read on each recompute).
@@ -93,18 +95,24 @@ public final class SearchableState<T>: Searchable {
     /// The current search term. Reads empty once disposed — parity with
     /// C#/Python/TypeScript, whose getters return "" after dispose rather than the
     /// frozen last value (Combine's `CurrentValueSubject.value` retains it).
+    ///
+    /// A native node: a read inside a frame is tracked (R15.1). A term change
+    /// is one library mutation that commits it before the term is sent
+    /// (R15.2); inside an evaluation frame an assignment traps (R5.7).
     public var searchTerm: String {
         get {
-            guard !disposed else { return "" }
-            return termSubject.value
+            _tracked("searchTerm", disposed ? "" : termSubject.value)
         }
         set {
-            // Inert once disposed (parity with the other flavors' guarded setters).
-            guard !disposed else { return }
-            // Spec wording is "emission on a new value" — guard against no-op
-            // re-sets so the debounce + recompute don't fire when unchanged.
-            guard newValue != termSubject.value else { return }
-            termSubject.send(newValue)
+            ReactiveLibrary.trapping("searchTerm assignment", .publication) {
+                // Inert once disposed (parity with the other flavors' guarded setters).
+                guard !disposed else { return }
+                // Spec wording is "emission on a new value" — guard against no-op
+                // re-sets so the debounce + recompute don't fire when unchanged.
+                guard newValue != termSubject.value else { return }
+                _commitNative(["searchTerm"])
+                termSubject.send(newValue)
+            }
         }
     }
 
@@ -121,23 +129,37 @@ public final class SearchableState<T>: Searchable {
     }
 
     /// Force an immediate recompute against the current term (bypasses debounce).
+    /// A library operation (R5.7): it runs untracked, and inside an
+    /// evaluation frame it traps.
     public func search() {
-        guard !disposed else { return }
-        forceSearchSubject.send(())
+        ReactiveLibrary.trapping("search()", .publication) {
+            guard !disposed else { return }
+            forceSearchSubject.send(())
+        }
     }
 
     private func applyFilter(_ term: String) -> [T] {
         itemsProvider().filter { predicate($0, term) }
     }
 
-    /// Complete `filtered` and halt further notifications. Idempotent.
+    /// Complete `filtered` and halt further notifications. Idempotent. The
+    /// term reads empty from here, so `searchTerm` commits when it was not
+    /// empty; the native node is then dropped (R15.1).
     public func dispose() {
-        guard !disposed else { return }
-        disposed = true
-        subscription?.cancel()
-        subscription = nil
-        termSubject.send(completion: .finished)
-        filteredSubject.send(completion: .finished)
-        forceSearchSubject.send(completion: .finished)
+        ReactiveLibrary.trapping("dispose()", .mutation) {
+            guard !disposed else { return }
+            disposed = true
+            if !termSubject.value.isEmpty { _commitNative(["searchTerm"]) }
+            subscription?.cancel()
+            subscription = nil
+            termSubject.send(completion: .finished)
+            filteredSubject.send(completion: .finished)
+            forceSearchSubject.send(completion: .finished)
+            _releaseNativeNodes()
+        }
     }
+}
+
+extension SearchableState: ReactiveNamedNatives {
+    static var _reactiveNativeNames: [String: String] { ReactiveNatives.search }
 }

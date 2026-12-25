@@ -841,3 +841,12 @@ def test_python_free_threaded_job_is_advisory_and_asserts_the_gil() -> None:
     assert "test_lifecycle_race.py" in commands
     required = workflow_job(workflow, "required")
     assert "free-threaded" not in required
+
+
+def test_differential_job_runs_the_pilot_unit_tests_with_the_typescript_runner() -> None:
+    # #2994: only the differential job builds TypeScript, so it runs the pilot unit
+    # tests and requires the TypeScript runner test instead of letting it skip.
+    workflow = (WORKFLOWS / "conformance.yml").read_text(encoding="utf-8")
+    job = workflow_job(workflow, "differential")
+    assert any("tools/tests/test_differential_pilot.py" in c for c in run_commands(job))
+    assert 'VMX_DIFFERENTIAL_REQUIRE_TYPESCRIPT: "1"' in job

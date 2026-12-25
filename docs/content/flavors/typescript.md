@@ -314,7 +314,8 @@ transport were not measured.
 
 The bridge ignores incoming DevTools dispatches. Hub messages do not encode
 complete or inverse mutations, so replay, time travel, inverse mutation, and
-state reconstruction are out of scope. See the
+state reconstruction are out of scope. VMx ships no surface that lets a script or
+an agent invoke commands through the bridge or any other channel (ADR-0430). See the
 [TypeScript getting-started guide](../getting-started/typescript.md#349-observe-a-hub-safely)
 for a complete example.
 

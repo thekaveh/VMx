@@ -10,8 +10,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Generic, TypeVar
 
+from vmx._reactive import native as _native
 from vmx.components.base import _ComponentVMBase
-from vmx.components.component_vm import _empty_hint
+from vmx.components.component_vm import _empty_hint, _republish_model
 from vmx.components.protocols import ViewModelType
 from vmx.messages.protocols import Message
 from vmx.services.dispatcher import Dispatcher
@@ -62,19 +63,27 @@ class ReadonlyComponentVMOf(Generic[M], _ComponentVMBase):
     def type(self) -> ViewModelType:
         return ViewModelType.READONLY_COMPONENT
 
+    # model and modeled_hint are native nodes of registered reactive state
+    # (R15.1): their reference never changes, and the explicit republish is
+    # their publication point.
+
     @property
     def model(self) -> M:
         """The model value; read-only (no setter)."""
+        if _native.active:
+            _native.track(self, "model")
         return self._model
 
     @property
     def modeled_hint(self) -> str:
         """Derived hint string; stable (model never changes)."""
+        if _native.active:
+            _native.track(self, "modeled_hint")
         return self._modeled_hint
 
     def republish_model(self) -> None:
         """Republish the retained model without replacing it."""
-        self._notify_property_changed("model")
+        _republish_model(self)
 
     @staticmethod
     def builder() -> ReadonlyComponentVMOfBuilder[M]:

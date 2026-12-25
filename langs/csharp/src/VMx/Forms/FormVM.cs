@@ -4,6 +4,7 @@ using System.Windows.Input;
 using VMx.Commands;
 using VMx.Internal;
 using VMx.Messages;
+using VMx.Reactive;
 using VMx.Services;
 
 namespace VMx.Forms;
@@ -20,7 +21,7 @@ namespace VMx.Forms;
 /// default snapshotter such a form is dirty at once, so override <c>Equals</c> and
 /// <c>GetHashCode</c> to compare the collection element by element.
 /// </typeparam>
-public sealed class FormVM<TM> : IDisposable
+public sealed class FormVM<TM> : IDisposable, INativeNodeSource
     where TM : notnull
 {
     private readonly Func<TM, Task> _persister;
@@ -175,11 +176,13 @@ public sealed class FormVM<TM> : IDisposable
         _errors = errors;
 
         DenyCommand = RelayCommand.Builder()
-            .Task(Deny)
+            .Task(() => ReactiveGraph.LibraryOperation("DenyCommand", LibraryOperationKind.Publication, this,
+                static form => form.Deny()))
             .Build();
 
         _approveCommand = RelayCommand.Builder()
-            .Task(ApproveCommandExecute)
+            .Task(() => ReactiveGraph.LibraryOperation("ApproveCommand", LibraryOperationKind.Call, this,
+                static form => form.ApproveCommandExecute()))
             .Predicate(CanApprove)
             .Build();
         ApproveCommand = _approveCommand;
@@ -252,13 +255,81 @@ public sealed class FormVM<TM> : IDisposable
     {
     }
 
+    // ── Native nodes (R15.1) ──────────────────────────────────────────────────
+    // Model, Snapshot, Errors and IsApproving are native nodes of registered
+    // reactive state. IsDirty reads the model and the snapshot, and IsValid and
+    // FieldError read the errors. An update is one library operation, so it is
+    // refused inside an evaluation frame (R5.7) and its callbacks run untracked.
+    // A commit of the form's state commits its nodes after _stateGate is
+    // released and before the first notification (R15.2).
+
+    private void TrackNative(string name)
+    {
+        if (!ReactiveGraph.NativeTracking) return;
+        bool disposed;
+        lock (_stateGate) disposed = _disposed;
+        if (!disposed) NativeNodes.Track(this, name);
+    }
+
+    private void CommitNative(string name)
+    {
+        if (ReactiveGraph.NativeTracking) NativeNodes.Commit(this, name);
+    }
+
+    // Commits what an update installed: the model, and the errors when their map changed.
+    private void CommitUpdate(bool errorsChanged)
+    {
+        CommitNative(nameof(Model));
+        if (errorsChanged) CommitNative(nameof(Errors));
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        switch (name)
+        {
+            case nameof(Model) or nameof(Snapshot) or nameof(Errors) or nameof(IsApproving):
+                TrackNative(name);
+                return true;
+            case nameof(IsDirty):
+                TrackNative(nameof(Model));
+                TrackNative(nameof(Snapshot));
+                return true;
+            case nameof(IsValid):
+                TrackNative(nameof(Errors));
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // One hub send of the form, which is its own producer (R9.8).
+    private void Send<TMessage>(TMessage message) where TMessage : IMessage
+    {
+        if (ReactiveGraph.NativeTracking) ReactiveGraph.FlushProducer(this);
+        _hub.Send(message);
+    }
+
     // ── Properties ────────────────────────────────────────────────────────────
 
     /// <summary>Live, editable model. Set via <see cref="SetModel"/> to mutate.</summary>
-    public TM Model { get { lock (_stateGate) return _model; } }
+    public TM Model
+    {
+        get
+        {
+            TrackNative(nameof(Model));
+            lock (_stateGate) return _model;
+        }
+    }
 
     /// <summary>Read-only snapshot captured at construction (updated after a successful Approve).</summary>
-    public TM Snapshot { get { lock (_stateGate) return _snapshot; } }
+    public TM Snapshot
+    {
+        get
+        {
+            TrackNative(nameof(Snapshot));
+            lock (_stateGate) return _snapshot;
+        }
+    }
 
     /// <summary>
     /// <c>true</c> when <see cref="Model"/> is structurally not equal to <see cref="Snapshot"/>.
@@ -272,6 +343,8 @@ public sealed class FormVM<TM> : IDisposable
     {
         get
         {
+            TrackNative(nameof(Model));
+            TrackNative(nameof(Snapshot));
             TM model;
             TM snapshot;
             lock (_stateGate)
@@ -286,11 +359,22 @@ public sealed class FormVM<TM> : IDisposable
     /// <summary>Current validation errors keyed by field/property name.</summary>
     public IReadOnlyDictionary<string, string> Errors
     {
-        get { lock (_stateGate) return new Dictionary<string, string>(_errors); }
+        get
+        {
+            TrackNative(nameof(Errors));
+            lock (_stateGate) return new Dictionary<string, string>(_errors);
+        }
     }
 
     /// <summary><c>true</c> when the current model has no validation errors.</summary>
-    public bool IsValid { get { lock (_stateGate) return _errors.Count == 0; } }
+    public bool IsValid
+    {
+        get
+        {
+            TrackNative(nameof(Errors));
+            lock (_stateGate) return _errors.Count == 0;
+        }
+    }
 
     /// <summary>
     /// <c>true</c> from the admission of an approval until it settles, and <c>false</c> after
@@ -298,7 +382,14 @@ public sealed class FormVM<TM> : IDisposable
     /// predicate uses. It has no change notification of its own: <see cref="ApproveCommand"/>
     /// raises <c>CanExecuteChanged</c> at admission and at settlement (chapter 20 §5.3).
     /// </summary>
-    public bool IsApproving { get { lock (_stateGate) return !_disposed && _approvalInFlight; } }
+    public bool IsApproving
+    {
+        get
+        {
+            TrackNative(nameof(IsApproving));
+            lock (_stateGate) return !_disposed && _approvalInFlight;
+        }
+    }
 
     /// <summary>
     /// Reverts <see cref="Model"/> to <see cref="Snapshot"/> and publishes
@@ -340,6 +431,7 @@ public sealed class FormVM<TM> : IDisposable
     /// <summary>Returns the current validation error for a field, if any.</summary>
     public string? FieldError(string field)
     {
+        TrackNative(nameof(Errors));
         lock (_stateGate)
             return _errors.TryGetValue(field, out var error) ? error : null;
     }
@@ -358,7 +450,7 @@ public sealed class FormVM<TM> : IDisposable
     /// ADR-0180). Blocking on the returned task inside that callback never
     /// returns; await it after the callback returns.
     /// </summary>
-    public Task ApproveAsync() => ApproveInternalAsync();
+    public Task ApproveAsync() => Approve("ApproveAsync()");
 
     /// <summary>
     /// Awaitable approve that reports whether this call saved. Admission and settlement are
@@ -370,7 +462,14 @@ public sealed class FormVM<TM> : IDisposable
     /// approval still raises <see cref="OnApproved"/> for the model it saved. A failure throws
     /// as <see cref="ApproveAsync"/> does (chapter 20 §5.3).
     /// </summary>
-    public Task<bool> TryApproveAsync() => ApproveInternalAsync();
+    public Task<bool> TryApproveAsync() => Approve("TryApproveAsync()");
+
+    // The call runs untracked and is refused inside an evaluation frame (R5.7).
+    // It is no write: its admission and its settlement are one each, and the
+    // writes of the persister settle as they happen.
+    private Task<bool> Approve(string operation)
+        => ReactiveGraph.LibraryOperation(operation, LibraryOperationKind.Call, this,
+            static form => form.ApproveInternalAsync());
 
     // ── Public mutation ───────────────────────────────────────────────────────
 
@@ -398,6 +497,10 @@ public sealed class FormVM<TM> : IDisposable
     /// returns (chapter 20 §5.4, ADR-0180).
     /// </summary>
     public void SetModel(TM model)
+        => ReactiveGraph.LibraryOperation("SetModel()", LibraryOperationKind.Publication, (Form: this, Model: model),
+            static s => s.Form.UpdateModel(s.Model));
+
+    private void UpdateModel(TM model)
     {
         // Inert after Dispose (like ApproveAsync/Deny): a post-dispose call would
         // otherwise emit on disposed validation subjects and throw
@@ -471,6 +574,7 @@ public sealed class FormVM<TM> : IDisposable
                 isDirty = _strict && !Equals(model, start.Snapshot);
             }
 
+            bool errorsChanged;
             lock (_stateGate)
             {
                 if (!IsCurrentLocked(start, caller, queue, ref retry)) return;
@@ -491,13 +595,15 @@ public sealed class FormVM<TM> : IDisposable
                 // Update scope (spec/20 §5.5): the error map is delivered
                 // without the state lock, while other threads' form calls
                 // wait, so error maps reach observers in commit order.
-                if (!SameErrors(errors, start.Errors))
+                errorsChanged = !SameErrors(errors, start.Errors);
+                if (errorsChanged)
                     own.AddErrors(new Dictionary<string, string>(errors), EnterScopeLocked(caller));
                 if (canExecuteChanged)
                     own.AddAfterScope(RaiseCanExecuteChanged);
                 var message = PropertyChangedMessage<FormVM<TM>>.Create(this, nameof(FormVM<TM>), nameof(Model));
-                own.AddAfterScope(() => _hub.Send(message));
+                own.AddAfterScope(() => Send(message));
             }
+            CommitUpdate(errorsChanged);
         }
         finally
         {
@@ -528,6 +634,10 @@ public sealed class FormVM<TM> : IDisposable
     /// </summary>
     /// <param name="initial">The new target model. A null value throws <see cref="ArgumentNullException"/>.</param>
     public void Reset(TM initial)
+        => ReactiveGraph.LibraryOperation("Reset()", LibraryOperationKind.Publication, (Form: this, Initial: initial),
+            static s => s.Form.ResetTo(s.Initial));
+
+    private void ResetTo(TM initial)
     {
         // An update that another thread's commit overtook runs again as a
         // new call. A loop keeps the stack flat under contention.
@@ -588,6 +698,7 @@ public sealed class FormVM<TM> : IDisposable
             var wasDirty = _strict && !Equals(start.Model, start.Snapshot);
             var isDirty = _strict && !Equals(nextModel, nextSnapshot);
 
+            bool errorsChanged;
             lock (_stateGate)
             {
                 if (!IsCurrentLocked(start, caller, queue, ref retry)) return;
@@ -609,13 +720,16 @@ public sealed class FormVM<TM> : IDisposable
                 // Publication order (spec/20 §5.6, §5.2): the error map, then
                 // one CanExecuteChanged, then the model message. No
                 // FormRevertedMessage.
-                if (!SameErrors(nextErrors, start.Errors))
+                errorsChanged = !SameErrors(nextErrors, start.Errors);
+                if (errorsChanged)
                     own.AddErrors(new Dictionary<string, string>(nextErrors), EnterScopeLocked(caller));
                 if (canExecuteChanged)
                     own.AddAfterScope(RaiseCanExecuteChanged);
                 var message = PropertyChangedMessage<FormVM<TM>>.Create(this, nameof(FormVM<TM>), nameof(Model));
-                own.AddAfterScope(() => _hub.Send(message));
+                own.AddAfterScope(() => Send(message));
             }
+            CommitNative(nameof(Snapshot));
+            CommitUpdate(errorsChanged);
         }
         finally
         {
@@ -650,14 +764,20 @@ public sealed class FormVM<TM> : IDisposable
     /// its publication ends (chapter 20 §5.5, ADR-0176).
     /// </summary>
     public void Dispose()
+        => ReactiveGraph.LibraryOperation("Dispose()", LibraryOperationKind.Publication, this,
+            static form => form.DisposeCore());
+
+    private void DisposeCore()
     {
         var caller = Environment.CurrentManagedThreadId;
         var tearDown = false;
+        bool approving;
         lock (_stateGate)
         {
             var publisher = WaitForForeignScopes(caller);
             if (_disposed) return;
             _disposed = true;
+            approving = _approvalInFlight;
             // A refused wait leaves the teardown to the publisher, after its
             // outermost scope ends. A delivery in progress outside a scope
             // defers it to that delivery's end.
@@ -669,6 +789,12 @@ public sealed class FormVM<TM> : IDisposable
             // it goes before the waiters wake.
             if (_scopeWaiters > 0) WaitForGraph.Shared.ReleaseWaiters(_publicationScope);
             Monitor.PulseAll(_stateGate);
+        }
+        if (ReactiveGraph.NativeTracking)
+        {
+            // A disposed form is not approving.
+            if (approving) CommitNative(nameof(IsApproving));
+            NativeNodes.Drop(this);
         }
         if (tearDown) TearDown();
     }
@@ -808,6 +934,7 @@ public sealed class FormVM<TM> : IDisposable
             var nextErrors = Validate(nextModel);
             var isDirty = _strict && !Equals(nextModel, start.Snapshot);
 
+            bool errorsChanged;
             lock (_stateGate)
             {
                 if (!IsCurrentLocked(start, caller, queue, ref retry)) return;
@@ -822,15 +949,17 @@ public sealed class FormVM<TM> : IDisposable
                 CommitLocked(caller);
                 var canExecuteChanged = (_strict && wasDirty != isDirty) ||
                     (nextErrors.Count == 0) != (start.Errors.Count == 0);
-                if (!SameErrors(nextErrors, start.Errors))
+                errorsChanged = !SameErrors(nextErrors, start.Errors);
+                if (errorsChanged)
                     own.AddErrors(new Dictionary<string, string>(nextErrors), EnterScopeLocked(caller));
                 var reverted = new FormRevertedMessage(this, nameof(FormVM<TM>));
                 var message = PropertyChangedMessage<FormVM<TM>>.Create(this, nameof(FormVM<TM>), nameof(Model));
-                own.AddAfterScope(() => _hub.Send(reverted));
-                own.AddAfterScope(() => _hub.Send(message));
+                own.AddAfterScope(() => Send(reverted));
+                own.AddAfterScope(() => Send(message));
                 if (canExecuteChanged)
                     own.AddAfterScope(RaiseCanExecuteChanged);
             }
+            CommitUpdate(errorsChanged);
         }
         finally
         {
@@ -918,11 +1047,19 @@ public sealed class FormVM<TM> : IDisposable
 
         if (nestedStart is not null)
         {
+            // The outermost update publishes the admission (R15.2).
+            CommitNative(nameof(IsApproving));
             var run = await nestedStart.Task.ConfigureAwait(false);
             return await run.ConfigureAwait(false);
         }
 
-        RaiseAdmissionCanExecuteChanged();
+        // The admission is one publication, settled before the persister runs
+        // (R15.2). Like its notification, a failure of its drain is stream-fed.
+        ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Publication, this, static form =>
+        {
+            form.CommitNative(nameof(IsApproving));
+            form.RaiseAdmissionCanExecuteChanged();
+        }, streamFed: true);
         return await RunAdmittedAsync(current, resetsAtAdmission, replayFailure).ConfigureAwait(false);
     }
 
@@ -949,6 +1086,19 @@ public sealed class FormVM<TM> : IDisposable
             throw;
         }
 
+        // The settlement is one publication: its callbacks run untracked, its
+        // commit marks the nodes, and its observers' own writes are announced
+        // after its notifications (R15.2). The approval reports through its
+        // task, so a failure of an observer of a dependent does not fail it.
+        return ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Publication,
+            (Form: this, Current: current, Resets: resetsAtAdmission, Replay: replayFailure),
+            static s => s.Form.SettleApproval(s.Current, s.Resets, s.Replay), streamFed: true);
+    }
+
+    // Settles an approval whose persister completed (spec/20 §5.3). Returns true
+    // when the post-persist commit was applied.
+    private bool SettleApproval(TM current, long resetsAtAdmission, FirstReplayFailure replayFailure)
+    {
         // Dispose() may have run during the await. It suppresses settlement:
         // the subjects are completed and disposed, and emitting would throw
         // inside an unobserved task.
@@ -1049,6 +1199,12 @@ public sealed class FormVM<TM> : IDisposable
                 }
             }
         }
+        CommitNative(nameof(IsApproving));
+        if (committed)
+        {
+            CommitNative(nameof(Snapshot));
+            if (_resetOnApproved is not null) CommitUpdate(errorsChanged);
+        }
 
         try
         {
@@ -1118,6 +1274,10 @@ public sealed class FormVM<TM> : IDisposable
     // channel (the awaiter, or ApproveErrors on the command path). Disposal
     // suppresses settlement.
     private void SettleFailedApproval()
+        => ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Publication, this,
+            static form => form.ReleaseFailedApproval(), streamFed: true);
+
+    private void ReleaseFailedApproval()
     {
         var caller = Environment.CurrentManagedThreadId;
         bool outerPrePublishing;
@@ -1132,6 +1292,7 @@ public sealed class FormVM<TM> : IDisposable
             _approvalInFlight = false;
             outerPrePublishing = EnterScopeLocked(caller);
         }
+        CommitNative(nameof(IsApproving));
 
         try
         {
@@ -1322,6 +1483,7 @@ public sealed class FormVM<TM> : IDisposable
             _approvalInFlight = false;
             notify = approval.Announced && !_disposed;
         }
+        CommitNative(nameof(IsApproving));
         if (notify)
         {
             try { RaiseCanExecuteChanged(); }

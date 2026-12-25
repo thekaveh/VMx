@@ -10,7 +10,7 @@ Cross-cutting scripts that operate across `spec/` and `langs/`.
 
 - `docs/validate_diagrams.py` — validates the diagram registry and every
   diagram link and PNG asset that the documentation references. Run it with
-  `python -m scripts.docs.validate_diagrams`; `make docs-check` includes it.
+  `python3 tools/docs/validate_diagrams.py`; `make docs-check` includes it.
 
 - `check-conformance-coverage.py` — parses `spec/12-conformance.md` for the catalog
   of `XXX-NNN` conformance IDs and walks each active language's registered conformance
@@ -93,8 +93,8 @@ Cross-cutting scripts that operate across `spec/` and `langs/`.
 ### 1.1 Release, package, and coverage checks
 
 - `check-cobertura-threshold.py` — Fails when aggregate Cobertura line or branch coverage drops below a floor (C# coverage gate).
-- `check-conformance-catalog.py` — Checks the catalog structure that the coverage tool does not read: each library ID appears in a chapter Conformance table, each `§N` and "Chapter 12 §N holds the `X` IDs" clause names a real section, each `###` ID heading is well formed, and each entry has Given, When and Then clauses. Exits 1 on a problem and 2 when a file cannot be read.
-- `check-conformance-execution.py` — Checks that every library conformance ID has a passing executed test case, not only a marker.
+- `check-conformance-catalog.py` — Checks the catalog structure that the coverage tool does not read: each library ID appears in a chapter Conformance table, each `§N` and "Chapter 12 §N holds the `X` IDs" clause names a real section, each `###` ID heading is well formed, each entry has Given, When and Then clauses, each `> Exemptions:` line has the form of catalog §2.1, and the §1 primitive table names real IDs. Exits 1 on a problem and 2 when a file cannot be read.
+- `check-conformance-execution.py` — Checks that every library conformance ID has a passing executed test case, not only a marker. It copies the catalog's exemption kinds for the flavor into the evidence.
 - `check-coverage-floor.py` — Checks an llvm-cov coverage export against a flavor's recorded floor in `coverage-floors.json` (Rust and Swift).
 - `check-dependency-locks.py` — Regenerates every tracked `uv.lock` and `docs/requirements.txt` with the uv that CI pins, compares the bytes with the committed files, and restores them. It needs network access to the package index. `docs/maintenance/2026-11-09-dependency-lock-regeneration.md` lists the regeneration commands.
 - `check-fixture-contracts.py` — Validates each canonical fixture in `spec/fixtures/` against its published JSON Schema in `spec/schemas/fixtures/` (ADR-0243), and checks the inventory and cross-field rules that a schema cannot express. Fails on a `spec/fixtures/*.json` file that has no contract entry, and on a published fixture schema that has no fixture.
@@ -118,7 +118,7 @@ Cross-cutting scripts that operate across `spec/` and `langs/`.
 - `check-workflow-pins.py` — Verifies immutable GitHub Action pins and their maintenance-ledger inventory.
 - `compare-benchmarks.py` — Compares two benchmark reports and flags cases outside the noise band.
 - `compare-coverage-runs.py` — Compares llvm-cov exports of repeated runs and lists where their coverage differs.
-- `conformance_markers.py` — Shared conformance-ID vocabulary for the conformance checkers: the parser for the `### XXX-NNN` headings of `spec/12-conformance.md`, each flavor's marker pattern, comment masking, and the marker readers. It is a module, not a command, and the checkers import it by name.
+- `conformance_markers.py` — Shared conformance-ID vocabulary for the conformance checkers: the parsers for the `### XXX-NNN` headings and `> Exemptions:` lines of `spec/12-conformance.md`, each flavor's marker pattern, comment masking, and the marker readers. It is a module, not a command, and the checkers import it by name.
 - `coverage-floors.json` — Recorded Rust and Swift coverage floors read by `check-coverage-floor.py`.
 - `create-starter.py` — Generates an application starter from `starters/<channel>/` outside the checkout, installs the exact public package and runs its smoke test (channels: `typescript-node`, `python-console`, `swift-package`, `react-vite`). Each template directory has a file allowlist, so any stray file fails generation, including `__pycache__`, `.mypy_cache`, `node_modules` and `.build`. Remove ignored files with `git clean -fdX starters/` (list them first with `-n`). Run the Python channel with an interpreter outside the checkout, not `langs/python/.venv`.
 - `differential-pilot.py` — The differential pilot (ADR-0352): `pilot --seed N --count C --budget-seconds B` generates lifecycle and collection traces, replays them on Python and TypeScript, and compares each step with the oracle and across flavors. The `generate`, `run-python`, `compare` and `shrink` subcommands run each stage alone.
@@ -127,6 +127,7 @@ Cross-cutting scripts that operate across `spec/` and `langs/`.
 - `extract-release-notes.awk` — Extracts one changelog section for a flavor's GitHub Release (Python, TypeScript, React, Rust, Swift).
 - `mypy.ini` — mypy configuration for the type check of `tools/` and `scripts/docs`; the `coverage` job of `conformance.yml` passes it with `--config-file` (#2577).
 - `release-please-labels.py` — Moves a merged Python release PR to `autorelease: tagged` after its GitHub Release (`relabel`), and fails on one left at `autorelease: pending` (`check`).
+- `render-conformance-matrix.py` — Renders a flavor's release conformance evidence as one per-ID Markdown matrix.
 - `render-csharp-release-notes.py` — Renders C# GitHub Release notes from a selected-package manifest.
 - `smoke-npm-consumer.py` — Installs and verifies `@thekaveh/vmx` from a local tarball or the public npm registry.
 - `smoke-nuget-consumer.py` — Builds clean VMx consumers from local packages or the public NuGet feed.

@@ -83,7 +83,12 @@ private final class GroupParent<Child: ComponentVMBase>: ParentVM, Transactional
 open class GroupVM<Child: ComponentVMBase>:
     ComponentVMBase, _Batchable, VMCollection, ObservableMembershipSource
 {
-    private var children: [Child] = []
+    /// Each change commits the native membership node `count`, which `count`,
+    /// `at(_:)`, `snapshot()` and iteration read, where it is made (R15.1,
+    /// R15.2): under `membershipGate`, inside the library mutation.
+    private var children: [Child] = [] {
+        didSet { _commitNative(["count"]) }
+    }
     /// The membership unit: the transaction, the deferred batch `Reset`, the
     /// member identity index (#2503) and the attach bodies (ContainerSupport.swift).
     private let membership = MembershipTransaction<Child>(
@@ -136,7 +141,17 @@ open class GroupVM<Child: ComponentVMBase>:
 
     /// Called by `BatchUpdateHandle.dispose()` — do not call directly.
     func _exitBatch() {
-        batch.exit(deliver: { membership.deliverBatchReset($0, hooks: membershipHooks) })
+        // R15.2: the commits of the batch's mutations settle once, after its
+        // `.reset`.
+        ReactiveLibrary.run(.mutation) {
+            batch.exit(deliver: { membership.deliverBatchReset($0, hooks: membershipHooks) })
+        }
+    }
+
+    /// The scope of a membership mutation: one write, or, inside an open
+    /// batch, part of the batch's one write (R15.2).
+    private var membershipMutation: ReactiveLibrary.Kind {
+        Reactive.nativeTracking && batch.isOpen ? .batchedMutation : .mutation
     }
 
     public init(
@@ -163,16 +178,27 @@ open class GroupVM<Child: ComponentVMBase>:
 
     open override var type: ViewModelType { .group }
 
-    public var count: Int { membershipGate.withLock { children.count } }
+    // `count`, `at(_:)`, `snapshot()` and iteration read the native
+    // membership node `count` (R15.1).
 
-    public func at(_ index: Int) -> Child { membershipGate.withLock { children[index] } }
+    public var count: Int { _tracked("count", membershipGate.withLock { children.count }) }
+
+    public func at(_ index: Int) -> Child {
+        _tracked("count", membershipGate.withLock { children[index] })
+    }
+
+    /// `at(_:)` that returns `nil` outside the bounds: the reconcile helper
+    /// reads it while another thread can change the children.
+    func _childIfPresent(at index: Int) -> Child? {
+        membershipGate.withLock { children.indices.contains(index) ? children[index] : nil }
+    }
 
     public func makeIterator() -> AnyIterator<Child> {
         var iterator = snapshot().makeIterator()
         return AnyIterator { iterator.next() }
     }
 
-    public func snapshot() -> [Child] { membershipGate.withLock { children } }
+    public func snapshot() -> [Child] { _tracked("count", membershipGate.withLock { children }) }
 
     public func subscribeMembership(_ callback: @escaping () -> Void) -> AnyCancellable {
         collectionChanged.sink { _ in callback() }
@@ -242,9 +268,21 @@ open class GroupVM<Child: ComponentVMBase>:
     // the child is constructed BEFORE the Added event (GRP-005). `add` is
     // non-throwing per the public API contract; failures surface through
     // assertionFailure in debug/test builds. Divergence from TS (which throws
-    // on failure) is recorded in ADR-0060.
+    // on failure) is recorded in ADR-0060. Inside an evaluation frame it traps
+    // (R5.7, R16.7), as every membership mutation that cannot throw does;
+    // `move` throws. A mutation is one write of the native nodes it commits
+    // (R15.2).
     @discardableResult
     public func addResult(_ child: Child) -> Result<Void, ContainerOwnershipError> {
+        ReactiveLibrary.trap("addResult(_:)")
+        // R4.2 c: after the membership transaction, an attached child of an
+        // activated group is activated.
+        return ReactiveLibrary.run(membershipMutation) {
+            _activateAttached([child], after: addAttached(child))
+        }
+    }
+
+    private func addAttached(_ child: Child) -> Result<Void, ContainerOwnershipError> {
         membership.attachChild(
             child,
             parent: groupParent,
@@ -283,6 +321,16 @@ open class GroupVM<Child: ComponentVMBase>:
         _ child: Child,
         at index: Int
     ) -> Result<Void, ContainerOwnershipError> {
+        ReactiveLibrary.trap("insertResult(_:at:)")
+        return ReactiveLibrary.run(membershipMutation) {
+            _activateAttached([child], after: insertAttached(child, at: index))
+        }
+    }
+
+    private func insertAttached(
+        _ child: Child,
+        at index: Int
+    ) -> Result<Void, ContainerOwnershipError> {
         membership.attachChild(
             child,
             parent: groupParent,
@@ -311,6 +359,11 @@ open class GroupVM<Child: ComponentVMBase>:
     }
 
     public func remove(_ child: Child) -> Bool {
+        ReactiveLibrary.trap("remove(_:)")
+        return ReactiveLibrary.run(membershipMutation) { removeMember(child) }
+    }
+
+    private func removeMember(_ child: Child) -> Bool {
         // An open transaction on any thread (ADR-0187) or a disposed group
         // leaves the group unchanged.
         guard (try? beginMembershipTransaction()) != nil else { return false }
@@ -341,6 +394,11 @@ open class GroupVM<Child: ComponentVMBase>:
     /// changes nothing and emits nothing.
     @discardableResult
     public func removeAtResult(_ index: Int) -> Result<Void, ContainerOwnershipError> {
+        ReactiveLibrary.trap("removeAtResult(_:)")
+        return ReactiveLibrary.run(membershipMutation) { removeMember(at: index) }
+    }
+
+    private func removeMember(at index: Int) -> Result<Void, ContainerOwnershipError> {
         do { _ = try beginMembershipTransaction() } catch let error as ContainerOwnershipError {
             return .failure(error)
         } catch {
@@ -368,6 +426,16 @@ open class GroupVM<Child: ComponentVMBase>:
 
     @discardableResult
     public func replaceResult(
+        at index: Int,
+        with child: Child
+    ) -> Result<Void, ContainerOwnershipError> {
+        ReactiveLibrary.trap("replaceResult(at:with:)")
+        return ReactiveLibrary.run(membershipMutation) {
+            _activateAttached([child], after: replaceAttached(at: index, with: child))
+        }
+    }
+
+    private func replaceAttached(
         at index: Int,
         with child: Child
     ) -> Result<Void, ContainerOwnershipError> {
@@ -417,6 +485,11 @@ open class GroupVM<Child: ComponentVMBase>:
     }
 
     public func clear() {
+        ReactiveLibrary.trap("clear()")
+        ReactiveLibrary.run(membershipMutation) { clearMembers() }
+    }
+
+    private func clearMembers() {
         guard (try? beginMembershipTransaction()) != nil else { return }
         defer { endMembershipTransaction() }
         let removedAny: Bool = membershipGate.withLock {
@@ -433,6 +506,11 @@ open class GroupVM<Child: ComponentVMBase>:
     }
 
     public func move(from fromIndex: Int, to toIndex: Int) throws {
+        try ReactiveLibrary.refuse("move(from:to:)")
+        try ReactiveLibrary.run(membershipMutation) { try moveMember(from: fromIndex, to: toIndex) }
+    }
+
+    private func moveMember(from fromIndex: Int, to toIndex: Int) throws {
         // Opens the membership transaction before the first change and ends it
         // after the publication (ADR-0264). A group whose disposal is requested
         // or deferred, or a transaction open on any thread, refuses the move before
@@ -585,7 +663,14 @@ open class GroupVM<Child: ComponentVMBase>:
     private func attachPopulation(
         _ candidates: [Child]
     ) -> Result<Void, ContainerOwnershipError> {
-        membership.attachPopulation(
+        // R15.2: a population is one write.
+        ReactiveLibrary.run(membershipMutation) { attachPopulationNow(candidates) }
+    }
+
+    private func attachPopulationNow(
+        _ candidates: [Child]
+    ) -> Result<Void, ContainerOwnershipError> {
+        let attachment = membership.attachPopulation(
             candidates,
             parent: groupParent,
             hooks: membershipHooks,
@@ -624,7 +709,9 @@ open class GroupVM<Child: ComponentVMBase>:
                     }
                 }
             }
-        ).result
+        )
+        // R4.2 c: a population that committed is activated with the group.
+        return _activateAttached(candidates, after: attachment.result)
     }
 
     open override func _onDestruct() throws {
@@ -643,6 +730,9 @@ open class GroupVM<Child: ComponentVMBase>:
     }
 
     open override func dispose() {
+        // R13.3 step 1: the disposal starts at this call, also when a
+        // membership transaction defers the rest.
+        _startReactiveDisposal()
         let caller = ThreadWaitGraph.currentThread
         while true {
             var waitForTransaction: DispatchGroup?

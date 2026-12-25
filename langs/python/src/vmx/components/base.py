@@ -17,10 +17,11 @@ import threading
 import weakref
 from abc import ABC, abstractmethod
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import Future
-from contextlib import contextmanager
-from typing import TYPE_CHECKING, Protocol, TypeVar
+from contextlib import AbstractContextManager, contextmanager
+from functools import partial
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
 import reactivex as rx
 from reactivex.abc import SchedulerBase
@@ -28,17 +29,14 @@ from reactivex.subject import Subject
 
 from vmx._disposal_scope import _DisposalScope
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive import registration as _registration
+from vmx._reactive.activation import activate_identity
+from vmx._reactive.graph import LibraryOperation, in_frame
+from vmx._reactive.registration import Memo, Signal, StateWriter, VMState
 from vmx._wait_for_graph import WAITS
 from vmx.commands.relay_command import RelayCommand
-
-# Four of these names exist here only as re-exports for the tests that import them.
-from vmx.components._ownership import (
-    _OWNERSHIP_TRANSACTION_GATE,  # noqa: F401
-    _hold_ownership_identity,  # noqa: F401
-    _ParentCompositeVM,
-    _ParentTransfer,  # noqa: F401
-    _release_ownership_identity,  # noqa: F401
-)
+from vmx.components._ownership import _ParentCompositeVM
 from vmx.lifecycle.exceptions import StatusTransitionError
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.lifecycle.transition_validator import require
@@ -186,6 +184,9 @@ _OwnedResourceT = TypeVar("_OwnedResourceT", bound="Callable[[], None] | _Dispos
 # (spec/02 §7.1).
 _MemberT = TypeVar("_MemberT", bound="ComponentVMProto")
 
+# The value type of a registered signal or memo (proposal §4.4).
+_ValueT = TypeVar("_ValueT")
+
 
 class _LifecyclePublication:
     """One admitted status publication drained without holding lifecycle state."""
@@ -270,6 +271,122 @@ def _dispose_children_then_self(
         raise first_error
 
 
+# ── The send paths of the helpers (registered reactive state, phase 3a) ──────
+# The bodies of the helper pair and the local-only raise. While native tracking
+# is off, the methods call them directly; while it is on, vmx._reactive.native
+# wraps them as publications: a commit, a producer flush, then the delivery
+# that holds the drain (R9.8, R15.2). They are module functions, so that a
+# forwarding decorator gains no base member.
+
+
+def _deliver_notification(vm: ComponentVMBase, property_name: str) -> None:
+    """The helper pair: one hub message, then one VM-local property notification."""
+    with vm._lifecycle_lock:
+        if vm._status == ConstructionStatus.DISPOSED or vm._trigger_disposed:
+            return
+        vm._active_property_notifications += 1
+    first_error: BaseException | None = None
+    try:
+        vm._hub.send(PropertyChangedMessage.create(vm, vm._name, property_name))
+    except BaseException as error:
+        if first_error is None:
+            first_error = error
+    # This call was admitted before disposal. Its local half must still run
+    # if a hub observer disposes the VM re-entrantly.
+    try:
+        vm._property_changed_subject.on_next(property_name)
+    except BaseException as error:
+        if first_error is None:
+            first_error = error
+    with vm._lifecycle_lock:
+        vm._active_property_notifications -= 1
+        if vm._active_property_notifications == 0 and vm._property_notification_teardown_pending:
+            vm._property_notification_teardown_pending = False
+            for step in (
+                vm._property_changed_subject.on_completed,
+                vm._property_changed_subject.dispose,
+            ):
+                try:
+                    step()
+                except BaseException as error:
+                    if first_error is None:
+                        first_error = error
+    if first_error is not None:
+        raise first_error
+
+
+def _emit_local(vm: ComponentVMBase, property_name: str) -> None:
+    """The local-only raise: *property_name* on the VM-local subject, until the teardown."""
+    if not vm._trigger_disposed:
+        vm._property_changed_subject.on_next(property_name)
+
+
+def _notify_committed(vm: ComponentVMBase, property_name: str) -> None:
+    """The helper for a native node that the library committed where it stored the value.
+
+    It calls the overridable helper; while native tracking is on, the
+    publication commits nothing more (R15.2).
+    """
+    if _native.active:
+        _native.send_committed(vm, property_name, vm._notify_property_changed)
+    else:
+        vm._notify_property_changed(property_name)
+
+
+def _raise_committed(vm: ComponentVMBase, property_name: str) -> None:
+    """The local-only raise of a status transition, which committed its nodes (R15.2)."""
+    if _native.active:
+        _native.send_committed(vm, property_name, vm._raise_property_changed)
+    else:
+        vm._raise_property_changed(property_name)
+
+
+def _deliver_status(vm: ComponentVMBase, status: ConstructionStatus) -> None:
+    """One status publication: the hub message, the two local raises, then the trigger."""
+    vm._hub.send(ConstructionStatusChangedMessage.create(vm, vm._name, status))
+
+    # Computed/read-only properties raise only the local equivalent
+    # of INPC; setter-assigned properties alone publish hub messages.
+    _raise_committed(vm, "status")
+    _raise_committed(vm, "is_constructed")
+
+    if not vm._trigger_disposed:
+        vm._status_trigger.on_next(None)
+    if status is ConstructionStatus.DISPOSED and _native.active:
+        # Later reads return the field values and record nothing (R5.6).
+        _native.drop_table(vm)
+
+
+def _select(vm: ComponentVMBase) -> None:
+    if vm._status is ConstructionStatus.DISPOSED:
+        return
+    if vm._parent is not None:
+        vm._parent.select_child(vm)
+
+
+def _deselect(vm: ComponentVMBase) -> None:
+    if vm._status is ConstructionStatus.DISPOSED:
+        return
+    if vm._parent is not None:
+        vm._parent.deselect_child(vm)
+
+
+def _flush_before_disposed(vm: ComponentVMBase, resume: bool) -> bool:
+    """R9.5: deliver *vm*'s queued announcements before it publishes Disposed.
+
+    Hook admission closes first, as for an inline dispose cascade, so an
+    observer that the flush runs starts no lifecycle transition (spec/02
+    §7.2). Return False when this dispose() call is a no-op, as the checks of
+    the terminal section decide.
+    """
+    with vm._lifecycle_lock:
+        if vm._status is ConstructionStatus.DISPOSED or (vm._member_disposal_active and not resume):
+            return False
+        vm._hook_admission_closed = True
+    _native.flush(vm)
+    return True
+
+
 # ---------------------------------------------------------------------------
 # _ComponentVMBase
 # ---------------------------------------------------------------------------
@@ -288,6 +405,18 @@ class ComponentVMBase(ABC, _DisposalScope):
     # joining (ADR-0255). Read and written under the walk-target lock in
     # vmx.components._child_walk only.
     _walk_target: _ComponentVMBase | None = None
+
+    # Registered reactive state (vmx._reactive, proposal R3 and R4). Class
+    # defaults, because a forwarding decorator skips this initializer
+    # (ADR-0221); a VM that registers nothing allocates nothing.
+    # The record of the registered names, made at the first registration.
+    _reactive_state: VMState | None = None
+    # Set once by the first activation (R4), never cleared.
+    _reactive_activated: bool = False
+    # Set once by the first dispose() call (R13.3 step 1), also when a
+    # container defers the rest: registrations are released from then on
+    # (R3.4), and activation is refused (R4.3).
+    _reactive_disposal_started: bool = False
 
     # ── Constructor ──────────────────────────────────────────────────────────
     def __init__(
@@ -422,20 +551,28 @@ class ComponentVMBase(ABC, _DisposalScope):
     def type(self) -> ViewModelType: ...
 
     # ── Status / IsConstructed ───────────────────────────────────────────────
+    # status, is_constructed and is_current are native nodes of registered
+    # reactive state (R15.1): a read inside a frame is tracked.
     @property
     def status(self) -> ConstructionStatus:
         """Current lifecycle state."""
+        if _native.active:
+            _native.track(self, "status")
         return self._status
 
     @property
     def is_constructed(self) -> bool:
         """True when Status == Constructed (invariant per spec/02-lifecycle.md)."""
+        if _native.active:
+            _native.track(self, "is_constructed")
         return self._status == ConstructionStatus.CONSTRUCTED
 
     # ── IsCurrent / Parent ───────────────────────────────────────────────────
     @property
     def is_current(self) -> bool:
         """True when this VM is the current selection of its parent."""
+        if _native.active:
+            _native.track(self, "is_current")
         return self._is_current
 
     def _commit_is_current(self, value: bool) -> bool:
@@ -456,9 +593,12 @@ class ComponentVMBase(ABC, _DisposalScope):
         return True
 
     def _publish_is_current(self) -> None:
-        """Publish a current-flag commit after container coordination is released."""
+        """Publish a current-flag commit after container coordination is released.
+
+        The selection move committed the native node (R15.2).
+        """
         try:
-            self._notify_property_changed("is_current")
+            _notify_committed(self, "is_current")
         finally:
             self._raise_selection_inputs_changed()
 
@@ -514,50 +654,97 @@ class ComponentVMBase(ABC, _DisposalScope):
         ``as_observable`` so external subscribers cannot ``on_next``/``dispose``
         the internal stream and corrupt other subscribers.
         """
-        return completes_after_dispose(self._property_changed_subject)
+        surface = completes_after_dispose(self._property_changed_subject)
+
+        def subscribe(_scheduler: SchedulerBase) -> rx.Observable[str]:
+            # Trigger (b): a subscription activates this VM first (proposal R4.2).
+            activate_identity(self)
+            return surface
+
+        return rx.defer(subscribe)
 
     def _raise_property_changed(self, property_name: str) -> None:
-        """Emit *property_name* only on the VM-local property_changed subject."""
-        if not self._trigger_disposed:
-            self._property_changed_subject.on_next(property_name)
+        """Emit *property_name* only on the VM-local property_changed subject.
+
+        While native tracking is on, it is a publication: it commits the native
+        node *property_name*, and this VM's queued announcements go first (R9.8,
+        R15.2, R16.7). It bumps the announcement node of *property_name* first
+        (R15.3).
+        """
+        if _native.sends_tracked:
+            _native.raise_local(self, property_name, partial(_emit_local, self, property_name))
+            return
+        _emit_local(self, property_name)
 
     def _notify_property_changed(self, property_name: str) -> None:
-        """Publish one hub message, then one VM-local property notification."""
-        with self._lifecycle_lock:
-            if self._status == ConstructionStatus.DISPOSED or self._trigger_disposed:
-                return
-            self._active_property_notifications += 1
-        first_error: BaseException | None = None
-        try:
-            self._hub.send(PropertyChangedMessage.create(self, self._name, property_name))
-        except BaseException as error:
-            if first_error is None:
-                first_error = error
-        # This call was admitted before disposal. Its local half must still run
-        # if a hub observer disposes the VM re-entrantly.
-        try:
-            self._property_changed_subject.on_next(property_name)
-        except BaseException as error:
-            if first_error is None:
-                first_error = error
-        with self._lifecycle_lock:
-            self._active_property_notifications -= 1
-            if (
-                self._active_property_notifications == 0
-                and self._property_notification_teardown_pending
-            ):
-                self._property_notification_teardown_pending = False
-                for step in (
-                    self._property_changed_subject.on_completed,
-                    self._property_changed_subject.dispose,
-                ):
-                    try:
-                        step()
-                    except BaseException as error:
-                        if first_error is None:
-                            first_error = error
-        if first_error is not None:
-            raise first_error
+        """Publish one hub message, then one VM-local property notification.
+
+        While native tracking is on, a call that the graph did not make is a
+        publication: it commits the native node *property_name*, this VM's
+        queued announcements go first, and the pair holds the drain (R9.8,
+        R15.2). Inside an evaluation frame it still delivers, commits nothing
+        and is reported (R16.7). Every call, the graph's own included, bumps the
+        announcement node of *property_name* first (R15.3).
+        """
+        if _native.sends_tracked:
+            _native.notify(self, property_name, _deliver_notification)
+            return
+        _deliver_notification(self, property_name)
+
+    # ── Registered reactive state (vmx._reactive; proposal §4.4, internal) ────
+    # Each helper raises ReactiveWriteError inside an evaluation frame before it
+    # changes anything (R16.7). After disposal started, a registration installs
+    # nothing (R3.4). A forwarding decorator registers its own names; its
+    # activation and disposal follow its identity, and its announcements go
+    # through the wrapped VM (R3.8, ADR-0221).
+
+    def _observable(
+        self, equals: Mapping[str, Callable[[Any, Any], bool]] | None = None, /, **initial: Any
+    ) -> StateWriter:
+        """Register public state, one node per keyword in keyword order (R3.1).
+
+        Each name gets a class data descriptor: reading it is a tracked read,
+        and assigning it raises ``AttributeError``. Write through the returned
+        writer: ``writer(**patch)`` is one write. Registration announces
+        nothing; on an activated VM it evaluates the registered computeds again
+        (R3.13). ``equals`` maps a name to its equality; the default is ``==``.
+        """
+        return _registration.observable(self, equals, initial)
+
+    def _signal(
+        self, initial: _ValueT, equals: Callable[[_ValueT, _ValueT], bool] | None = None
+    ) -> Signal[_ValueT]:
+        """A private signal (R3.11): ``value`` is a tracked read, an assignment one write."""
+        return _registration.signal(self, initial, equals)
+
+    def _computed(self, *names: str, **equals: Callable[[Any, Any], bool]) -> None:
+        """Register ``property`` getters as computed properties (R3.2).
+
+        The positional names, then the keyword names, which pass an equality
+        (R3.5). Before activation a read calls the getter (R3.10); after it, a
+        read is memoized and each change is announced (R3.9, R4).
+        """
+        _registration.computed(self, names, equals)
+
+    def _memo(
+        self,
+        fn: Callable[[_ValueT | None], _ValueT],
+        equals: Callable[[_ValueT, _ValueT], bool] | None = None,
+    ) -> Memo[_ValueT]:
+        """A private memo (R3.11): lazy and memoized; ``fn`` receives the previous value."""
+        return _registration.memo(self, fn, equals)
+
+    def _invalidate(self, *names: str) -> None:
+        """One write that evaluates the registered computeds *names* again (R6.1)."""
+        _registration.invalidate(self, names)
+
+    def _change(self) -> AbstractContextManager[None]:
+        """One change (R7): ``with self._change(): ...``, which must not contain ``await``."""
+        return _registration.change_scope()
+
+    def _reactive_children(self) -> Iterable[_ComponentVMBase]:
+        """The materialized container children, in container order (R4.1 step 2)."""
+        return ()
 
     # ── Built-in commands (lazily built + cached — VMX-018) ──────────────────
     def _build_command(
@@ -645,11 +832,20 @@ class ComponentVMBase(ABC, _DisposalScope):
         )
 
     # ── Lifecycle: construct and destruct ────────────────────────────────────
+    # While native tracking is on, a lifecycle call inside a frame raises
+    # ReactiveWriteError inside an evaluation frame, before it changes
+    # anything, and otherwise runs untracked (R5.7, R16.7). Each status
+    # transition is its own publication (R15.2).
     def construct(self) -> None:
         """Transitions Destructed → Constructing → Constructed.
 
         Idempotent from Constructed (no-op, no message emitted).
         """
+        if _native.active and in_frame():
+            _native.call(
+                "construct()", lambda: self._run_transition(_CONSTRUCT, self._on_construct)
+            )
+            return
         self._run_transition(_CONSTRUCT, self._on_construct)
 
     def destruct(self) -> None:
@@ -657,13 +853,21 @@ class ComponentVMBase(ABC, _DisposalScope):
 
         Idempotent from Destructed (no-op, no message emitted).
         """
+        if _native.active and in_frame():
+            _native.call("destruct()", lambda: self._run_transition(_DESTRUCT, self._on_destruct))
+            return
         self._run_transition(_DESTRUCT, self._on_destruct)
 
     def _run_transition(self, transition: _Transition, hook: Callable[[], None]) -> None:
         """The one body of construct and destruct, run for one direction value."""
         with self._lifecycle_lock:
-            if not self._admit_transition_locked(transition.operation, transition.settled):
-                return
+            admitted = self._admit_transition_locked(transition.operation, transition.settled)
+        if not admitted:
+            if transition is _CONSTRUCT:
+                # A construct of a Constructed VM activates the forwarding
+                # decorators that registered on it since (R3.8, R4.3).
+                activate_identity(self)
+            return
         if not self._publish_transient(transition):
             return
         if self._background:
@@ -697,9 +901,18 @@ class ComponentVMBase(ABC, _DisposalScope):
         return True
 
     def _publish_transient(self, transition: _Transition) -> bool:
-        """Publish the transient status. Returns ``False`` when disposal won."""
+        """Publish the transient status. Returns ``False`` when disposal won.
+
+        A construct then activates this VM, after Constructing is published
+        and before ``_on_construct`` runs inline or in the background (trigger
+        (a) of registered reactive state, R4.2, R13.1). A failing baseline is
+        an error node, so only an interrupt fails it; it rolls back as a
+        failing publication does.
+        """
         try:
             admitted = self._set_status(transition.transient)
+            if admitted and transition is _CONSTRUCT:
+                activate_identity(self)
         except BaseException as error:
             self._restore_status_after_publication_failure(transition.rollback)
             self._fail_in_flight(error)
@@ -806,6 +1019,9 @@ class ComponentVMBase(ABC, _DisposalScope):
 
         Emits four messages: Destructing, Destructed, Constructing, Constructed.
         """
+        if _native.active and in_frame():
+            _native.call("reconstruct()", lambda: ComponentVMBase.reconstruct(self))
+            return
         with self._lifecycle_lock:
             self._admit_transition_locked("reconstruct", None)
 
@@ -853,6 +1069,8 @@ class ComponentVMBase(ABC, _DisposalScope):
         if not admitted or self._is_disposed():
             return False
         try:
+            # Trigger (a) of the construct phase (R4.2); activation is idempotent (R4.3).
+            activate_identity(self)
             if not self._invoke_lifecycle_hook(self._on_construct, ConstructionStatus.CONSTRUCTING):
                 return False
         except BaseException:
@@ -907,6 +1125,9 @@ class ComponentVMBase(ABC, _DisposalScope):
         ``_on_dispose`` (LIFE-015, ADR-0179). Then disposes
         commands and completes the status trigger / property_changed subjects.
         """
+        if _native.active and in_frame():
+            _native.call("dispose()", lambda: ComponentVMBase.dispose(self))
+            return
         self._dispose_at_hook_boundary(None)
 
     def _dispose_with_children(self, children: Iterable[_Disposable | None]) -> None:
@@ -940,10 +1161,20 @@ class ComponentVMBase(ABC, _DisposalScope):
         *,
         resume: bool = False,
     ) -> None:
+        # R13.3 step 1: registrations are released and activation is refused
+        # from here (R3.4, R4.3).
+        self._reactive_disposal_started = True
         # A pending child walk is abandoned before any child is disposed, so a
         # child reaching Disposed does not roll this VM back first (#755).
         self._abandon_child_transition()
+        native = _native.active
+        # R9.5: while native tracking is on, this VM's queued announcements go
+        # before its Disposed; the drain drops what it queues after Disposed.
+        if native and _native.has_queued(self) and not _flush_before_disposed(self, resume):
+            return
         first_error: BaseException | None = None
+        # The publication of Disposed is one status transition (R15.2).
+        transition: LibraryOperation | None = None
 
         def attempt(action: Callable[[], None]) -> None:
             nonlocal first_error
@@ -984,6 +1215,8 @@ class ComponentVMBase(ABC, _DisposalScope):
                 # Terminal notification is best-effort: an observer failure must
                 # not prevent the remaining channels or mandatory cleanup from
                 # running.
+                if native:
+                    transition = _native.begin_status(self, ConstructionStatus.DISPOSED)
                 self._status = ConstructionStatus.DISPOSED
                 self._construct_publication_pending = False
                 publication, should_drain = self._enqueue_lifecycle_publication_locked(
@@ -1011,6 +1244,8 @@ class ComponentVMBase(ABC, _DisposalScope):
             return
 
         attempt(lambda: self._await_lifecycle_publication(publication, should_drain))
+        if transition is not None:
+            attempt(partial(_native.end_status, transition))
         # After Disposed is published, in both disposal orders, a composite
         # parent clears this VM as current before dispose() returns (spec/06
         # §4.3 rule 9, ADR-0189). The parent skips the clear during its own
@@ -1110,10 +1345,11 @@ class ComponentVMBase(ABC, _DisposalScope):
         A refusal by the parent changes nothing and raises nothing
         (spec/05 §6, ADR-0188).
         """
-        if self._status is ConstructionStatus.DISPOSED:
+        # R5.7, R15.2: a library mutation while native tracking is on.
+        if _native.active:
+            _native.run("select()", partial(_select, self))
             return
-        if self._parent is not None:
-            self._parent.select_child(self)
+        _select(self)
 
     def can_deselect(self) -> bool:
         """True iff not disposed, parent is not None, and this VM is current."""
@@ -1129,10 +1365,10 @@ class ComponentVMBase(ABC, _DisposalScope):
         A refusal by the parent changes nothing and raises nothing
         (spec/05 §6, ADR-0188).
         """
-        if self._status is ConstructionStatus.DISPOSED:
+        if _native.active:
+            _native.run("deselect()", partial(_deselect, self))
             return
-        if self._parent is not None:
-            self._parent.deselect_child(self)
+        _deselect(self)
 
     # ── Overridable lifecycle hooks (for composites/groups) ──────────────────
     def _invoke_lifecycle_hook(
@@ -1503,21 +1739,22 @@ class ComponentVMBase(ABC, _DisposalScope):
         self._await_lifecycle_publication(publication, should_drain)
 
     def _construct_future(self) -> Future[None]:
+        completed: Future[None] = Future()
         with self._lifecycle_lock:
+            status = self._status
             # A container whose Constructed state is committed but not yet
             # published is still in flight (spec/06 §5.1).
-            committing = self._construct_publication_pending
-            # A walk skips a Disposed child (spec/02 §6, ADR-0189).
-            if (
-                self._status is ConstructionStatus.CONSTRUCTED and not committing
-            ) or self._status is ConstructionStatus.DISPOSED:
-                completed: Future[None] = Future()
-                completed.set_result(None)
+            if status is ConstructionStatus.CONSTRUCTING or self._construct_publication_pending:
+                self._lifecycle_waiters.append(completed)
                 return completed
-            if self._status is ConstructionStatus.CONSTRUCTING or committing:
-                waiter: Future[None] = Future()
-                self._lifecycle_waiters.append(waiter)
-                return waiter
+        if status is ConstructionStatus.CONSTRUCTED:
+            # As construct() of a Constructed VM: the forwarding decorators that
+            # registered since are activated (R3.8, R4.3).
+            activate_identity(self)
+        if status in (ConstructionStatus.CONSTRUCTED, ConstructionStatus.DISPOSED):
+            # A walk skips a Disposed child (spec/02 §6, ADR-0189).
+            completed.set_result(None)
+            return completed
         try:
             return self._start_lifecycle_future(self.construct)
         except StatusTransitionError:
@@ -1764,21 +2001,37 @@ class ComponentVMBase(ABC, _DisposalScope):
         Disposed commits (spec/02 §7.2, ADR-0175). With ``unless_abandoned``,
         a commit that follows a hook, or a deferred completion, publishes
         nothing once disposal has started (#755, #1167).
+
+        While native tracking is on, this VM's queued announcements go first
+        (R9.8), and the transition is one write that holds the drain until its
+        publication returns: ``status``, and ``is_constructed`` when it
+        changes, commit under the lock right before the assignment, and settle
+        after the lock is released (R15.2).
         """
-        with self._lifecycle_lock:
-            if self._status is ConstructionStatus.DISPOSED or self._hook_admission_closed:
-                return False
-            if unless_abandoned and self._child_transition_abandoned:
-                return False
+        native = _native.active
+        if native:
+            _native.flush(self)
+        transition: LibraryOperation | None = None
+        try:
+            with self._lifecycle_lock:
+                if self._status is ConstructionStatus.DISPOSED or self._hook_admission_closed:
+                    return False
+                if unless_abandoned and self._child_transition_abandoned:
+                    return False
 
-            self._status = new_status
-            # The publication starts: a committed Constructed is no longer
-            # pending, so subscribers observe a completed transition.
-            self._construct_publication_pending = False
-            publication, should_drain = self._enqueue_lifecycle_publication_locked(new_status)
+                if native:
+                    transition = _native.begin_status(self, new_status)
+                self._status = new_status
+                # The publication starts: a committed Constructed is no longer
+                # pending, so subscribers observe a completed transition.
+                self._construct_publication_pending = False
+                publication, should_drain = self._enqueue_lifecycle_publication_locked(new_status)
 
-        self._await_lifecycle_publication(publication, should_drain)
-        return True
+            self._await_lifecycle_publication(publication, should_drain)
+            return True
+        finally:
+            if transition is not None:
+                _native.end_status(transition)
 
     def _restore_status_after_publication_failure(self, status: ConstructionStatus) -> None:
         # Gated like a rollback: once disposal started, the restore commits
@@ -1846,17 +2099,11 @@ class ComponentVMBase(ABC, _DisposalScope):
                 else:
                     status = publication.status
                     assert status is not None
-                    self._hub.send(
-                        ConstructionStatusChangedMessage.create(self, self._name, status)
-                    )
-
-                    # Computed/read-only properties raise only the local equivalent
-                    # of INPC; setter-assigned properties alone publish hub messages.
-                    self._raise_property_changed("status")
-                    self._raise_property_changed("is_constructed")
-
-                    if not self._trigger_disposed:
-                        self._status_trigger.on_next(None)
+                    if _native.active:
+                        # R9.8, R15.2: a flush, then the delivery holds the drain.
+                        _native.deliver_status(self, partial(_deliver_status, self, status))
+                    else:
+                        _deliver_status(self, status)
             except BaseException as error:
                 publication.error = error
             finally:
@@ -1891,6 +2138,8 @@ class ComponentVMBase(ABC, _DisposalScope):
             active_property_notifications = self._active_property_notifications
             if active_property_notifications:
                 self._property_notification_teardown_pending = True
+        # The VM-local surface announces nothing more (R15.3).
+        _native.drop_announcements(self)
 
         try:
             self._status_trigger.on_completed()

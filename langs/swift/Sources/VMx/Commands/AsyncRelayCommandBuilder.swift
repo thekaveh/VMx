@@ -14,6 +14,8 @@ public struct AsyncRelayCommandBuilder {
     private let triggers: [AnyPublisher<Void, Never>]
     private let throwOnCancelOption: Bool
     private let blockedReasonClosure: (() -> String?)?
+    /// A library command's predicate runs untracked (R10.10).
+    private let untracked: Bool
 
     /// Public memberwise init (zero-argument entry-point used by
     /// `AsyncRelayCommand.builder()`).
@@ -23,6 +25,7 @@ public struct AsyncRelayCommandBuilder {
         self.triggers = []
         self.throwOnCancelOption = false
         self.blockedReasonClosure = nil
+        self.untracked = false
     }
 
     private init(
@@ -30,13 +33,15 @@ public struct AsyncRelayCommandBuilder {
         predicate: (() -> Bool)?,
         triggers: [AnyPublisher<Void, Never>],
         throwOnCancel: Bool,
-        blockedReason: (() -> String?)?
+        blockedReason: (() -> String?)?,
+        untracked: Bool
     ) {
         self.taskClosure = task
         self.predicateClosure = predicate
         self.triggers = triggers
         self.throwOnCancelOption = throwOnCancel
         self.blockedReasonClosure = blockedReason
+        self.untracked = untracked
     }
 
     /// Sets the async task body. The closure cooperatively checks
@@ -47,7 +52,8 @@ public struct AsyncRelayCommandBuilder {
             predicate: predicateClosure,
             triggers: triggers,
             throwOnCancel: throwOnCancelOption,
-            blockedReason: blockedReasonClosure
+            blockedReason: blockedReasonClosure,
+            untracked: untracked
         )
     }
 
@@ -58,7 +64,8 @@ public struct AsyncRelayCommandBuilder {
             predicate: fn,
             triggers: triggers,
             throwOnCancel: throwOnCancelOption,
-            blockedReason: blockedReasonClosure
+            blockedReason: blockedReasonClosure,
+            untracked: untracked
         )
     }
 
@@ -71,7 +78,8 @@ public struct AsyncRelayCommandBuilder {
             predicate: predicateClosure,
             triggers: triggers,
             throwOnCancel: throwOnCancelOption,
-            blockedReason: fn
+            blockedReason: fn,
+            untracked: untracked
         )
     }
 
@@ -82,7 +90,8 @@ public struct AsyncRelayCommandBuilder {
             predicate: predicateClosure,
             triggers: triggers + [publisher],
             throwOnCancel: throwOnCancelOption,
-            blockedReason: blockedReasonClosure
+            blockedReason: blockedReasonClosure,
+            untracked: untracked
         )
     }
 
@@ -94,7 +103,21 @@ public struct AsyncRelayCommandBuilder {
             predicate: predicateClosure,
             triggers: triggers,
             throwOnCancel: value,
-            blockedReason: blockedReasonClosure
+            blockedReason: blockedReasonClosure,
+            untracked: untracked
+        )
+    }
+
+    /// The command's predicate runs untracked and keeps no dependency set:
+    /// for the commands that a VMx library class builds for itself (R10.10).
+    func untrackedPredicate() -> AsyncRelayCommandBuilder {
+        AsyncRelayCommandBuilder(
+            task: taskClosure,
+            predicate: predicateClosure,
+            triggers: triggers,
+            throwOnCancel: throwOnCancelOption,
+            blockedReason: blockedReasonClosure,
+            untracked: true
         )
     }
 
@@ -107,7 +130,8 @@ public struct AsyncRelayCommandBuilder {
             predicate: predicateClosure,
             triggers: triggers,
             throwOnCancel: throwOnCancelOption,
-            blockedReason: blockedReasonClosure
+            blockedReason: blockedReasonClosure,
+            untrackedPredicate: untracked
         )
     }
 }

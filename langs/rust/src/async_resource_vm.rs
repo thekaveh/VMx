@@ -9,6 +9,7 @@ use crate::{
 };
 use std::fmt;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
@@ -203,12 +204,87 @@ pub struct AsyncResourceVm<T, D: Dispatcher = NullDispatcher> {
     cancel_command: RelayCommand,
 }
 
-#[derive(Clone, Copy)]
-enum StartIntent {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StartIntent {
     Load,
     Reload,
     Refresh,
     EnsureLoaded,
+}
+
+/// One start of a keyed driver (proposal R14.4 rule 5, R14.7; #2156): what
+/// its admission decided, whether the disable rule cancelled it, and whether
+/// its watcher finished. The admission and the disable rule decide a
+/// pending start with one compare-and-swap, so exactly one of them wins.
+#[derive(Default)]
+pub(crate) struct DriverStart {
+    /// `PENDING`, then `LOAD` or `RELOAD` (admitted) or `REFUSED`.
+    admission: AtomicU8,
+    /// Set by the disable rule.
+    cancelled: AtomicBool,
+    /// Set once the start's worker returned and its failure was routed.
+    finished: AtomicBool,
+}
+
+const PENDING: u8 = 0;
+const LOAD: u8 = 1;
+const RELOAD: u8 = 2;
+const REFUSED: u8 = 3;
+
+impl DriverStart {
+    /// The disable rule (R14.4 rule 3): marks the start cancelled, and
+    /// refuses it when it still waits for its admission. True when it
+    /// refused it: the start then never enters `Loading`. The operation of
+    /// an admitted start is the resource's to cancel (`cancel_loading`).
+    pub(crate) fn cancel(&self) -> bool {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.admission
+            .compare_exchange(PENDING, REFUSED, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    /// The admission, under the machine lock: records `intent`, the intent
+    /// that the refresh resolved to, or returns false for a refused start.
+    fn admit(&self, intent: StartIntent) -> bool {
+        let admitted = if intent == StartIntent::Load {
+            LOAD
+        } else {
+            RELOAD
+        };
+        self.admission
+            .compare_exchange(PENDING, admitted, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    /// The intent that the admission resolved, once admitted.
+    fn resolved(&self) -> Option<StartIntent> {
+        match self.admission.load(Ordering::SeqCst) {
+            LOAD => Some(StartIntent::Load),
+            RELOAD => Some(StartIntent::Reload),
+            _ => None,
+        }
+    }
+
+    /// True once the start was admitted: it entered `Loading`.
+    pub(crate) fn is_admitted(&self) -> bool {
+        self.resolved().is_some()
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// True once the watcher joined the start's worker.
+    pub(crate) fn is_finished(&self) -> bool {
+        self.finished.load(Ordering::SeqCst)
+    }
+
+    /// True while neither the admission nor the disable rule decided the
+    /// start (tests only).
+    #[cfg(test)]
+    pub(crate) fn is_pending(&self) -> bool {
+        !self.is_finished() && self.admission.load(Ordering::SeqCst) == PENDING
+    }
 }
 
 /// Whether `intent` admits an operation from `status`.
@@ -361,6 +437,7 @@ where
     {
         let component = ComponentVm::with_services(name, hub, dispatcher);
         component.core.set_hint(hint.into());
+        crate::reactive::set_class(&component.core, "AsyncResourceVm");
         let (state, stable) = match initial {
             Some(value) => {
                 let stable = StableState::Ready(value);
@@ -396,7 +473,8 @@ where
             load_predicate
                 .upgrade()
                 .is_some_and(|inner| can_load(&inner))
-        });
+        })
+        .untracked_predicate();
 
         let reload_inner = Arc::downgrade(&inner);
         let reload_predicate = Arc::downgrade(&inner);
@@ -409,20 +487,22 @@ where
             reload_predicate
                 .upgrade()
                 .is_some_and(|inner| can_reload(&inner))
-        });
+        })
+        .untracked_predicate();
 
         let cancel_inner = Arc::downgrade(&inner);
         let cancel_predicate = Arc::downgrade(&inner);
         let cancel_command = RelayCommand::new_shared(move || {
             if let Some(inner) = cancel_inner.upgrade() {
-                cancel_current(&inner);
+                let _ = cancel_current(&inner);
             }
         })
         .with_can_execute(move || {
             cancel_predicate
                 .upgrade()
                 .is_some_and(|inner| can_cancel(&inner))
-        });
+        })
+        .untracked_predicate();
 
         *lock(&inner.commands) = Some(Commands {
             load: load_command.clone(),
@@ -487,12 +567,14 @@ where
     /// `Clone` must not call `state()` or `value()` on the same VM: the value's
     /// own lock is held during its clone (#1925).
     pub fn state(&self) -> AsyncResourceState<T> {
+        track_state(&self.inner);
         let snapshot = lock(&self.inner.machine).state.clone();
         materialize(snapshot)
     }
 
     /// Returns the current acquisition phase.
     pub fn resource_status(&self) -> AsyncResourceStatus {
+        track_state(&self.inner);
         lock(&self.inner.machine).state.status()
     }
 
@@ -503,12 +585,14 @@ where
     /// call `value()` or `state()` on the same VM: the value's own lock is held
     /// during its clone (#1925).
     pub fn value(&self) -> Option<T> {
+        track_state(&self.inner);
         let value = lock(&self.inner.machine).state.value().cloned();
         value.map(|value| lock(&value).clone())
     }
 
     /// Clones the current loader failure, when present.
     pub fn error(&self) -> Option<VmxError> {
+        track_state(&self.inner);
         lock(&self.inner.machine).state.error().cloned()
     }
 
@@ -681,14 +765,24 @@ where
 
     /// Starts a load on a dedicated thread and returns its join handle.
     pub fn load_async(&self) -> JoinHandle<VmxResult<()>> {
-        let inner = self.inner.clone();
-        spawn_worker(move || run_intent(inner, StartIntent::Load, CancellationToken::new()))
+        self.start_intent("load_async()", StartIntent::Load)
     }
 
     /// Starts a reload on a dedicated thread and returns its join handle.
     pub fn reload_async(&self) -> JoinHandle<VmxResult<()>> {
+        self.start_intent("reload_async()", StartIntent::Reload)
+    }
+
+    /// Starts `intent` on a dedicated thread. Inside an evaluation frame the
+    /// intent is refused before it starts anything: the handle returns the
+    /// write error (R5.7, R16.7).
+    fn start_intent(&self, operation: &str, intent: StartIntent) -> JoinHandle<VmxResult<()>> {
+        if let Err(error) = crate::reactive::refuse_in_frame(operation) {
+            let error = crate::reactive::vmx_error(error);
+            return spawn_worker(move || Err(error));
+        }
         let inner = self.inner.clone();
-        spawn_worker(move || run_intent(inner, StartIntent::Reload, CancellationToken::new()))
+        spawn_worker(move || run_intent(inner, intent, CancellationToken::new()))
     }
 
     /// Refreshes on a dedicated thread and returns its join handle.
@@ -698,8 +792,7 @@ where
     /// [`reload_async`](Self::reload_async) does; a reload in `Loading`
     /// supersedes the current operation. A disposed resource starts nothing.
     pub fn refresh_async(&self) -> JoinHandle<VmxResult<()>> {
-        let inner = self.inner.clone();
-        spawn_worker(move || run_intent(inner, StartIntent::Refresh, CancellationToken::new()))
+        self.start_intent("refresh_async()", StartIntent::Refresh)
     }
 
     /// Ensures a value on a dedicated thread and returns its join handle.
@@ -709,15 +802,67 @@ where
     /// starts nothing and completes at once: it does not wait for a current
     /// operation. A disposed resource starts nothing.
     pub fn ensure_loaded_async(&self) -> JoinHandle<VmxResult<()>> {
-        let inner = self.inner.clone();
-        spawn_worker(move || run_intent(inner, StartIntent::EnsureLoaded, CancellationToken::new()))
+        self.start_intent("ensure_loaded_async()", StartIntent::EnsureLoaded)
+    }
+
+    /// The keyed driver's start (proposal R14.4 rule 5, R14.7; #2156). A
+    /// worker runs a refresh: the admission resolves it to a load from `Idle`
+    /// and a reload otherwise and records that intent in `start`, unless the
+    /// disable rule refused the start first. A watcher thread joins the
+    /// worker. A loader panic, which
+    /// resumes on the worker, or an error other than a cancellation reaches
+    /// the error channels of the resolved intent's command, as a
+    /// fire-and-forget failure does (spec/04 §10.4); after the resource's
+    /// disposal nothing is sent. The watcher then marks `start` finished.
+    pub(crate) fn start_for_driver(&self, start: Arc<DriverStart>) {
+        let inner = Arc::clone(&self.inner);
+        let admitted = Arc::clone(&start);
+        #[cfg(test)]
+        let hold = admission_hold::current();
+        let worker = spawn_worker(move || {
+            #[cfg(test)]
+            admission_hold::wait_for(hold);
+            let token = CancellationToken::new();
+            admit_and_run(inner, StartIntent::Refresh, token, Some(&admitted))
+        });
+        let resource = Arc::downgrade(&self.inner);
+        drop(spawn_worker(move || {
+            let failure = match worker.join() {
+                Err(payload) => Some(crate::commands::panic_error(&*payload)),
+                Ok(Err(error)) => Some(error),
+                Ok(Ok(())) => None,
+            };
+            if let (Some(error), Some(intent)) = (failure, start.resolved()) {
+                if let Some(inner) = resource.upgrade() {
+                    route_driver_failure(&inner, intent, error);
+                }
+            }
+            start.finished.store(true, Ordering::SeqCst);
+        }));
+    }
+
+    /// The disable rule's cancel (proposal R14.4 rule 3; #2156): cancels the
+    /// operation in `Loading` as [`cancel`](Self::cancel) does, and reports
+    /// whether there was one, decided under the machine lock. Without one it
+    /// changes nothing.
+    pub(crate) fn cancel_loading(&self) -> bool {
+        crate::reactive::mutation_or("cancel()", false, || {
+            let cancelled = cancel_current(&self.inner);
+            if cancelled {
+                self.load_command.cancel();
+                self.reload_command.cancel();
+            }
+            cancelled
+        })
     }
 
     /// Cancels the active acquisition, if any.
     pub fn cancel(&self) {
-        cancel_current(&self.inner);
-        self.load_command.cancel();
-        self.reload_command.cancel();
+        crate::reactive::mutation_or("cancel()", (), || {
+            let _ = cancel_current(&self.inner);
+            self.load_command.cancel();
+            self.reload_command.cancel();
+        });
     }
 
     /// Returns the resource to `Idle` (ADR-0303).
@@ -728,11 +873,21 @@ where
     /// result that arrives later is stale: it is cleaned and not installed. From
     /// `Idle` and after disposal it does nothing and never calls the loader.
     pub fn reset(&self) {
-        reset_resource(&self.inner);
+        crate::reactive::mutation_or("reset()", (), || reset_resource(&self.inner));
     }
 
     /// Cancels work, cleans up the retained value, and disposes owned commands.
     pub fn dispose(&self) -> VmxResult<()> {
+        crate::reactive::lifecycle("dispose()", || self.dispose_now())
+    }
+
+    fn dispose_now(&self) -> VmxResult<()> {
+        // R13.3 steps 1 and 2: the reactions are torn down before the
+        // machine and the component. With native tracking off there is no
+        // reaction, and the component's disposal sets the flag.
+        if crate::reactive::native_tracking_enabled() {
+            self.node_core().start_reactive_disposal();
+        }
         {
             let mut machine = lock(&self.inner.machine);
             if !machine.disposed {
@@ -847,10 +1002,39 @@ where
     T: Clone + Send + 'static,
     D: Dispatcher,
 {
+    admit_and_run(inner, intent, external_token, None)
+}
+
+/// [`run_intent`]; for a keyed driver's start (`driver`), the admission also
+/// records the intent that `intent` resolved to, or refuses a start that the
+/// disable rule refused first (proposal R14.4 rules 3 and 5).
+fn admit_and_run<T, D>(
+    inner: Arc<Inner<T, D>>,
+    intent: StartIntent,
+    external_token: CancellationToken,
+    driver: Option<&DriverStart>,
+) -> VmxResult<()>
+where
+    T: Clone + Send + 'static,
+    D: Dispatcher,
+{
     let (operation, previous, discarded, replaced_state) = {
         let mut machine = lock(&inner.machine);
-        if machine.disposed || !admits(intent, machine.state.status()) {
+        let status = machine.state.status();
+        if machine.disposed || !admits(intent, status) {
             return Ok(());
+        }
+        if let Some(start) = driver {
+            let resolved = if status == AsyncResourceStatus::Idle {
+                StartIntent::Load
+            } else {
+                StartIntent::Reload
+            };
+            // A start that the disable rule refused enters no Loading, so no
+            // observer sees a cancelled start.
+            if !start.admit(resolved) {
+                return Ok(());
+            }
         }
 
         machine.identity = machine.identity.wrapping_add(1);
@@ -948,7 +1132,7 @@ where
         // same lock before notifying, so no wakeup is lost.
         if external_token.is_cancelled() {
             drop(report);
-            cancel_operation(&inner, operation.identity);
+            let _ = cancel_operation(&inner, operation.identity);
             return Ok(());
         }
         if operation.token.is_cancelled() {
@@ -1093,7 +1277,29 @@ where
     }
 }
 
-fn cancel_current<T, D>(inner: &Inner<T, D>)
+/// Sends a keyed driver's failed start to the error channels of the command
+/// of `intent`, the intent that its admission resolved (proposal R14.7).
+/// Nothing is sent once the resource's disposal started.
+fn route_driver_failure<T, D: Dispatcher>(
+    inner: &Inner<T, D>,
+    intent: StartIntent,
+    error: VmxError,
+) {
+    if lock(&inner.machine).disposed {
+        return;
+    }
+    let commands = lock(&inner.commands).clone();
+    if let Some(commands) = commands {
+        let command = match intent {
+            StartIntent::Load => commands.load,
+            _ => commands.reload,
+        };
+        command.route_failure(error);
+    }
+}
+
+/// Cancels the current operation; true when there was one to cancel.
+fn cancel_current<T, D>(inner: &Inner<T, D>) -> bool
 where
     T: Clone + Send + 'static,
     D: Dispatcher,
@@ -1102,20 +1308,21 @@ where
         .operation
         .as_ref()
         .map(|operation| operation.identity);
-    if let Some(identity) = identity {
-        cancel_operation(inner, identity);
-    }
+    identity.is_some_and(|identity| cancel_operation(inner, identity))
 }
 
-fn cancel_operation<T, D>(inner: &Inner<T, D>, identity: u64)
+/// Cancels operation `identity` when it is still current; true when it was.
+fn cancel_operation<T, D>(inner: &Inner<T, D>, identity: u64) -> bool
 where
     T: Clone + Send + 'static,
     D: Dispatcher,
 {
-    if let Some(operation) = restore_baseline(inner, identity) {
-        operation.token.cancel();
-        notify_state(inner);
-    }
+    let Some(operation) = restore_baseline(inner, identity) else {
+        return false;
+    };
+    operation.token.cancel();
+    notify_state(inner);
+    true
 }
 
 /// Restores the stable state when the current loader cancels itself. The
@@ -1276,31 +1483,81 @@ fn cleanup<T, D: Dispatcher>(inner: &Inner<T, D>, value: T) {
     }
 }
 
+/// Records a read of `state`, the resource's native node, which `state`,
+/// `resource_status`, `value` and `error` read (R15.1).
+fn track_state<T, D: Dispatcher>(inner: &Inner<T, D>) {
+    crate::reactive::track_native(&inner.component.core, "state");
+}
+
+/// Publishes `state`: a library publication that commits the node first
+/// (R9.8, R15.2). An intent's thread publishes, so the change settles there.
 fn notify_state<T, D: Dispatcher>(inner: &Inner<T, D>) {
-    inner.component.notify_property_changed("state");
-    let commands = lock(&inner.commands).clone();
-    if let Some(commands) = commands {
-        commands.load.raise_can_execute_changed();
-        commands.reload.raise_can_execute_changed();
-        commands.cancel.raise_can_execute_changed();
+    crate::reactive::publication(&inner.component.core, &["state"], || {
+        inner.component.notify_property_changed("state");
+        let commands = lock(&inner.commands).clone();
+        if let Some(commands) = commands {
+            commands.load.raise_can_execute_changed();
+            commands.reload.raise_can_execute_changed();
+            commands.cancel.raise_can_execute_changed();
+        }
+    });
+}
+
+// Unit-test instrumentation only: while a test holds the admissions, the
+// worker of each keyed driver start made meanwhile waits before its
+// admission until the hold drops, so a test can disable while starts wait.
+#[cfg(test)]
+pub(crate) mod admission_hold {
+    use crate::{lock, wait};
+    use std::sync::{Arc, Condvar, Mutex};
+
+    type Gate = Arc<(Mutex<bool>, Condvar)>;
+
+    static HOLD: Mutex<Option<Gate>> = Mutex::new(None);
+
+    /// Holds the admissions of the starts made until the guard drops.
+    pub(crate) struct Held(Gate);
+
+    pub(crate) fn hold() -> Held {
+        let gate = Gate::default();
+        *lock(&HOLD) = Some(Arc::clone(&gate));
+        Held(gate)
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            *lock(&HOLD) = None;
+            *lock(&self.0 .0) = true;
+            self.0 .1.notify_all();
+        }
+    }
+
+    pub(super) fn current() -> Option<Gate> {
+        lock(&HOLD).clone()
+    }
+
+    pub(super) fn wait_for(gate: Option<Gate>) {
+        if let Some(gate) = gate {
+            let mut open = lock(&gate.0);
+            while !*open {
+                open = wait(&gate.1, open);
+            }
+        }
     }
 }
 
-// Unit-test instrumentation only: counts the times a load's waiting thread
-// blocks before the load settles, and reports each block to an optional
-// observer before the thread waits.
+// Unit-test instrumentation only: reports each block of a load's waiting
+// thread to an optional observer, before the thread waits.
 #[cfg(test)]
 mod load_waits {
-    use std::cell::{Cell, RefCell};
+    use std::cell::RefCell;
     use std::sync::mpsc::Sender;
 
     thread_local! {
-        static WAITS: Cell<usize> = const { Cell::new(0) };
         static OBSERVER: RefCell<Option<Sender<()>>> = const { RefCell::new(None) };
     }
 
     pub(super) fn record() {
-        WAITS.with(|waits| waits.set(waits.get() + 1));
         OBSERVER.with(|observer| {
             if let Some(observer) = observer.borrow().as_ref() {
                 let _ = observer.send(());
@@ -1308,11 +1565,9 @@ mod load_waits {
         });
     }
 
-    pub(super) fn counted<R>(observer: Option<Sender<()>>, work: impl FnOnce() -> R) -> (R, usize) {
-        OBSERVER.with(|slot| *slot.borrow_mut() = observer);
-        let before = WAITS.with(Cell::get);
-        let result = work();
-        (result, WAITS.with(Cell::get) - before)
+    pub(super) fn observed<R>(observer: Sender<()>, work: impl FnOnce() -> R) -> R {
+        OBSERVER.with(|slot| *slot.borrow_mut() = Some(observer));
+        work()
     }
 }
 
@@ -1323,38 +1578,43 @@ mod tests {
     use crate::{AsyncResourceStatus, AsyncResourceVm, CancellationToken};
     use std::sync::{mpsc, Mutex};
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     const BOUND: Duration = Duration::from_secs(5);
-    // How long a parked waiter is given to block again before its report is
-    // released. It bounds only the no-polling probe, never the block count.
+    // A waiter that blocks again within this period, for all of BOUND, polls.
     const QUIET_PERIOD: Duration = Duration::from_millis(250);
-    // Further blocks, each within QUIET_PERIOD of the one before, that mark a
-    // polling waiter. A waiter parked on its loader blocks again only after a
-    // spurious wakeup, which some runners produce more than once.
-    const POLLING_BLOCKS: usize = 5;
 
     // Runs one load on a helper thread, so a waiter that never wakes fails
-    // the bound instead of hanging the test, and returns how often it blocked.
-    // `observer` receives one message per block, before the block.
-    fn waits_for_one_load(
-        resource: &AsyncResourceVm<i32>,
-        intent: StartIntent,
-        observer: Option<mpsc::Sender<()>>,
-    ) -> usize {
+    // the bound instead of hanging the test. `blocked` receives one message per
+    // block, before the block. The bound covers the two of `waiter_parks`.
+    fn load_reporting_blocks(resource: &AsyncResourceVm<i32>, blocked: mpsc::Sender<()>) {
         let inner = resource.inner.clone();
         let (reported, report) = mpsc::channel();
         thread::spawn(move || {
-            let (result, waits) = load_waits::counted(observer, || {
-                run_intent(inner, intent, CancellationToken::new())
+            let result = load_waits::observed(blocked, || {
+                run_intent(inner, StartIntent::Load, CancellationToken::new())
             });
-            let _ = reported.send((result, waits));
+            let _ = reported.send(result);
         });
-        let (result, waits) = report
-            .recv_timeout(BOUND)
-            .expect("the waiting load returned");
-        result.expect("the load returned Ok");
-        waits
+        report
+            .recv_timeout(3 * BOUND)
+            .expect("the waiting load returned")
+            .expect("the load returned Ok");
+    }
+
+    // Returns whether the waiter parks: after its first block, it makes no block
+    // for one whole QUIET_PERIOD. The number of blocks before that proves
+    // nothing, because a condition variable may wake spuriously any number of
+    // times. A polling waiter blocks on every poll, so it is never quiet.
+    fn waiter_parks(blocks: &mpsc::Receiver<()>) -> bool {
+        blocks.recv_timeout(BOUND).expect("the waiter blocked");
+        let first_block = Instant::now();
+        while first_block.elapsed() < BOUND {
+            if let Err(silence) = blocks.recv_timeout(QUIET_PERIOD) {
+                return silence == mpsc::RecvTimeoutError::Timeout;
+            }
+        }
+        false
     }
 
     #[test]
@@ -1365,31 +1625,21 @@ mod tests {
             let _ = released.lock().unwrap().recv();
             Ok(1)
         });
-        let (blocked, parked) = mpsc::channel();
+        let (blocked, blocks) = mpsc::channel();
         let reporter = thread::spawn(move || {
             // The loader reports only after the waiter's first block, not
             // after a wall-clock delay, so the report never precedes the block.
-            parked.recv_timeout(BOUND).expect("the waiter blocked");
-            // Probe for blocks after the first. A waiter parked on its loader
-            // makes none, or a few after spurious wakeups, so a probe times out.
-            // A polling waiter blocks on every poll and fills every probe, so
-            // the report then reaches it after more than POLLING_BLOCKS blocks,
-            // which the bound below rejects.
-            for _ in 0..POLLING_BLOCKS {
-                if parked.recv_timeout(QUIET_PERIOD).is_err() {
-                    break;
-                }
-            }
+            let parks = waiter_parks(&blocks);
             release.send(()).unwrap();
+            parks
         });
 
-        let waits = waits_for_one_load(&resource, StartIntent::Load, Some(blocked));
-        reporter.join().unwrap();
+        load_reporting_blocks(&resource, blocked);
 
         assert_eq!(resource.value(), Some(1));
         assert!(
-            waits <= POLLING_BLOCKS,
-            "the waiter blocked {waits} times before its loader reported (at most {POLLING_BLOCKS} tolerated)"
+            reporter.join().unwrap(),
+            "the waiter polls: it was never quiet for {QUIET_PERIOD:?}"
         );
     }
 
@@ -1401,43 +1651,27 @@ mod tests {
             let _ = released.lock().unwrap().recv();
             Ok(1)
         });
-        let (blocked, parked) = mpsc::channel();
+        let (blocked, blocks) = mpsc::channel();
         let canceller = {
             let resource = resource.clone();
             thread::spawn(move || {
                 // The cancellation is ordered after the waiter's first block,
                 // not after a wall-clock delay, so it never lands before the
                 // waiter has blocked on this load.
-                parked.recv_timeout(BOUND).expect("the waiter blocked");
-                // Probe for blocks after the first, before cancelling. A waiter
-                // parked on its loader makes none, or a few after spurious
-                // wakeups, so a probe times out. A polling waiter blocks on every
-                // poll and fills every probe.
-                let mut further = 0usize;
-                while further < POLLING_BLOCKS && parked.recv_timeout(QUIET_PERIOD).is_ok() {
-                    further += 1;
-                }
+                let parks = waiter_parks(&blocks);
                 resource.cancel();
-                further
+                parks
             })
         };
 
-        let waits = waits_for_one_load(&resource, StartIntent::Load, Some(blocked));
-        let further = canceller.join().unwrap();
+        load_reporting_blocks(&resource, blocked);
+        let parks = canceller.join().unwrap();
         release.send(()).unwrap();
 
         assert_eq!(resource.resource_status(), AsyncResourceStatus::Idle);
-        // Fewer than POLLING_BLOCKS further blocks are tolerated, as in the
-        // sibling test, because a condition variable may wake spuriously inside
-        // the probe. POLLING_BLOCKS further blocks mean the waiter polls.
         assert!(
-            further < POLLING_BLOCKS,
-            "the waiter blocked {further} more times within {QUIET_PERIOD:?} of its first block (a polling waiter reaches {POLLING_BLOCKS})"
-        );
-        // The first block and the tolerated spurious wakeups.
-        assert!(
-            waits <= POLLING_BLOCKS,
-            "the waiter blocked {waits} times before its cancellation (at most {POLLING_BLOCKS} tolerated)"
+            parks,
+            "the waiter polls: it was never quiet for {QUIET_PERIOD:?}"
         );
     }
 
@@ -1458,5 +1692,193 @@ mod tests {
 
         assert_eq!((waiting_workers, loader_workers), (1, 1));
         assert_eq!(resource.value(), Some(1));
+    }
+
+    /// Native tracking of `state` (R15.1, R15.2, R9.8). Each intent runs on the
+    /// test thread through `run_intent`: the loader cancels the external token
+    /// `ext`, waits for its own token and returns `Cancelled`, so the Loading send
+    /// and the restore send of `cancel_operation` both run on the test thread.
+    /// Ready cannot be observed there: `complete_operation` runs on the loader's
+    /// worker, and the late result is stale.
+    mod reactive {
+        use super::super::{run_intent, StartIntent};
+        use crate::reactive::tests::support::{serial, Log};
+        use crate::reactive::{activate, Computed};
+        use crate::{
+            AsyncResourceVm, CancellationToken, ComponentVm, Message, MessageHub, NullDispatcher,
+            VmxError, VmxResult,
+        };
+        use std::sync::{mpsc, Arc, Mutex};
+        use std::thread;
+        use std::time::Duration;
+
+        /// Clones the named handles into a closure, as in the reactive tests.
+        macro_rules! with {
+            ($($name:ident),* => $body:expr) => {{
+                $(let $name = $name.clone();)*
+                $body
+            }};
+        }
+
+        /// A loader that cancels `ext`, then returns `Cancelled` once its own
+        /// token is cancelled.
+        fn cancelling(
+            ext: &CancellationToken,
+        ) -> impl Fn(CancellationToken) -> VmxResult<i32> + Send + Sync + 'static {
+            let ext = ext.clone();
+            move |token| {
+                let (cancelled, wait) = mpsc::channel();
+                let cancelled = Mutex::new(cancelled);
+                let _registration = token.on_cancel(Arc::new(move || {
+                    let _ = cancelled.lock().unwrap().send(());
+                }));
+                ext.cancel();
+                while !token.is_cancelled() {
+                    let _ = wait.recv_timeout(Duration::from_secs(5));
+                }
+                Err(VmxError::Cancelled)
+            }
+        }
+
+        /// A resource that W owns, and W's activated computed over its state.
+        fn owned(
+            hub: &MessageHub,
+            ext: &CancellationToken,
+        ) -> (AsyncResourceVm<i32>, ComponentVm, Computed<String>) {
+            let resource = AsyncResourceVm::with_services(
+                "resource",
+                hub.clone(),
+                NullDispatcher::new(),
+                cancelling(ext),
+            );
+            let w = ComponentVm::with_services("w", hub.clone(), NullDispatcher::new());
+            w.own_member(&resource).unwrap();
+            let status = w
+                .reactive()
+                .computed(
+                    "phase",
+                    with!(resource => move || format!("{:?}", resource.resource_status())),
+                )
+                .unwrap();
+            (resource, w, status)
+        }
+
+        fn load_on_this_thread(resource: &AsyncResourceVm<i32>, ext: &CancellationToken) {
+            run_intent(resource.inner.clone(), StartIntent::Load, ext.clone()).unwrap();
+        }
+
+        #[test]
+        fn a_state_change_re_evaluates_a_computed_over_state_on_the_intent_thread() {
+            // R15.1, R15.2: `AsyncResourceVm::state`; a hub observer of the state
+            // message reads the owner's computed fresh (prototype:
+            // attack-r2-ordering OR1, with a resource that W owns).
+            let _serial = serial();
+            let hub = MessageHub::new();
+            let ext = CancellationToken::new();
+            let (resource, w, status) = owned(&hub, &ext);
+            activate(&w);
+            assert_eq!(status.get(), "Idle");
+            let seen = Log::new();
+            let test_thread = thread::current().id();
+            let resource_id = resource.id();
+            let _observer = hub.subscribe(with!(resource, status, seen => move |message| {
+                assert_eq!(thread::current().id(), test_thread, "a delivery off the test thread");
+                if let Message::PropertyChanged(message) = message {
+                    if message.sender_id == resource_id && message.property_name == "state" {
+                        seen.push(format!(
+                            "state={:?} status={}",
+                            resource.resource_status(),
+                            status.get()
+                        ));
+                    }
+                }
+            }));
+            let recorder = hub.record(64);
+            load_on_this_thread(&resource, &ext);
+            assert_eq!(
+                seen.take(),
+                ["state=Loading status=Loading", "state=Idle status=Idle"]
+            );
+            let names: Vec<String> = recorder
+                .messages()
+                .into_iter()
+                .filter_map(|message| match message {
+                    Message::PropertyChanged(message) => {
+                        Some(format!("{}.{}", message.sender_name, message.property_name))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                names,
+                ["resource.state", "w.phase", "resource.state", "w.phase"]
+            );
+        }
+
+        #[test]
+        fn a_local_observer_subscribed_before_the_owner_activated_reads_its_computed_fresh() {
+            // R15.2 (prototype: attack-r2-ordering OR3, with a resource that W owns)
+            let _serial = serial();
+            let hub = MessageHub::new();
+            let ext = CancellationToken::new();
+            let (resource, w, status) = owned(&hub, &ext);
+            let seen = Log::new();
+            let _local = resource
+                .property_changed()
+                .subscribe(with!(resource, status, seen => move |name| {
+                    if name == "state" {
+                        seen.push(format!("state={:?} status={}", resource.resource_status(), status.get()));
+                    }
+                }));
+            activate(&w);
+            load_on_this_thread(&resource, &ext);
+            assert_eq!(
+                seen.take(),
+                ["state=Loading status=Loading", "state=Idle status=Idle"]
+            );
+        }
+
+        #[test]
+        fn a_state_send_delivers_the_queued_announcements_of_the_resource_first() {
+            // R9.8: `notify_state` is a send outside the graph.
+            let _serial = serial();
+            let hub = MessageHub::new();
+            let ext = CancellationToken::new();
+            let p = AsyncResourceVm::with_services(
+                "p",
+                hub.clone(),
+                NullDispatcher::new(),
+                cancelling(&ext),
+            );
+            let reactive = p.reactive();
+            let a = reactive.observable("a", 0).unwrap();
+            reactive
+                .computed("b", with!(a => move || a.get() + 1))
+                .unwrap();
+            activate(&p);
+            let p_id = p.id();
+            let started = std::sync::atomic::AtomicBool::new(false);
+            let _load = hub.subscribe(with!(p, ext => move |message| {
+                if let Message::PropertyChanged(message) = message {
+                    if message.sender_id == p_id
+                        && message.property_name == "a"
+                        && !started.swap(true, std::sync::atomic::Ordering::SeqCst)
+                    {
+                        load_on_this_thread(&p, &ext);
+                    }
+                }
+            }));
+            let recorder = hub.record(64);
+            a.set(1).unwrap();
+            let names: Vec<String> = recorder
+                .messages()
+                .into_iter()
+                .filter_map(|message| match message {
+                    Message::PropertyChanged(message) => Some(message.property_name.to_string()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(names, ["a", "b", "state", "state"]);
+        }
     }
 }

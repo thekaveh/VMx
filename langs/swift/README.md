@@ -120,6 +120,7 @@ Key exports:
 | `ComponentVMOf<M>`              | Leaf viewmodel with a typed model                |
 | `ReadonlyComponentVMOf<M>`      | Leaf VM with externally read-only model          |
 | `CompositeVM<VM>`               | Homogeneous-child container + `current` slot     |
+| `KeyedCompositeVM<Key, Child>`  | Composite that opens one child per key (spec/06 §10) |
 | `FilteredCompositeVM<Child>`    | Filtered, cursor-owning view over a source composite (spec/06) |
 | `GroupVM<VM>`                   | Homogeneous peer container (no current)          |
 | `VMCollection`                  | Shared group/composite collection + atomic move  |

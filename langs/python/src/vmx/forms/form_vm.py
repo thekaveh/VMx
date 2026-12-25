@@ -23,6 +23,8 @@ from vmx._asyncio_runner import ScheduledRun, submit_background
 from vmx._disposal import _run_disposal_steps
 from vmx._disposal_scope import _DisposalScope
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import ReactiveNode, untracked
 from vmx._subscriber_failures import log_stream_fed_failure
 from vmx._wait_for_graph import WAITS
 from vmx.commands.relay_command import RelayCommand
@@ -220,6 +222,19 @@ class FormVM(_DisposalScope, Generic[TM]):
         from the captured value after persistence succeeds.
     """
 
+    # model, snapshot, errors and is_approving are native nodes of registered
+    # reactive state (R15.1); is_dirty reads the first two, and is_valid and
+    # field_error() read the errors. While native tracking is on, an update is one
+    # library operation: it is refused inside an evaluation frame (R5.7), its
+    # callbacks run untracked, and its dependents settle after its notifications.
+    # Each commit of the form's state commits its nodes once the state lock is
+    # released and before the first notification (R15.2). An approval is no
+    # write: its admission and its settlement are one each, and the writes of the
+    # persister settle as they happen.
+
+    # The native nodes that frames read, made on demand (vmx._reactive.native).
+    _native_nodes: dict[str, ReactiveNode] | None = None
+
     def __init__(
         self,
         initial: TM,
@@ -280,9 +295,12 @@ class FormVM(_DisposalScope, Generic[TM]):
         self._scoped_notices: dict[int, _Notices] = {}
 
         # Construction runs the same preparation as an update (spec/20 §5.4):
-        # a failing snapshotter or validator fails construction.
-        snapshot = self._snapshotter(initial)
-        errors = self._validate(initial)
+        # a failing snapshotter or validator fails construction. As in an update, a
+        # frame that builds the form records nothing of it (R5.7).
+        def prepare() -> tuple[TM, dict[str, str]]:
+            return self._snapshotter(initial), self._validate(initial)
+
+        snapshot, errors = untracked(prepare) if _native.active else prepare()
         self._model: TM = initial
         self._snapshot: TM = snapshot
         self._errors: dict[str, str] = errors
@@ -328,12 +346,16 @@ class FormVM(_DisposalScope, Generic[TM]):
     @property
     def model(self) -> TM:
         """Live, editable model."""
+        if _native.active:
+            _native.track_object(self, "model")
         with self._state_changed:
             return self._model
 
     @property
     def snapshot(self) -> TM:
         """Read-only snapshot captured at construction (until next approve)."""
+        if _native.active:
+            _native.track_object(self, "snapshot")
         with self._state_changed:
             return self._snapshot
 
@@ -343,6 +365,9 @@ class FormVM(_DisposalScope, Generic[TM]):
 
         The comparison runs after the state lock is released (spec/20 §5.4).
         """
+        if _native.active:
+            _native.track_object(self, "model")
+            _native.track_object(self, "snapshot")
         with self._state_changed:
             model, snapshot = self._model, self._snapshot
         return model != snapshot
@@ -350,12 +375,16 @@ class FormVM(_DisposalScope, Generic[TM]):
     @property
     def errors(self) -> dict[str, str]:
         """Current validation errors keyed by field name."""
+        if _native.active:
+            _native.track_object(self, "errors")
         with self._state_changed:
             return dict(self._errors)
 
     @property
     def is_valid(self) -> bool:
         """``True`` when the current model has no validation errors."""
+        if _native.active:
+            _native.track_object(self, "errors")
         with self._state_changed:
             return not self._errors
 
@@ -367,6 +396,8 @@ class FormVM(_DisposalScope, Generic[TM]):
         check. Changes are announced by the admission and settlement
         notifications of ``approve_command``. ``False`` after :meth:`dispose`.
         """
+        if _native.active:
+            _native.track_object(self, "is_approving")
         with self._state_changed:
             return not self._disposed and self._approval_in_flight
 
@@ -411,6 +442,8 @@ class FormVM(_DisposalScope, Generic[TM]):
 
     def field_error(self, field: str) -> str | None:
         """Return the current validation error for ``field``, if any."""
+        if _native.active:
+            _native.track_object(self, "errors")
         with self._state_changed:
             return self._errors.get(field)
 
@@ -456,6 +489,12 @@ class FormVM(_DisposalScope, Generic[TM]):
         for another thread's publication scope; it takes the refused-wait
         result.
         """
+        if _native.active:
+            _native.mutate("set_model()", partial(self.__set_model, model))
+            return
+        self.__set_model(model)
+
+    def __set_model(self, model: TM) -> None:
         while self._set_model_once(model):
             pass
 
@@ -512,6 +551,12 @@ class FormVM(_DisposalScope, Generic[TM]):
         Raises ``ValueError`` when ``initial`` is ``None``, and is inert after
         :meth:`dispose`.
         """
+        if _native.active:
+            _native.mutate("reset()", partial(self.__reset, initial))
+            return
+        self.__reset(initial)
+
+    def __reset(self, initial: TM) -> None:
         while self._reset_once(initial):
             pass
 
@@ -550,7 +595,13 @@ class FormVM(_DisposalScope, Generic[TM]):
         """Queue the notices of a committed model update, in §5.2 order."""
         if can_execute_changed:
             own.after_scope.append(_Notice(self._raise_can_execute))
-        own.after_scope.append(_Notice(partial(self._hub.send, self._model_message())))
+        own.after_scope.append(_Notice(partial(self.__send, self._model_message())))
+
+    def __send(self, message: object) -> None:
+        """One hub send of the form, which is its own producer (R9.8)."""
+        if _native.active:
+            _native.flush_object(self)
+        self._hub.send(message)
 
     def _run_update(
         self,
@@ -617,7 +668,14 @@ class FormVM(_DisposalScope, Generic[TM]):
                         self._strict and prepared.is_dirty != prepared.was_dirty
                     ) or is_valid != was_valid
                     queue_notices(own, can_execute_changed)
-                    return False
+                if _native.active:
+                    _native.commit_object(
+                        self,
+                        "model",
+                        *(("snapshot",) if prepared.snapshot is not None else ()),
+                        *(("errors",) if errors_changed else ()),
+                    )
+                return False
             finally:
                 with self._state_changed:
                     frame.depth -= 1
@@ -836,6 +894,8 @@ class FormVM(_DisposalScope, Generic[TM]):
         with self._state_changed:
             self._approval_in_flight = False
             notify = notify and not self._disposed
+        if _native.active:
+            _native.commit_object(self, "is_approving")
         if notify:
             with contextlib.suppress(BaseException):
                 self._can_execute_trigger.on_next(None)
@@ -859,6 +919,9 @@ class FormVM(_DisposalScope, Generic[TM]):
         outermost update sends its notifications. Blocking on it inside the
         callback, as ``asyncio.run(form.approve_async())`` does, never returns.
         """
+        # R5.7: at the first step, because the coroutine changes nothing before it.
+        if _native.active:
+            _native.refuse("approve_async()")
         await self._approve()
 
     async def try_approve_async(self) -> bool:
@@ -872,6 +935,8 @@ class FormVM(_DisposalScope, Generic[TM]):
         Failures raise exactly as :meth:`approve_async` does. A disposal after
         the commit does not change the result.
         """
+        if _native.active:
+            _native.refuse("try_approve_async()")
         return await self._approve()
 
     async def _approve(self) -> bool:
@@ -922,6 +987,11 @@ class FormVM(_DisposalScope, Generic[TM]):
         That update calls ``start(captured, run)`` after its other
         notifications; ``run`` is ``False`` when the persister must not start.
         """
+        if _native.active:
+            return _native.mutate(None, partial(self.__admit_approval, start), stream_fed=True)
+        return self.__admit_approval(start)
+
+    def __admit_approval(self, start: Callable[[TM, bool], None]) -> tuple[TM, bool] | None:
         caller = get_ident()
         with self._state_changed:
             # A wait for another thread's scope that would close a wait-for
@@ -935,15 +1005,20 @@ class FormVM(_DisposalScope, Generic[TM]):
             # committed after this point supersedes the approval (spec/20 §5.6).
             self._approval_reset_mark = self._reset_count
             captured = self._model
-            if self._in_nested_window(caller):
+            nested = self._in_nested_window(caller)
+            if nested:
                 approval = _NestedApproval(partial(start, captured))
                 own = _Notices()
                 own.after_scope.append(_Notice(self._raise_can_execute, approval))
                 own.starts.append(approval)
                 self._take_notices_locked(caller, own)
-                return captured, True
-            # Hold teardown off while the admission notification is delivered.
-            self._active_mutations += 1
+            else:
+                # Hold teardown off while the admission notification is delivered.
+                self._active_mutations += 1
+        if _native.active:
+            _native.commit_object(self, "is_approving")
+        if nested:
+            return captured, True
         failure: BaseException | None = None
         try:
             try:
@@ -964,6 +1039,8 @@ class FormVM(_DisposalScope, Generic[TM]):
             failure = error
             with self._state_changed:
                 self._approval_in_flight = False
+            if _native.active:
+                _native.commit_object(self, "is_approving")
             with contextlib.suppress(BaseException):
                 self._can_execute_trigger.on_next(None)
             raise
@@ -1026,6 +1103,13 @@ class FormVM(_DisposalScope, Generic[TM]):
         propagates to this approval's failure route unless the approval
         already carries a failure, which wins.
         """
+        # The approval reports through its task, so a failure of the drain that
+        # follows its settlement does not fail it.
+        if _native.active:
+            return _native.mutate(None, partial(self.__settle_approval, current), stream_fed=True)
+        return self.__settle_approval(current)
+
+    def __settle_approval(self, current: TM) -> bool:
         caller = get_ident()
         with self._state_changed:
             # dispose() may have run during the persister await; disposal
@@ -1094,6 +1178,14 @@ class FormVM(_DisposalScope, Generic[TM]):
                 else:
                     self._snapshot = next_snapshot
                 committed = True
+        if _native.active:
+            _native.commit_object(
+                self,
+                "is_approving",
+                *(("snapshot",) if committed else ()),
+                *(("model",) if committed and reset_state is not None else ()),
+                *(("errors",) if published_errors is not None else ()),
+            )
 
         replay_failure: BaseException | None = None
         try:
@@ -1142,6 +1234,12 @@ class FormVM(_DisposalScope, Generic[TM]):
         ``_end_mutation`` first-error policy). The notification runs in a
         settlement scope (spec/20 §5.5).
         """
+        if _native.active:
+            _native.mutate(None, self.__settle_failed_approval, stream_fed=True)
+            return
+        self.__settle_failed_approval()
+
+    def __settle_failed_approval(self) -> None:
         caller = get_ident()
         with self._state_changed:
             self._wait_for_other_publication(caller)
@@ -1154,6 +1252,8 @@ class FormVM(_DisposalScope, Generic[TM]):
             outer = self._enter_publication(
                 caller, pre_publishing=self._publication_of(caller).pre_publishing
             )
+        if _native.active:
+            _native.commit_object(self, "is_approving")
         try:
             with contextlib.suppress(BaseException):
                 self._can_execute_trigger.on_next(None)
@@ -1408,6 +1508,12 @@ class FormVM(_DisposalScope, Generic[TM]):
         another thread's update prepares returns at once; the teardown runs
         when that update returns (spec/20 §10).
         """
+        if _native.active:
+            _native.mutate("dispose()", self.__dispose)
+            return
+        self.__dispose()
+
+    def __dispose(self) -> None:
         # reactivex Subjects raise DisposedException on a second on_completed,
         # unlike rxjs (no-op) and the guarded C# FormVM — guard for parity.
         caller = get_ident()
@@ -1417,6 +1523,7 @@ class FormVM(_DisposalScope, Generic[TM]):
             if self._disposed:
                 return
             self._disposed = True
+            approving = self._approval_in_flight
             if refused is None and self._active_mutations == 0:
                 tear_down = True
             else:
@@ -1426,6 +1533,9 @@ class FormVM(_DisposalScope, Generic[TM]):
             # disposal does not stop, records its wait again.
             WAITS.release_waiters(self._publication_scope, ())
             self._state_changed.notify_all()
+        if _native.active:
+            # A disposed form is not approving.
+            _native.release_object(self, *(("is_approving",) if approving else ()))
         if tear_down:
             self._tear_down()
 
@@ -1474,6 +1584,13 @@ class FormVM(_DisposalScope, Generic[TM]):
     # ── Internal ──────────────────────────────────────────────────────────────
 
     def _deny(self) -> None:
+        # The deny command refused an evaluation frame already (R5.7).
+        if _native.active:
+            _native.mutate(None, self.__deny)
+            return
+        self.__deny()
+
+    def __deny(self) -> None:
         while self._deny_once():
             pass
 
@@ -1495,8 +1612,8 @@ class FormVM(_DisposalScope, Generic[TM]):
 
         def queue_notices(own: _Notices, can_execute_changed: bool) -> None:
             reverted = FormRevertedMessage(sender=self, sender_name="FormVM")
-            own.after_scope.append(_Notice(partial(self._hub.send, reverted)))
-            own.after_scope.append(_Notice(partial(self._hub.send, self._model_message())))
+            own.after_scope.append(_Notice(partial(self.__send, reverted)))
+            own.after_scope.append(_Notice(partial(self.__send, self._model_message())))
             if can_execute_changed:
                 own.after_scope.append(_Notice(self._raise_can_execute))
 

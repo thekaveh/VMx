@@ -1,6 +1,6 @@
 # ADR 0072 — Add VM-backed modal presentation
 
-**Status:** Accepted (2026-07-01; extended by ADR-0319)
+**Status:** Accepted (2026-07-01; extended by ADR-0319; §3 clarified by ADR-0453)
 **Spec version:** introduced in 3.1.0
 
 ## 1. Context

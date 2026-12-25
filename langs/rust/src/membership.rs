@@ -10,6 +10,7 @@ use super::{
 };
 use crate::collections::{into_item, MemberList};
 use crate::errors::{VmxError, VmxResult};
+use crate::reactive::activate_added;
 use crate::selection_inputs::membership_section;
 use crate::sync_support::{lock, wait};
 use crate::wait_for_graph::{waits, Resource};
@@ -709,6 +710,9 @@ pub(crate) fn attach_child<T: VmNode, D: Dispatcher, R>(
     if let Some(payload) = commit_panic {
         resume_unwind(payload);
     }
+    // R4.2 (c): a child that an add, an insert, a replacement or a transfer
+    // attaches to an activated container is activated.
+    activate_added(site.core, item);
     match commit_error {
         Some(error) => Err(error),
         None => Ok(placed.replaced),
@@ -845,6 +849,12 @@ pub(crate) fn attach_children<T: VmNode, D: Dispatcher>(
     retain_first_error(&mut commit_error, transaction.finish());
     if let Some(payload) = commit_panic {
         resume_unwind(payload);
+    }
+    // R4.2 (c): the population of an activated container is activated. It
+    // attaches after the container's construct activated it, so the cascade
+    // did not reach it.
+    for child in &candidates {
+        activate_added(site.core, child);
     }
     finish_with_first_error(commit_error)
 }

@@ -1,5 +1,5 @@
 import { memberOwnerOf, setMemberOwner } from "./memberOwners.js";
-import { Subject } from "rxjs";
+import { defer, Subject } from "rxjs";
 import type { Observable, SchedulerLike, Subscription } from "rxjs";
 import type { ViewModelType } from "./types.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
@@ -14,7 +14,12 @@ import { reportUnhandled } from "../services/reportUnhandled.js";
 import { declareCapabilities } from "../capabilities/registry.js";
 import { disposeBestEffort } from "./disposal.js";
 import { queueSelectionInputs } from "./selectionInputScope.js";
-import { setRunWhenReleased, type ParentTransfer } from "./parentTransfer.js";
+import { setLocalChanges, setRunWhenReleased, type ParentTransfer } from "./parentTransfer.js";
+import { activateIdentity, activateQuietly, identityOf, setViewModelSeam } from "../reactive/activation.js";
+import { markLibraryClass } from "../reactive/library.js";
+import { announcements, nativeTracking } from "../reactive/nativeSwitch.js";
+import { setSenderActivation } from "../reactive/senderActivation.js";
+import type { VMState } from "../reactive/vmState.js";
 import {
   countedActionsOf,
   drainBackground,
@@ -22,6 +27,11 @@ import {
   recordOnActiveDrain,
   scheduleCounted,
 } from "./schedulerRecovery.js";
+
+/** Registered reactive state: the view-model is activated (R4). */
+const REACTIVE_ACTIVATED = 1;
+/** Registered reactive state: disposal started at `dispose()` (R13.3 step 1); registrations are ignored. */
+const REACTIVE_DISPOSAL_STARTED = 2;
 
 /** Minimal parent interface used by a child for selection delegation. */
 export interface IParentVM {
@@ -190,6 +200,12 @@ export abstract class ComponentVMBase {
   #selectPreviousCommand: RelayCommand | null = null;
   #reconstructCommand: RelayCommand | null = null;
 
+  // Registered reactive state (src/reactive/, internal until #2166).
+  /** The REACTIVE_ACTIVATED and REACTIVE_DISPOSAL_STARTED bits. */
+  #reactiveFlags = 0;
+  /** The registered names and nodes, made at the first registration (R3). */
+  #reactiveState: VMState | null = null;
+
   constructor(opts: {
     name: string;
     /** Defaults to `""`. */
@@ -238,6 +254,8 @@ export abstract class ComponentVMBase {
   // ── Status ───────────────────────────────────────────────────────────────
 
   get status(): ConstructionStatus {
+    // A native node of registered reactive state, as are isConstructed and isCurrent (R15.1).
+    nativeTracking?.track(this, "status");
     return this.#status;
   }
 
@@ -258,12 +276,14 @@ export abstract class ComponentVMBase {
   }
 
   get isConstructed(): boolean {
+    nativeTracking?.track(this, "isConstructed");
     return this.#status === ConstructionStatus.Constructed;
   }
 
   // ── IsCurrent ────────────────────────────────────────────────────────────
 
   get isCurrent(): boolean {
+    nativeTracking?.track(this, "isCurrent");
     return this.#isCurrent;
   }
 
@@ -326,7 +346,11 @@ export abstract class ComponentVMBase {
   // ── propertyChanged observable ───────────────────────────────────────────
 
   get propertyChanged(): Observable<string> {
-    return this.#propertyChangedSubject.asObservable();
+    // Trigger (b) of registered reactive state: a subscription activates this VM first (R4.2), also inside a frame.
+    return defer(() => {
+      activateIdentity(identityOf(this));
+      return this.#propertyChangedSubject;
+    });
   }
 
   /**
@@ -337,12 +361,21 @@ export abstract class ComponentVMBase {
   protected _raisePropertyChanged(propertyName: string): void {
     const owner = this._ownershipIdentity;
     if (owner !== this) {
-      owner._raisePropertyChanged(propertyName);
+      const forwarded = announcements;
+      if (forwarded === null) owner._raisePropertyChanged(propertyName);
+      else forwarded.forward(this, propertyName, () => { owner._raisePropertyChanged(propertyName); });
       return;
     }
-    if (!this.#triggersDisposed) {
+    if (this.#triggersDisposed) return;
+    const announced = announcements;
+    if (announced === null) {
       this.#propertyChangedSubject.next(propertyName);
+      return;
     }
+    // R9.8, R15.2, R15.3: a flush and a publication. The flush can dispose this VM, so the emission checks again.
+    announced.notify(this, propertyName, () => {
+      if (!this.#triggersDisposed) this.#propertyChangedSubject.next(propertyName);
+    });
   }
 
   /**
@@ -353,10 +386,31 @@ export abstract class ComponentVMBase {
   protected _notifyPropertyChanged(propertyName: string): void {
     const owner = this._ownershipIdentity;
     if (owner !== this) {
-      owner._notifyPropertyChanged(propertyName);
+      const forwarded = announcements;
+      if (forwarded === null) owner._notifyPropertyChanged(propertyName);
+      else forwarded.forward(this, propertyName, () => { owner._notifyPropertyChanged(propertyName); });
       return;
     }
-    if (this.#status === ConstructionStatus.Disposed || this.#triggersDisposed) return;
+    const announced = announcements;
+    if (announced === null) {
+      this.#notify(propertyName);
+      return;
+    }
+    if (this.#isNotificationClosed()) return;
+    // R9.8, R15.2, R15.3: a flush and a publication. The flush can dispose this VM, so the pair checks again.
+    announced.notify(this, propertyName, () => {
+      this.#notify(propertyName);
+    });
+  }
+
+  /** Disposed, or the triggers have completed: no helper pair is admitted. */
+  #isNotificationClosed(): boolean {
+    return this.#status === ConstructionStatus.Disposed || this.#triggersDisposed;
+  }
+
+  /** The helper pair (spec 05 §2.3): one hub message, then one VM-local notification. */
+  #notify(propertyName: string): void {
+    if (this.#isNotificationClosed()) return;
     this.#activePropertyNotifications += 1;
     try {
       try {
@@ -463,8 +517,17 @@ export abstract class ComponentVMBase {
       transient: ConstructionStatus.Constructing,
       settled: ConstructionStatus.Constructed,
       rollback: ConstructionStatus.Destructed,
-      hook: () => this._onConstruct(),
+      hook: () => this.#activateAndConstruct(),
     });
+  }
+
+  /**
+   * The construct hook: trigger (a) of registered reactive state activates this VM after Constructing is published
+   * and before `_onConstruct` (R4.2, R13.1 step 2). A usage error fails the construct (R3.12).
+   */
+  #activateAndConstruct(): void {
+    activateIdentity(this);
+    this._onConstruct();
   }
 
   destruct(): void {
@@ -484,8 +547,25 @@ export abstract class ComponentVMBase {
    * until the transition settles, or until a deferred completion does.
    */
   #transition(spec: TransitionSpec): void {
+    const native = nativeTracking;
+    if (native === null) {
+      this.#runTransition(spec);
+      return;
+    }
+    // R5.7: a lifecycle call runs untracked, and is refused inside an evaluation frame.
+    native.run(`${spec.operation}()`, "call", () => {
+      this.#runTransition(spec);
+    });
+  }
+
+  #runTransition(spec: TransitionSpec): void {
     this.#refuseDuringDisposeCascade(spec.operation);
-    if (this.#status === spec.settled) return;
+    if (this.#status === spec.settled) {
+      // A construct of a Constructed VM activates the forwarding decorators that joined it since (R3.8). It stays a
+      // no-op that cannot fail: a decorator's usage error waits for another trigger (R3.12).
+      if (spec.operation === "construct") activateQuietly(this);
+      return;
+    }
 
     requireTransition(this.#status, spec.operation);
 
@@ -573,6 +653,17 @@ export abstract class ComponentVMBase {
   }
 
   reconstruct(): void {
+    const native = nativeTracking;
+    if (native === null) {
+      this.#reconstruct();
+      return;
+    }
+    native.run("reconstruct()", "call", () => {
+      this.#reconstruct();
+    });
+  }
+
+  #reconstruct(): void {
     this.#refuseDuringDisposeCascade("reconstruct");
     requireTransition(this.#status, "reconstruct");
 
@@ -638,7 +729,7 @@ export abstract class ComponentVMBase {
     const phase = this.#runPhase({
       transient: ConstructionStatus.Constructing,
       rollback: ConstructionStatus.Destructed,
-      hook: () => this._onConstruct(),
+      hook: () => this.#activateAndConstruct(),
     });
     if (phase === null) return false;
     return this.#completeTransition(
@@ -755,8 +846,29 @@ export abstract class ComponentVMBase {
   }
 
   static {
-    // Internal seam for compensateAutoConstruct; stays out of the declarations.
+    // Internal seams for compensateAutoConstruct; they stay out of the declarations.
     setRunWhenReleased((vm, continuation) => { vm.#runWhenReleased(continuation); });
+    setLocalChanges((vm) => vm._ownershipIdentity.#propertyChangedSubject);
+    // Internal seams of registered reactive state (src/reactive/); they stay out of the declarations.
+    markLibraryClass(this.prototype);
+    setSenderActivation((identity) => { if (#reactiveFlags in identity) activateIdentity(identity); });
+    setViewModelSeam({
+      isViewModel: (value): value is ComponentVMBase => #reactiveFlags in value,
+      isActivated: (vm) => (vm.#reactiveFlags & REACTIVE_ACTIVATED) !== 0,
+      markActivated: (vm) => { vm.#reactiveFlags |= REACTIVE_ACTIVATED; },
+      isDisposalStarted: (vm) => (vm.#reactiveFlags & REACTIVE_DISPOSAL_STARTED) !== 0,
+      markDisposalStarted: (vm) => { vm.#reactiveFlags |= REACTIVE_DISPOSAL_STARTED; },
+      isDisposed: (vm) => vm.#status === ConstructionStatus.Disposed,
+      stateOf: (vm) => vm.#reactiveState,
+      setState: (vm, state) => { vm.#reactiveState = state; },
+      nameOf: (vm) => vm.#name,
+      hubOf: (vm) => vm.#hub,
+      notify: (vm, name) => {
+        const announced = announcements;
+        if (announced === null) vm._notifyPropertyChanged(name);
+        else announced.announce(vm, name, () => { vm._notifyPropertyChanged(name); });
+      },
+    });
   }
 
   /** Run a lifecycle hook and return its deferred completion, if it registered one. */
@@ -809,6 +921,8 @@ export abstract class ComponentVMBase {
    * other than Disposed commits.
    */
   protected _beginDisposeCascade(): void {
+    // R13.3 step 1: registrations are ignored and activation is refused from here (R3.4, R4.3).
+    this.#reactiveFlags |= REACTIVE_DISPOSAL_STARTED;
     this.#cascadeStarted = true;
     this.#abandonDeferredLifecycle();
   }
@@ -995,7 +1109,9 @@ export abstract class ComponentVMBase {
         }
         if (!stillPending) settle({ failed: false, error: undefined, rethrow: false });
       };
-      subscription = child.propertyChanged.subscribe({
+      // A library wait is no observer: it reads the local surface without activating the child (R4.2 b), so an
+      // activation error of the child reaches its own construct, not this subscription.
+      subscription = child._ownershipIdentity.#propertyChangedSubject.subscribe({
         next: (name) => {
           // "isConstructed" is the last per-status notification _setStatus raises.
           if (name !== "isConstructed" || child.status === transient) return;
@@ -1061,10 +1177,23 @@ export abstract class ComponentVMBase {
   }
 
   dispose(): void {
+    const native = nativeTracking;
+    if (native === null) {
+      this.#dispose();
+      return;
+    }
+    native.run("dispose()", "call", () => {
+      this.#dispose();
+    });
+  }
+
+  #dispose(): void {
     // A re-entrant call (for example from a member's disposal) is a no-op;
     // the outer call finishes the teardown.
     if (this.#status === ConstructionStatus.Disposed || this.#disposeStarted) return;
     this.#disposeStarted = true;
+    // R13.3 step 1: registrations are ignored and activation is refused from here (R3.4, R4.3).
+    this.#reactiveFlags |= REACTIVE_DISPOSAL_STARTED;
     // The member cascade closes hook admission first (spec/02 §7.2).
     this.#cascadeStarted = true;
 
@@ -1099,6 +1228,8 @@ export abstract class ComponentVMBase {
       () => {
         if (!this.#triggersDisposed) {
           this.#triggersDisposed = true;
+          // R15.3: the VM-local surface announces nothing more.
+          announcements?.release(this);
           this.#statusTrigger.complete();
           // Completed, never disposed (ADR-0242): see #emitSelectionInputs.
           this.#selectionTrigger.complete();
@@ -1165,6 +1296,17 @@ export abstract class ComponentVMBase {
   }
 
   select(): void {
+    const native = nativeTracking;
+    if (native === null) {
+      this.#select();
+      return;
+    }
+    native.run("select()", "call", () => {
+      this.#select();
+    });
+  }
+
+  #select(): void {
     // A disposed VM's selection calls are silent no-ops (spec/02 §3).
     if (this.#status === ConstructionStatus.Disposed) return;
     if (this._parent !== null) {
@@ -1181,6 +1323,17 @@ export abstract class ComponentVMBase {
   }
 
   deselect(): void {
+    const native = nativeTracking;
+    if (native === null) {
+      this.#deselect();
+      return;
+    }
+    native.run("deselect()", "call", () => {
+      this.#deselect();
+    });
+  }
+
+  #deselect(): void {
     if (this.#status === ConstructionStatus.Disposed) return;
     if (this._parent !== null) {
       this._parent.deselectChild(this);
@@ -1295,15 +1448,35 @@ export abstract class ComponentVMBase {
   // ── Internal helpers ─────────────────────────────────────────────────────
 
   protected _setStatus(newStatus: ConstructionStatus): void {
+    if (!this.#admitsStatus(newStatus)) return;
+    const native = nativeTracking;
+    if (native === null) {
+      this.#applyStatus(newStatus);
+      return;
+    }
+    // R9.5, R9.8: the queued announcements of this VM go first, also before Disposed. Their observers can dispose
+    // this VM, so the status is admitted again. R15.2: the commit comes before the assignment, with no user code in
+    // between.
+    native.flush(this);
+    if (!this.#admitsStatus(newStatus)) return;
+    const constructed = ConstructionStatus.Constructed;
+    native.status(this, (this.#status === constructed) !== (newStatus === constructed), () => {
+      this.#applyStatus(newStatus);
+    });
+  }
+
+  #admitsStatus(newStatus: ConstructionStatus): boolean {
     // Disposed is terminal (spec/02 invariant 3): a background transition
     // racing dispose() must neither resurrect the VM nor publish
     // post-dispose status messages.
-    if (this.#status === ConstructionStatus.Disposed) return;
+    if (this.#status === ConstructionStatus.Disposed) return false;
     // Once the inline dispose cascade has started, the next and last status is
     // Disposed (spec/02 §7.2, ADR-0175). A commit, rollback or restore of a
     // transition that started earlier publishes nothing.
-    if (this.#cascadeStarted && newStatus !== ConstructionStatus.Disposed) return;
+    return !this.#cascadeStarted || newStatus === ConstructionStatus.Disposed;
+  }
 
+  #applyStatus(newStatus: ConstructionStatus): void {
     this.#status = newStatus;
 
     disposeBestEffort([

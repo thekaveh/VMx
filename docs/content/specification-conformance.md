@@ -47,7 +47,10 @@ Three separate statements describe a flavor's conformance:
    test for every library ID. `tools/check-conformance-execution.py` reads the
    runner's own report and checks this.
 1. **Behavioral strength.** A test's assertions would catch a violation of the
-   behavior its ID names. Reviewers judge this; no tool proves it.
+   behavior its ID names. Reviewers judge this; no tool proves it. The
+   pull-request template asks the author to confirm that each new or changed
+   **Then** or **And** clause has a test that asserts it in every flavor
+   (ADR-0446).
 
 Neither of the first two implies the third, and none of them is member-level
 parity between flavors. For Rust ownership-assertion conventions, see
@@ -63,6 +66,10 @@ fallback, so a same-named test elsewhere is never credited. For each ID:
 - the ID **passes** if none failed and at least one passed;
 - the ID is **skipped** if every case for it was skipped;
 - the ID is **missing** if no executed case carries it.
+
+An ID whose catalog entry has an `> Exemptions:` line for the flavor keeps its
+status, and its evidence cell also lists the exemption kinds (`exemption`). The
+summary line counts these IDs as `exempt`. Catalog §2.1 defines the kinds.
 
 C# applies these rules to each target framework of the conformance project, so
 an ID passes only when every framework passes it.
@@ -90,6 +97,14 @@ reliable `python3` there, so they publish no separate evidence. SwiftPM's xUnit
 report does not mark XCTest skips, so the check also scans the Swift conformance
 sources. An `XCTSkip` call outside a comment fails the gate: inside a marked test
 it fails that ID, and anywhere else the check names the file and line.
+
+Each flavor's GitHub Release also carries the evidence of its release test job:
+one `conformance-evidence-<flavor>-<cell>.json` file for each matrix cell, and
+`conformance-matrix-<flavor>.md`, a table with one row for each library ID and
+one column for each cell. `tools/render-conformance-matrix.py` writes the table
+and fails unless every cell passed every ID at the tagged commit. Older releases
+carry no such files. A release that a maintainer creates by hand after a failed
+release step ([CONTRIBUTING.md](../../CONTRIBUTING.md) §4.6) has none either.
 
 ## 10.4. How The Repo Enforces It
 
@@ -212,6 +227,10 @@ or generate Swift. A Swift or code-generation proposal needs a separate ADR,
 successful use by two independent consumers, a native Swift factory without
 TypeScript assumptions, and a maintained domain-type mapping that makes
 generation safer than manual implementation.
+
+The flagship scenario files (§10.4) are a separate format, internal to the
+examples. They are not consumer suites, and the flagships do
+not count as independent consumers for this gate (ADR-0442).
 
 ## 10.6. Test Marker Grammar
 

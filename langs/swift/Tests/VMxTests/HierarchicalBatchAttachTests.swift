@@ -228,6 +228,47 @@ final class HierarchicalBatchAttachTests: XCTestCase {
         XCTAssertEqual(root.parkedAttachCount, 1)
     }
 
+    /// HIER-029 — an index-phase selector failure rejects a repeated incoming instance once.
+    func testHier029IndexFailureRejectsRepeatedIncomingInstanceOnce() {
+        let root = node("root")
+        let item = node("X")
+
+        let result = root.attachMany(
+            [item, item],
+            keyOf: { node in
+                if node === root { throw BatchSelectorFailure() }
+                return node.model.key
+            },
+            parentKeyOf: { $0.model.parentKey },
+            onMissingParent: .park
+        )
+
+        XCTAssertEqual(result.rejections.count, 1)
+        XCTAssertTrue(result.rejections.first?.item === item)
+        XCTAssertEqual(result.rejections.map(\.reason), [.selectorFailed])
+        XCTAssertEqual(root.parkedAttachCount, 0)
+    }
+
+    /// HIER-029 — a repeated incoming instance whose selector fails is rejected once.
+    func testHier029RepeatedIncomingInstanceWhoseSelectorFailsIsRejectedOnce() {
+        let root = node("root")
+        let item = node("X")
+
+        let result = root.attachMany(
+            [item, item],
+            keyOf: { node in
+                if node === item { throw BatchSelectorFailure() }
+                return node.model.key
+            },
+            parentKeyOf: { $0.model.parentKey },
+            onMissingParent: .park
+        )
+
+        XCTAssertEqual(result.rejections.count, 1)
+        XCTAssertTrue(result.rejections.first?.item === item)
+        XCTAssertEqual(result.rejections.map(\.reason), [.selectorFailed])
+    }
+
     /// HIER-030 — disposal clears root-owned parked state.
     func testHier030DisposeClearsParkedItems() {
         let root = node("root")

@@ -41,15 +41,18 @@ public final class ModeledCrudCommands<VM: AnyObject> {
         confirmDelete: (() async throws -> Bool)? = nil,
         currentChanged: AnyPublisher<Void, Never>? = nil
     ) {
-        // create: no predicate — always executable.
+        // create: no predicate — always executable. The three commands are library
+        // commands: their predicates run untracked (R10.10).
         let create = RelayCommand.builder()
             .task(createNew)
+            .untrackedPredicate()
             .build()
 
         // update: gated on current() != nil; optional currentChanged trigger.
         var updateBuilder = RelayCommand.builder()
             .task({ if let c = current() { updateCurrent(c) } })
             .predicate({ current() != nil })
+            .untrackedPredicate()
         if let changed = currentChanged {
             updateBuilder = updateBuilder.triggers(changed)
         }
@@ -59,6 +62,7 @@ public final class ModeledCrudCommands<VM: AnyObject> {
         var deleteBuilder = RelayCommand.builder()
             .task({ if let c = current() { deleteCurrent(c) } })
             .predicate({ current() != nil })
+            .untrackedPredicate()
         if let changed = currentChanged {
             deleteBuilder = deleteBuilder.triggers(changed)
         }

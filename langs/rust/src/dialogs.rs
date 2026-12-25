@@ -9,7 +9,8 @@ use super::{AsyncValue, ModalVm};
 pub struct FileFilter {
     /// User-facing filter description.
     pub description: String,
-    /// Accepted filename extensions without host-specific wildcard syntax.
+    /// Wildcard patterns, `"*."` plus an extension, such as `"*.rs"`. An empty
+    /// list means no restriction.
     pub extensions: Vec<String>,
 }
 

@@ -31,7 +31,16 @@ def has_doc_comment(lines: list[str], index: int, flavor: str) -> bool:
     if previous < 0:
         return False
     text = lines[previous].strip()
-    return text.endswith("*/") if flavor == "typescript" else text.startswith("///")
+    if flavor != "typescript":
+        return text.startswith("///")
+    if not text.endswith("*/"):
+        return False
+    # Walk up to the line that opens this block comment. Only `/**` opens a doc comment.
+    start = previous
+    while start >= 0 and "/*" not in lines[start]:
+        start -= 1
+    opener = lines[start].strip() if start >= 0 else ""
+    return opener.startswith("/**") and not opener.startswith("/**/")
 
 
 def missing_doc_comments(source: str, flavor: str) -> list[tuple[int, str]]:

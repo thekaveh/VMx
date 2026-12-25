@@ -69,8 +69,6 @@ examples/csharp/avalonia/NotesShowcase/
 │    `langs/csharp/src/VMx/Dialogs/IDialogService.cs`.)
 └── Views/
     ├── Adapter/                   ← VMx → Avalonia bridge
-    │   ├── BindableVm.cs, BindableDerived.cs
-    │   ├── RelayCommandBridge.cs, ObservableCollectionBridge.cs
     │   ├── AvaloniaDispatcher.cs, AvaloniaDialogService.cs
     │   ├── FontScaleStepConverter.cs ← A-/A+ font-scale step (row 16)
     │   └── ThemeAdapter.cs        ← ThemeVM → Avalonia resources (row 16)

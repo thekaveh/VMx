@@ -15,6 +15,7 @@ mod conformance {
     mod capabilities;
     mod change_set;
     mod child_transition_helper;
+    mod choice_state;
     mod collection_changed_stream;
     mod collection_failing_local_subscriber;
     mod collection_failing_subscriber_steps;
@@ -27,6 +28,7 @@ mod conformance {
     mod command_with_parameter;
     mod commands;
     mod component_vm;
+    mod composite_reconcile;
     mod composite_selection_disposal;
     mod composite_vm;
     mod confirmation_async_inner;
@@ -89,6 +91,7 @@ mod conformance {
     mod hub_membership_wait_cycle;
     mod inline_dispose_cascade;
     mod item_clone_reentry;
+    mod keyed_composite;
     mod leaf_hook_disposal;
     mod lifecycle;
     mod localization;
@@ -143,6 +146,7 @@ mod conformance {
     mod token_paging_cleanup_item;
     mod token_paging_failing_subscriber_steps;
     mod token_refresh_cursor;
+    mod token_restore_reset;
     mod tree_selection;
     mod tree_utils;
     mod user_equality_reentry;

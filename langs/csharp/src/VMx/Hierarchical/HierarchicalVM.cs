@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using VMx.Components;
 using VMx.Internal;
 using VMx.Messages;
+using VMx.Reactive;
 using VMx.Services;
 
 namespace VMx.Hierarchical;
@@ -114,12 +115,35 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
     public TModel Model { get; }
 
     // ── Tree identity predicates ─────────────────────────────────────────────
+    // The tree getters are native nodes of registered reactive state (R15.1).
+    // Each node has three: HierarchicalParent, Children and Path. The other
+    // getters read through them: IsRoot, IsFirst and IsLast read this node's
+    // HierarchicalParent (and the parent's Children), IsLeaf and enumeration
+    // read Children, and Depth reads Path. Path is cached and spans the
+    // ancestors, so each structural operation commits the nodes of every
+    // instance that it changes (R15.2): HierarchicalParent of each node whose
+    // parent changes, Children of each node whose list changes, and Path of
+    // each materialized node whose path changes.
 
     /// <summary>The parent node; <see langword="null"/> when this node is the root.</summary>
-    public TVM? HierarchicalParent => _hierarchicalParent;
+    public TVM? HierarchicalParent
+    {
+        get
+        {
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(HierarchicalParent));
+            return _hierarchicalParent;
+        }
+    }
 
     /// <summary><see langword="true"/> when <see cref="HierarchicalParent"/> is <see langword="null"/>.</summary>
-    public bool IsRoot => _hierarchicalParent is null;
+    public bool IsRoot
+    {
+        get
+        {
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(HierarchicalParent));
+            return _hierarchicalParent is null;
+        }
+    }
 
     /// <summary>
     /// Distance from the root. Root is 0; a child of root is 1; etc.
@@ -138,19 +162,31 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
     /// <see langword="true"/> when this is the first child in its parent's
     /// <see cref="Children"/> list. Always <see langword="false"/> for the root.
     /// </summary>
-    public bool IsFirst =>
-        _hierarchicalParent is not null &&
-        _hierarchicalParent.Children.Count > 0 &&
-        ReferenceEquals(_hierarchicalParent.Children[0], this);
+    public bool IsFirst
+    {
+        get
+        {
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(HierarchicalParent));
+            return _hierarchicalParent is not null &&
+                _hierarchicalParent.Children.Count > 0 &&
+                ReferenceEquals(_hierarchicalParent.Children[0], this);
+        }
+    }
 
     /// <summary>
     /// <see langword="true"/> when this is the last child in its parent's
     /// <see cref="Children"/> list. Always <see langword="false"/> for the root.
     /// </summary>
-    public bool IsLast =>
-        _hierarchicalParent is not null &&
-        _hierarchicalParent.Children.Count > 0 &&
-        ReferenceEquals(_hierarchicalParent.Children[_hierarchicalParent.Children.Count - 1], this);
+    public bool IsLast
+    {
+        get
+        {
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(HierarchicalParent));
+            return _hierarchicalParent is not null &&
+                _hierarchicalParent.Children.Count > 0 &&
+                ReferenceEquals(_hierarchicalParent.Children[_hierarchicalParent.Children.Count - 1], this);
+        }
+    }
 
     // ── Children ─────────────────────────────────────────────────────────────
 
@@ -158,7 +194,14 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
     /// The ordered list of child nodes. Lazily materialized on first access
     /// unless <c>eagerChildren</c> was set at construction time.
     /// </summary>
-    public IReadOnlyList<TVM> Children => _children ??= MaterializeChildren();
+    public IReadOnlyList<TVM> Children
+    {
+        get
+        {
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(Children));
+            return _children ?? MaterializeAndActivate();
+        }
+    }
 
     /// <summary>
     /// <see langword="true"/> when this node holds a child cache, which a first
@@ -201,6 +244,8 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
     {
         get
         {
+            // Also on a cache hit, the path is a dependency (R5.2).
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(Path));
             if (_pathCache is null)
                 _pathCache = BuildPath();
             return _pathCache;
@@ -238,6 +283,9 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
     }
 
     // ── Structural mutation (add / remove / reparent) ─────────────────────────
+    // Each structural call is one library mutation while native tracking is
+    // on (R5.7, R15.2): refused inside an evaluation frame, run untracked, and
+    // settled once when it returns.
 
     /// <summary>
     /// Adds <paramref name="child"/> to this node's <see cref="Children"/> list,
@@ -248,12 +296,8 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
     /// This node or the child's current parent is disposed (spec/18 §7.1).
     /// </exception>
     public void AddChild(TVM child)
-    {
-        RejectStructuralReentry();
-        ThrowHelper.ThrowIfNull(child, nameof(child));
-        ThrowIfDisposed();
-        AttachChild(child, explicitReparent: false);
-    }
+        => ReactiveGraph.LibraryOperation("AddChild()", LibraryOperationKind.Mutation, (Self: this, Child: child),
+            static s => s.Self.AttachChecked(s.Child, explicitReparent: false));
 
     /// <summary>
     /// Removes <paramref name="child"/> from this node's <see cref="Children"/> list
@@ -261,6 +305,10 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
     /// </summary>
     /// <exception cref="ObjectDisposedException">This node is disposed (spec/18 §7.1).</exception>
     public void RemoveChild(TVM child)
+        => ReactiveGraph.LibraryOperation("RemoveChild()", LibraryOperationKind.Mutation, (Self: this, Child: child),
+            static s => s.Self.DetachChild(s.Child));
+
+    private void DetachChild(TVM child)
     {
         RejectStructuralReentry();
         ThrowHelper.ThrowIfNull(child, nameof(child));
@@ -275,10 +323,12 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
 
         _children.RemoveAt(index);
         child.SetHierarchicalParent(null, notify: false);
+        // R15.2: every changed node commits before the first send.
+        if (ReactiveGraph.NativeTracking) CommitNative(nameof(Children));
 
         // The structure message goes first; the child's Parent message follows, so a
         // change made by a Parent subscriber is published after it (ADR-0284).
-        Hub.Send(new TreeStructureChangedMessage(
+        SendFromNode(new TreeStructureChangedMessage(
             Source: this,
             Change: TreeStructureChange.Removed,
             Affected: child,
@@ -295,11 +345,16 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
     /// This node or the child's current parent is disposed (spec/18 §7.1).
     /// </exception>
     public void ReparentChild(TVM child)
+        => ReactiveGraph.LibraryOperation("ReparentChild()", LibraryOperationKind.Mutation, (Self: this, Child: child),
+            static s => s.Self.AttachChecked(s.Child, explicitReparent: true));
+
+    /// <summary>The checks and the link of <see cref="AddChild"/> and <see cref="ReparentChild"/>.</summary>
+    private void AttachChecked(TVM child, bool explicitReparent)
     {
         RejectStructuralReentry();
         ThrowHelper.ThrowIfNull(child, nameof(child));
         ThrowIfDisposed();
-        AttachChild(child, explicitReparent: true);
+        AttachChild(child, explicitReparent);
     }
 
     private void AttachChild(TVM child, bool explicitReparent)
@@ -346,15 +401,26 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
             child._parkedAttachItems.Clear();
         }
 
+        // R15.2: every changed node commits before the first send: the
+        // children of both parents. The link committed the child's nodes.
+        if (ReactiveGraph.NativeTracking)
+        {
+            CommitNative(nameof(Children));
+            if (oldIndex >= 0) oldParent!.CommitNative(nameof(Children));
+        }
+
         var reparented = explicitReparent || oldParent is not null;
         // The structure message goes first; the child's Parent message follows, so a
         // change made by a Parent subscriber is published after it (ADR-0284).
-        Hub.Send(new TreeStructureChangedMessage(
+        SendFromNode(new TreeStructureChangedMessage(
             Source: this,
             Change: reparented ? TreeStructureChange.Reparented : TreeStructureChange.Added,
             Affected: child,
             Index: reparented ? -1 : newIndex));
         child.NotifyHierarchicalParentChanged();
+        // R4.2 (c): a child added, reparented or attached by a batch under an
+        // activated node is activated.
+        ActivateAttachedChild(child);
     }
 
     /// <summary>Number of missing-parent items retained on the structural root.</summary>
@@ -373,6 +439,18 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         Func<TVM, TKey> keyOf,
         Func<TVM, BatchParentKey<TKey>> parentKeyOf,
         MissingParentPolicy onMissingParent = MissingParentPolicy.Park)
+        where TKey : notnull
+    {
+        return ReactiveGraph.LibraryOperation("AttachMany()", LibraryOperationKind.Mutation,
+            (Self: this, Items: items, KeyOf: keyOf, ParentKeyOf: parentKeyOf, Policy: onMissingParent),
+            static s => s.Self.AttachManyNow(s.Items, s.KeyOf, s.ParentKeyOf, s.Policy));
+    }
+
+    private BatchAttachResult<TVM> AttachManyNow<TKey>(
+        IEnumerable<TVM> items,
+        Func<TVM, TKey> keyOf,
+        Func<TVM, BatchParentKey<TKey>> parentKeyOf,
+        MissingParentPolicy onMissingParent)
         where TKey : notnull
     {
         RejectStructuralReentry();
@@ -449,9 +527,11 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
             catch (Exception exception)
             {
                 _root._parkedAttachItems.AddRange(_parked);
-                // A resent parked instance is in both lists; it is rejected once, as parked (HIER-029).
-                var parkedItems = new HashSet<IComponentVM>(_parked, ChildReferenceComparer.Instance);
-                _rejections.AddRange(_parked.Concat(_incoming.Where(item => !parkedItems.Contains(item))).Select(item => new BatchAttachRejection<TVM>(
+                // A parked instance and a repeated incoming instance are each rejected once
+                // (HIER-029, ADR-0281 rule 2).
+                var seen = new HashSet<IComponentVM>(_parked, ChildReferenceComparer.Instance);
+                var fresh = _incoming.Where(item => seen.Add(item)).ToList();
+                _rejections.AddRange(_parked.Concat(fresh).Select(item => new BatchAttachRejection<TVM>(
                     item,
                     BatchAttachRejectionReason.SelectorFailed,
                     exception.Message)));
@@ -692,24 +772,29 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
     /// node is a no-op.
     /// </summary>
     /// <exception cref="ObjectDisposedException">This node is disposed (spec/18 §7.1).</exception>
-    public void InvalidateChildren()
+    public void InvalidateChildren() => ReactiveGraph.LibraryOperation("InvalidateChildren()",
+        LibraryOperationKind.Mutation, this, static self =>
     {
-        RejectStructuralReentry();
-        ThrowIfDisposed();
-        DropChildren();
-    }
+        self.RejectStructuralReentry();
+        self.ThrowIfDisposed();
+        self.DropChildren();
+    });
 
     private void DropChildren()
     {
         if (_children is null) return;
+        var native = ReactiveGraph.NativeTracking;
         foreach (var child in _children)
         {
             if (!ReferenceEquals(child._hierarchicalParent, this)) continue;
             child._hierarchicalParent = null;
+            // R15.2: the dropped child's parent, and through the restamp the paths of its subtree.
+            if (native) child.CommitNative(nameof(HierarchicalParent));
             child.RestampSubtree(child);
         }
         _children = null;
-        Hub.Send(PropertyChangedMessage<IComponentVM>.Create(
+        if (native) CommitNative(nameof(Children));
+        SendFromNode(PropertyChangedMessage<IComponentVM>.Create(
             this, Name, nameof(Children)));
     }
 
@@ -719,12 +804,13 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
     /// are still visited (spec/18 §7.1).
     /// </summary>
     /// <exception cref="ObjectDisposedException">This node is disposed (spec/18 §7.1).</exception>
-    public void InvalidateSubtree()
+    public void InvalidateSubtree() => ReactiveGraph.LibraryOperation("InvalidateSubtree()",
+        LibraryOperationKind.Mutation, this, static self =>
     {
-        RejectStructuralReentry();
-        ThrowIfDisposed();
-        DropSubtree();
-    }
+        self.RejectStructuralReentry();
+        self.ThrowIfDisposed();
+        self.DropSubtree();
+    });
 
     private void DropSubtree()
     {
@@ -809,10 +895,13 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
             }
             // Initial hydration is silent, but it still changes ancestry.
             // Stamp each child's root and clear any path cached by the factory
-            // before exposing the commit.
+            // before exposing the commit. The changed nodes of each child commit
+            // (R15.2); inside an evaluation frame the commits are deferred.
+            var native = ReactiveGraph.NativeTracking;
             foreach (var child in list)
             {
                 child._hierarchicalParent = (TVM)this;
+                if (native) child.CommitNative(nameof(HierarchicalParent));
                 child.RestampSubtree(_treeRoot);
             }
             return list;
@@ -880,17 +969,62 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
 
     private static void RollbackBatchAttach(TVM parent, TVM child)
     {
+        var native = ReactiveGraph.NativeTracking;
         if (parent._children is not null)
+        {
             parent._children.RemoveAll(item => ReferenceEquals(item, child));
+            if (native) parent.CommitNative(nameof(Children));
+        }
         child._hierarchicalParent = null;
+        // R15.2: the rolled-back link's nodes.
+        if (native) child.CommitNative(nameof(HierarchicalParent));
         child.RestampSubtree(child);
     }
 
     private void EnsureChildrenMaterialized()
     {
-        if (_children is null)
-            _children = MaterializeChildren();
+        if (_children is null) MaterializeAndActivate();
     }
+
+    // R5.7, R15.2: the factory runs untracked as one library mutation, also
+    // when a frame's read materializes the children, which is not refused.
+    // Inside an evaluation its commits wait until the outermost evaluation
+    // returns.
+    private List<TVM> MaterializeAndActivate()
+        => ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Mutation, this,
+            static node => node.MaterializeAndActivateNow());
+
+    private List<TVM> MaterializeAndActivateNow()
+    {
+        var children = MaterializeChildren();
+        _children = children;
+        // R4.2 (c): children that materialize under an activated node are
+        // activated at once, after the cache is set, so a baseline that reads
+        // Children does not materialize again. The baselines run user code, so
+        // they walk a copy.
+        if (IsReactiveActivated) ActivateAttached(children.ToArray());
+        return children;
+    }
+
+    /// <summary>
+    /// The materialized children that the activation of this node cascades
+    /// to (R4.1 step 2). An unmaterialized node does not materialize.
+    /// </summary>
+    private protected override IEnumerable<IComponentVM> ReactiveChildren()
+        => _children?.ToArray() ?? [];
+
+    /// <summary>
+    /// The native nodes of this class (R15.1). A getter that reads more than
+    /// one node, such as <see cref="IsFirst"/>, records the others itself.
+    /// </summary>
+    private protected override string? NativeNodeOf(string name)
+        => name switch
+        {
+            nameof(HierarchicalParent) or nameof(IsRoot) or nameof(IsFirst) or nameof(IsLast) => nameof(HierarchicalParent),
+            nameof(Children) or nameof(IsLeaf) => nameof(Children),
+            nameof(Path) or nameof(Depth) => nameof(Path),
+            _ => base.NativeNodeOf(name),
+        };
 
     private ReadOnlyCollection<TVM> BuildPath()
     {
@@ -910,6 +1044,8 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         if (ReferenceEquals(_hierarchicalParent, parent)) return;
 
         _hierarchicalParent = parent;
+        // R15.2: the link's node; the restamp commits the subtree's paths.
+        if (ReactiveGraph.NativeTracking) CommitNative(nameof(HierarchicalParent));
         // A child takes its parent's root; a node without a parent is its own root.
         // The path cache of this node and of every materialized descendant is cleared
         // in the same traversal (ADR-0247 §2.1).
@@ -921,16 +1057,40 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
     // Publishes this node's Parent property change on its own hub. A structural call
     // sends it after the receiver's TreeStructureChangedMessage (spec/18 §7, ADR-0284).
     private void NotifyHierarchicalParentChanged() =>
-        Hub.Send(PropertyChangedMessage<IComponentVM>.Create(
+        SendFromNode(PropertyChangedMessage<IComponentVM>.Create(
             this, Name, nameof(HierarchicalParent)));
+
+    /// <summary>
+    /// Sends <paramref name="message"/> from this node on its hub. While
+    /// native tracking is on, it is a publication of this node (R9.8, R15.2):
+    /// its queued announcements go first, and the send holds the drain. The
+    /// structural call committed the changed nodes before. The flush can
+    /// dispose this node, which then sends nothing more.
+    /// </summary>
+    private void SendFromNode<TMessage>(TMessage message) where TMessage : IMessage
+    {
+        if (!ReactiveGraph.NativeTracking)
+        {
+            Hub.Send(message);
+            return;
+        }
+        PublishNative(null, (Node: this, Message: message), static s =>
+        {
+            if (!s.Node.IsDisposed()) s.Node.Hub.Send(s.Message);
+        });
+    }
 
     // Sets the tree root of this node and of every materialized descendant to root, and
     // clears their path caches. One explicit stack covers the subtree, so a deep chain
     // costs heap, not call stack (ADR-0247 §2.1, §2.3).
     private void RestampSubtree(TVM root)
     {
+        // R15.2: the Path of this node and of each materialized descendant
+        // changes, and with it Depth.
+        var native = ReactiveGraph.NativeTracking;
         _treeRoot = root;
         _pathCache = null;
+        if (native) CommitNative(nameof(Path));
         if (_children is null) return;
 
         var pending = new Stack<TVM>();
@@ -943,6 +1103,7 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
             {
                 child._treeRoot = root;
                 child._pathCache = null;
+                if (native) child.CommitNative(nameof(Path));
                 pending.Push(child);
             }
         }

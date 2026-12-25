@@ -5,6 +5,7 @@ using System.Runtime.ExceptionServices;
 using System.Windows.Input;
 using VMx.Commands;
 using VMx.Internal;
+using VMx.Reactive;
 
 namespace VMx.Capabilities;
 
@@ -14,7 +15,7 @@ namespace VMx.Capabilities;
 /// change observable and the matching commands. See
 /// spec/05-component-vm.md §8, ADR-0015, and ADR-0159.
 /// </summary>
-public sealed class ExpandableState : IExpandable, ICollapsible, IExpansionTogglable, IDisposable
+public sealed class ExpandableState : IExpandable, ICollapsible, IExpansionTogglable, IDisposable, INativeNodeSource
 {
     private readonly Subject<bool> _changes = new();
     private readonly IsolatedObservable<bool> _isExpandedChanged;
@@ -35,7 +36,30 @@ public sealed class ExpandableState : IExpandable, ICollapsible, IExpansionToggl
     }
 
     /// <inheritdoc/>
-    public bool IsExpanded => _isExpanded;
+    public bool IsExpanded
+    {
+        get
+        {
+            TrackNative(nameof(IsExpanded));
+            return _isExpanded;
+        }
+    }
+
+    // IsExpanded is a native node of registered reactive state (R15.1). Each
+    // change is one library operation: it is refused inside an evaluation
+    // frame (R5.7), and commits the node before it delivers (R15.2).
+
+    private void TrackNative(string name)
+    {
+        if (ReactiveGraph.NativeTracking && !_disposed) NativeNodes.Track(this, name);
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        if (name is not nameof(IsExpanded)) return false;
+        TrackNative(name);
+        return true;
+    }
 
     /// <summary>
     /// Emits the new value every time <see cref="IsExpanded"/> changes. A
@@ -67,28 +91,26 @@ public sealed class ExpandableState : IExpandable, ICollapsible, IExpansionToggl
         _toggleExpansionCommand ??= BuildCommand(CanToggleExpansion, ToggleExpansion);
 
     /// <inheritdoc/>
-    public bool CanExpand() => !_isExpanded;
+    public bool CanExpand() => !IsExpanded;
 
     /// <inheritdoc/>
-    public void Expand()
-    {
-        if (_disposed) return;
-        if (_isExpanded) return;
-        _isExpanded = true;
-        _changes.OnNext(true);
-    }
+    public void Expand() => SetExpansion("Expand()", true);
 
     /// <inheritdoc/>
-    public bool CanCollapse() => _isExpanded;
+    public bool CanCollapse() => IsExpanded;
 
     /// <inheritdoc/>
-    public void Collapse()
-    {
-        if (_disposed) return;
-        if (!_isExpanded) return;
-        _isExpanded = false;
-        _changes.OnNext(false);
-    }
+    public void Collapse() => SetExpansion("Collapse()", false);
+
+    private void SetExpansion(string operation, bool expanded)
+        => ReactiveGraph.LibraryOperation(operation, LibraryOperationKind.Publication, (Self: this, Expanded: expanded),
+            static s =>
+            {
+                if (s.Self._disposed || s.Self._isExpanded == s.Expanded) return;
+                s.Self._isExpanded = s.Expanded;
+                if (ReactiveGraph.NativeTracking) NativeNodes.Commit(s.Self, nameof(IsExpanded));
+                s.Self._changes.OnNext(s.Expanded);
+            });
 
     /// <inheritdoc/>
     public bool CanToggleExpansion() => true;
@@ -116,10 +138,14 @@ public sealed class ExpandableState : IExpandable, ICollapsible, IExpansionToggl
     /// Disposes the commands that were read, then completes the
     /// <see cref="IsExpandedChanged"/> observable.
     /// </summary>
-    public void Dispose()
+    public void Dispose() => ReactiveGraph.LibraryOperation("Dispose()", LibraryOperationKind.Publication, this,
+        static self => self.DisposeCore());
+
+    private void DisposeCore()
     {
         if (_disposed) return;
         _disposed = true;
+        if (ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
         // A throwing observer must not skip a later step. Run every step, then
         // rethrow the first failure (#768).
         ExceptionDispatchInfo? firstError = null;

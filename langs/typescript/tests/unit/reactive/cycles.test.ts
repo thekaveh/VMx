@@ -51,6 +51,7 @@ describe("cycles (R16.8)", () => {
     expect(peek(d.node)).toBe(7);
 
     await tick();
+    expect(reports.length).toBeGreaterThan(0);
     expect(reports.every((error) => error instanceof ReactiveCycleError)).toBe(true);
   });
 
@@ -104,6 +105,7 @@ describe("cycles (R16.8)", () => {
     write(base, 2);
     expect(peek(total.node)).toBe(12);
     await tick();
+    expect(reports.length).toBeGreaterThan(0);
     expect(reports.every((error) => error instanceof ReactiveCycleError)).toBe(true);
   });
 
@@ -111,6 +113,13 @@ describe("cycles (R16.8)", () => {
     const vm = new TestVM("self");
     const self: Derived = computedNode(vm, "value", () => (untracked(() => read(self.node)) as number) + 1);
     activateForTest(vm);
+
+    expect(() => read(self.node)).toThrow(ReactiveCycleError);
+  });
+
+  it("R16.8 a memo that reads itself throws ReactiveCycleError", () => {
+    const vm = new TestVM("memo");
+    const self: Derived = memoNode(vm, () => (read(self.node) as number) + 1);
 
     expect(() => read(self.node)).toThrow(ReactiveCycleError);
   });

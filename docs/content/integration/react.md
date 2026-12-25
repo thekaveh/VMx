@@ -16,17 +16,18 @@ default or an explicit equality function such as `shallowEqual`.
 
 ## 9.8.2. Mapping
 
-| React binding                           | VMx source                                                                                                                               |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `createVmxStore` / `useVmx`             | one shared `IMessageHub` selector boundary                                                                                               |
-| `useVm`                                 | every hub message sent by one VM, or by the VM a forwarding decorator wraps (needs 0.1.3; 0.1.1 re-renders on property changes only)     |
-| `useCommand`                            | `ICommand.canExecuteChanged`, stable execution, and an optional `errors` hook (needs 0.1.3)                                              |
-| `useParameterizedCommand`               | `canExecuteChanged` for the parameter, an `execute` that changes when the parameter changes, and an optional `errors` hook (needs 0.1.3) |
-| `useVmChildren`                         | `HierarchicalVM` children snapshot, refreshed on add, remove, and reparent (needs 0.1.3)                                                 |
-| `useObservableList` / `useVmCollection` | identity-preserving collection snapshots                                                                                                 |
-| `useObservableState`                    | change stream of a hub-less VMx object, with its read value (needs 0.1.3)                                                                |
-| `useDerivedProperty`                    | first and later derived values; unseeded state                                                                                           |
-| `useAsyncResource`                      | discriminated async-resource state                                                                                                       |
+| React binding                           | VMx source                                                                                                                                                      |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createVmxStore` / `useVmx`             | one shared `IMessageHub` selector boundary                                                                                                                      |
+| `useVm`                                 | every hub message sent by one VM, or by the VM a forwarding decorator wraps (needs 0.1.3; 0.1.1 re-renders on property changes only)                            |
+| `useCommand`                            | `ICommand.canExecuteChanged`, the blocked reason, stable execution, and an optional `errors` hook (needs 0.1.3)                                                 |
+| `useParameterizedCommand`               | `canExecuteChanged` and the blocked reason for the parameter, an `execute` that changes when the parameter changes, and an optional `errors` hook (needs 0.1.3) |
+| `useVmChildren`                         | `HierarchicalVM` children snapshot, refreshed on add, remove, and reparent (needs 0.1.3)                                                                        |
+| `useObservableList` / `useVmCollection` | identity-preserving collection snapshots                                                                                                                        |
+| `useObservableState`                    | change stream of a hub-less VMx object, with its read value (needs 0.1.3)                                                                                       |
+| `useFormVm`                             | `FormVM` model, snapshot, dirty and validity state, validation errors and the last `approveCommand` failure; the store must wrap the form's hub (needs 0.1.3)   |
+| `useDerivedProperty`                    | first and later derived values; unseeded state                                                                                                                  |
+| `useAsyncResource`                      | discriminated async-resource state                                                                                                                              |
 
 Text marked *needs 0.1.3* describes the unreleased `@thekaveh/vmx-react` 0.1.3
 source line. npm serves 0.1.1, so that text does not apply to the published
@@ -161,10 +162,10 @@ function Total() {
 A source that emits `undefined` as its value renders the same as an unseeded
 property.
 
-Do not call a hook conditionally. A hook may take `null`: `useVm` and
-`useObservableState` then return `null` without calling a selector or
-subscribing, and `useObservableList` returns an empty array. When a VM is
-optional, mount a child which owns one unconditional binding:
+Do not call a hook conditionally. A hook may take `null`: `useVm`,
+`useObservableState` and `useFormVm` then return `null` without calling a
+selector or subscribing, and `useObservableList` returns an empty array. When a
+VM is optional, mount a child which owns one unconditional binding:
 
 <!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-optional-vm -->
 
@@ -245,3 +246,113 @@ file picker, or notification from replacing the active request and leaving the
 first caller pending forever. See
 [`ReactDialogService.tsx`](../../../examples/typescript/react/notes-showcase/src/views/adapter/ReactDialogService.tsx)
 and its two-call settlement tests.
+
+A queue fits while no open dialog asks for another dialog and waits for it. The
+flagship's confirm, notify and save dialogs never do. When an open dialog can ask
+for a confirmation and wait for the answer, use a stack. A queue would hold that
+confirmation behind the dialog that waits for it, and neither one would settle.
+
+`@thekaveh/vmx-react` ships no modal host
+([ADR-0458](../../../spec/ADRs/0458-react-modal-hosts-stay-application-code.md)).
+The stack below can back the `present` method of an `IModalDialogService`. It draws
+the newest modal on top and keeps the others mounted and inert. It removes a modal
+inside `dismiss`, through `ModalVM.dismissed`, which needs `@thekaveh/vmx` 3.31.0,
+not yet on npm:
+
+<!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/modalStackRecipe.test.tsx#react-modal-stack -->
+
+```tsx
+// App code, not a VMx type. The newest open modal is on top.
+type Entry = { readonly key: number; readonly modal: ModalVM<unknown> };
+
+class ModalStack {
+  #open: readonly Entry[] = [];
+  #nextKey = 0;
+  #disposed = false;
+  readonly #listeners = new Set<() => void>();
+
+  present<T>(modal: ModalVM<T>): Promise<T> {
+    if (this.#disposed) modal.dismiss(modal.cancellationResult); // Nothing draws it.
+    // A dismissed modal keeps its result. An open modal gets no second layer.
+    if (modal.isDismissed || this.#open.some((entry) => entry.modal === modal)) {
+      return modal.completion;
+    }
+    const entry: Entry = { key: this.#nextKey++, modal };
+    // `dismissed` emits inside dismiss(), so the next render no longer lists the modal.
+    modal.dismissed.subscribe(() => this.#set(this.#open.filter((other) => other !== entry)));
+    this.#set([...this.#open, entry]);
+    return modal.completion;
+  }
+
+  /** Cancels the open modals, newest first, so that no caller waits forever. */
+  dispose(): void {
+    this.#disposed = true;
+    for (const { modal } of [...this.#open].reverse()) modal.dismiss(modal.cancellationResult);
+  }
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  readonly getSnapshot = (): readonly Entry[] => this.#open;
+
+  #set(next: readonly Entry[]): void {
+    this.#open = next;
+    this.#listeners.forEach((listener) => listener());
+  }
+}
+
+/** Draws the page and, above it, the open modals. Only the top layer takes input. */
+function ModalLayer(props: {
+  readonly stack: ModalStack;
+  readonly children: ReactNode;
+  readonly render: (modal: ModalVM<unknown>, topmost: boolean) => ReactNode;
+}): JSX.Element {
+  const { stack, children, render } = props;
+  const open = useSyncExternalStore(stack.subscribe, stack.getSnapshot, stack.getSnapshot);
+  const top = open.length - 1;
+  return (
+    <>
+      <div inert={open.length > 0}>{children}</div>
+      {open.map(({ key, modal }, index) => (
+        // A lower modal stays mounted, so it keeps its state.
+        <div key={key} inert={index < top}>
+          {render(modal, index === top)}
+        </div>
+      ))}
+    </>
+  );
+}
+```
+
+- **One owner.** Create the stack in the composition root and dispose it there.
+  Disposal cancels the open modals. Do not dispose it in the cleanup of an effect: in
+  development, StrictMode runs that cleanup right after the first mount.
+- **One stack.** Present the confirmation through the stack that holds the dialog that
+  asks. With a second host, neither host knows which dialog is on top.
+- **The dialog element.** `render` finds the view-model of a modal, for example in a
+  `Map`, and returns its dialog element with `role="dialog"`, `aria-modal="true"` and a
+  name.
+- **Escape.** Listen on the dialog element, or only when `topmost` is `true`. The
+  flagship's `ModalShell` listens on `document`, so two open shells would both close.
+- **Focus.** Focus the dialog when it opens. Read `document.activeElement` in
+  `present`, and focus that element again in the cleanup of a `useEffect`. The cleanup
+  of a `useLayoutEffect` runs too early: the layer below is still inert.
+- **React 18.** It ignores a Boolean `inert`. Pass `""` for true and `undefined` for
+  false there.
+
+## 9.8.8. Choose A Dispatcher
+
+Build the view-models of a browser React app on `RxDispatcher.default()`, the
+TypeScript default of spec chapter 11 §2. Its foreground is `queueScheduler`:
+foreground work runs inline on the browser's single JavaScript thread, so the
+app needs no foreground adapter. Its background is `asyncScheduler`: a
+view-model built with background construction runs its construct and destruct
+work on a later macrotask, so the browser can paint in between.
+
+`RxDispatcher.immediate()` differs only in that background work also runs
+inline. Use it in unit tests that must observe the result synchronously. A
+microtask foreground (`asapScheduler`) is not recommended: it moves each
+foreground delivery, such as a composite's selection, after the event handler
+that caused it. With any dispatcher, do not change view-models during a render.

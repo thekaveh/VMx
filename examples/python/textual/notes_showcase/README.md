@@ -73,6 +73,7 @@ examples/python/textual/notes_showcase/
 │       ├── adapter/                 ← VMx → Textual bridge
 │       │   ├── property.py, command.py, collection.py
 │       │   ├── dispatcher.py, dialog.py, data_table.py
+│       │   ├── lifetime.py           ← disposes a widget's bindings at unmount
 │       │   ├── theme_adapter.py      ← ThemeVM → Textual theme (row 16)
 │       │   ├── _hub_accessor.py
 │       │   └── _app_thread.py           ← hand-off of widget updates to the App thread

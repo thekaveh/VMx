@@ -18,6 +18,12 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `childrenOf(_:)` returns the children that `walk`, `find` and `walkExpanded` visit below one node, in walk order, and throws what the walks throw. The walks read children only through it, so a custom tree view or parent map needs no copy of the child rule (spec/13 §2.1, ADR-0464, #1653, `UTIL-007`).
+
+- `DerivedProperty` gains `values`, a stream that replays the current value to each new subscriber and then delivers each later value, the first one included. Each value arrives after its `valueChanged` emission, in the order in which the property stored it, also when a subscriber changes a source during a delivery. The stream completes on `dispose()`, and a later subscriber receives completion only (spec/15 §4.3, ADR-0450, #364). A Combine subscriber that has not asked for more values keeps only the newest one. `DPROP-018` to `DPROP-020` conformance tests cover it.
+
+- `TokenPagedComposition.restore(_:nextToken:)` installs saved items and their token without a fetch, and `reset()` returns to the never-loaded state. Both supersede a load or refresh in flight and publish the steps of a replacing refresh, and neither changes a disposed pager. With `cleanupItem`, the pager owns the restored items (spec/21 §6.2, ADR-0454, `COL-099`..`COL-101`, #1624).
+
 Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
 
 Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
@@ -141,6 +147,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 - `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
 
 - `CMDD-020` conformance test: the composite runs its children in order; a Swift child cannot throw (ADR-0269).
+
+- `HIER-053` and `ARES-022` conformance tests: a `HierarchicalVM` node and an `AsyncResourceVM` report `ViewModelType.component` (ADR-0465, #1654). No source change: Swift already reported it.
 
 - `ARES-021` conformance test: a `reset()` whose cleanup callback starts a load publishes one `state` change, the load's own (ADR-0410, #2747).
 
@@ -334,6 +342,14 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `ARES-020` conformance test for the value-or accessor (ADR-0362, #378). No source change.
 
+- `ChoiceState<T>` holds one value among a fixed list, for a segmented control or a group of option cards. `select(_:)` changes `current` and emits it on `currentChanged`, `selectCommand` selects its parameter, and `options` gives one `ChoiceOption<T>` for each value, with its label, its state and its place beside the current value. An `enabled` closure can block values. An invalid list or initial value throws `ChoiceStateError`. The helper publishes nothing on a hub; its owner forwards `currentChanged`. `CHOICE-001` to `CHOICE-005` cover it (spec/14 §5, ADR-0449, #2181).
+
+- `collection.reconcile(_:itemKey:childKey:create:update:)`, an extension of `VMCollection`, makes the children of a `CompositeVM` or a `GroupVM` equal a snapshot of items, matched by key: it removes the children without an item, moves and updates the known ones, and creates the new ones. It throws the new `VMCollectionReconcileError`. One batch covers all changes, so the collection publishes one `.reset`, or nothing when its members and their order stay. A kept child keeps its instance and `current`. Each removed child is destructed when it is Constructed, and then disposed, after the `.reset`. Duplicate keys, a disposed collection and a nested reconcile are refused before any change. `COMP-067` to `COMP-069` cover it (spec/06 §4.5, ADR-0451, #578).
+
+- `KeyedCompositeVM<Key, Child>` is a composite that opens one child per key: a tab, a mode or a selected kind. `open(_:create:)` selects the child of a key, or creates, adds, constructs and selects a new one. With the default `KeyedRetention.disposeInactive`, the previous child is then removed, destructed when it is Constructed, and disposed; `.retainAll` keeps it. A failed create or construct keeps the previous child. `get(_:)` and `activeKey` read the keys, and `close(_:)` ends a child. Both calls throw `KeyedCompositeError.operationInProgress` while another one runs. A child that leaves in another way loses its key and is not disposed. A reconstruct selects the active key again. `KEYED-001` to `KEYED-005` cover it (spec/06 §10, ADR-0452, #618).
+
+- `AsyncRelayCommand.whenIdle()` waits until the run in flight has settled: its body has ended, `isExecuting` is false and the completion `canExecuteChanged` was sent. It replaces a poll of `isExecuting` before a restart or a disposal: call `cancel()`, await `whenIdle()`, then `dispose()`. It never throws and returns at once on an idle or disposed idle command. A cancelled waiting task keeps waiting, as for `Task.value`. The member is on the class only, not on `AsyncCommand` (spec/04 §10.7, ADR-0468, `CMD-029`, `CMD-030`, #1617).
+
 ### Changed
 
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). Swift subscribers cannot fail, and the tests check that the failed add delivers the `Reset` once; no source change.
@@ -479,13 +495,20 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `CompositeVM` and `GroupVM` find an added child's index from the end of the list, and a population finds each child at its append position, so adding `n` children costs `O(n)` instead of `O(n²)`. Each child is still reported at its list index (#2503, #2743).
 
+- Document that an empty `FileFilter` extension list means no restriction
+  (ADR-0444).
+
 ### Deprecated
 
 - `FormVMBuilder.withDefaultServices()` is deprecated; `build()` already defaults the hub to `NullMessageHub.INSTANCE` (ADR-0327, #1586). 5.0.0 removes it.
 
 - `INSTANCE` on `NullMessageHub`, `NullDispatcher`, `ImmediateDispatcher`, `NullDialogService`, `NullLocalizer` and `NullNotificationHub`: use `shared` (ADR-0348, #1948).
 
+- `FilteredCursorPolicy.preserveIfVisible` is deprecated: it behaves exactly like `clear`, so use `clear`. `COMP-033` now covers all three policies (ADR-0443, #1764).
+
 ### Fixed
+
+- A container now waits for a forwarding-decorator child whose wrapped view-model runs its hooks in the background. Before, the container failed with `ChildTransitionError` (#2992).
 
 A fixed aggregate slot refuses a view-model that another view-model registered with `ownMember(_:)`, with `ContainerOwnershipError.inconsistentParent`, before it changes any slot. A refused population, and a refused `CompositeVMOf` attach, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
 
@@ -1419,6 +1442,8 @@ A fixed aggregate slot refuses a view-model that another view-model registered w
 - A keyed `messages(from:)` subscriber skips the delivery during which it subscribed, and receives each message once while the hub's router re-attaches. Each keyed delivery carries the number of its hub delivery, and a router that is no longer the attached one delivers nothing (spec 03 §3.1, §3.7 rules 1 and 4, `HUB-016`, #2785).
 
 - `AsyncResourceVM.reset()` publishes nothing further when its cleanup callback starts an operation or disposes the resource. Before, a load started from the callback was followed by a second `state` change, which read `Loading`, and three more `canExecuteChanged` sends (spec/23 §4, ADR-0410, `ARES-021`, #2747).
+
+- `attachMany` rejects a repeated incoming instance once when a key selector fails while the existing tree is indexed. Before, each copy of the instance got a `.selectorFailed` rejection; the classify phase already rejected it once (`HIER-029`, ADR-0281 rule 2, #2983).
 
 ## [3.31.0] — unreleased source version
 

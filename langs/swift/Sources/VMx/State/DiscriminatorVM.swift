@@ -1,25 +1,38 @@
 //
 // DiscriminatorVM — owns one active key with modal precedence helpers.
 //
+// Registered reactive state (phase 3b, behind the internal switch):
+// `activeKey` and `modalDepth` are native nodes (R15.1). Each change is one
+// library mutation that commits them before `activeChanged` delivers (R15.2):
+// `modalDepth` commits at each change of the modal stack, also when the
+// active key stays (`setActiveKey(_:)`, `modalOpen(_:)` and `clearModals()`
+// can change it without `activeChanged`). Inside an evaluation frame each
+// mutation traps (R5.7).
+//
 import Combine
 
 public final class DiscriminatorVM<Key: Equatable> {
     private var activeChangedSubject = PassthroughSubject<Key, Never>()
     private var modalStack: [Key] = []
     private var disposed = false
+    private var currentKey: Key
+    /// The native nodes (R15.1, ReactiveObjectNodes.swift).
+    var _reactiveNatives = ReactiveObjectNatives()
 
-    public private(set) var activeKey: Key
+    /// A native node: a read inside a frame is tracked (R15.1).
+    public var activeKey: Key { _tracked("activeKey", currentKey) }
 
     public init(initial: Key) {
-        self.activeKey = initial
+        self.currentKey = initial
     }
 
     public var activeChanged: AnyPublisher<Key, Never> {
         activeChangedSubject.eraseToAnyPublisher()
     }
 
+    /// A native node: a read inside a frame is tracked (R15.1).
     public var modalDepth: Int {
-        modalStack.count
+        _tracked("modalDepth", modalStack.count)
     }
 
     public func isActive(_ key: Key) -> Bool {
@@ -27,37 +40,62 @@ public final class DiscriminatorVM<Key: Equatable> {
     }
 
     public func setActiveKey(_ key: Key) {
-        guard !disposed else { return }
-        modalStack.removeAll()
-        setActiveKeyPreservingModals(key)
+        ReactiveLibrary.trapping("setActiveKey(_:)", .publication) {
+            guard !disposed else { return }
+            clearModalStack()
+            setActiveKeyPreservingModals(key)
+        }
     }
 
     private func setActiveKeyPreservingModals(_ key: Key) {
-        guard key != activeKey else { return }
-        activeKey = key
+        guard key != currentKey else { return }
+        currentKey = key
+        _commitNative(["activeKey"])
         activeChangedSubject.send(key)
     }
 
     public func modalOpen(_ modalKey: Key) {
-        guard !disposed else { return }
-        modalStack.append(activeKey)
-        setActiveKeyPreservingModals(modalKey)
+        ReactiveLibrary.trapping("modalOpen(_:)", .publication) {
+            guard !disposed else { return }
+            modalStack.append(currentKey)
+            _commitNative(["modalDepth"])
+            setActiveKeyPreservingModals(modalKey)
+        }
     }
 
     public func modalClose() {
-        guard !disposed, let previous = modalStack.popLast() else { return }
-        setActiveKeyPreservingModals(previous)
+        ReactiveLibrary.trapping("modalClose()", .publication) {
+            guard !disposed, let previous = modalStack.popLast() else { return }
+            _commitNative(["modalDepth"])
+            setActiveKeyPreservingModals(previous)
+        }
     }
 
     public func clearModals() {
-        guard !disposed else { return }
-        modalStack.removeAll()
+        ReactiveLibrary.trapping("clearModals()", .mutation) {
+            guard !disposed else { return }
+            clearModalStack()
+        }
     }
 
     public func dispose() {
-        guard !disposed else { return }
-        disposed = true
-        modalStack.removeAll()
-        activeChangedSubject.send(completion: .finished)
+        ReactiveLibrary.trapping("dispose()", .mutation) {
+            guard !disposed else { return }
+            disposed = true
+            clearModalStack()
+            activeChangedSubject.send(completion: .finished)
+            _releaseNativeNodes()
+        }
     }
+
+    /// Empties the modal stack, committing `modalDepth` when it changes.
+    private func clearModalStack() {
+        guard !modalStack.isEmpty else { return }
+        modalStack.removeAll()
+        _commitNative(["modalDepth"])
+    }
+}
+
+extension DiscriminatorVM: ReactiveNamedNatives {
+    static var _reactiveNativeNames: [String: String] { ReactiveNatives.discriminator }
 }

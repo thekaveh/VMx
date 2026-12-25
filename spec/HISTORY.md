@@ -1336,3 +1336,85 @@ v3.30.0 also records that VMx adds no `CompositeVM` leave guard or asynchronous 
 v3.30.0 also states in chapter 00 §2 what "persistence" covers: storage, wire formats and a general capture and restore contract on view-models (ADR-0426, #1649). No conformance ID is added.
 
 v3.30.0 also states that a `CompositeCommand` does not wait for an asynchronous child, and records that ordered async steps use one async command that awaits each step (ADR-0427, #363). No conformance ID is added.
+
+v3.30.0 also records the adoption of the optional `@thekaveh/vmx-vue` adapter package, versioned independently (ADR-0428, #394). No conformance ID is added.
+
+v3.30.0 also makes the Python shared background loop public as `vmx.submit_background` (ADR-0429, #574). Its lifetime, recorded in ADR-0385, does not change, and no conformance ID is added.
+
+v3.30.0 also records that VMx ships no agent or script tool surface over the view-model tree; the TypeScript devtools bridge stays read-only (ADR-0430, #1650). No conformance ID is added.
+
+v3.30.0 also points awaited, confirmed Save and Delete commands on each item from chapter 06 §7 to an `AsyncRelayCommand` per item; `ModeledCrudCommands` stays synchronous (ADR-0431, #1652). No conformance ID is added.
+
+v3.30.0 also records that `HierarchicalVM` gains no insert or move member; a checked TypeScript recipe reorders siblings and keeps the selection (ADR-0432, #1655). No conformance ID is added.
+
+v3.30.0 also records that `HierarchicalVM` gets no structural batch scope and no membership source; a bulk load goes through the children factory and one `InvalidateChildren` (ADR-0433, #1656). No conformance ID is added.
+
+v3.30.0 also records that `HierarchicalVM` gets no keyed index or tree reconcile; a checked TypeScript recipe reloads a tree by key and keeps node instances (ADR-0434, #1657). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no tree-inherited value helper; a node reads such a value through `Path`, as a checked TypeScript recipe shows (ADR-0435, #1659). No conformance ID is added.
+
+v3.30.0 also records that a browser React host builds its view-models on `RxDispatcher.default()` (ADR-0436, #1664). The React flagship and the TypeScript starters wire it, and the unwired flagship `ReactDispatcher` is removed. No conformance ID is added.
+
+v3.30.0 also records that VMx ships no Textual adapter package yet, and the Textual showcase adapter gains `BindingOwner`, a mixin that disposes a widget's bindings at unmount (ADR-0437, #1668). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no consumer analyzer rule set yet; the anti-pattern catalog is the guidance, and review finds the shapes (ADR-0438, #1684). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no project-inspection command; the installation page gives the Python import rule and the npm one-copy check (ADR-0439, #1685). No conformance ID is added.
+
+v3.30.0 also records that the Rust streams get no time operators; a Rust view samples a stream with one `DelayedTask`, as a checked recipe for high-rate series shows (ADR-0440, #1711). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no active-path helper beside `TreeSelection`; checked TypeScript recipes show a branching conversation and an out-of-order tool-call trace on `HierarchicalVM` (ADR-0441, #1712). No conformance ID is added.
+
+v3.30.0 also records that the flagship scenario format stays separate from the consumer-conformance schema, and that the in-repository flagships are not independent consumers for ADR-0102 §2.4 (ADR-0442, #1717). No conformance ID is added.
+
+v3.30.0 also makes the filtered cursor policy `PreserveIfVisible` a deprecated alias of `Clear`, which it already matched in every flavor, and states that `SnapToFirst` selects the first visible item at each recompute while current is null (ADR-0443, #1764, `COMP-033`).
+
+v3.30.0 also makes each `FileFilter.extensions` element a wildcard pattern such as `*.png`, makes an empty list mean no restriction, and names the pick result a string (chapter 19 §2, ADR-0444, #1776). The Rust documentation and test now use the pattern form. No flavor changes its behavior, and no conformance ID is added.
+
+v3.30.0 also records that an aggregate slot factory returns a new instance on every construct, and that VMx adds no held-member aggregate path (ADR-0445, #1904). No behavior changes, and no conformance ID is added.
+
+v3.30.0 also records that conformance clauses stay reviewer-checked: the pull-request template asks for a test that asserts each new or changed `**Then**` or `**And**` clause in every flavor, and the gates stay at the level of IDs (ADR-0446, #1970). No conformance ID is added.
+
+v3.30.0 also records that `TreeSelection` keeps one root; several top-level nodes share a hidden root node (ADR-0447, #2283). No conformance ID is added.
+
+v3.30.0 also records that C# derived values bind through the `INotifyPropertyChanged` of the view-model; `DerivedProperty<T>` gains none (ADR-0448, #1672). No conformance ID is added.
+
+v3.30.0 also adds `ChoiceState`, which holds one value among a fixed list, with a change stream, a select command and one row per option, in every flavor (chapter 14 §5, ADR-0449, #2181, `CHOICE-001`..`CHOICE-005`).
+
+v3.30.0 also adds `Values` to `DerivedProperty`, which replays the current value to each new subscriber and then delivers each later value in the order in which the property stored it (chapter 15 §4.3, ADR-0450, #364, `DPROP-018`..`DPROP-020`).
+
+v3.30.0 also adds a keyed reconcile helper for the shared VM collection capability: it applies a snapshot of items to a composite or a group by key, in one batch, and disposes the children that it removed (chapter 06 §4.5, ADR-0451, #578, `COMP-067`..`COMP-069`).
+
+v3.30.0 also adds `KeyedCompositeVM`, a composite that opens one child per key and ends or keeps the previous one (chapter 06 §10, ADR-0452, #618, `KEYED-001`..`KEYED-005`).
+
+v3.30.0 also records that VMx ships no choice modal type: an N-way choice is a `ModalVM<T>` whose result is the chosen value, plus one select command (ADR-0453, #619). No conformance ID is added.
+
+v3.30.0 also adds `Restore(items, nextToken)` and `Reset()` to `TokenPagedComposition`: the first installs saved items and their token without a fetch, and the second returns to the never-loaded state. Both supersede a load or refresh in flight (ADR-0454, #1624, `COL-099`, `COL-100`, `COL-101`).
+
+v3.30.0 also records the rejection of a token-pager status and error; the docs show a command-based recipe instead (ADR-0455, #1626). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no labelled command record such as `ActionVM`; the command families page shows the record that an application keeps for itself (ADR-0456, #1644). No conformance ID is added.
+
+v3.30.0 also makes the child rule of the tree walks a public accessor, which lists the children that `walk` visits below one node: C# `Tree.ChildrenOf`, Python `children_of`, TypeScript and Swift `childrenOf`, and Rust `TreeNodeRef::try_children_nodes` (chapter 13 §2.1, ADR-0464, #1653, `UTIL-007`).
+
+v3.30.0 also states that `ViewModelType` only describes a view-model's kind. A view-model that is not a read-only component, aggregate, group or composite reports `Component`, including a `HierarchicalVM` node and an `AsyncResourceVM`, and `FormVM` is not a component (chapter 01 §1 and §1.3, ADR-0465, #1654, `HIER-053`, `ARES-022`). The C# component base now supplies `Component`; no other flavor changes its library.
+
+v3.30.0 also records that VMx ships no dense numeric column or entity table; a checked TypeScript recipe keeps large entity sets in an application store with a `ChangeSet` (ADR-0457, #1660). No conformance ID is added.
+
+v3.30.0 also records that `@thekaveh/vmx-react` ships no modal host; the React guide states when a host queues dialog requests and when it stacks them, and shows a checked stack on `ModalVM.dismissed` (ADR-0458, #1665). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no 3D scene package. A 3D host keeps the state that its renderer can compute again, and its scene view-models hold authored and chosen state (ADR-0459, #1687). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no playback clock type; a tick clock reads the injected scheduler, as a checked TypeScript recipe shows (ADR-0460, #1694). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no node-graph view-model family; nodes, ports, edges and groups are data rows, as a checked TypeScript recipe shows (ADR-0461, #1701). No conformance ID is added.
+
+v3.30.0 also records that the conformance catalog gets no JSON export and no named profiles; tools read the catalog through `tools/conformance_markers.py` (ADR-0462, #1716). No conformance ID is added.
+
+v3.30.0 also records four admission gates for a new flavor, a ranking of Dart, Kotlin and C++, and the maturity stages of a flavor, and declines a sixth flavor for now (ADR-0463, #1726, #414, #1727). No conformance ID is added.
+
+v3.30.0 also states hub disposal in chapter 03 §3.8 and the disposal of an in-flight `AsyncRelayCommand` in chapter 04 §10.6, and maps `DISP-003` and `DISP-002` to them (ADR-0466, #1756). No behavior changes, and no conformance ID is added.
+
+v3.30.0 also clarifies that the `IAsyncCommand` contract of chapter 04 §10.1 is a public type in C#, TypeScript and Swift only; Python and Rust ship the concrete `AsyncRelayCommand` (ADR-0467, #1844). No conformance ID is added.
+
+v3.30.0 also adds one awaitable to `AsyncRelayCommand` that waits until the run in flight has settled, `WhenIdleAsync`, `when_idle` or `whenIdle`, in every flavor (chapter 04 §10.7, ADR-0468, #1617, `CMD-029`, `CMD-030`).

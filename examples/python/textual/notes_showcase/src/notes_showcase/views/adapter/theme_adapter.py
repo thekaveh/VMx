@@ -1,7 +1,7 @@
 """ThemeAdapter — projects :class:`ThemeVM` state onto a Textual :class:`App`.
 
 Pure adapter — no business logic. Subscribes to
-``theme_vm.current_theme.value_changed`` and rewrites the four CSS variables
+``theme_vm.current_theme.values`` and rewrites the four CSS variables
 that ``views/theme.tcss`` consumes (``$bg`` / ``$accent`` / ``$panel`` /
 ``$text-muted``) by registering a Textual :class:`textual.theme.Theme` and
 flipping :attr:`App.theme` to its name.
@@ -70,10 +70,9 @@ def _to_textual_theme(model: ThemeModel) -> Theme:
 def bind_theme(app: App[object], theme_vm: ThemeVM) -> DisposableBase:
     """Bind ``theme_vm.current_theme`` → ``app.theme``.
 
-    Seeds the app with the current model (so the very first render uses the
-    VM-driven palette), then subscribes to
-    ``theme_vm.current_theme.value_changed`` and re-projects on every effective
-    change.
+    Subscribes to ``theme_vm.current_theme.values``. The replayed model seeds the
+    app, so the very first render uses the VM-driven palette, and each later
+    model is projected when it arrives.
 
     Returns the underlying :class:`reactivex.abc.DisposableBase` so the caller
     can ``dispose()`` to unbind.
@@ -88,14 +87,4 @@ def bind_theme(app: App[object], theme_vm: ThemeVM) -> DisposableBase:
         # downstream. Required for the second-and-onward updates.
         app.theme = _THEME_NAME
 
-    # Seed from the VM's current value. If the DerivedProperty has no value
-    # yet (no source emission), skip the seed. Its first value arrives without
-    # a value_changed emission, so a first value emitted after binding is not
-    # applied; the next change after it is applied
-    # (https://github.com/thekaveh/VMx/issues/364).
-    try:
-        _apply(theme_vm.current_theme.value)
-    except RuntimeError:
-        pass
-
-    return theme_vm.current_theme.value_changed.subscribe(on_next=_apply)
+    return theme_vm.current_theme.values.subscribe(on_next=_apply)

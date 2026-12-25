@@ -45,7 +45,7 @@ private final class ExpandableComposite: ComponentVMBase, Expandable, _TreeConta
 
 // MARK: - Tests
 
-final class ExpandCollapseTests: XCTestCase {
+class ExpandCollapseTests: XCTestCase {
 
     /// EXP-001 — fresh ExpandableState defaults to collapsed; canExpand true, canCollapse false.
     func testExp001DefaultsToCollapsed() {

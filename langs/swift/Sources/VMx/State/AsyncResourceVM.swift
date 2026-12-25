@@ -102,8 +102,21 @@ private final class AsyncResourceOperation {
     }
 }
 
+/// A handler of the entries of an `AsyncResourceVM` into Loading through an
+/// intent (phase 7, internal): a keyed driver registers one
+/// (KeyedDriver.swift). The handler object is the token that removes it.
+final class AsyncResourceLoadingHandler {
+    let entered: () -> Void
+
+    init(_ entered: @escaping () -> Void) {
+        self.entered = entered
+    }
+}
+
 public final class AsyncResourceVM<Value>: ComponentVMBase {
-    private let loader: () async throws -> Value
+    /// Called once per load, after its admission: returns the loader that the
+    /// load's task runs. A keyed resource reads its key here (R14.1).
+    private let makeLoader: () -> () async throws -> Value
     private let retention: AsyncResourceRetention
     private let cleanupValue: ((Value) -> Void)?
     private let resourceLock = NSRecursiveLock()
@@ -113,12 +126,15 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     private var operationID: UInt64 = 0
     private var operation: AsyncResourceOperation?
     private var resourceDisposed = false
+    /// The Loading-entry handlers, in registration order; empty unless a
+    /// keyed driver follows the resource. Guarded by `resourceLock`.
+    private var loadingHandlers: [AsyncResourceLoadingHandler] = []
 
     public private(set) var loadCommand: AsyncRelayCommand
     public private(set) var reloadCommand: AsyncRelayCommand
     public private(set) var cancelCommand: RelayCommand
 
-    public init(
+    public convenience init(
         name: String,
         loader: @escaping () async throws -> Value,
         hub: MessageHubProtocol,
@@ -127,7 +143,31 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         retention: AsyncResourceRetention = .discardPrevious,
         cleanupValue: ((Value) -> Void)? = nil
     ) {
-        self.loader = loader
+        self.init(
+            name: name,
+            makeLoader: { loader },
+            hub: hub,
+            dispatcher: dispatcher,
+            hint: hint,
+            retention: retention,
+            cleanupValue: cleanupValue
+        )
+    }
+
+    /// A resource whose `makeLoader` is called once per load, after the load
+    /// was admitted and published, outside every lock; the task of the load
+    /// runs the loader that it returns (R14.1). Otherwise as the public
+    /// initializer.
+    init(
+        name: String,
+        makeLoader: @escaping () -> () async throws -> Value,
+        hub: MessageHubProtocol,
+        dispatcher: Dispatcher,
+        hint: String = "",
+        retention: AsyncResourceRetention = .discardPrevious,
+        cleanupValue: ((Value) -> Void)? = nil
+    ) {
+        self.makeLoader = makeLoader
         self.retention = retention
         self.cleanupValue = cleanupValue
         self.loadCommand = AsyncRelayCommand(
@@ -139,22 +179,29 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         self.cancelCommand = RelayCommand(task: nil, predicate: { false }, triggers: [])
         super.init(name: name, hint: hint, hub: hub, dispatcher: dispatcher)
 
+        // Library commands: their predicates run untracked (R10.10).
         loadCommand = AsyncRelayCommand(
             body: { [weak self] in await self?.load() },
             predicate: { [weak self] in self?.canLoad() ?? false },
             triggers: [],
-            throwOnCancel: false
+            throwOnCancel: false,
+            blockedReason: nil,
+            untrackedPredicate: true
         )
         reloadCommand = AsyncRelayCommand(
             body: { [weak self] in await self?.reload() },
             predicate: { [weak self] in self?.canReload() ?? false },
             triggers: [],
-            throwOnCancel: false
+            throwOnCancel: false,
+            blockedReason: nil,
+            untrackedPredicate: true
         )
         cancelCommand = RelayCommand(
             task: { [weak self] in self?.cancel() },
             predicate: { [weak self] in self?.canCancel() ?? false },
-            triggers: []
+            triggers: [],
+            concurrentDelivery: false,
+            untrackedPredicate: true
         )
     }
 
@@ -187,12 +234,16 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
 
     public override var type: ViewModelType { .component }
 
+    /// A native node: a read inside a frame is tracked (R15.1). Each
+    /// assignment of the state commits it under `resourceLock`, and
+    /// `notifyStateChanged` publishes it.
     public var state: AsyncResourceState<Value> {
-        return resourceLock.withLock {
-            return currentState
-        }
+        _tracked("state", resourceLock.withLock { currentState })
     }
 
+    /// Each intent is one library mutation (R5.7, R15.2). Inside an
+    /// evaluation frame `load`, `reload`, `refresh`, `ensureLoaded`, `cancel`
+    /// and `reset` trap (R16.7).
     public func load() async {
         guard let admitted = admit(.load) else { return }
         await waitForOperation(admitted)
@@ -218,14 +269,17 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     }
 
     public func cancel() {
-        resourceLock.lock()
-        let current = operation
-        resourceLock.unlock()
-        guard let current else { return }
+        ReactiveLibrary.trap("cancel()")
+        ReactiveLibrary.run(.mutation) {
+            resourceLock.lock()
+            let current = operation
+            resourceLock.unlock()
+            guard let current else { return }
 
-        loadCommand.cancel()
-        reloadCommand.cancel()
-        cancelOperation(current.id)
+            loadCommand.cancel()
+            reloadCommand.cancel()
+            cancelOperation(current.id)
+        }
     }
 
     /// Returns a loaded, failed or loading resource to `Idle` and releases its
@@ -234,6 +288,11 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     /// starts an operation or disposes the resource, the reset publishes nothing
     /// further (ADR-0410, ARES-021).
     public func reset() {
+        ReactiveLibrary.trap("reset()")
+        ReactiveLibrary.run(.mutation) { resetNow() }
+    }
+
+    private func resetNow() {
         resourceLock.lock()
         guard !resourceDisposed,
             status != .disposed,
@@ -248,7 +307,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         operation = nil
         let accepted = stableState.value
         stableState = .idle
-        currentState = .idle
+        setStateLocked(.idle)
         resourceLock.unlock()
 
         active?.cancel()
@@ -332,6 +391,23 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     }
 
     private func admit(_ intent: StartIntent) -> AsyncResourceOperation? {
+        ReactiveLibrary.trap("an AsyncResourceVM intent")
+        // R15.2: the intent is one write, settled before its loader starts,
+        // so a loader that completes on another thread starts a write of its
+        // own.
+        guard let admission = ReactiveLibrary.run(.mutation, { admitNow(intent) }) else {
+            return nil
+        }
+        if admission.published { startLoader(admission.operation) }
+        return admission.operation
+    }
+
+    /// Admits `intent` and publishes the Loading state. Returns the
+    /// operation, and whether it was published; an operation that was not is
+    /// finished.
+    private func admitNow(
+        _ intent: StartIntent
+    ) -> (operation: AsyncResourceOperation, published: Bool)? {
         resourceLock.lock()
         // `status` turns Disposed before observers of that publication run,
         // while `_onDispose` sets `resourceDisposed` only afterwards. Checking
@@ -359,7 +435,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
             }
         }
         let previous = retention == .retainPrevious ? stableState.value : nil
-        currentState = .loading(previous: previous)
+        setStateLocked(.loading(previous: previous))
         resourceLock.unlock()
 
         superseded?.cancel()
@@ -367,22 +443,90 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
 
         resourceLock.lock()
         let shouldNotify = isCurrentLocked(admitted)
+        let handlers = shouldNotify ? loadingHandlers : []
         resourceLock.unlock()
         guard shouldNotify else {
             admitted.finish()
-            return admitted
+            return (admitted, false)
         }
-        notifyStateChanged()
+        publishLoading(handlers)
+        return (admitted, true)
+    }
 
+    /// The Loading publication of an admitted intent, then each of
+    /// `handlers`, in one hold of the drain: the entries that observers of
+    /// the publication queue run after the handlers, so a keyed driver that
+    /// runs again sees the key of this load (R14.3). Only this path calls the
+    /// handlers, outside `resourceLock`.
+    private func publishLoading(_ handlers: [AsyncResourceLoadingHandler]) {
+        if handlers.isEmpty {
+            notifyStateChanged()
+            return
+        }
+        ReactiveLibrary.run(.publication) {
+            notifyStateChanged()
+            for handler in handlers { handler.entered() }
+        }
+    }
+
+    // ── Keyed drivers (phase 7, internal) ───────────────────────────────
+
+    /// Registers `entered`, which runs at each entry into Loading through an
+    /// intent, right after its publication (R14.3). Returns the token that
+    /// `removeLoadingHandler(_:)` takes.
+    func addLoadingHandler(_ entered: @escaping () -> Void) -> AsyncResourceLoadingHandler {
+        let handler = AsyncResourceLoadingHandler(entered)
+        resourceLock.withLock { loadingHandlers.append(handler) }
+        return handler
+    }
+
+    /// Removes a handler that `addLoadingHandler(_:)` registered. Idempotent.
+    func removeLoadingHandler(_ handler: AsyncResourceLoadingHandler) {
+        // The removed handler is released after the lock.
+        _ = resourceLock.withLock { () -> AsyncResourceLoadingHandler? in
+            guard let position = loadingHandlers.firstIndex(where: { $0 === handler }) else {
+                return nil
+            }
+            return loadingHandlers.remove(at: position)
+        }
+    }
+
+    /// The Loading-entry handlers registered now, for tests.
+    var _loadingHandlerCount: Int {
+        resourceLock.withLock { loadingHandlers.count }
+    }
+
+    /// The start of a keyed driver's load (R14.4 rule 5): `load()` from Idle
+    /// and `reload()` otherwise. The intent is admitted now, as
+    /// `AsyncRelayCommand.execute()` admits, and not awaited; its loader runs
+    /// in the task that the admission starts.
+    func startForDriver() {
+        let idle = resourceLock.withLock { currentState.status == .idle }
+        _ = admit(idle ? .load : .reload)
+    }
+
+    /// For tests: the wait for the operation in flight now, or `nil` when
+    /// none is. It returns once that operation finished: its outcome was
+    /// published, or it was cancelled or superseded. A driver's load has no
+    /// caller that awaits it.
+    func _operationInFlight() -> (@Sendable () async -> Void)? {
+        guard let current = resourceLock.withLock({ operation }) else { return nil }
+        let box = UncheckedSendableBox(current)
+        return { await box.value.wait() }
+    }
+
+    /// Starts the loader of `admitted`, unless the operation is no longer
+    /// current.
+    private func startLoader(_ admitted: AsyncResourceOperation) {
         resourceLock.lock()
         let shouldStart = isCurrentLocked(admitted)
         resourceLock.unlock()
         guard shouldStart else {
             admitted.finish()
-            return admitted
+            return
         }
 
-        let loader = self.loader
+        let loader = makeLoader()
         let cleanupLate = self.cleanupValue
         let owner = UncheckedSendableWeakBox(self)
         let context = UncheckedSendableBox((admitted, loader, cleanupLate))
@@ -403,7 +547,6 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
             admitted.finish()
         }
         admitted.install(task)
-        return admitted
     }
 
     private func waitForOperation(_ admitted: AsyncResourceOperation) async {
@@ -417,18 +560,20 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     }
 
     private func cancelOperation(_ id: UInt64) {
-        resourceLock.lock()
-        guard let active = operation, active.id == id else {
+        ReactiveLibrary.run(.mutation) {
+            resourceLock.lock()
+            guard let active = operation, active.id == id else {
+                resourceLock.unlock()
+                return
+            }
+            operationID &+= 1
+            operation = nil
+            setStateLocked(stableState.publicState)
             resourceLock.unlock()
-            return
-        }
-        operationID &+= 1
-        operation = nil
-        currentState = stableState.publicState
-        resourceLock.unlock()
 
-        active.cancel()
-        notifyStateChanged()
+            active.cancel()
+            notifyStateChanged()
+        }
     }
 
     private func completeCancellation(operation admitted: AsyncResourceOperation) {
@@ -436,6 +581,10 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     }
 
     private func completeSuccess(_ value: Value, operation admitted: AsyncResourceOperation) {
+        ReactiveLibrary.run(.mutation) { commitSuccess(value, operation: admitted) }
+    }
+
+    private func commitSuccess(_ value: Value, operation admitted: AsyncResourceOperation) {
         resourceLock.lock()
         guard isCurrentLocked(admitted) else {
             resourceLock.unlock()
@@ -445,7 +594,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         let replaced = stableState.value
         operation = nil
         stableState = .ready(value)
-        currentState = .ready(value)
+        setStateLocked(.ready(value))
         let committedID = operationID
         resourceLock.unlock()
 
@@ -460,27 +609,40 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     }
 
     private func completeFailure(_ error: any Error, operation admitted: AsyncResourceOperation) {
-        resourceLock.lock()
-        guard isCurrentLocked(admitted) else {
+        ReactiveLibrary.run(.mutation) {
+            resourceLock.lock()
+            guard isCurrentLocked(admitted) else {
+                resourceLock.unlock()
+                return
+            }
+            let previous = stableState.value
+            operation = nil
+            stableState = .error(previous: previous, cause: error)
+            setStateLocked(.error(previous: previous, cause: error))
             resourceLock.unlock()
-            return
+            notifyStateChanged()
         }
-        let previous = stableState.value
-        operation = nil
-        stableState = .error(previous: previous, cause: error)
-        currentState = .error(previous: previous, cause: error)
-        resourceLock.unlock()
-        notifyStateChanged()
     }
 
     private func cleanup(_ value: Value) {
         cleanupValue?(value)
     }
 
+    /// Assigns the state and commits the native `state` node, as part of the
+    /// intent's one write (R15.2). Call under `resourceLock`.
+    private func setStateLocked(_ state: AsyncResourceState<Value>) {
+        currentState = state
+        _commitNative(["state"])
+    }
+
+    /// The state publication, whose three command raises are part of it
+    /// (R15.2). Its helper call makes the producer flush (R9.8).
     private func notifyStateChanged() {
-        _notifyPropertyChanged("state")
-        loadCommand.raiseCanExecuteChanged()
-        reloadCommand.raiseCanExecuteChanged()
-        cancelCommand.raiseCanExecuteChanged()
+        _libraryPublication(flushing: false) {
+            _notifyPropertyChanged("state")
+            loadCommand.raiseCanExecuteChanged()
+            reloadCommand.raiseCanExecuteChanged()
+            cancelCommand.raiseCanExecuteChanged()
+        }
     }
 }

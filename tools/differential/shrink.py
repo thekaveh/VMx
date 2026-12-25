@@ -6,6 +6,15 @@ from collections.abc import Callable
 from typing import Any
 
 
+def shrunk_id(trace_id: str) -> str:
+    """Return the id of a shrunk trace: ``shrunk-<id>``, unchanged when already shrunk.
+
+    A generated id is ``<domain>-<seed>-<n>``, so a shrunk id never names a
+    generated trace that the pilot replays in the same batch.
+    """
+    return trace_id if trace_id.startswith("shrunk-") else f"shrunk-{trace_id}"
+
+
 def shrink(trace: dict[str, Any], still_fails: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
     """Remove chunks of steps (halves, quarters, down to single steps) while the failure remains."""
     steps = list(trace["steps"])
@@ -23,4 +32,4 @@ def shrink(trace: dict[str, Any], still_fails: Callable[[dict[str, Any]], bool])
                 else:
                     i += size
             size //= 2
-    return {**trace, "steps": steps}
+    return {**trace, "id": shrunk_id(trace["id"]), "steps": steps}

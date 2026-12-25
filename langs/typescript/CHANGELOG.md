@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `childrenOf(node)` yields the children that `walk`, `find` and `walkExpanded` visit below one node, in walk order. The walks read children only through it, so a custom tree view or parent map needs no copy of the child rule (spec/13 §2.1, ADR-0464, #1653, `UTIL-007`).
+
+- `DerivedProperty` gains `values`, a stream that replays the current value to each new subscriber and then delivers each later value, the first one included. Each value arrives after its `valueChanged` emission, in the order in which the property stored it, also when a subscriber changes a source during a delivery. The stream completes on `dispose()`, and a later subscriber receives completion only (spec/15 §4.3, ADR-0450, #364). `DPROP-018` to `DPROP-020` conformance tests cover it.
+
+- `TokenPagedComposition.restore(items, nextToken)` installs saved items and their token without a fetch, and `reset()` returns to the never-loaded state. Both supersede a load or refresh in flight and publish the steps of a replacing refresh, and neither changes a disposed pager. With `cleanupItem`, the pager owns the restored items (spec/21 §6.2, ADR-0454, `COL-099`..`COL-101`, #1624).
+
 Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
 
 Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
@@ -99,6 +105,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 - `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
 
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
+
+- `HIER-053` and `ARES-022` conformance tests: a `HierarchicalVM` node and an `AsyncResourceVM` report `ViewModelType.Component` (ADR-0465, #1654). No source change: TypeScript already reported it.
 
 - `ARES-021` conformance test: a `reset()` whose cleanup callback starts a load publishes one `state` change, the load's own (ADR-0410, #2747). No source change: TypeScript already published only while the reset was the latest change.
 
@@ -287,6 +295,14 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - `asyncResourceValueOr(state, fallback)` returns the carried value or the fallback (spec/23 §2, ADR-0362, `ARES-020`, #378).
 
+- `ChoiceState<T>` holds one value among a fixed list, for a segmented control or a group of option cards. `select(value)` changes `current` and emits it on `currentChanged`, `selectCommand` selects its parameter, and `options` gives one `ChoiceOption<T>` for each value, with its label, its state and its place beside the current value. An `enabled` function can block values. The helper publishes nothing on a hub; its owner forwards `currentChanged`. `CHOICE-001` to `CHOICE-005` cover it (spec/14 §5, ADR-0449, #2181).
+
+- `reconcile(collection, items, { itemKey, childKey, create, update })` makes the children of a `CompositeVM` or a `GroupVM` equal a snapshot of items, matched by key: it removes the children without an item, moves and updates the known ones, and creates the new ones. One batch covers all changes, so the collection publishes one `reset`, or nothing when its members and their order stay. A kept child keeps its instance and `current`. Each removed child is destructed when it is Constructed, and then disposed, after the `reset`. Duplicate keys, a disposed collection and a nested reconcile are refused before any change. `COMP-067` to `COMP-069` cover it (spec/06 §4.5, ADR-0451, #578).
+
+- `KeyedCompositeVM<K, VM>` is a composite that opens one child per key: a tab, a mode or a selected kind. `open(key, create)` selects the child of a key, or creates, adds, constructs and selects a new one. With the default `KeyedRetention.DisposeInactive`, the previous child is then removed, destructed when it is Constructed, and disposed; `RetainAll` keeps it. A failed create or construct keeps the previous child. `get(key)` and `activeKey` read the keys, and `close(key)` ends a child. A child that leaves in another way loses its key and is not disposed. A reconstruct selects the active key again. `KEYED-001` to `KEYED-005` cover it (spec/06 §10, ADR-0452, #618).
+
+- `AsyncRelayCommand.whenIdle()` waits until the run in flight has settled: its body has ended, `isExecuting` is false and the completion `canExecuteChanged` was sent. It replaces a poll of `isExecuting` before a restart or a disposal: call `cancel()`, await `whenIdle()`, then `dispose()`. The promise never rejects, and it is already resolved on an idle or disposed idle command. The member is on the class only, not on `IAsyncCommand` (spec 04 §10.7, ADR-0468, `CMD-029`, `CMD-030`, #1617).
+
 ### Changed
 
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
@@ -417,6 +433,9 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - Every exported class has a doc comment, so editors show a description on hover (#1683).
 
+- Document that an empty `FileFilter` extension list means no restriction
+  (ADR-0444).
+
 ### Deprecated
 
 - The owning-parent members of `CompositeVMBase` (`owner`, `ownerParent`,
@@ -441,6 +460,7 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
   removes. The option types `ComponentVMOfInit`, `CompositeVMInit`,
   `CompositeVMOfInit`, `GroupVMInit` and `AggregateVMInit` are exported (#2559).
 - The tree walks' `components()` route for view-models that are not VMx aggregates: `walk`, `walkExpanded` and `find` still read a `components()` function from a view-model that has no `[Symbol.iterator]`. Use `[Symbol.iterator]` to list a view-model's children; `@thekaveh/vmx` 4.0 removes the route (ADR-0009 §2.47, ADR-0402, #1612, #2788).
+- `FilteredCursorPolicy.PreserveIfVisible` is deprecated: it behaves exactly like `Clear`, so use `Clear`. `COMP-033` now covers all three policies (ADR-0443, #1764).
 
 ### Fixed
 
@@ -1071,6 +1091,8 @@ A fixed aggregate slot refuses a view-model that another view-model registered w
 
 - A `CompositeVM` or `GroupVM` batch `Reset` that waited for a membership transaction, and whose publication failed after the operation that ended the transaction failed, is now reported through rxjs `config.onUnhandledError`. The operation's own error is still the one thrown. Before, the publication failure, such as a hub `send` that throws, was dropped (spec 06 §4.1, spec 07 §5, ADR-0408, `COMP-066`, `GRP-019`, #2592).
 
+- `attachMany` rejects a repeated incoming instance once when a key selector fails while the existing tree is indexed. Before, each copy of the instance got a `SelectorFailed` rejection; the classify phase already rejected it once (`HIER-029`, ADR-0281 rule 2, #2983).
+
 ### Documentation
 
 - The Vue recipe's `useVm` notifies watchers once per hub message. Before, a
@@ -1079,6 +1101,7 @@ A fixed aggregate slot refuses a view-model that another view-model registered w
   `reactive()` or `data()` works. It requires `setup()` or an effect scope,
   releases its subscription when that scope stops, and subscribes just before
   the first render, so a server render leaves no subscription (#651).
+- The ModalVM page shows an N-way choice recipe (#619).
 
 ### Internal
 

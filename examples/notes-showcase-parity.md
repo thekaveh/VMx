@@ -91,7 +91,7 @@ integration to cover the feature. The values are:
 | --- | ----------------------------------------------------- | ------------- | ---------------- | ------------------ | --------------- |
 | 1   | `HierarchicalVM` (ch. 18) — notebooks tree[^hier]     | Emulated      | Library          | Library            | Emulated        |
 | 2   | `CompositeVM.Current` selection (ch. 6) — notes selection[^current] | Library       | Library          | Library            | Library         |
-| 3   | `ComponentVM<M>` modeled (ch. 5) — `NoteVM`/`NotebookVM`[^modeled] | Emulated   | Library          | Emulated           | Emulated        |
+| 3   | `ComponentVM<M>` modeled (ch. 5) — `NoteVM`/`NotebookVM`[^modeled] | Emulated   | Library          | Library            | Emulated        |
 | 4   | `FormVM` snapshot/revert/validation (ch. 20) — note editor with title errors | Library | Library | Library | Library |
 | 5   | `DerivedProperty` (ch. 15) — status bar, capability actions | Library | Library          | Library            | Library         |
 | 6   | `RelayCommand` + `AsyncRelayCommand` reactive `canExecute` (ch. 4) — persistence-backed actions[^commands] | Library | Library | Library | Library |
@@ -170,13 +170,18 @@ with their search term. Thus it owns no lifecycle-bearing search results.
     of this row to a live UI dispatcher. C# uses `AvaloniaDispatcher` on
     Avalonia's global UI thread, and Swift uses `DefaultDispatcher`.
 
-    The React and Textual flagships ship a purpose-built adapter:
-    `ReactDispatcher` (asap microtask) and `TextualDispatcher` (asyncio). The
-    `views/adapter/` unit tests exercise these adapters. But the composition
-    roots build the VM tree on the synchronous immediate dispatcher. Thus
-    `constructAsync()` completes before the first paint, and no
-    render-before-construct flicker occurs. To marshal foreground work onto the
-    framework loop, wire the shipped adapter.
+    The React flagship builds its tree on `RxDispatcher.default()`, the
+    TypeScript default of spec 11 §2. Its foreground runs inline on the
+    browser's single JavaScript thread, so React needs no marshalling adapter.
+    `main.tsx` awaits `constructAsync()` before the first paint, so no
+    render-before-construct flicker occurs.
+
+    The Textual flagship ships a purpose-built adapter, `TextualDispatcher`
+    (asyncio), which its `views/adapter/` unit tests exercise. But its
+    composition root builds the VM tree on the synchronous immediate
+    dispatcher. Thus `constructAsync()` completes before the first paint, and
+    no render-before-construct flicker occurs. To marshal foreground work onto
+    the Textual loop, wire the shipped adapter.
 
 ### 2.2. Locale scope
 
@@ -261,7 +266,7 @@ Python and TypeScript view tests also run each theme control.
   (ADR-0034). It lets `WorkspaceVM` compose its six heterogeneous children
   without a synthetic chrome wrapper.
 - **Swift / SwiftUI binding bridge.** The Swift flagship uses a Combine→SwiftUI
-  bridge: `BindableVM`, `BindableCollection`, `BindableCommand`,
+  bridge: `BindableVM`, `BindableCommand`,
   `BindableDerived`, and `ThemeAdapter`. The bridge is not part of the library
   (ADR-0036 "no new core types"). It is contained in the `NotesShowcase` app
   target. Views use `@StateObject`/`@ObservedObject` and live VM getters. The
@@ -269,13 +274,12 @@ Python and TypeScript view tests also run each theme control.
   requirements and the foreground-execution rules.
 
 [^modeled]: The C# and Swift `NoteVM` and `NotebookVM` extend `ComponentVMBase`
-    and hold their own model field. The TypeScript `NoteVM` does the same. The
-    TypeScript `NotebookVM` extends `HierarchicalVM` and keeps a private copy of
-    its model. These classes therefore emulate the modeled-leaf contract. C#
+    and hold their own model field, so they emulate the modeled-leaf contract. C#
     `ComponentVM<M>` is sealed. The C# library also ships the public abstract
-    `ComponentVMBaseOfM<M>`, which these classes do not extend. Python's `NoteVM`
-    extends `ComponentVMOf[M]`, and Python's `NotebookVM` reads the model of its
-    `HierarchicalVM` base.
+    `ComponentVMBaseOfM<M>`, which these classes do not extend. The Python
+    `NoteVM` extends `ComponentVMOf[M]`, and the TypeScript `NoteVM` extends
+    `ComponentVMOf<NoteModel>`. In both flavors, the `NotebookVM` reads the model
+    of its `HierarchicalVM` base.
 
 [^hier]: The Python Textual and TypeScript React examples build their notebooks
     tree from `HierarchicalVM` nodes under a hidden root. A `TreeSelection`

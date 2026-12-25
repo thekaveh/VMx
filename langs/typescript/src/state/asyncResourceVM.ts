@@ -6,6 +6,10 @@ import { ComponentVMBase } from "../components/componentVMBase.js";
 import { disposeBestEffort } from "../components/disposal.js";
 import { ViewModelType } from "../components/types.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
+import { markLibraryClass } from "../reactive/library.js";
+import { nativeTracking } from "../reactive/nativeSwitch.js";
+
+const STATE: readonly string[] = ["state"];
 
 export enum AsyncResourceStatus {
   Idle = "Idle",
@@ -93,6 +97,9 @@ function valueOf<T>(state: StableAsyncResourceState<T>): OptionalValue<T> {
   return ABSENT_VALUE;
 }
 
+/** Set once the first instance has marked this library class for registered reactive state (R3.3). */
+let libraryClassMarked = false;
+
 /**
  * AsyncResourceVM — one cancellable asynchronously acquired presentation value.
  *
@@ -120,6 +127,7 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
       hub: options.hub,
       dispatcher: options.dispatcher,
     });
+    libraryClassMarked ||= markLibraryClass(Self.prototype);
     this.#loader = options.loader;
     this.#retention = options.retention ?? AsyncResourceRetention.DiscardPrevious;
     this.#cleanupValue = options.cleanupValue ?? null;
@@ -154,17 +162,35 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
   }
 
   get state(): AsyncResourceState<T> {
+    // A native node of registered reactive state (R15.1).
+    nativeTracking?.track(this, "state");
     return this.#state;
   }
 
-  async load(signal?: AbortSignal): Promise<void> {
-    if (!this.#canLoad()) return;
-    await this.#start(signal);
+  // Each intent is one library mutation while native tracking is on (R5.7, R15.2): inside an evaluation frame it
+  // throws before it changes anything, and its synchronous part is one write. The asynchronous bodies are static and
+  // take the receiver, so a call without one still rejects instead of throwing.
+
+  load(signal?: AbortSignal): Promise<void> {
+    const native = nativeTracking;
+    if (native === null) return Self.#load(this, signal);
+    return native.run("load()", "mutation", () => Self.#load(this, signal));
   }
 
-  async reload(signal?: AbortSignal): Promise<void> {
-    if (!this.#canReload()) return;
-    await this.#start(signal);
+  static async #load<V>(vm: AsyncResourceVM<V>, signal?: AbortSignal): Promise<void> {
+    if (!vm.#canLoad()) return;
+    await vm.#start(signal);
+  }
+
+  reload(signal?: AbortSignal): Promise<void> {
+    const native = nativeTracking;
+    if (native === null) return Self.#reload(this, signal);
+    return native.run("reload()", "mutation", () => Self.#reload(this, signal));
+  }
+
+  static async #reload<V>(vm: AsyncResourceVM<V>, signal?: AbortSignal): Promise<void> {
+    if (!vm.#canReload()) return;
+    await vm.#start(signal);
   }
 
   /**
@@ -173,9 +199,15 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
    * disposed VM is a silent no-op. Admission reads the status once, before
    * the first await.
    */
-  async refresh(signal?: AbortSignal): Promise<void> {
-    if (this.#isInert()) return;
-    await this.#start(signal);
+  refresh(signal?: AbortSignal): Promise<void> {
+    const native = nativeTracking;
+    if (native === null) return Self.#refresh(this, signal);
+    return native.run("refresh()", "mutation", () => Self.#refresh(this, signal));
+  }
+
+  static async #refresh<V>(vm: AsyncResourceVM<V>, signal?: AbortSignal): Promise<void> {
+    if (vm.#isInert()) return;
+    await vm.#start(signal);
   }
 
   /**
@@ -183,12 +215,26 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
    * Ready. It never waits for a running operation (chapter 23 §4, ARES-015).
    * A disposed VM is a silent no-op.
    */
-  async ensureLoaded(signal?: AbortSignal): Promise<void> {
-    if (!this.#canEnsureLoaded()) return;
-    await this.#start(signal);
+  ensureLoaded(signal?: AbortSignal): Promise<void> {
+    const native = nativeTracking;
+    if (native === null) return Self.#ensureLoaded(this, signal);
+    return native.run("ensureLoaded()", "mutation", () => Self.#ensureLoaded(this, signal));
+  }
+
+  static async #ensureLoaded<V>(vm: AsyncResourceVM<V>, signal?: AbortSignal): Promise<void> {
+    if (!vm.#canEnsureLoaded()) return;
+    await vm.#start(signal);
   }
 
   cancel(): void {
+    const native = nativeTracking;
+    if (native === null) this.#cancel();
+    else native.run("cancel()", "mutation", () => {
+      this.#cancel();
+    });
+  }
+
+  #cancel(): void {
     if (!this.#canCancel()) return;
     const controller = this.#controller;
     this.loadCommand.cancel();
@@ -203,6 +249,14 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
    * cancel(), it does not throw.
    */
   reset(): void {
+    const native = nativeTracking;
+    if (native === null) this.#reset();
+    else native.run("reset()", "mutation", () => {
+      this.#reset();
+    });
+  }
+
+  #reset(): void {
     if (this.#isInert() || this.#state.status === AsyncResourceStatus.Idle) return;
 
     this.#operationId += 1;
@@ -213,6 +267,8 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
     const idle = idleState<T>();
     this.#stableState = idle;
     this.#state = idle;
+    // R15.2: committed where it is stored, before the abort listeners and the cleanup run.
+    nativeTracking?.commitSent(this, STATE);
 
     controller?.abort();
     this.loadCommand.cancel();
@@ -331,6 +387,7 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
           this.#operationId += 1;
           this.#controller = null;
           this.#state = baseline;
+          nativeTracking?.commitSent(this, STATE);
           controller.signal.removeEventListener("abort", finishCancellation);
           unlinkExternal();
           controller.abort();
@@ -445,6 +502,16 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
   }
 
   #notifyStateChanged(): void {
+    const native = nativeTracking;
+    if (native === null) this.#publishState();
+    // R15.2: the state publication and the three raises are one write, also when a load completes.
+    else native.run(null, "mutation", () => {
+      this.#publishState();
+    });
+  }
+
+  /** The helper commits the `state` node before it delivers (R15.2); the command raises follow. */
+  #publishState(): void {
     disposeBestEffort([
       () => this._notifyPropertyChanged("state"),
       () => this.loadCommand.raiseCanExecuteChanged(),
@@ -461,3 +528,6 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
     }
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof AsyncResourceVM = AsyncResourceVM;

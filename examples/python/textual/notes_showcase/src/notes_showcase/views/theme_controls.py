@@ -19,7 +19,7 @@ from textual.containers import Horizontal
 from textual.widgets import Button
 
 from notes_showcase.viewmodels.theme_vm import ThemeVM
-from notes_showcase.views.adapter import bind_command
+from notes_showcase.views.adapter import BindingOwner, bind_command
 
 # ADR-0201 §2.4: the font-size buttons step the factor by 0.1.
 _FONT_SCALE_STEPS: dict[str, float] = {
@@ -56,13 +56,12 @@ def _wire_bindings(view: ThemeControlsView) -> CompositeDisposable:
     return bindings
 
 
-class ThemeControlsView(Horizontal):
+class ThemeControlsView(BindingOwner, Horizontal):
     """One-row strip: preset buttons, high contrast, and font size."""
 
     def __init__(self, vm: ThemeVM) -> None:
         super().__init__(id="theme_controls")
         self._vm = vm
-        self._disposables: CompositeDisposable = CompositeDisposable()
 
     def compose(self) -> ComposeResult:
         for preset in self._vm.presets:
@@ -72,10 +71,7 @@ class ThemeControlsView(Horizontal):
         yield Button("A+", id="theme_font_larger", tooltip="Increase font size", compact=True)
 
     def on_mount(self) -> None:
-        self._disposables = _wire_bindings(self)
-
-    def on_unmount(self) -> None:
-        self._disposables.dispose()
+        self.hold(_wire_bindings(self))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         _step_font_scale(self._vm, event.button.id)

@@ -15,7 +15,7 @@ another thread is queued on the App thread by :class:`AppThreadHandoff` (issues
 :func:`bind_derived_property` and :func:`on_derived_change` are the companion
 bridges for :class:`DerivedProperty` values (Phase 5.b binding gap #3).
 ``DerivedProperty`` does **not** publish ``PropertyChangedMessage`` on its owner's
-hub. It exposes its own ``value_changed`` observable, which they subscribe to. The
+hub. It exposes its own ``values`` observable, which they subscribe to. The
 status-bar reads and ``NoteFormVM.is_dirty`` / ``is_valid`` are such values. These
 bridges assign on the thread that emits the value. The App-thread rule of #1669 does
 not cover them.
@@ -273,27 +273,18 @@ def bind_derived_property(
 ) -> DisposableBase:
     """One-way bind a :class:`DerivedProperty` → ``widget.<attr>``.
 
-    ``DerivedProperty`` lives outside the hub message graph: it owns its own
-    ``value_changed`` :class:`reactivex.Observable` and never publishes
-    ``PropertyChangedMessage``. This bridge subscribes there directly.
+    ``DerivedProperty`` lives outside the hub message graph: it never publishes
+    ``PropertyChangedMessage``. This bridge subscribes to its ``values`` stream,
+    which replays the current value and then delivers each later value.
 
-    Seeds ``widget.attr`` from ``derived.value`` (when the derived has emitted
-    at least once — otherwise leaves the widget attribute untouched, mirroring
-    the spec ch. 15 "no value yet" semantics).
+    While the property has no value (spec ch. 15 §2.1), the widget attribute
+    keeps its own value. The first value is shown when it arrives.
     """
-    try:
-        _assign(widget, attr, derived.value)
-    except RuntimeError:
-        # Derived has no first value yet. Its first value arrives without a
-        # value_changed emission, so a first value emitted after binding is not
-        # shown; the widget shows the next change after it
-        # (https://github.com/thekaveh/VMx/issues/364).
-        pass
 
     def _on_next(value: object) -> None:
         _assign(widget, attr, value)
 
-    return derived.value_changed.subscribe(on_next=_on_next)
+    return derived.values.subscribe(on_next=_on_next)
 
 
 def on_derived_change(
@@ -307,14 +298,8 @@ def on_derived_change(
     The widget delegates here rather than touching the hub directly so the
     Phase 6 "no hub subscriptions in widgets" grep stays green.
 
-    Fires once eagerly with the current ``derived.value`` (if seeded) so the
-    caller does not need a separate ``callback(derived.value)`` after binding.
+    The ``values`` stream replays the current value, so the callback runs once
+    during this call when the property has a value, and otherwise when its first
+    value arrives.
     """
-    try:
-        callback(derived.value)
-    except RuntimeError:
-        # No first value yet; a first value emitted after binding is not
-        # delivered (https://github.com/thekaveh/VMx/issues/364).
-        pass
-
-    return derived.value_changed.subscribe(on_next=callback)
+    return derived.values.subscribe(on_next=callback)

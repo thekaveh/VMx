@@ -7,6 +7,9 @@ are checked into the Python getting-started guide and the messages services page
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
+
+import pytest
 
 from vmx import (
     NULL_DISPATCHER,
@@ -56,6 +59,14 @@ def test_disposed_subscription_receives_nothing() -> None:
     hub.send(NavigateRequest(None, "toolbar", "/a"))
 
     assert received == []
+
+
+def test_rejects_a_subscripted_generic_at_the_call() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    bad: Any = PropertyChangedMessage[Any]
+
+    with pytest.raises(TypeError, match="needs a class"):
+        messages_of(hub, bad)
 
 
 def test_host_handler_is_typed_with_the_message_class() -> None:

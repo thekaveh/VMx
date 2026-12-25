@@ -157,10 +157,10 @@ The contract is **lossless deferral**, not message coalescing:
    delivered by the current iterative drain after the in-flight message has
    reached its current subscribers. Delivery MUST NOT recurse on the call
    stack.
-1. Disposing the hub during a transaction completes the stream and drops the
-   undelivered queue. Subsequent sends remain no-ops. A `Batch` on a disposed
-   hub, or on a hub whose disposal is requested, runs its body. The body holds
-   no scope that another call waits for (ADR-0184).
+1. Disposing the hub during a transaction drops the undelivered queue; §3.8
+   states the rest of hub disposal. A `Batch` on a disposed hub, or on a hub
+   whose disposal is requested, runs its body. The body holds no scope that
+   another call waits for (ADR-0184).
 
 Outside a transaction, an ordinary top-level `Send` remains hot and
 synchronous: it drains its message (and any finite re-entrant descendants)
@@ -221,7 +221,7 @@ A subscriber can fail: it throws, raises or panics while it handles a delivery.
 These rules apply to the hub and to the library channels below (ADR-0191):
 
 - the hub `Messages` stream and the §7.1 and §7.2 helpers;
-- `DerivedProperty.ValueChanged` (chapter 15 §4.1);
+- `DerivedProperty.ValueChanged` and `DerivedProperty.Values` (chapter 15 §4.1, §4.3);
 - `SearchableState.Filtered` and its recompute (chapter 06 §8.2);
 - `ExpandableState.IsExpandedChanged` (chapter 05 §8);
 - command `CanExecuteChanged` and the trigger subscriptions (chapter 04 §4);
@@ -239,6 +239,7 @@ These rules apply to the hub and to the library channels below (ADR-0191):
 - `TreeSelection.CurrentChanged` (chapter 18 §10.3, ADR-0277).
 - `ChangeSet.Pending` (chapter 21 §10.3, ADR-0398).
 - `SelectionSet.Changed` (chapter 21 §11.2, ADR-0398).
+- `ChoiceState.CurrentChanged` (chapter 14 §5.2, ADR-0449).
 
 Only these deliveries are *call-fed*:
 
@@ -250,15 +251,17 @@ Only these deliveries are *call-fed*:
 - a `NotificationHub` `Post`, `Resolve` or `Dispose` call (chapter 16 §2.3);
 - a `ChangeSet` mark or disposal, and a `SelectionSet` operation or disposal
   (chapter 21 §10.3, §11.2, ADR-0398);
-- a token-paging load or refresh, with all of its notification steps (chapter
-  21 §6.2).
+- a token-paging load, refresh, `Restore` or `Reset`, with all of its notification
+  steps (chapter 21 §6.2).
 
-`ExpandableState` disposal follows its own rule (chapter 05 §8.1).
+`ExpandableState` and `ChoiceState` disposal follow their own rules (chapter 05
+§8.1, chapter 14 §5.5).
 
 Every other delivery is *stream-fed*. This includes a hub `Send`, a source or
 trigger emission, a debounce timer, a `SearchableState` term change, a
-`search()` call (chapter 06 §8.2), and an `ExpandableState` verb call (`Expand`,
-`Collapse`, `ToggleExpansion`; chapter 05 §8.1).
+`search()` call (chapter 06 §8.2), an `ExpandableState` verb call (`Expand`,
+`Collapse`, `ToggleExpansion`; chapter 05 §8.1), and a `ChoiceState` `Select`
+call (chapter 14 §5.2).
 
 The notifications that a run raises for itself when it starts are stream-fed too:
 the `AsyncRelayCommand` execution-start `CanExecuteChanged` (chapter 04 §10.2), the
@@ -354,6 +357,31 @@ gains a required member.
    `subscribeValue` (Rust `subscribe_value`). They keep their message-type and
    property-name filters. `Messages` and its order are unchanged.
 
+### 3.8 Hub disposal
+
+The concrete hub owns disposal: `MessageHub.Dispose()` in C#, `dispose()` in
+Python, TypeScript and Swift, and `MessageHub::dispose()` in Rust. The
+`IMessageHub` contract has no disposal member.
+
+1. Disposal completes the `Messages` stream once, and each keyed subscriber of
+   §3.7 completes with it. When several callers race to dispose the hub, exactly
+   one performs the terminal work; every later disposal has no effect. In Rust,
+   `subscribe` and `subscribe_sender` take no completion callback, and
+   `subscribe_with_completion` runs its callback once.
+1. Disposal drops the messages that are still queued. When a subscriber disposes
+   the hub during a delivery, C#, Python, Swift and Rust deliver the current
+   message to its remaining subscribers and then complete the stream. TypeScript
+   completes the stream at once, so a subscriber that has not received the
+   current message does not receive it (ADR-0009 §2.51).
+1. After disposal, `Send` is a no-op: no subscriber receives the message.
+1. A subscription made after disposal receives completion only (chapter 01 §4,
+   ADR-0310).
+1. A `Batch` on a disposed hub runs its body, and the body's sends are no-ops
+   (§3.3 rule 6, ADR-0184).
+
+A disposal during a transaction, a drain or a borrowed scope also follows §3.3
+rule 6 and §4.2.
+
 ## 4. Threading
 
 `Send` runs on the calling thread. Subscribers wishing to observe on a specific
@@ -409,6 +437,7 @@ column instead of blocking.
 | A Rust `DerivedProperty::recompute` waits for another thread's recompute gate           | The thread that holds the gate               | The call runs its transform at once, without the gate. Its result is discarded if another commit lands after its snapshot (ADR-0209)                                                                             |
 | A Rust serviced collection mutation waits for another thread's delivery                 | The thread that delivers the changes         | The mutation commits and queues its change for that thread, which delivers it in commit order (chapter 21 §2.13, ADR-0260). A panic that escapes the drain can leave the change unnotified.                      |
 | A Rust `TokenPagedComposition` load or refresh waits for another commit                 | The thread that holds the commit             | The commit is discarded: nothing is stored or published, and the call returns (chapter 21 §6, ADR-0260)                                                                                                          |
+| A Rust `TokenPagedComposition` `restore` or `reset` waits for another commit            | The thread that holds the commit             | The call commits and publishes at once, beside the other commit, and a `dispose()` waits for both (chapter 21 §6.2, ADR-0454)                                                                                    |
 | A Rust `TokenPagedComposition` `dispose()` waits for another commit or disposal         | The thread that holds the commit             | The call records the dispose request and returns, and the commit ends the pager and publishes nothing further (ADR-0260)                                                                                         |
 | A Rust `TokenPagedComposition` `load_next()` or `refresh()` joins its worker            | The worker that the join's edge names        | The call returns without joining. The worker runs on, and its commit follows the row above (ADR-0260)                                                                                                            |
 | A Rust `HierarchicalVm` children materialization waits for another thread               | The thread that runs the children factory    | `try_children` returns the structural overlap error, and `children` panics with it (ADR-0260)                                                                                                                    |
@@ -773,8 +802,8 @@ See ADR-0347.
 ## 8. Conformance
 
 Chapter 12 §4 holds the `HUB` IDs, §5 the `PROP` and `SUBV` IDs, §11 the `FWD` IDs,
-and §16 the `NULL` IDs. The table maps each ID to the rules of this chapter, and
-chapter 12 states the behavior of each ID.
+§16 the `NULL` IDs, and §30 the `DISP` IDs. The table maps each ID to the rules of
+this chapter, and chapter 12 states the behavior of each ID.
 
 | IDs                             | Rules                                         |
 | ------------------------------- | --------------------------------------------- |
@@ -792,3 +821,4 @@ chapter 12 states the behavior of each ID.
 | `FWD-007`                       | §7.1, §7.2 sender rule and §7.4 (ADR-0233)    |
 | `NULL-001`                      | §6 `NullMessageHub`                           |
 | `NULL-003`                      | §6 and chapter 11 §5 paired null variants     |
+| `DISP-003`                      | §3.8 hub disposal (ADR-0084)                  |

@@ -7,12 +7,12 @@ import Combine
 //   `ExpansionTogglable`, `Reconstructable`.
 //
 // Implemented as a direct `ComponentVMBase` subclass (not `ComponentVMOf<M>`)
-// for cross-flavor leaf-VM parity: C#, TypeScript, and Swift all subclass the
-// non-modeled base and expose a hand-rolled `model`, so the capability mix-ins
-// layer uniformly across flavors. (`ComponentVMOf<M>` is an `open class`, so
-// subclassing it is possible — the base is chosen for parity, not because the
-// wrapper is sealed.) Cross-module subclassing enabled by ADR-0066: `hub`,
-// `dispatcher`, and `_notifyPropertyChanged` are `public` on the base class.
+// for parity with the C# flavor: both subclass the non-modeled base and expose
+// a hand-rolled `model`, so the capability mix-ins layer in the same way.
+// (`ComponentVMOf<M>` is an `open class`, so subclassing it is possible — the
+// base is chosen for parity, not because the wrapper is sealed.) Cross-module
+// subclassing enabled by ADR-0066: `hub`, `dispatcher`, and
+// `_notifyPropertyChanged` are `public` on the base class.
 //
 import Foundation
 import VMx

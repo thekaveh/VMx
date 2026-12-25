@@ -12,24 +12,29 @@ public struct RelayCommandBuilder {
     private let predicateClosure: (() -> Bool)?
     private let triggers: [AnyPublisher<Void, Never>]
     private let blockedReasonClosure: (() -> String?)?
+    /// A library command's predicate runs untracked (R10.10).
+    private let untracked: Bool
 
     public init() {
         self.taskClosure = nil
         self.predicateClosure = nil
         self.triggers = []
         self.blockedReasonClosure = nil
+        self.untracked = false
     }
 
     private init(
         task: (() -> Void)?,
         predicate: (() -> Bool)?,
         triggers: [AnyPublisher<Void, Never>],
-        blockedReason: (() -> String?)?
+        blockedReason: (() -> String?)?,
+        untracked: Bool
     ) {
         self.taskClosure = task
         self.predicateClosure = predicate
         self.triggers = triggers
         self.blockedReasonClosure = blockedReason
+        self.untracked = untracked
     }
 
     public func task(_ fn: @escaping () -> Void) -> RelayCommandBuilder {
@@ -37,7 +42,8 @@ public struct RelayCommandBuilder {
             task: fn,
             predicate: predicateClosure,
             triggers: triggers,
-            blockedReason: blockedReasonClosure
+            blockedReason: blockedReasonClosure,
+            untracked: untracked
         )
     }
 
@@ -46,7 +52,8 @@ public struct RelayCommandBuilder {
             task: taskClosure,
             predicate: fn,
             triggers: triggers,
-            blockedReason: blockedReasonClosure
+            blockedReason: blockedReasonClosure,
+            untracked: untracked
         )
     }
 
@@ -57,7 +64,20 @@ public struct RelayCommandBuilder {
             task: taskClosure,
             predicate: predicateClosure,
             triggers: triggers,
-            blockedReason: fn
+            blockedReason: fn,
+            untracked: untracked
+        )
+    }
+
+    /// The command's predicate runs untracked and keeps no dependency set:
+    /// for the commands that a VMx library class builds for itself (R10.10).
+    func untrackedPredicate() -> RelayCommandBuilder {
+        RelayCommandBuilder(
+            task: taskClosure,
+            predicate: predicateClosure,
+            triggers: triggers,
+            blockedReason: blockedReasonClosure,
+            untracked: true
         )
     }
 
@@ -68,7 +88,8 @@ public struct RelayCommandBuilder {
             task: taskClosure,
             predicate: predicateClosure,
             triggers: triggers + [publisher],
-            blockedReason: blockedReasonClosure
+            blockedReason: blockedReasonClosure,
+            untracked: untracked
         )
     }
 
@@ -78,7 +99,8 @@ public struct RelayCommandBuilder {
             predicate: predicateClosure,
             triggers: triggers,
             concurrentDelivery: false,
-            blockedReason: blockedReasonClosure
+            blockedReason: blockedReasonClosure,
+            untrackedPredicate: untracked
         )
     }
 }

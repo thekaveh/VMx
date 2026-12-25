@@ -3,6 +3,12 @@ import type { IPageable } from "../capabilities/pageable.js";
 import { declareCapabilities } from "../capabilities/registry.js";
 import { RelayCommand } from "../commands/relayCommand.js";
 import { disposeBestEffort } from "../components/disposal.js";
+import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
+
+/** The native nodes (R15.1) that a page-size change, a page move and a source change commit, by property name. */
+const PAGE_SIZE: readonly string[] = ["pageSize", "isPagingEnabled", "pageCount", "items"];
+const PAGE_INDEX: readonly string[] = ["currentPageIndex", "items"];
+const SOURCE: readonly string[] = ["pageCount", "items"];
 
 // Source type: an array, an iterable, or a zero-arg factory.
 export type PagedCompositionSource<T> =
@@ -125,38 +131,46 @@ export class PagedComposition<TVM> implements IPageable {
 
   // ── IPageable ──────────────────────────────────────────────────────────────
 
+  // While native tracking is on, a paging call inside an evaluation frame throws before it changes anything (R5.7).
+
   get pageSize(): number {
+    nativeTracking?.track(this, "pageSize");
     return this.#pageSize;
   }
 
   set pageSize(value: number) {
+    operate("pageSize assignment", this, Self.#setPageSize, value);
+  }
+
+  static #setPageSize<V>(this: void, pager: PagedComposition<V>, value: number): void {
     // After dispose(), paging calls change no state and emit nothing (ADR-0214).
-    if (this.#disposed) return;
+    if (pager.#disposed) return;
     const clamped = Math.max(0, requireFiniteInteger(value, "pageSize"));
-    if (this.#pageSize === clamped) return;
-    this.#pageSize = clamped;
-    this.#currentPageIndex = this.#clampIndex(this.#currentPageIndex);
-    this.#notify("pageSize");
-    this.#notify("isPagingEnabled");
-    this.#notify("pageCount");
-    this.#notify("currentPageIndex");
-    this.#notify("items");
+    if (pager.#pageSize === clamped) return;
+    pager.#pageSize = clamped;
+    // R15.2: before the clamp, which reads the source and can fail.
+    nativeTracking?.commit(pager, PAGE_SIZE);
+    pager.#clampCurrentPage();
+    pager.#notify("pageSize");
+    pager.#notify("isPagingEnabled");
+    pager.#notify("pageCount");
+    pager.#notify("currentPageIndex");
+    pager.#notify("items");
   }
 
   get currentPageIndex(): number {
+    nativeTracking?.track(this, "currentPageIndex");
     return this.#currentPageIndex;
   }
 
   set currentPageIndex(value: number) {
+    nativeTracking?.refuse("currentPageIndex assignment");
     if (this.#disposed) return;
-    const clamped = this.#clampIndex(requireFiniteInteger(value, "currentPageIndex"));
-    if (this.#currentPageIndex === clamped) return;
-    this.#currentPageIndex = clamped;
-    this.#notify("currentPageIndex");
-    this.#notify("items");
+    this.#moveTo(this.#clampIndex(requireFiniteInteger(value, "currentPageIndex")));
   }
 
   get pageCount(): number {
+    nativeTracking?.track(this, "pageCount");
     if (this.#pageSize === 0) return 1;
     const n = this.#sourceLength();
     // Spec §5.4: empty source → pageCount = 0 (not max(1, …))
@@ -165,33 +179,38 @@ export class PagedComposition<TVM> implements IPageable {
   }
 
   get isPagingEnabled(): boolean {
+    nativeTracking?.track(this, "isPagingEnabled");
     return this.#pageSize > 0;
   }
 
   moveToFirstPage(): void {
+    nativeTracking?.refuse("moveToFirstPage()");
     if (this.#disposed) return;
     this.#moveTo(0);
   }
 
   moveToPreviousPage(): void {
+    nativeTracking?.refuse("moveToPreviousPage()");
     if (this.#disposed) return;
     // Clamp a stale index first (ADR-0251), so the target is on a page in range.
-    const last = Math.max(0, this.pageCount - 1);
+    const last = this.#lastPageIndex();
     const current = Math.min(Math.max(this.#currentPageIndex, 0), last);
     this.#moveTo(Math.max(0, current - 1));
   }
 
   moveToNextPage(): void {
+    nativeTracking?.refuse("moveToNextPage()");
     if (this.#disposed) return;
     // Clamp a stale index first (ADR-0251), so the target is on a page in range.
-    const last = Math.max(0, this.pageCount - 1);
+    const last = this.#lastPageIndex();
     const current = Math.min(Math.max(this.#currentPageIndex, 0), last);
     this.#moveTo(Math.min(current + 1, last));
   }
 
   moveToLastPage(): void {
+    nativeTracking?.refuse("moveToLastPage()");
     if (this.#disposed) return;
-    this.#moveTo(Math.max(0, this.pageCount - 1));
+    this.#moveTo(this.#lastPageIndex());
   }
 
   // ── PagedComposition-specific surface ─────────────────────────────────────
@@ -251,6 +270,7 @@ export class PagedComposition<TVM> implements IPageable {
    * pager changes nothing and publishes nothing.
    */
   refresh(): void {
+    nativeTracking?.refuse("refresh()");
     if (this.#disposed) return;
     this.#onSourceMutated();
   }
@@ -270,6 +290,7 @@ export class PagedComposition<TVM> implements IPageable {
    * Returns an empty array when the source is empty.
    */
   get items(): TVM[] {
+    nativeTracking?.track(this, "items");
     const all = [...this.#factory()];
     if (this.#pageSize === 0) return all;
     if (all.length === 0) return [];
@@ -298,21 +319,26 @@ export class PagedComposition<TVM> implements IPageable {
    * state and emit nothing; reads keep the last page (ADR-0214).
    */
   dispose(): void {
-    if (this.#disposed) return;
-    this.#disposed = true;
+    operate("dispose()", this, Self.#dispose);
+  }
+
+  static #dispose<V>(this: void, pager: PagedComposition<V>): void {
+    if (pager.#disposed) return;
+    pager.#disposed = true;
+    nativeTracking?.release(pager);
     const commands = [
-      this.#moveToFirstPageCommand,
-      this.#moveToPreviousPageCommand,
-      this.#moveToNextPageCommand,
-      this.#moveToLastPageCommand,
+      pager.#moveToFirstPageCommand,
+      pager.#moveToPreviousPageCommand,
+      pager.#moveToNextPageCommand,
+      pager.#moveToLastPageCommand,
     ].filter((command) => command !== null);
     disposeBestEffort([
       ...commands.map((command) => () => command.dispose()),
       () => {
-        for (const sub of this.#subscriptions) sub.unsubscribe();
-        this.#subscriptions.length = 0;
+        for (const sub of pager.#subscriptions) sub.unsubscribe();
+        pager.#subscriptions.length = 0;
       },
-      () => this.#propertyChanged.complete(),
+      () => pager.#propertyChanged.complete(),
     ]);
   }
 
@@ -344,31 +370,60 @@ export class PagedComposition<TVM> implements IPageable {
 
   // Stores a page move and publishes it only when it changes the stored index (ADR-0251).
   #moveTo(target: number): void {
-    if (this.#currentPageIndex === target) return;
-    this.#currentPageIndex = target;
-    this.#notify("currentPageIndex");
-    this.#notify("items");
+    if (this.#currentPageIndex !== target) operate(null, this, Self.#publishMove, target);
+  }
+
+  static #publishMove<V>(this: void, pager: PagedComposition<V>, target: number): void {
+    pager.#currentPageIndex = target;
+    nativeTracking?.commit(pager, PAGE_INDEX);
+    pager.#notify("currentPageIndex");
+    pager.#notify("items");
+  }
+
+  /**
+   * The index of the last page, 0 for an empty source. The page count can run user code (the source), so a paging
+   * call reads it untracked (R5.7).
+   */
+  #lastPageIndex(): number {
+    const native = nativeTracking;
+    return Math.max(0, (native === null ? this.pageCount : native.untracked(() => this.pageCount)) - 1);
   }
 
   #clampIndex(index: number): number {
     // When pageCount == 0 (empty source + paging enabled), index stays at 0
-    const max = Math.max(0, this.pageCount - 1);
+    const max = this.#lastPageIndex();
     // `<=` also turns -0 into +0 (#769).
     if (index <= 0) return 0;
     if (index > max) return max;
     return index;
   }
 
-  #onSourceMutated(): void {
+  /** Clamps the stored index to the pages of the source. Returns true when it changed; its node then commits (R15.2). */
+  #clampCurrentPage(): boolean {
     const clamped = this.#clampIndex(this.#currentPageIndex);
-    const indexChanged = clamped !== this.#currentPageIndex;
-    if (indexChanged) this.#currentPageIndex = clamped;
-    this.#notify("pageCount");
-    if (indexChanged) this.#notify("currentPageIndex");
-    this.#notify("items");
+    if (clamped === this.#currentPageIndex) return false;
+    this.#currentPageIndex = clamped;
+    nativeTracking?.commit(this, PAGE_INDEX);
+    return true;
+  }
+
+  #onSourceMutated(): void {
+    operate(null, this, Self.#applySourceChange);
+  }
+
+  static #applySourceChange<V>(this: void, pager: PagedComposition<V>): void {
+    // R15.2: the source changed already, so its nodes commit before the clamp reads it.
+    nativeTracking?.commit(pager, SOURCE);
+    const indexChanged = pager.#clampCurrentPage();
+    pager.#notify("pageCount");
+    if (indexChanged) pager.#notify("currentPageIndex");
+    pager.#notify("items");
   }
 
   #notify(name: string): void {
     this.#propertyChanged.next(name);
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof PagedComposition = PagedComposition;

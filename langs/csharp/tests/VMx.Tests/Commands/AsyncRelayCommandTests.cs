@@ -417,4 +417,121 @@ public class AsyncRelayCommandTests
         calls.Should().Be(1, "the parameter is ignored and the task runs once");
         command.IsExecuting.Should().BeFalse();
     }
+    // spec 04 §10.7, ADR-0468: the wait covers the end of the run, not its result.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhenIdleAsync_Completes_After_A_Faulting_Run_Without_Throwing(bool fireAndForget)
+    {
+        var release = NewGate();
+        var command = AsyncRelayCommand.Builder()
+            .Task(async _ =>
+            {
+                await release.Task;
+                throw new InvalidOperationException("boom");
+            })
+            .ThrowOnCancel()
+            .Build();
+        var error = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var errors = command.Errors.Subscribe(e => error.TrySetResult(e));
+        Task? run = null;
+        if (fireAndForget) command.Execute(null);
+        else run = command.ExecuteAsync();
+        var wait = command.WhenIdleAsync();
+
+        release.TrySetResult();
+        await wait.WaitAsync(HangGuard);
+
+        command.IsExecuting.Should().BeFalse();
+        if (run is null)
+            (await error.Task.WaitAsync(HangGuard)).Message.Should().Be("boom", "the fault keeps its route");
+        else
+            await run.Awaiting(r => r).Should().ThrowAsync<InvalidOperationException>().WithMessage("boom");
+    }
+
+    [Fact]
+    public async Task WhenIdleAsync_Does_Not_Wait_For_A_Run_That_The_Completion_Notification_Starts()
+    {
+        TaskCompletionSource[] releases = [NewGate(), NewGate()];
+        var runs = 0;
+        var command = AsyncRelayCommand.Builder().Task(_ => releases[runs++].Task).Build();
+        command.CanExecuteChanged += (_, _) =>
+        {
+            if (!command.IsExecuting && runs == 1) command.Execute(null);
+        };
+        command.Execute(null);
+        var first = command.WhenIdleAsync();
+
+        releases[0].TrySetResult();
+        await first.WaitAsync(HangGuard);
+        command.IsExecuting.Should().BeTrue("the second run is still in flight");
+
+        var second = command.WhenIdleAsync();
+        second.IsCompleted.Should().BeFalse("a wait that starts now covers the second run");
+        releases[1].TrySetResult();
+        await second.WaitAsync(HangGuard);
+        command.IsExecuting.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task WhenIdleAsync_After_Dispose_Waits_For_The_Run_That_Ignores_The_Cancellation()
+    {
+        var release = NewGate();
+        var command = AsyncRelayCommand.Builder().Task(_ => release.Task).Build();
+        var notifications = 0;
+        command.CanExecuteChanged += (_, _) => notifications++;
+        command.Execute(null);
+        var before = command.WhenIdleAsync();
+        command.Dispose();
+        var after = command.WhenIdleAsync();
+
+        command.IsExecuting.Should().BeTrue();
+        before.IsCompleted.Should().BeFalse();
+        after.IsCompleted.Should().BeFalse();
+
+        release.TrySetResult();
+        await Task.WhenAll(before, after).WaitAsync(HangGuard);
+        command.IsExecuting.Should().BeFalse();
+        notifications.Should().Be(2, "the start and the one disposal notification");
+    }
+
+    [Fact]
+    public async Task WhenIdleAsync_From_A_Handler_Covers_The_Rest_Of_The_Notification()
+    {
+        var release = NewGate();
+        var command = AsyncRelayCommand.Builder().Task(_ => release.Task).Build();
+        var waits = new List<Task>();
+        var completedInLastHandler = new List<bool>();
+        command.CanExecuteChanged += (_, _) => waits.Add(command.WhenIdleAsync());
+        command.CanExecuteChanged += (_, _) => throw new InvalidOperationException("handler failed");
+        command.CanExecuteChanged += (_, _) => completedInLastHandler.Add(waits[^1].IsCompleted);
+
+        command.Execute(null);
+        release.TrySetResult();
+        await command.WhenIdleAsync().WaitAsync(HangGuard);
+
+        await Task.WhenAll(waits).WaitAsync(HangGuard);
+        completedInLastHandler.Should().Equal([false, false], "start and completion, although a handler failed");
+    }
+
+    [Fact]
+    public async Task WhenIdleAsync_Resumes_Its_Awaiter_Off_The_Thread_That_Ends_The_Run()
+    {
+        var release = NewGate();
+        var command = AsyncRelayCommand.Builder().Task(_ => release.Task).Build();
+        var run = command.ExecuteAsync();
+
+        async Task<bool> BlockOnTheRunAfterTheWait()
+        {
+            await command.WhenIdleAsync().ConfigureAwait(false);
+            // The run's own task completes only after the run has settled its waiters.
+            return run.Wait(HangGuard);
+        }
+
+        var waiter = BlockOnTheRunAfterTheWait();
+        release.TrySetResult();
+        (await waiter).Should().BeTrue("a waiter must not run inside the end of the run");
+    }
+
+    private static TaskCompletionSource NewGate() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 }

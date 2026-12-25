@@ -19,6 +19,7 @@ from typing import Any
 from reactivex import Observable
 from reactivex import operators as ops
 
+from vmx._reactive.activation import ActivatingObservable
 from vmx.messages._sender import canonical_sender, sender_messages
 from vmx.messages.property_changed import PropertyChangedMessage
 
@@ -61,6 +62,8 @@ def when_property_changed(
         Cold observable; each subscription filters the sender's messages from the hub's
         sender-keyed route (spec/03 §3.7), or from ``hub.messages`` when the hub has none.
     """
+    # Each subscription first activates the registered reactive state of a view-model
+    # sender (vmx._reactive, trigger f of proposal R4.2).
     names = (property_name, *property_names)
     identity = canonical_sender(sender)
 
@@ -71,7 +74,7 @@ def when_property_changed(
             and msg.property_name in names
         )
 
-    result: Observable[PropertyChangedMessage[Any]] = sender_messages(hub, sender).pipe(
+    matching: Observable[PropertyChangedMessage[Any]] = sender_messages(hub, sender).pipe(
         ops.filter(_is_matching)
     )
-    return result
+    return ActivatingObservable(identity, matching)

@@ -7,7 +7,8 @@
 // equality, a validator, the snapshotter or `resetOnApproved`. An update
 // that another thread's commit overtakes runs again as a new call. Another
 // thread's edit during the post-persist commit commits at once, and a
-// configured reset overwrites it (§5.1, §5.3). A refused `dispose()` wakes
+// configured reset overwrites it (§5.1, §5.3). Another thread's `reset`
+// there supersedes the commit (§5.6, #617). A refused `dispose()` wakes
 // every scope waiter at once, and an update opens a publication scope only
 // when its error map changes (§5.5).
 //
@@ -319,6 +320,87 @@ final class FormCrossThreadPreparationTests: XCTestCase {
         XCTAssertEqual(form.model, "racing", "without a reset, the call's model stands")
         XCTAssertEqual(form.snapshot, "edited", "the snapshot advanced to the captured value")
         XCTAssertTrue(form.isDirty)
+    }
+
+    // ── #617: another thread's reset during the post-persist commit ───────────
+
+    /// Runs `tryApproveAsync()` while the post-persist commit blocks in
+    /// `resetOnApproved` or, without a reset, in the snapshotter, and resets
+    /// the form from another thread meanwhile. The reset commits after the
+    /// approval's first supersede check, so only the second check, at
+    /// settlement step 1, sees it (§5.6 rule 7).
+    private func runResetRace(
+        withResetOnApproved: Bool, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let armed = Shared(false)
+        let block = {
+            entered.signal()
+            _ = release.wait(timeout: .now() + crossThreadTimeout * 2)
+        }
+        let form: FormVM<String>
+        if withResetOnApproved {
+            form = FormVM(
+                initial: "initial",
+                persister: { (_: String) in },
+                resetOnApproved: { _ in
+                    block()
+                    return "derived"
+                }
+            )
+        } else {
+            form = FormVM(
+                initial: "initial",
+                persister: { (_: String) in },
+                snapshotter: { value in
+                    if value == "a", armed.exchange(false) { block() }
+                    return value
+                }
+            )
+        }
+        let approved = Shared<[String]>([])
+        form.onApproved
+            .sink { model in approved.value.append(model) }
+            .store(in: &cancellables)
+        form.setModel("a")
+        armed.value = true
+        let boxed = UncheckedSendableBox(form)
+        let saved = Shared<Bool?>(nil)
+        let approvalDone = DispatchSemaphore(value: 0)
+        Task.detached {
+            saved.value = try? await boxed.value.tryApproveAsync()
+            approvalDone.signal()
+        }
+        guard wait(entered, "the post-persist callback never ran", file: file, line: line) else {
+            return
+        }
+
+        let racing = onThread { boxed.value.reset("b") }
+        let committedAtOnce = racing.wait(timeout: .now() + crossThreadTimeout) == .success
+        release.signal()
+        guard wait(approvalDone, "the approval stalled", file: file, line: line) else { return }
+        if !committedAtOnce { wait(racing, "the reset stalled", file: file, line: line) }
+
+        XCTAssertTrue(
+            committedAtOnce, "the reset did not wait for the post-persist callback",
+            file: file, line: line)
+        XCTAssertEqual(
+            saved.value, false, "a superseded approval reports false", file: file, line: line)
+        XCTAssertEqual(
+            approved.value, ["a"], "the approval still reports the model it saved",
+            file: file, line: line)
+        XCTAssertEqual(form.model, "b", file: file, line: line)
+        XCTAssertEqual(form.snapshot, "b", file: file, line: line)
+        XCTAssertFalse(form.isDirty, file: file, line: line)
+    }
+
+    func testAnotherThreadsResetDuringTheResetSupersedesTheCommit() {
+        runResetRace(withResetOnApproved: true)
+    }
+
+    func testAnotherThreadsResetDuringTheApprovalSnapshotSupersedesTheCommit() {
+        runResetRace(withResetOnApproved: false)
     }
 
     // ── #1426: publication waits ──────────────────────────────────────────────

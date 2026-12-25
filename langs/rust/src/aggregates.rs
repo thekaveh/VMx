@@ -121,7 +121,7 @@ fn validate_fixed_aggregate_candidate<T: VmNode>(
 /// A fresh candidate that a failed population may dispose.
 pub(crate) struct PopulationCandidate {
     id: usize,
-    has_parent: Box<dyn Fn() -> bool>,
+    has_owner: Box<dyn Fn() -> bool>,
     dispose: Box<dyn FnOnce()>,
 }
 
@@ -131,9 +131,7 @@ impl PopulationCandidate {
         let target = child.clone();
         Self {
             id: child.id(),
-            has_parent: Box::new(move || {
-                probe.parent_handle().is_some() || probe.parent_id().is_some()
-            }),
+            has_owner: Box::new(move || has_owner(&probe)),
             // Best-effort: the population's own failure propagates.
             dispose: Box::new(move || {
                 let _ = target.dispose();
@@ -236,15 +234,22 @@ pub(crate) fn dispose_unowned_candidates(
     let mut seen = HashSet::new();
     for candidate in candidates {
         if !seen.insert(candidate.id)
-            || (candidate.has_parent)()
-            || ownership_claim_active(candidate.id)
-            || has_member_owner(candidate.id)
+            || (candidate.has_owner)()
             || owns_on_chain(owner, candidate.id)
         {
             continue;
         }
         (candidate.dispose)();
     }
+}
+
+/// Whether `vm` has a parent or a member owner, or an ownership transaction
+/// holds it.
+pub(crate) fn has_owner<T: VmNode>(vm: &T) -> bool {
+    vm.parent_handle().is_some()
+        || vm.parent_id().is_some()
+        || ownership_claim_active(vm.id())
+        || has_member_owner(vm.id())
 }
 
 fn owns_on_chain(owner: &ParentHandle, candidate_id: usize) -> bool {
@@ -573,16 +578,18 @@ macro_rules! define_fixed_aggregate {
                 let mut ids = HashSet::new();
                 let mut claims = Vec::new();
                 $(validate_fixed_aggregate_child(&$field, &mut ids, &mut claims)?;)+
-                let core = ComponentCore::new(name, hub, dispatcher);
+                let core = ComponentCore::new(stringify!($name), name, hub, dispatcher);
                 let ownership = fixed_aggregate_parent(&core, ids);
                 let parent = ownership.handle();
                 $(attach_fixed_aggregate_child(&$field, &parent);)+
-                Ok(Self {
+                let aggregate = Self {
                     core,
                     commands: Arc::new(OnceLock::new()),
                     ownership,
                     $($field: AggregateSlot::eager($field),)+
-                })
+                };
+                aggregate.set_cascade();
+                Ok(aggregate)
             }
 
             #[allow(clippy::too_many_arguments)]
@@ -593,21 +600,38 @@ macro_rules! define_fixed_aggregate {
                 dispatcher: D,
                 $($field: AggregateFactory<$T>),+
             ) -> Self {
-                let core = ComponentCore::new(name, hub, dispatcher);
+                let core = ComponentCore::new(stringify!($name), name, hub, dispatcher);
                 if let Some(hint) = hint {
                     core.set_hint(hint);
                 }
-                Self {
+                let aggregate = Self {
                     ownership: fixed_aggregate_parent(&core, HashSet::new()),
                     core,
                     commands: Arc::new(OnceLock::new()),
                     $($field: AggregateSlot::lazy($field),)+
-                }
+                };
+                aggregate.set_cascade();
+                aggregate
+            }
+
+            /// Makes the filled slots, held weakly, the container part of the
+            /// activation cascade (R4.1 step 2).
+            fn set_cascade(&self) {
+                $(let $field = Arc::downgrade(&self.$field.value);)+
+                crate::reactive::set_container_part(&self.core, move || {
+                    $(
+                        let child = $field.upgrade().and_then(|slot| lock(&slot).clone());
+                        if let Some(child) = child {
+                            crate::reactive::activate_child(&child);
+                        }
+                    )+
+                });
             }
 
             $(
                 #[doc = concat!("Returns aggregate component ", $n, ".")]
                 pub fn $accessor(&self) -> Option<$T> {
+                    crate::reactive::track_native(&self.core, $property);
                     self.$field.value()
                 }
             )+
@@ -675,11 +699,27 @@ macro_rules! define_fixed_aggregate {
                             return finish_with_first_error(first_error);
                         }
                         self.ownership.replace_ids(ids);
-                        if let Err(error) = finish_with_first_error(first_error) {
+                        // R4.2 (c): the slots populated in an activated aggregate.
+                        $(
+                            if self.$field.is_lazy() {
+                                crate::reactive::activate_added(&self.core, &$field);
+                            }
+                        )+
+                        // R15.2: the replaced slots commit as one write
+                        // before their first announcement. The names are
+                        // collected only with native tracking on.
+                        let replaced: Vec<&'static str> = if crate::reactive::native_tracking_enabled() {
+                            [$((self.$field.is_lazy(), $property)),+]
+                                .into_iter()
+                                .filter_map(|(lazy, name)| lazy.then_some(name))
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        crate::reactive::publication(&self.core, &replaced, || {
                             $(self.core.notify_property_changed($property);)+
-                            return Err(error);
-                        }
-                        $(self.core.notify_property_changed($property);)+
+                        });
+                        finish_with_first_error(first_error)?;
                         $(
                             self.core
                                 .transition_or_join_child(&$field, LifecycleOperation::Construct)?;
@@ -704,6 +744,11 @@ macro_rules! define_fixed_aggregate {
 
             /// Disposes every aggregate component while preserving the first failure.
             pub fn dispose(&self) -> VmxResult<()> {
+                crate::reactive::lifecycle("dispose()", || self.dispose_now())
+            }
+
+            fn dispose_now(&self) -> VmxResult<()> {
+                self.core.start_reactive_disposal();
                 let deferred = self.clone();
                 if !self.ownership.begin_dispose(move || deferred.dispose()) {
                     return Ok(());
@@ -980,6 +1025,12 @@ macro_rules! impl_fixed_aggregate_vm_node {
             }
 
             fn is_current(&self) -> bool { self.core.is_selected() }
+
+            fn disposal_started(&self) -> bool { self.core.disposal_started() }
+
+            fn activate_registered_state(&self) {
+                crate::reactive::activate_core(&self.core);
+            }
         }
 
         impl<$($component: VmNode,)+ D: Dispatcher> PartialEq
@@ -1236,8 +1287,8 @@ macro_rules! impl_fixed_aggregate_baseline {
             /// # Errors
             ///
             /// [`VmxError::OwnershipCycle`] when `member` is this aggregate (the same
-            /// identity) or an owner above it, reached through container parents and
-            /// member owners; [`VmxError::InconsistentParent`] when `member` has a
+            /// identity) or an owner above it, reached through container parents,
+            /// hierarchy parents and member owners; [`VmxError::InconsistentParent`] when `member` has a
             /// container parent or another view model registered it (ADR-0403); the
             /// error of disposing a late member.
             pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
@@ -1250,6 +1301,11 @@ macro_rules! impl_fixed_aggregate_baseline {
             /// Registers an owned cleanup action with the aggregate.
             pub fn own<F: FnOnce() + Send + 'static>(&self, cleanup: F) {
                 self.core.own(cleanup);
+            }
+
+            /// The handle of this aggregate's registered reactive state (#2126).
+            pub(crate) fn reactive(&self) -> crate::reactive::Reactive<D> {
+                crate::reactive::Reactive::new::<Self>(&self.core)
             }
 
             /// Returns the aggregate name.
@@ -1305,7 +1361,7 @@ macro_rules! impl_fixed_aggregate_baseline {
 
             /// Reports whether the aggregate is constructed.
             pub fn is_constructed(&self) -> bool {
-                self.status() == ConstructionStatus::Constructed
+                self.core.is_constructed()
             }
 
             /// Returns the aggregate parent identity, when attached.
@@ -1400,7 +1456,7 @@ macro_rules! impl_fixed_aggregate_baseline {
 
             /// Toggles the aggregate's expanded state.
             pub fn toggle_expansion(&self) {
-                self.core.set_expanded(!self.core.is_expanded());
+                self.core.toggle_expanded();
             }
 
             /// Reports whether the aggregate is expanded.

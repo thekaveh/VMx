@@ -82,10 +82,6 @@ class StatusBarVM(ComponentVM):
 
     # ── Public surface ─────────────────────────────────────────────────────
     @property
-    def hub(self) -> MessageHubProto[Message]:
-        return self._hub
-
-    @property
     def note_count_text(self) -> DerivedProperty[str]:
         return self._note_count_text
 

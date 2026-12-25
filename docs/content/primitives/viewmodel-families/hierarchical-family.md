@@ -47,6 +47,26 @@ The structural root also owns a small pending set for `attachMany` batch
 hydration. Pending nodes are not part of `Children` until their selected parent
 is materialized.
 
+**Values inherited from ancestors.** A value that a node inherits, such as
+"shown when the node and every ancestor are visible", is a read through `path`.
+VMx ships no cached helper for it (ADR-0435):
+
+<!-- checked-snippet: langs/typescript/tests/unit/hierarchicalInheritedValueRecipe.test.ts#inherited-value -->
+
+```typescript
+/** A layer is shown only when it and every ancestor are visible. */
+function isShown(layer: LayerVM): boolean {
+  // `path` runs from the root to `layer`, inclusive: one step per ancestor.
+  return layer.path.every((node) => node.visible);
+}
+```
+
+The read costs one step per ancestor and always uses the current parents, so a
+move needs no rewiring. A view reads the value again when any node on the path
+changes `visible` or its `parent`. When an ancestor moves, only that ancestor
+announces it, so follow the messages of every node on the path, not only those
+of the node that the view shows.
+
 ## 6.2.7.3. Lifecycle And Messaging
 
 The important differences from manual recursive composites are:
@@ -99,6 +119,51 @@ C#, Python, and Swift require the services. The TypeScript raw constructor still
 accepts a node without them, but that form is `@deprecated`, and
 `@thekaveh/vmx` 4.0 requires both. Rust's `HierarchicalVm::new` builds a private hub; use
 `with_children_factory` to pass the application hub (ADR-0009).
+
+**Reordering siblings.** A node only appends a child; it has no insert or
+move (ADR-0432). To move a child among its siblings, remove the siblings from
+the first changed position on and add them back in the new order:
+
+<!-- checked-snippet: langs/typescript/tests/unit/hierarchicalMoveChildRecipe.test.ts#move-child -->
+
+```typescript
+/**
+ * Moves `child` to `toIndex` among its siblings. A node only appends a child
+ * (ADR-0432), so the siblings from the first changed position on are removed
+ * and added back in the new order. A removal clears a selection at or below
+ * a removed node, so the node that was current is selected again.
+ */
+function moveChild<T extends HierarchicalVM<unknown, T>>(
+  parent: T,
+  child: T,
+  toIndex: number,
+  selection?: TreeSelection<T>,
+): void {
+  const before = [...parent.children];
+  const order = before.filter((node) => node !== child);
+  if (order.length === before.length) throw new Error("child is not a child of parent");
+  if (!Number.isInteger(toIndex) || toIndex < 0 || toIndex > order.length) {
+    throw new RangeError(`toIndex ${toIndex} is outside 0..${order.length}`);
+  }
+  order.splice(toIndex, 0, child);
+  const first = order.findIndex((node, index) => node !== before[index]);
+  if (first < 0) return;
+  const current = selection?.current ?? null;
+  const tail = order.slice(first);
+  for (const node of tail) parent.removeChild(node);
+  for (const node of tail) parent.addChild(node);
+  if (selection !== undefined && current !== null && selection.current === null &&
+    selection.canSelect(current)) {
+    selection.select(current);
+  }
+}
+```
+
+Each removed sibling publishes `Removed` and each re-added one `Added`, with
+a `Parent` change for both. The status of a moved node does not change. The
+removal clears a `TreeSelection` at or below a moved node, so the recipe
+selects that node again; `currentChanged` emits null and then the node. The
+same steps apply in every flavor.
 
 ## 6.2.7.4. Disposing A Subtree
 
@@ -184,8 +249,185 @@ them. Cycles, already-attached nodes, and selector/attachment failures are
 terminal structured results rather than batch-stopping exceptions. Disposing
 the root clears its parked set.
 
+**Bulk loads.** Each node that `addChild` or `attachMany` attaches publishes a
+tree message and the child's `parent` message. A hub transaction
+(`hub.batch(...)`) defers these messages but delivers every one. To load many
+nodes with one message, put the new data where the children factory reads it and
+call `invalidateChildren()` once. The node publishes one `children` property
+change, and the next read of `children` builds the new list silently. A node
+whose `children` were never read publishes nothing, because it has no list to
+drop. The dropped nodes are detached, not disposed, so dispose them yourself
+(§6.2.7.4). There is no structural batch scope and no tree membership source for
+`AggregateChangeStream` (ADR-0433). A React view follows a node's children with
+`useVmChildren`.
+
 Consumers still adapt domain facts that the generic tree must not own, such as
 forest roots, alias parent IDs, and creation of registered domain nodes.
+
+**Reloading by key.** A node has no lookup by key, and `attachMany` never
+updates a node it already holds (ADR-0434). To apply a full snapshot of keyed
+records without losing node instances, keep your own map from key to node and
+let it, not a children factory, own the nodes:
+
+<!-- checked-snippet: langs/typescript/tests/unit/hierarchicalKeyedReloadRecipe.test.ts#keyed-reload -->
+
+```typescript
+/**
+ * Keeps one node per key below `root` and applies a full snapshot of records
+ * in place (ADR-0434). A known key keeps its node and is updated; a changed
+ * parent key moves the node; an unknown key creates a node; a missing key
+ * removes its node and disposes it. A record whose parent key is not in the
+ * snapshot is detached and kept. New siblings append at the end, and siblings
+ * keep their order. Each key appears once in a snapshot.
+ */
+class KeyedFolderTree {
+  readonly #nodes = new Map<string, FolderVM>();
+
+  constructor(
+    private readonly root: FolderVM,
+    private readonly create: (record: FolderRecord) => FolderVM,
+  ) {}
+
+  get(id: string): FolderVM | undefined {
+    return this.#nodes.get(id);
+  }
+
+  apply(records: readonly FolderRecord[]): void {
+    // 1. Order the records from the top down, before any change. A parent is
+    //    placed first, so a node never moves below its own descendant, also
+    //    when a parent and a child change places.
+    const present = new Set(records.map((record) => record.id));
+    const order: FolderRecord[] = [];
+    const children = new Map<string, FolderRecord[]>();
+    for (const record of records) {
+      const siblings = record.parentId === null ? undefined : children.get(record.parentId);
+      if (record.parentId === null || !present.has(record.parentId)) order.push(record);
+      else if (siblings === undefined) children.set(record.parentId, [record]);
+      else siblings.push(record);
+    }
+    // The loop also reaches the records that it appends.
+    for (const record of order) {
+      for (const child of children.get(record.id) ?? []) order.push(child);
+    }
+    if (order.length !== records.length) throw new Error("the snapshot has a parent cycle");
+    // 2. Create, update and place each node. `addChild` does nothing when the
+    //    node already has this parent, and it moves a node that has another one.
+    for (const record of order) {
+      let node = this.#nodes.get(record.id);
+      if (node === undefined) this.#nodes.set(record.id, (node = this.create(record)));
+      else node.title = record.title;
+      if (record.parentId === null) this.root.addChild(node);
+      else if (present.has(record.parentId)) this.#nodes.get(record.parentId)!.addChild(node);
+      else node.parent?.removeChild(node);
+    }
+    // 3. Detach every missing node first, then dispose them, so no removal
+    //    runs on a disposed parent.
+    const gone = [...this.#nodes].filter(([id]) => !present.has(id));
+    for (const [, node] of gone) node.parent?.removeChild(node);
+    for (const [id, node] of gone) {
+      node.dispose();
+      this.#nodes.delete(id);
+    }
+  }
+}
+```
+
+Use the key, or another value that never changes, as the node's model, and keep
+the fields that change as properties of the node. An unchanged snapshot
+publishes nothing. A `TreeSelection` follows a moved node and clears when its
+node is removed. To defer the messages of one reload, wrap `apply` in
+`hub.batch(...)`. The same steps apply in every flavor.
+
+### 6.2.7.5.1. Tool-Call Traces
+
+A trace of tool calls is a tree whose step records arrive in batches, often a
+child before its parent. Attach each batch with `attachMany` and the `Park`
+policy, so a step waits until its parent arrives. A later record for a known
+step id is an update: set a property such as `stepStatus` on the existing node.
+`attachMany` never replaces a node, and a second node for an id is a duplicate.
+Every view-model already has a lifecycle `status`, so the step's own state needs
+another name.
+
+Handle two cases yourself. A step in a cycle is rejected for good, so forget it
+and dispose it. A waiting step is not in the tree yet, so dispose it with the
+trace, together with the attached steps.
+
+<!-- checked-snippet: langs/typescript/tests/unit/conversationTraceRecipes.test.ts#tool-call-trace -->
+
+```typescript
+interface StepRecord {
+  readonly id: string;
+  readonly parentId: string | null;
+  readonly tool: string;
+  readonly status: "running" | "done" | "failed";
+}
+
+/** A tool-call step. A later record for its id updates `stepStatus`. */
+class StepVM extends HierarchicalVM<StepRecord, StepVM> {
+  #stepStatus: StepRecord["status"];
+
+  constructor(model: StepRecord, hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ model, hub, dispatcher, childrenFactory: () => [] });
+    this.#stepStatus = model.status;
+  }
+
+  get stepStatus(): StepRecord["status"] {
+    return this.#stepStatus;
+  }
+
+  set stepStatus(value: StepRecord["status"]) {
+    if (value === this.#stepStatus) return;
+    this.#stepStatus = value;
+    this._notifyPropertyChanged("stepStatus");
+  }
+}
+
+/** Builds the step tree from records that arrive in batches, in any order. */
+class TraceVM extends ComponentVMBase {
+  readonly root: StepVM;
+  readonly #steps = new Map<string, StepVM>();
+
+  constructor(hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ name: "trace", hub, dispatcher });
+    const record: StepRecord = { id: "trace", parentId: null, tool: "", status: "running" };
+    this.root = new StepVM(record, hub, dispatcher);
+    this.#steps.set(record.id, this.root);
+    // A node never disposes its children. The map holds every step, waiting ones too.
+    this.own(() => this.#steps.forEach((step) => step.dispose()));
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  ingest(records: readonly StepRecord[]): BatchAttachResult<StepVM> {
+    const fresh: StepVM[] = [];
+    for (const record of records) {
+      const known = this.#steps.get(record.id);
+      if (known !== undefined) {
+        known.stepStatus = record.status; // Never attach a second node for an id.
+        continue;
+      }
+      const step = new StepVM(record, this.hub, this._dispatcher);
+      this.#steps.set(record.id, step);
+      fresh.push(step);
+    }
+    const result = this.root.attachMany(fresh, {
+      keyOf: (step) => step.model.id,
+      parentKeyOf: (step) => step.model.parentId,
+      onMissingParent: MissingParentPolicy.Park,
+    });
+    for (const { item, reason } of result.rejections) {
+      // A step whose parent has not arrived waits for a later batch.
+      if (reason === BatchAttachRejectionReason.MissingParent) continue;
+      // Any other rejection is final. Forget the step, so a corrected record can attach.
+      this.#steps.delete(item.model.id);
+      item.dispose();
+    }
+    return result;
+  }
+}
+```
 
 ## 6.2.7.6. Tracking A Current Node
 
@@ -224,6 +466,97 @@ root.removeChild(reportsFolder); // report leaves the tree: current is null
 The helper watches the hubs of the nodes between the current node and the
 root. Every leave-tree event is published by a node on that path, on its own
 hub. So a transfer to a tree on another hub also clears the selection.
+
+A `TreeSelection` has one root (ADR-0447). For several top-level nodes, such as
+the windows of a canvas, add them as children of one hidden root node and
+construct the selection on that root. The owning VM refuses the hidden root as a
+current value, as the TypeScript notes showcase does in
+`examples/typescript/react/notes-showcase/src/viewmodels/notebooksRootVM.ts`.
+`path` and `depth` then count the hidden root, so a breadcrumb or an indentation
+skips it. When the top-level nodes cannot share a parent, keep one selection per
+root and clear the others when one of them selects.
+
+### 6.2.7.6.1. Branching Conversations
+
+A conversation with edits and regenerated replies is a tree of messages. A reply
+is a child of the message it answers. An edit or a regenerated reply is a new
+child of the same parent, so the earlier branch stays. A `TreeSelection` holds
+the shown message, and the shown thread is its `path`.
+
+VMx has no active-path helper
+([ADR-0441](../../../../spec/ADRs/0441-no-active-path-helper.md)). `path` is a
+snapshot, so the owner publishes `thread` on each `currentChanged`. A map from
+each message to the last message shown below it lets a branch switch return to
+the place where the user left that branch.
+
+<!-- checked-snippet: langs/typescript/tests/unit/conversationTraceRecipes.test.ts#conversation-branches -->
+
+```typescript
+interface Message {
+  readonly role: "system" | "user" | "assistant";
+  readonly text: string;
+}
+
+/** A message. Its replies, and the edits of a reply, are its children. */
+class MessageVM extends HierarchicalVM<Message, MessageVM> {
+  constructor(model: Message, hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ model, hub, dispatcher, childrenFactory: () => [] });
+  }
+}
+
+/** A branching conversation and the thread it shows. */
+class ConversationVM extends ComponentVMBase {
+  readonly root: MessageVM;
+  readonly #selection: TreeSelection<MessageVM>;
+  /** The last message shown below each message, so a branch switch returns to it. */
+  readonly #lastShown = new Map<MessageVM, MessageVM>();
+
+  constructor(system: Message, hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ name: "conversation", hub, dispatcher });
+    this.root = new MessageVM(system, hub, dispatcher);
+    // A node never disposes its children, so this view-model disposes every message.
+    // Owned resources go last to first, so this runs after the selection ends.
+    this.own(() => this.root.materializedSubtree().forEach((node) => node.dispose()));
+    this.#selection = this.own(new TreeSelection<MessageVM>(this.root));
+    this.own(this.#selection.currentChanged.subscribe(() => this._notifyPropertyChanged("thread")));
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  /** The shown thread, from the root to the current message. */
+  get thread(): readonly MessageVM[] {
+    return this.#selection.current?.path ?? [this.root];
+  }
+
+  /** Adds a reply under `parent` and shows it. An edit is a reply to the same parent. */
+  reply(parent: MessageVM, message: Message): MessageVM {
+    const node = new MessageVM(message, this.hub, this._dispatcher);
+    parent.addChild(node);
+    this.show(node);
+    return node;
+  }
+
+  show(node: MessageVM): void {
+    this.#selection.select(node);
+    for (const above of node.path) this.#lastShown.set(above, node);
+  }
+
+  /** The zero-based index of `node` among its siblings, and their count. */
+  position(node: MessageVM): { index: number; count: number } {
+    const siblings = node.parent?.children ?? [node];
+    return { index: siblings.indexOf(node), count: siblings.length };
+  }
+
+  /** Shows the next (+1) or previous (-1) sibling branch, at its last shown message. */
+  switchBranch(node: MessageVM, step: 1 | -1): void {
+    const { index, count } = this.position(node);
+    const sibling = node.parent?.children[(index + step + count) % count];
+    if (sibling !== undefined) this.show(this.#lastShown.get(sibling) ?? sibling);
+  }
+}
+```
 
 ## 6.2.7.7. Cross-Language Surface
 

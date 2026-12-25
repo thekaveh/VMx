@@ -10,13 +10,12 @@
  * flavors.
  */
 import {
-  ComponentVMBase,
+  ComponentVMOf,
   AsyncRelayCommand,
   ConfirmationDecoratorCommand,
   ConstructionStatus,
   declareCapabilities,
   RelayCommand,
-  ViewModelType,
   type ICommand,
   type IDispatcher,
   type IMessageHub,
@@ -31,7 +30,7 @@ import type { NoteModel } from "../models/noteModel.js";
 
 type NoteHandler = (vm: NoteVM) => void | Promise<void>;
 
-export class NoteVM extends ComponentVMBase {
+export class NoteVM extends ComponentVMOf<NoteModel> {
   readonly #onClose: NoteHandler | null;
   readonly #onDelete: NoteHandler | null;
   readonly #onSave: NoteHandler | null;
@@ -41,7 +40,8 @@ export class NoteVM extends ComponentVMBase {
   readonly #saveCommand: AsyncRelayCommand;
   readonly #innerDeleteCommand: AsyncRelayCommand;
   readonly #deleteCommand: ICommand;
-  #model: NoteModel;
+  #publishedTitle: string;
+  #publishedStarred: boolean;
 
   constructor(opts: {
     name: string;
@@ -60,8 +60,10 @@ export class NoteVM extends ComponentVMBase {
       hint: opts.hint,
       hub: opts.hub,
       dispatcher: opts.dispatcher,
+      model: opts.model,
     });
-    this.#model = opts.model;
+    this.#publishedTitle = opts.model.title;
+    this.#publishedStarred = opts.model.starred;
     this.#onClose = opts.onClose ?? null;
     this.#onDelete = opts.onDelete ?? null;
     this.#onSave = opts.onSave ?? null;
@@ -122,51 +124,42 @@ export class NoteVM extends ComponentVMBase {
     }
   }
 
-  get type(): ViewModelType {
-    return ViewModelType.Component;
-  }
-
-  get hub(): IMessageHub {
-    return this._hub;
-  }
-
-  get model(): NoteModel {
-    return this.#model;
-  }
-
-  set model(value: NoteModel) {
-    if (this.#model === value) return;
-    const oldTitle = this.#model.title;
-    const oldStarred = this.#model.starred;
-    this.#model = value;
-    this._notifyPropertyChanged("model");
-    if (oldTitle !== value.title) {
+  /**
+   * Publishes `title` and `starred` after `model` when they changed. It compares
+   * them with the last published values, not with the previous model, because a
+   * `model` subscriber can assign a newer model first (CVM-013, ADR-0396).
+   */
+  protected override _setModel(value: NoteModel): void {
+    super._setModel(value);
+    if (this.title !== this.#publishedTitle) {
+      this.#publishedTitle = this.title;
       this._notifyPropertyChanged("title");
     }
-    if (oldStarred !== value.starred) {
+    if (this.starred !== this.#publishedStarred) {
+      this.#publishedStarred = this.starred;
       this._notifyPropertyChanged("starred");
     }
   }
 
   /** Note id (proxy on `model`). */
   get noteId(): string {
-    return this.#model.id;
+    return this.model.id;
   }
 
   get title(): string {
-    return this.#model.title;
+    return this.model.title;
   }
 
   get body(): string {
-    return this.#model.body;
+    return this.model.body;
   }
 
   get starred(): boolean {
-    return this.#model.starred;
+    return this.model.starred;
   }
 
   get tags(): readonly string[] {
-    return this.#model.tags;
+    return this.model.tags;
   }
 
   // ── IClosable ─────────────────────────────────────────────────────────────

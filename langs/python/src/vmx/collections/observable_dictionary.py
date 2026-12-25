@@ -6,6 +6,7 @@ See spec/21-collections.md §4 and ADR-0025.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from functools import partial
 from typing import Generic, TypeVar
 
 import reactivex as rx
@@ -14,6 +15,8 @@ from reactivex.subject import Subject
 from vmx._disposal import _run_disposal_steps
 from vmx._first_failure import first_failure
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import ReactiveNode
 from vmx._subscriber_failures import FanOutSubject
 from vmx.collections._delivery import deliver_then_publish, notify_then_raise
 from vmx.collections.observable_list import ObservableList, ReadOnlyObservableList
@@ -58,6 +61,9 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
 
     See spec/21-collections.md §4 and ADR-0025.
     """
+
+    # The native nodes that frames read, made on demand (vmx._reactive.native).
+    _native_nodes: dict[str, ReactiveNode] | None = None
 
     def __init__(
         self, hub: MessageHubProto[CollectionChangedMessage[object]] | None = None
@@ -140,13 +146,20 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
         return self._keys2_view
 
     # ── Count / containment ───────────────────────────────────────────────────
+    # The entries are one native node of registered reactive state, ``count``
+    # (R15.1): every query of them reads it. A key view reads the node of its
+    # own list.
 
     @property
     def count(self) -> int:
         """Total number of entries."""
+        if _native.active:
+            _native.track_object(self, "count")
         return len(self._data)
 
     def __len__(self) -> int:
+        if _native.active:
+            _native.track_object(self, "count")
         return len(self._data)
 
     def contains_key(self, key1: TKey1, key2: TKey2) -> bool:
@@ -155,6 +168,8 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
             raise TypeError("key1 must not be None")
         if key2 is None:
             raise TypeError("key2 must not be None")
+        if _native.active:
+            _native.track_object(self, "count")
         return (key1, key2) in self._data
 
     def __contains__(self, key: object) -> bool:
@@ -166,6 +181,8 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
             raise TypeError("key1 must not be None")
         if k2 is None:
             raise TypeError("key2 must not be None")
+        if _native.active:
+            _native.track_object(self, "count")
         return (k1, k2) in self._data
 
     # ── Item access ───────────────────────────────────────────────────────────
@@ -179,6 +196,8 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
             raise TypeError("key1 must not be None")
         if key2 is None:
             raise TypeError("key2 must not be None")
+        if _native.active:
+            _native.track_object(self, "count")
         return self._data[(key1, key2)]
 
     def try_get_value(self, key1: TKey1, key2: TKey2) -> tuple[bool, TValue | None]:
@@ -191,6 +210,8 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
             raise TypeError("key1 must not be None")
         if key2 is None:
             raise TypeError("key2 must not be None")
+        if _native.active:
+            _native.track_object(self, "count")
         value = self._data.get((key1, key2))
         if value is not None or (key1, key2) in self._data:
             return True, value
@@ -202,9 +223,17 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
             raise TypeError("key1 must not be None")
         if k2 is None:
             raise TypeError("key2 must not be None")
+        if _native.active:
+            _native.track_object(self, "count")
         return self._data[(k1, k2)]
 
     def __setitem__(self, key: tuple[TKey1, TKey2], value: TValue) -> None:
+        if _native.active:
+            _native.mutate("item assignment", partial(self.__set, key, value))
+            return
+        self.__set(key, value)
+
+    def __set(self, key: tuple[TKey1, TKey2], value: TValue) -> None:
         k1, k2 = key
         if k1 is None:
             raise TypeError("key1 must not be None")
@@ -218,6 +247,11 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
             self._internal_add(k1, k2, value)
 
     # ── Mutations ─────────────────────────────────────────────────────────────
+    # While native tracking is on, each mutation is one library operation with
+    # the changes of its key views: it is refused inside an evaluation frame
+    # (R5.7), and its dependents settle once, after its events and its hub
+    # message. The entries commit before a key view notifies, and at each
+    # publication of the entries (R15.2); each key view commits its own list.
 
     def add(self, key1: TKey1, key2: TKey2, value: TValue) -> None:
         """Insert a new entry.
@@ -226,6 +260,12 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
         keyed collection does for a duplicate key (spec/21 §4.1, ADR-0214).
         Nothing changes and nothing is emitted.
         """
+        if _native.active:
+            _native.mutate("add()", partial(self.__add, key1, key2, value))
+            return
+        self.__add(key1, key2, value)
+
+    def __add(self, key1: TKey1, key2: TKey2, value: TValue) -> None:
         if key1 is None:
             raise TypeError("key1 must not be None")
         if key2 is None:
@@ -239,6 +279,11 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
 
         Returns ``True`` if the entry was found and removed, ``False`` otherwise.
         """
+        if _native.active:
+            return _native.mutate("remove()", partial(self.__remove, key1, key2))
+        return self.__remove(key1, key2)
+
+    def __remove(self, key1: TKey1, key2: TKey2) -> bool:
         if key1 is None:
             raise TypeError("key1 must not be None")
         if key2 is None:
@@ -251,6 +296,8 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
         index = self._key_order.index((key1, key2))
         del self._key_order[index]
         self._version += 1
+        if _native.active:
+            _native.commit_object(self, "count")
 
         # Decide both axes before either key view notifies: drop a key only
         # when no other entry uses it.
@@ -278,11 +325,19 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
 
         An empty clear emits nothing.
         """
+        if _native.active:
+            _native.mutate("clear()", self.__clear)
+            return
+        self.__clear()
+
+    def __clear(self) -> None:
         if not self._data:
             return
         self._data.clear()
         self._key_order.clear()
         self._version += 1
+        if _native.active:
+            _native.commit_object(self, "count")
         # Keys2 first, so a keys1 subscriber sees the cleared keys2, as on add
         # (#1075). A raising key-view subscriber skips neither the other key
         # view nor the dictionary's events and hub message (#1430).
@@ -296,6 +351,12 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
 
     def __iter__(self) -> Iterator[tuple[TKey1, TKey2, TValue]]:
         """Iterate entries as ``(key1, key2, value)`` triples in insertion order."""
+        # Recorded at this call: the generator below runs at its first step.
+        if _native.active:
+            _native.track_object(self, "count")
+        return self.__entries()
+
+    def __entries(self) -> Iterator[tuple[TKey1, TKey2, TValue]]:
         for k1, k2 in self._key_order:
             yield k1, k2, self._data[(k1, k2)]
 
@@ -310,9 +371,17 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
 
         Idempotent (spec/01-concepts.md §4).
         """
+        if _native.active:
+            _native.mutate("dispose()", self.__dispose)
+            return
+        self.__dispose()
+
+    def __dispose(self) -> None:
         if self._disposed:
             return
         self._disposed = True
+        if _native.active:
+            _native.release_object(self)
         # Every subject and key view is released even when an observer
         # raises; the first failure is re-raised afterwards.
         _run_disposal_steps(
@@ -338,6 +407,8 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
         index = len(self._key_order) - 1
         self._data[(key1, key2)] = value
         self._version += 1
+        if _native.active:
+            _native.commit_object(self, "count")
         version = self._version
 
         # Update key-axis views on first appearance only. Keys2 first, so a
@@ -445,7 +516,16 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
         disposed dictionary publishes nothing (spec/01 §1.4, #1431).
         """
         if self._hub is not None and not self._disposed:
+            if _native.active:
+                _native.flush_object(self)
             self._hub.send(msg)
+
+    def __deliver(self, deliver: Callable[[], None], publish: Callable[[], None]) -> None:
+        if _native.active:
+            with _native.publication(self, "count"):
+                deliver_then_publish(deliver, publish)
+            return
+        deliver_then_publish(deliver, publish)
 
     def _on_added(self, key1: TKey1, key2: TKey2, value: TValue, index: int) -> None:
         if self._disposed:
@@ -453,7 +533,7 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
         # Local granular event first, then the hub; a failing local subscriber
         # does not suppress the hub message (ADR-0171). The index is read
         # after local delivery, which may have moved the entry.
-        deliver_then_publish(
+        self.__deliver(
             lambda: self._added_subject.on_next((key1, key2, value)),
             lambda: self._publish_to_hub(
                 CollectionChangedMessage.for_add(
@@ -479,7 +559,7 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
         if self._disposed:
             return
         # Local granular event first, then the hub (ADR-0171).
-        deliver_then_publish(
+        self.__deliver(
             lambda: self._removed_subject.on_next((key1, key2, value)),
             lambda: self._publish_to_hub(
                 CollectionChangedMessage.for_remove(self, (key1, key2, value), index)
@@ -503,7 +583,7 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
             )
 
         # Local granular event first, then the hub (ADR-0171).
-        deliver_then_publish(
+        self.__deliver(
             lambda: self._replaced_subject.on_next((key1, key2, new_value, old_value)),
             publish,
         )
@@ -512,7 +592,7 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
         if self._disposed:
             return
         # Local event first, then the hub (ADR-0171).
-        deliver_then_publish(
+        self.__deliver(
             lambda: self._reset_subject.on_next(None),
             lambda: self._publish_to_hub(CollectionChangedMessage.for_reset(self)),
         )

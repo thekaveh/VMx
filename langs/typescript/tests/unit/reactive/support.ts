@@ -17,6 +17,7 @@ import {
   readSource,
   releaseConsumer,
   runFrame,
+  untracked,
   writeSources,
 } from "../../../src/reactive/graph.js";
 
@@ -37,7 +38,8 @@ export class TestVM extends ComponentVM {
   ) {
     super({ name, hub, dispatcher: RxDispatcher.immediate() });
     this.messageHub = hub;
-    const status = (): ConstructionStatus => this.status;
+    // Untracked: graph code reads `disposing`, and `status` is a native node while native tracking is on (R15.1).
+    const status = (): ConstructionStatus => untracked(() => this.status);
     this.owner = {
       get disposing(): boolean {
         return status() === ConstructionStatus.Disposed;
@@ -141,6 +143,25 @@ export function activateForTest(vm: TestVM): void {
   }
 }
 
+/** A → B, A → C, B + C → D of `vm`, activated. The evaluations are recorded in order. */
+export function diamond(vm: TestVM, evaluations: string[]): { a: ReactiveNode; b: Derived; c: Derived; d: Derived } {
+  const a = stateNode(vm, "a", 1);
+  const b = computedNode(vm, "b", () => {
+    evaluations.push("b");
+    return (read(a) as number) + 1;
+  });
+  const c = computedNode(vm, "c", () => {
+    evaluations.push("c");
+    return (read(a) as number) * 10;
+  });
+  const d = computedNode(vm, "d", () => {
+    evaluations.push("d");
+    return `${String(read(b.node))}:${String(read(c.node))}`;
+  });
+  activateForTest(vm);
+  return { a, b, c, d };
+}
+
 /** The stub command predicate: a frame that reads through `runFrame` and raises once when a settle changes a read. */
 export class StubCommand extends Frame {
   readonly frameKind = "command";
@@ -166,6 +187,7 @@ export class StubCommand extends Frame {
       kind: "raise",
       owner: this.owner,
       key: `${this.owner.label}:command#${String(this.index)}`,
+      identity: this,
       run: this.onRaise,
     };
   }

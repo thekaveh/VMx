@@ -5,8 +5,9 @@
 This recipe is for a fixed-tick, deterministic game with several views of one
 simulation: a map, a sidebar, a production queue and a HUD, over thousands of
 entities. The simulation runs in fixed steps; the views read what it produced.
-Three things are out of scope here: engine hosts (#1697), a 3D scene package
-(#1687), and render-thread snapshots (#2509).
+Three things are out of scope here: engine hosts (#1697), a 3D scene tree (see
+[3D Scenes And Renderers](index.md#9131-3d-scenes-and-renderers)), and
+render-thread snapshots (#2509).
 
 ## 9.14.2. The Puppet Contract
 
@@ -308,5 +309,9 @@ they never leave the process.
 
 ## 9.14.9. Related Recipes
 
+- [Large Entity Sets](index.md#9113-large-entity-sets): a checked store, and a buffer
+  that a renderer packs from its changes (#1660)
 - [Change Set](../primitives/builders-collections-tree-utilities.md) (#1658)
 - [Selection Set](../primitives/builders-collections-tree-utilities.md) (#1643)
+- [Ticks And Interpolation](../primitives/state-reactive-helpers.md#65312-ticks-and-interpolation):
+  when each tick runs, and how a frame draws between two ticks

@@ -1,5 +1,6 @@
 using VMx.Builders;
 using VMx.Components;
+using VMx.Reactive;
 using VMx.Services;
 
 namespace VMx.Aggregates;
@@ -28,13 +29,26 @@ public sealed class AggregateVM1<VM1> : ComponentVMBase, IAggregateVM1<VM1>, IAg
 
     // ── IAggregateVM1<VM1> ──────────────────────────────────────────────────
 
+    // Each slot is a native node of registered reactive state (R15.1).
+
     /// <inheritdoc/>
-    public VM1? Component1 => _component1;
+    public VM1? Component1
+    {
+        get
+        {
+            if (ReactiveGraph.NativeTracking) TrackNative(nameof(Component1));
+            return _component1;
+        }
+    }
 
     // ── IComponentVM.Type ───────────────────────────────────────────────────
 
     /// <inheritdoc/>
     public override ViewModelType Type => ViewModelType.Aggregate;
+
+    /// <summary>The native nodes of this class (R15.1).</summary>
+    private protected override string? NativeNodeOf(string name)
+        => AggregateParent.IsSlot(name, 1) ? name : base.NativeNodeOf(name);
 
     // ── Constructor ─────────────────────────────────────────────────────────
 
@@ -68,8 +82,7 @@ public sealed class AggregateVM1<VM1> : ComponentVMBase, IAggregateVM1<VM1>, IAg
             if (!AggregateOwnership.Replace(_aggregateParent, previous, [next1], () =>
             {
                 _component1 = next1;
-            }, () => NotifyPropertyChanged(nameof(Component1)))) return;
-            NotifyPropertyChanged(nameof(Component1));
+            }, () => NotifyCommitted(nameof(Component1)))) return;
 
             CompleteLifecycleHookAfter(TransitionChildrenAsync(
                 [next1], construct: true));
@@ -96,6 +109,7 @@ public sealed class AggregateVM1<VM1> : ComponentVMBase, IAggregateVM1<VM1>, IAg
     public override void Dispose()
 #pragma warning restore CA2215
     {
+        ReactiveGraph.RefuseInFrame("Dispose()");
         if (Interlocked.Exchange(ref _disposeRequested, 1) != 0) return;
         DisposeWithChildrenFrom(() =>
         {

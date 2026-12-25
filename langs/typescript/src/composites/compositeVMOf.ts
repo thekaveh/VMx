@@ -8,6 +8,7 @@ import { isUnset } from "../builders/required.js";
 import { patchState } from "../builders/builderState.js";
 import type { ChildOrder } from "../components/types.js";
 import { requireChildOrder } from "../components/vmContainer.js";
+import { markLibraryClass } from "../reactive/library.js";
 
 /** Constructor options that do not change with the option vocabulary (#1593). */
 export interface CompositeVMOfInit<M, VM extends ComponentVMBase> {
@@ -25,6 +26,9 @@ export interface CompositeVMOfInit<M, VM extends ComponentVMBase> {
   onDestruct?: (() => void) | null;
   onCurrentChanged?: ((vm: VM | null) => void) | null;
 }
+
+/** Set once the first instance has marked this library class for registered reactive state (R3.3). */
+let libraryClassMarked = false;
 
 /**
  * CompositeVMOf<M, VM> — modeled composite viewmodel.
@@ -52,6 +56,7 @@ export class CompositeVMOf<M, VM extends ComponentVMBase> extends CompositeVMBas
     currentSelector?: ((xs: Iterable<VM>) => VM | null) | null;
   }) {
     super({ ...opts, currentSelector: opts.current ?? opts.currentSelector ?? null });
+    libraryClassMarked ||= markLibraryClass(Self.prototype);
     this.#childrenModels = opts.childrenModels;
     this.#childModelToChildVM = opts.childModelToChildViewModel;
   }
@@ -88,6 +93,9 @@ export class CompositeVMOf<M, VM extends ComponentVMBase> extends CompositeVMBas
     return b;
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof CompositeVMOf = CompositeVMOf;
 
 // ---------------------------------------------------------------------------
 // Builder

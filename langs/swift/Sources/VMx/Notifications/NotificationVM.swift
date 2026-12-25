@@ -91,6 +91,7 @@ open class NotificationVM {
         self.dismissCommand = RelayCommand.builder()
             .task { weakSelf?.dismiss() }
             .predicate { !(weakSelf?.disposed ?? false) }
+            .untrackedPredicate()
             .build()
         weakSelf = self  // self fully initialized — safe to use below
 

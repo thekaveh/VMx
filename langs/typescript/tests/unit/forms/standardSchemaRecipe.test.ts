@@ -29,7 +29,7 @@ interface StandardSchemaV1 {
 function schemaValidator<TM>(schema: StandardSchemaV1): ModelValidator<TM> {
   return (model) => {
     const result = schema["~standard"].validate(model);
-    if (result instanceof Promise) {
+    if ("then" in result) {
       throw new Error("FormVM validators are synchronous; this schema is asynchronous");
     }
     const errors = new Map<string, string>();
@@ -93,7 +93,7 @@ describe("Standard Schema recipe", () => {
     form.dispose();
   });
 
-  it("keys a form-level issue with the empty string, and the first issue wins", () => {
+  it("keys a form-level issue with the empty string", () => {
     const form = new FormVM<Contact>({
       initial: { ...valid, name: "Romeoo", address: { city: "Romeoo" } },
       persister: save,
@@ -101,6 +101,12 @@ describe("Standard Schema recipe", () => {
     });
     expect(form.errors).toEqual({ name: "Too long", "": "Name and city must differ" });
     form.dispose();
+  });
+
+  it("keeps the first issue when two issues share a key", () => {
+    // Six spaces: blank, so "Required", and longer than 5, so "Too long".
+    const errors = schemaValidator<Contact>(contactSchema)({ ...valid, name: "      " });
+    expect(errors).toEqual({ name: "Required" });
   });
 
   it("keeps a __proto__ path as an ordinary key", () => {
@@ -121,6 +127,27 @@ describe("Standard Schema recipe", () => {
         version: 1,
         vendor: "test",
         validate: (value) => Promise.resolve({ value }),
+      },
+    };
+    expect(
+      () =>
+        new FormVM<Contact>({
+          initial: valid,
+          persister: save,
+          modelValidator: schemaValidator(schema),
+        }),
+    ).toThrow("asynchronous");
+  });
+
+  it("refuses a schema that returns a thenable that is not a native Promise", () => {
+    const thenable = {
+      then: (resolve: (result: StandardResult) => void) => resolve({ value: valid }),
+    };
+    const schema: StandardSchemaV1 = {
+      "~standard": {
+        version: 1,
+        vendor: "test",
+        validate: () => thenable as unknown as Promise<StandardResult>,
       },
     };
     expect(

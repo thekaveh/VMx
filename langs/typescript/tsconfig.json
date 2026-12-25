@@ -4,7 +4,7 @@
     "useDefineForClassFields": false,
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "lib": ["ES2020", "ES2022.Array", "ES2022.Error", "ES2022.Object", "ESNext.Symbol"],
+    "lib": ["ES2020", "ES2021.WeakRef", "ES2022.Array", "ES2022.Error", "ES2022.Object", "ESNext.Symbol"],
     "types": ["node"],
     "outDir": "./dist",
     "rootDir": "./src",

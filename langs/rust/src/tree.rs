@@ -244,22 +244,82 @@ impl Drop for ParentTransfer {
     }
 }
 
-/// Owner of a member registered with `own_member`; weak parent lookup (#750).
+/// A view-model on an owner chain: a component core or a container
+/// (ADR-0403, registered reactive state R11.3). Implementations hold the
+/// view-model weakly (#750).
+pub(crate) trait OwnerLink: Send + Sync {
+    /// The view-model above this one, and its id: its container parent, else
+    /// its hierarchy parent, else its member owner. `None` at the top of the
+    /// chain, or once this view-model is gone.
+    fn up(&self) -> Option<(usize, Arc<dyn OwnerLink>)>;
+
+    /// R11.5: the member `member_id`, registered with `member()`, reached
+    /// `Disposed`; an owner core forgets it. Other links do nothing.
+    fn member_disposed(&self, _member_id: usize) {}
+}
+
+impl OwnerLink for ParentHandle {
+    fn up(&self) -> Option<(usize, Arc<dyn OwnerLink>)> {
+        // A container is never a hierarchy node, so it has no hierarchy step.
+        match self.parent() {
+            Some(parent) => Some((parent.id()?, Arc::new(parent))),
+            None => member_owner_of(self.id()?),
+        }
+    }
+}
+
+/// The owner of a member registered with `own_member` or `member()`, held
+/// weakly (#750).
 pub(crate) struct MemberOwner {
     pub(crate) owner_id: usize,
-    pub(crate) owner_parent: ParentLookup,
+    pub(crate) owner: Arc<dyn OwnerLink>,
+    /// Set for a `member()` registration: the member follows its owner's
+    /// lifecycle and leaves it when it reaches `Disposed` (R11.1, R11.5).
+    pub(crate) lifecycle: bool,
 }
 
 /// The owner of each member id, from registration until the owner takes its
-/// members for disposal (spec/02 §7.1, ADR-0403).
+/// members for disposal, or until a `member()` registration's member reaches
+/// `Disposed` (spec/02 §7.1, ADR-0403, R11.5).
 pub(crate) fn member_owners() -> &'static Mutex<HashMap<usize, MemberOwner>> {
     static OWNERS: OnceLock<Mutex<HashMap<usize, MemberOwner>>> = OnceLock::new();
     OWNERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Whether another component registered `member_id` with `own_member`.
+/// Whether another component registered `member_id` with `own_member` or
+/// `member()`.
 pub(crate) fn has_member_owner(member_id: usize) -> bool {
     lock(member_owners()).contains_key(&member_id)
+}
+
+/// The member owner of `member_id` and its link, when it has one.
+pub(crate) fn member_owner_of(member_id: usize) -> Option<(usize, Arc<dyn OwnerLink>)> {
+    lock(member_owners())
+        .get(&member_id)
+        .map(|owner| (owner.owner_id, Arc::clone(&owner.owner)))
+}
+
+/// Whether registering `member_id` as a member of the view-model `start`,
+/// whose id is `start_id`, closes an owner cycle: `member_id` is an owner
+/// above it, at any depth (ADR-0403; #669's reading of R11.3). The walk stops
+/// at a view-model it visited.
+pub(crate) fn closes_owner_cycle(
+    start: Arc<dyn OwnerLink>,
+    start_id: usize,
+    member_id: usize,
+) -> bool {
+    let mut visited = HashSet::from([start_id]);
+    let mut cursor = start;
+    while let Some((id, next)) = cursor.up() {
+        if id == member_id {
+            return true;
+        }
+        if !visited.insert(id) {
+            return false;
+        }
+        cursor = next;
+    }
+    false
 }
 
 fn active_ownership_claims() -> &'static Mutex<HashSet<usize>> {
@@ -285,6 +345,14 @@ pub(crate) fn begin_ownership_claim(child_id: usize) -> VmxResult<OwnershipClaim
     Ok(OwnershipClaim { child_id })
 }
 
+/// The usage error of a container that refuses `child_id` because the child
+/// has an owner (R11.3).
+pub(crate) fn owned_child_refusal(child_id: usize) -> VmxError {
+    VmxError::InvalidArgument(format!(
+        "view model {child_id} has an owner and cannot become a container child"
+    ))
+}
+
 /// Reports whether an ownership transaction holds `child_id` now. The check
 /// never waits for that transaction.
 pub(crate) fn ownership_claim_active(child_id: usize) -> bool {
@@ -297,6 +365,11 @@ pub(crate) fn begin_parent_transfer<T: VmNode>(
 ) -> VmxResult<Option<ParentTransfer>> {
     let child_id = child.id();
     let claim = begin_ownership_claim(child_id)?;
+    // R11.3, ADR-0236 §2.1 rule 2: a container refuses a view-model that has
+    // an owner, before it changes anything.
+    if has_member_owner(child_id) {
+        return Err(owned_child_refusal(child_id));
+    }
 
     let staged = (|| {
         if destination.contains(child_id) {
@@ -479,6 +552,20 @@ pub trait VmNode: Clone + PartialEq + Send + Sync + 'static {
     fn background_failure_stream(&self) -> Option<LifecycleErrorStream> {
         None
     }
+    /// Reports whether the node's `dispose()` has started: true from the
+    /// start of `dispose()`, before the node publishes `Disposed`. An owner
+    /// registers no such node as a member (registered reactive state R11.4).
+    /// Wrapper nodes should forward it. The default reports whether the node
+    /// is `Disposed`.
+    #[doc(hidden)]
+    fn disposal_started(&self) -> bool {
+        self.status() == ConstructionStatus::Disposed
+    }
+    /// Activates the node's registered reactive state, when its owner is
+    /// activated or it joins an activated owner (registered reactive state
+    /// R4.2 c, d). Wrapper nodes should forward it. The default does nothing.
+    #[doc(hidden)]
+    fn activate_registered_state(&self) {}
 }
 
 /// A VM node that the tree walks can visit (spec/13, ADR-0207).
@@ -494,8 +581,10 @@ pub trait TreeNode: VmNode {
     /// Returns the node's children in traversal order, or the error that
     /// stops their materialization.
     ///
+    /// A type implements this method to list its children, its tree-children
+    /// hook (spec/13 §2). [`TreeNodeRef::try_children_nodes`] reads it, and
     /// [`walk`](crate::walk), [`walk_expanded`](crate::walk_expanded) and
-    /// [`find`](crate::find) read children only through this method, so a
+    /// [`find`](crate::find) read children only through that method, so a
     /// node whose children can fail to load reports that failure to the
     /// caller (spec/13 §6.1, ADR-0170). The default returns no children.
     fn try_children_nodes(&self) -> VmxResult<Vec<TreeNodeRef>> {
@@ -510,7 +599,8 @@ pub trait TreeNode: VmNode {
     }
 }
 
-/// The object-safe view of a [`TreeNode`] behind a [`TreeNodeRef`].
+/// The object-safe view of a [`TreeNode`] behind a [`TreeNodeRef`]. The
+/// lifecycle methods serve a member's walks ([`MemberNode`]).
 trait ErasedTreeNode: Send + Sync {
     fn node_id(&self) -> usize;
     fn node_status(&self) -> ConstructionStatus;
@@ -518,6 +608,17 @@ trait ErasedTreeNode: Send + Sync {
     fn node_expandable(&self) -> Option<&dyn crate::Expandable>;
     fn as_any(&self) -> &dyn std::any::Any;
     fn node_type_name(&self) -> &'static str;
+    fn node_construct(&self) -> VmxResult<()>;
+    fn node_destruct(&self) -> VmxResult<()>;
+    fn node_dispose(&self) -> VmxResult<()>;
+    fn node_set_parent_id(&self, parent_id: Option<usize>);
+    fn node_parent_id(&self) -> Option<usize>;
+    fn node_parent_handle(&self) -> Option<ParentHandle>;
+    fn node_when_settled(&self, callback: LifecycleSettleCallback) -> bool;
+    fn node_publication_pending(&self) -> bool;
+    fn node_background_failures(&self) -> Option<LifecycleErrorStream>;
+    fn node_disposal_started(&self) -> bool;
+    fn node_activate(&self);
 }
 
 impl<T: TreeNode> ErasedTreeNode for T {
@@ -527,6 +628,50 @@ impl<T: TreeNode> ErasedTreeNode for T {
 
     fn node_status(&self) -> ConstructionStatus {
         self.status()
+    }
+
+    fn node_construct(&self) -> VmxResult<()> {
+        self.construct()
+    }
+
+    fn node_destruct(&self) -> VmxResult<()> {
+        self.destruct()
+    }
+
+    fn node_dispose(&self) -> VmxResult<()> {
+        self.dispose()
+    }
+
+    fn node_set_parent_id(&self, parent_id: Option<usize>) {
+        self.set_parent_id(parent_id);
+    }
+
+    fn node_parent_id(&self) -> Option<usize> {
+        self.parent_id()
+    }
+
+    fn node_parent_handle(&self) -> Option<ParentHandle> {
+        self.parent_handle()
+    }
+
+    fn node_when_settled(&self, callback: LifecycleSettleCallback) -> bool {
+        self.when_lifecycle_settled(callback)
+    }
+
+    fn node_publication_pending(&self) -> bool {
+        self.lifecycle_publication_pending()
+    }
+
+    fn node_background_failures(&self) -> Option<LifecycleErrorStream> {
+        self.background_failure_stream()
+    }
+
+    fn node_disposal_started(&self) -> bool {
+        self.disposal_started()
+    }
+
+    fn node_activate(&self) {
+        self.activate_registered_state();
     }
 
     fn node_children(&self) -> VmxResult<Vec<TreeNodeRef>> {
@@ -608,14 +753,32 @@ impl TreeNodeRef {
         self.downcast_ref::<T>().cloned()
     }
 
-    /// Returns the wrapped node's children, as
-    /// [`TreeNode::try_children_nodes`] does.
+    /// Lists the children that [`walk`](crate::walk),
+    /// [`walk_expanded`](crate::walk_expanded) and [`find`](crate::find)
+    /// visit below the wrapped node, in walk order (spec/13 §2.1): those that
+    /// its [`TreeNode::try_children_nodes`] returns. A leaf has none. The
+    /// walks read children only through this method.
+    ///
+    /// ```
+    /// use vmx::{ComponentVm, CompositeVm, TreeNodeRef};
+    ///
+    /// let root = CompositeVm::new("root");
+    /// let leaf = ComponentVm::new("leaf");
+    /// root.add(leaf.clone()).unwrap();
+    ///
+    /// let node = TreeNodeRef::new(root);
+    /// assert_eq!(node.try_children_nodes().unwrap(), vec![TreeNodeRef::new(leaf)]);
+    /// ```
     ///
     /// # Errors
     ///
     /// Returns the error of [`TreeNode::try_children_nodes`].
     pub fn try_children_nodes(&self) -> VmxResult<Vec<TreeNodeRef>> {
-        self.node.node_children()
+        let mut children = self.node.node_children()?;
+        // The registered members follow the children, each once (registered
+        // reactive state R11.6).
+        crate::reactive::append_members(self.id(), &mut children);
+        Ok(children)
     }
 
     /// Returns the wrapped node's expansion capability, when present.
@@ -631,6 +794,66 @@ impl PartialEq for TreeNodeRef {
 }
 
 impl Eq for TreeNodeRef {}
+
+/// A member registered with an owner (registered reactive state R11.1): the
+/// handle that the walks yield, and the node that the owner's construct and
+/// destruct walks transition, through the erased `VmNode` methods.
+#[derive(Clone, PartialEq)]
+pub(crate) struct MemberNode(pub(crate) TreeNodeRef);
+
+impl VmNode for MemberNode {
+    fn id(&self) -> usize {
+        self.0.id()
+    }
+
+    fn construct(&self) -> VmxResult<()> {
+        self.0.node.node_construct()
+    }
+
+    fn destruct(&self) -> VmxResult<()> {
+        self.0.node.node_destruct()
+    }
+
+    fn dispose(&self) -> VmxResult<()> {
+        self.0.node.node_dispose()
+    }
+
+    fn status(&self) -> ConstructionStatus {
+        self.0.status()
+    }
+
+    fn set_parent_id(&self, parent_id: Option<usize>) {
+        self.0.node.node_set_parent_id(parent_id);
+    }
+
+    fn parent_id(&self) -> Option<usize> {
+        self.0.node.node_parent_id()
+    }
+
+    fn parent_handle(&self) -> Option<ParentHandle> {
+        self.0.node.node_parent_handle()
+    }
+
+    fn when_lifecycle_settled(&self, callback: LifecycleSettleCallback) -> bool {
+        self.0.node.node_when_settled(callback)
+    }
+
+    fn lifecycle_publication_pending(&self) -> bool {
+        self.0.node.node_publication_pending()
+    }
+
+    fn background_failure_stream(&self) -> Option<LifecycleErrorStream> {
+        self.0.node.node_background_failures()
+    }
+
+    fn disposal_started(&self) -> bool {
+        self.0.node.node_disposal_started()
+    }
+
+    fn activate_registered_state(&self) {
+        self.0.node.node_activate();
+    }
+}
 
 impl std::fmt::Debug for TreeNodeRef {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

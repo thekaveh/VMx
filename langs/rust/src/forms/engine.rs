@@ -2,6 +2,7 @@
 //!
 //! Spec: `spec/20-form-vm.md` §5; ADR-0174, ADR-0176.
 
+use crate::reactive::Natives;
 use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 use crate::{
@@ -619,16 +620,27 @@ pub(super) struct ApprovalFlight {
     /// The form's reset count at admission. A reset that commits later
     /// supersedes this approval's post-persist commit (spec/20 §5.6).
     resets: u64,
+    /// The form's native nodes: admission and settlement commit
+    /// `is_approving` (R15.2).
+    natives: Natives,
 }
 
 impl ApprovalFlight {
-    pub(super) fn admit(in_flight: &Arc<AtomicBool>, resets: u64) -> Option<Self> {
+    pub(super) fn admit(
+        in_flight: &Arc<AtomicBool>,
+        resets: u64,
+        natives: &Natives,
+    ) -> Option<Self> {
         in_flight
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .ok()
-            .map(|_| Self {
-                in_flight: Arc::clone(in_flight),
-                resets,
+            .map(|_| {
+                natives.commit(&[super::IS_APPROVING]);
+                Self {
+                    in_flight: Arc::clone(in_flight),
+                    resets,
+                    natives: natives.clone(),
+                }
             })
     }
 
@@ -641,6 +653,7 @@ impl ApprovalFlight {
 impl Drop for ApprovalFlight {
     fn drop(&mut self) {
         self.in_flight.store(false, Ordering::SeqCst);
+        self.natives.commit(&[super::IS_APPROVING]);
     }
 }
 

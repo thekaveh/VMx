@@ -124,20 +124,27 @@ impl ComponentCommands {
             let predicate_core = core.clone();
             RelayCommand::new_shared(move || action_core.select_via_parent())
                 .with_can_execute(move || predicate_core.can_select())
+                .untracked_predicate()
         };
         let deselect = {
             let action_core = core.clone();
             let predicate_core = core.clone();
             RelayCommand::new_shared(move || action_core.deselect_via_parent())
                 .with_can_execute(move || predicate_core.can_deselect())
+                .untracked_predicate()
         };
         let reconstruct = {
             let predicate_core = core.clone();
             RelayCommand::new_reporting(reconstruct_action)
                 .with_can_execute(move || alive() && predicate_core.can_reconstruct())
+                .untracked_predicate()
         };
-        let select_next = RelayCommand::noop().with_can_execute(|| false);
-        let select_previous = RelayCommand::noop().with_can_execute(|| false);
+        let select_next = RelayCommand::noop()
+            .with_can_execute(|| false)
+            .untracked_predicate();
+        let select_previous = RelayCommand::noop()
+            .with_can_execute(|| false)
+            .untracked_predicate();
         // The commands refresh from the core's VM-local status trigger, which
         // fires after each published status (#1608). A shared hub therefore
         // gains no subscriber per command set, and a null hub still refreshes.
@@ -196,14 +203,17 @@ impl ComponentCommands {
         self.reconstruct.clone()
     }
 
+    /// Disposes the set. A getter that builds the set after its view-model's
+    /// disposal calls it, perhaps inside an evaluation frame, so the
+    /// commands' disposal is not refused there (R5.7).
     pub(crate) fn dispose(&self) {
         self.status_subscription.dispose();
         self.selection_subscription.dispose();
-        self.select.dispose();
-        self.deselect.dispose();
-        self.select_next.dispose();
-        self.select_previous.dispose();
-        self.reconstruct.dispose();
+        self.select.dispose_now();
+        self.deselect.dispose_now();
+        self.select_next.dispose_now();
+        self.select_previous.dispose_now();
+        self.reconstruct.dispose_now();
     }
 }
 
@@ -590,7 +600,7 @@ impl<D: Dispatcher> ComponentVm<(), D> {
 impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     /// Creates a modeled component with explicit services.
     pub fn with_model(name: impl Into<String>, model: M, hub: MessageHub, dispatcher: D) -> Self {
-        let core = ComponentCore::new(name, hub, dispatcher);
+        let core = ComponentCore::new("ComponentVm", name, hub, dispatcher);
         let walks = Arc::new(MemberWalks::new());
         // The command set is built on its first read (#2504).
         Self::assemble(core, model, walks, Some(Arc::new(LazyCommands::default())))
@@ -606,7 +616,7 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
         hub: MessageHub,
         dispatcher: D,
     ) -> Self {
-        let core = ComponentCore::new(name, hub, dispatcher);
+        let core = ComponentCore::new("ComponentVm", name, hub, dispatcher);
         let walks = Arc::new(MemberWalks::new());
         Self::assemble(core, model, walks, None)
     }
@@ -667,6 +677,7 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     /// Computes the current model-derived presentation hint. Without a hinter this
     /// returns an empty string and clones nothing.
     pub fn modeled_hint(&self) -> String {
+        crate::reactive::track_native(&self.core, "modeled_hint");
         match &self.model_hint {
             None => String::new(),
             Some(hint) => {
@@ -679,23 +690,43 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     /// Returns a snapshot of the current model. This clones the model; for a model
     /// that owns heap data, use `M = Arc<T>`, so a clone copies a pointer.
     pub fn model(&self) -> M {
+        crate::reactive::track_native(&self.core, "model");
+        clone_locked(&self.model)
+    }
+
+    /// The model, read untracked: for a getter of a wrapper that is a native
+    /// node of its own (R15.1).
+    pub(crate) fn peek_model(&self) -> M {
         clone_locked(&self.model)
     }
 
     /// Publishes a model change without replacing the retained model.
     pub fn republish_model(&self) {
-        self.core.notify_property_changed("model");
+        if crate::reactive::refuse_in_frame("republish_model()").is_err() {
+            return;
+        }
+        // R15.2: `modeled_hint` is computed from the live model, so an
+        // in-place change that is republished changes it too.
+        let natives: &[&'static str] = if self.model_hint.is_some() {
+            &["model", "modeled_hint"]
+        } else {
+            &["model"]
+        };
+        crate::reactive::publication(&self.core, natives, || {
+            self.core.notify_property_changed("model");
+        });
     }
 
     /// Replaces the model and publishes effective model and modeled-hint changes.
     ///
-    /// The hint of the new model is computed before anything is committed, so a
-    /// hinter that panics changes nothing. After the `model` notification, a
-    /// `modeled_hint` notification (when the hint changed) and the builder's
-    /// `on_model_changed` callback receive the new model. A nested assignment
-    /// from a `model` observer already did both for a newer model, so this call
-    /// stops there (CVM-013). Equal assignments and assignments after disposal
-    /// are inert.
+    /// The hint of the new model, and on the first assignment the hint of the
+    /// replaced model, are computed before anything is committed, so a hinter that
+    /// panics changes nothing. After the `model` notification, a `modeled_hint`
+    /// notification (sent when the hint differs from the last published hint,
+    /// ADR-0396) and the builder's `on_model_changed` callback receive the new
+    /// model. A nested assignment from a `model` observer already did both for a
+    /// newer model, so this call stops there (CVM-013). Equal assignments and
+    /// assignments after disposal are inert.
     pub fn set_model(&self, model: M) {
         let _previous = self.replace_model(model);
     }
@@ -704,21 +735,27 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     /// model it replaced when the assignment took effect. It returns `None` for an
     /// equal value and after disposal, when nothing changed.
     pub fn replace_model(&self, model: M) -> Option<M> {
-        if self.status() == ConstructionStatus::Disposed {
+        crate::reactive::mutation_or("replace_model()", None, || self.replace_now(model))
+    }
+
+    fn replace_now(&self, model: M) -> Option<M> {
+        if self.core.peek_status() == ConstructionStatus::Disposed {
             return None;
         }
         let install = self.install_model(model, self.on_model_changed.is_some())?;
+        // R15.2: the model and its hint are installed together (ADR-0282), so
+        // they commit as one write before anything is delivered.
+        crate::reactive::commit_native(&self.core, &["model", "modeled_hint"]);
         let ModelInstall {
             generation,
             hint,
             previous,
             copy,
         } = install;
-        self.record_initial_hint(&previous);
         self.core.notify_property_changed("model");
         if self.model_generation() == generation {
             if let Some(new_hint) = hint {
-                if self.publish_hint_if_changed(new_hint) {
+                if self.publish_hint_if_changed(new_hint, generation) {
                     self.core.notify_property_changed("modeled_hint");
                 }
             }
@@ -729,27 +766,15 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
         Some(previous)
     }
 
-    /// Records the hint of the model that the first assignment replaced, as the last
-    /// published hint (ADR-0396). The first assignment runs before any notification, so
-    /// that model is still the initial one. A nested assignment then compares against
-    /// this hint, not against the outer call's committed hint. The hinter runs with no
-    /// lock held, so a hinter that reads the component cannot deadlock.
-    fn record_initial_hint(&self, initial: &M) {
-        if lock(&self.published_hint).is_some() {
-            return;
-        }
-        if let Some(hint) = self.model_hint.as_ref().map(|hint| hint(initial)) {
-            let mut published = lock(&self.published_hint);
-            if published.is_none() {
-                *published = Some(hint);
-            }
-        }
-    }
-
     /// Stores `new_hint` as the last published hint, and reports whether `modeled_hint`
     /// must be published: it must when the hint differs from the last one published.
-    fn publish_hint_if_changed(&self, new_hint: String) -> bool {
+    /// Nothing is stored when `generation` is no longer the current model generation,
+    /// so a writer whose model another writer replaced cannot store a stale hint.
+    fn publish_hint_if_changed(&self, new_hint: String, generation: u64) -> bool {
         let mut published = lock(&self.published_hint);
+        if self.model_generation() != generation {
+            return false;
+        }
         if published.as_deref() == Some(new_hint.as_str()) {
             return false;
         }
@@ -758,13 +783,18 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     }
 
     /// Installs `model` unless it equals the live model, and describes the install.
-    /// The new and previous hints are computed before the install, with no lock
-    /// held, so a failing hinter leaves the model unchanged (CVM-013). `PartialEq`
-    /// runs on a copy with no lock held, so an `eq` may read this component; the
-    /// install re-checks the model generation under the lock and starts again
-    /// when another writer got there first. A hinter runs only for a changed
-    /// model. `keep_copy` asks for a copy of the installed model, made after the
-    /// compare, so an equal assignment clones once.
+    /// The hint of the new model is computed before the install, with no lock held.
+    /// On the first assignment, the hint of the replaced model is also computed
+    /// before the install, with no lock held. So a failing hinter leaves the model
+    /// unchanged (CVM-013), and a hinter that reads this component cannot deadlock.
+    /// Only the install that wins the generation check stores that first hint as
+    /// the last published hint (ADR-0396), so a nested assignment compares against
+    /// the initial hint. `PartialEq` runs on a copy with no lock held, so an `eq`
+    /// may read this component; the install re-checks the model generation under
+    /// the lock and starts again when another writer got there first. A hinter
+    /// runs only for a changed model. `keep_copy` asks for a copy of the installed
+    /// model, made after the compare, so an equal assignment clones once. The
+    /// install takes the `model` lock, then the `published_hint` lock.
     pub(crate) fn install_model(&self, model: M, keep_copy: bool) -> Option<ModelInstall<M>> {
         loop {
             let (generation, live) = {
@@ -777,11 +807,23 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
             if live == model {
                 return None;
             }
+            let unseeded = lock(&self.published_hint).is_none();
+            let seed = if unseeded {
+                self.model_hint.as_ref().map(|hint| hint(&live))
+            } else {
+                None
+            };
             let new_hint = self.model_hint.as_ref().map(|hint| hint(&model));
             let copy = keep_copy.then(|| model.clone());
             let mut current = lock(&self.model);
             if self.model_generation.load(Ordering::SeqCst) != generation {
                 continue;
+            }
+            if let Some(seed) = seed {
+                let mut published = lock(&self.published_hint);
+                if published.is_none() {
+                    *published = Some(seed);
+                }
             }
             let installed = self.model_generation.fetch_add(1, Ordering::SeqCst) + 1;
             let previous = std::mem::replace(&mut *current, model);
@@ -1015,6 +1057,16 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     /// returns `Ok(())` at once without waiting; the first call finishes the
     /// work. A component with no members disposes as before.
     pub fn dispose(&self) -> VmxResult<()> {
+        crate::reactive::lifecycle("dispose()", || self.dispose_now())
+    }
+
+    fn dispose_now(&self) -> VmxResult<()> {
+        // R13.3 steps 1 and 2: the disposal starts, and the reactions are
+        // torn down before anything is disposed. With native tracking off
+        // there is no reaction, and `dispose_then` sets the flag.
+        if crate::reactive::native_tracking_enabled() {
+            self.core.start_reactive_disposal();
+        }
         self.core.abandon_child_settle();
         let Some(members) = self.core.begin_member_disposal() else {
             return Ok(());
@@ -1053,7 +1105,7 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
 
     /// Reports whether the component is constructed.
     pub fn is_constructed(&self) -> bool {
-        self.status() == ConstructionStatus::Constructed
+        self.core.is_constructed()
     }
 
     /// Reports whether this constructed component can select itself through its parent.
@@ -1098,7 +1150,7 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
 
     /// Toggles between expanded and collapsed states.
     pub fn toggle_expansion(&self) {
-        self.core.set_expanded(!self.core.is_expanded());
+        self.core.toggle_expanded();
     }
 
     /// Reports whether the component is expanded.
@@ -1183,8 +1235,8 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     /// # Errors
     ///
     /// [`VmxError::OwnershipCycle`] when `member` is this component (the same
-    /// identity) or an owner above it, reached through container parents and
-    /// member owners; [`VmxError::InconsistentParent`] when `member` has a
+    /// identity) or an owner above it, reached through container parents,
+    /// hierarchy parents and member owners; [`VmxError::InconsistentParent`] when `member` has a
     /// container parent or another view model registered it (ADR-0403); the
     /// error of disposing a late member.
     pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
@@ -1248,9 +1300,13 @@ pub struct ReadonlyComponentVm<M: Clone + Send + 'static, D: Dispatcher = NullDi
 impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ReadonlyComponentVm<M, D> {
     /// Creates a read-only modeled component with explicit services.
     pub fn new(name: impl Into<String>, model: M, hub: MessageHub, dispatcher: D) -> Self {
-        Self {
-            inner: ComponentVm::with_model(name, model, hub, dispatcher),
-        }
+        Self::from_component(ComponentVm::with_model(name, model, hub, dispatcher))
+    }
+
+    /// The read-only view of `inner`, which it owns.
+    fn from_component(inner: ComponentVm<M, D>) -> Self {
+        crate::reactive::set_class(&inner.core, "ReadonlyComponentVm");
+        Self { inner }
     }
 
     /// Returns this component with a model-derived presentation hint.
@@ -1763,9 +1819,7 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ReadonlyComponentVmBu
 
     /// Validates required fields and creates a read-only component.
     pub fn build(self) -> VmxResult<ReadonlyComponentVm<M, D>> {
-        Ok(ReadonlyComponentVm {
-            inner: self.inner.build()?,
-        })
+        Ok(ReadonlyComponentVm::from_component(self.inner.build()?))
     }
 }
 

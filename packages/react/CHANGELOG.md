@@ -37,8 +37,8 @@ this package also contains the changes in the 0.1.2 section of
 - `useObservableState(source, changed, read, equality?)` binds a VMx object
   without a hub (#1663).
 
-- `useVm`, `useObservableList` and `useObservableState` accept a `null` source
-  (#1663).
+- `useVm`, `useObservableList`, `useObservableState` and `useFormVm` accept a
+  `null` source (#1663, #1651).
 
 ### Changed
 

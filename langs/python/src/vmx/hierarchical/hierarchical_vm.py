@@ -8,14 +8,19 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import partial
 from itertools import islice
 from typing import Any, Generic, TypeVar, overload
 
+from vmx._reactive import native as _native
+from vmx._reactive.activation import activate_attached
+from vmx._reactive.graph import untracked
 from vmx._refusals import child_is_none
 from vmx.components.base import _ComponentVMBase
 from vmx.components.protocols import ViewModelType
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.messages.property_changed import PropertyChangedMessage
+from vmx.messages.protocols import Message
 from vmx.messages.tree_structure_changed import TreeStructureChange, TreeStructureChangedMessage
 from vmx.services.dispatcher import Dispatcher
 from vmx.services.message_hub import MessageHubProto
@@ -100,6 +105,44 @@ class _BatchAttachState(Generic[TVM]):
 
     def result(self) -> BatchAttachResult[TVM]:
         return BatchAttachResult(self.added, self.duplicates, self.orphans, self.rejections)
+
+
+# ── Native nodes and tree sends (registered reactive state, phase 3a) ─────────
+# Each tree getter is a native node of its own (R15.1): children (and
+# iteration), parent, depth, is_root, is_leaf, is_first, is_last and path. A
+# structural change commits the nodes of every instance that it changes before
+# the first send (R15.2): children and is_leaf of each node whose children list
+# changes, and parent, is_root, is_first, is_last, depth and path of a node
+# whose parent changes, with the depth and path of its materialized
+# descendants. The is_first and is_last of the siblings follow the parent's
+# children, which their getters read.
+
+
+def _commit_children(node: HierarchicalVM[Any, Any]) -> None:
+    """R15.2: the children list of *node* changed. Native tracking is on."""
+    _native.commit(node, "children", "is_leaf")
+
+
+def _send_from_node(node: HierarchicalVM[Any, Any], message: Message) -> None:
+    """Send *message* from *node* on its hub.
+
+    While native tracking is on, it is a publication of *node* (R9.8, R15.2):
+    its queued announcements go first, and the send holds the drain. The
+    structural change committed the changed nodes before. When the flush
+    disposes *node*, it sends nothing more.
+    """
+    if not _native.active:
+        node._hub.send(message)
+        return
+    disposed = node._status is ConstructionStatus.DISPOSED
+
+    def send() -> None:
+        # Only a disposal that the flush caused stops the send: a node disposed
+        # before the call sends as it does while native tracking is off.
+        if disposed or node._status is not ConstructionStatus.DISPOSED:
+            node._hub.send(message)
+
+    _native.publish(node, (), send)
 
 
 class _ReadOnlyList(Sequence[_T]):
@@ -234,16 +277,22 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
     @property
     def parent(self) -> TVM | None:
         """The parent node; ``None`` when this node is the root."""
+        if _native.active:
+            _native.track(self, "parent")
         return self._hierarchical_parent
 
     @property
     def is_root(self) -> bool:
         """``True`` when :attr:`parent` is ``None``."""
+        if _native.active:
+            _native.track(self, "is_root")
         return self._hierarchical_parent is None
 
     @property
     def depth(self) -> int:
         """Distance from the root. Root is 0; child of root is 1; etc."""
+        if _native.active:
+            _native.track(self, "depth")
         depth = 0
         ancestor = self._hierarchical_parent
         while ancestor is not None:
@@ -254,11 +303,15 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
     @property
     def is_leaf(self) -> bool:
         """``True`` when this node has no children (materializes :attr:`children`)."""
+        if _native.active:
+            _native.track(self, "is_leaf")
         return len(self.children) == 0
 
     @property
     def is_first(self) -> bool:
         """``True`` when this is the first child in its parent's list."""
+        if _native.active:
+            _native.track(self, "is_first")
         if self._hierarchical_parent is None:
             return False
         sibs = self._hierarchical_parent.children
@@ -267,6 +320,8 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
     @property
     def is_last(self) -> bool:
         """``True`` when this is the last child in its parent's list."""
+        if _native.active:
+            _native.track(self, "is_last")
         if self._hierarchical_parent is None:
             return False
         sibs = self._hierarchical_parent.children
@@ -284,10 +339,13 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         The view reads through to the live list and is identity-stable
         across accesses.
         """
-        if self._children_list is None:
-            self._children_list = self._materialize_children()
+        if _native.active:
+            _native.track(self, "children")
+        children = self._children_list
+        if children is None:
+            children = self._materialize_and_activate()
         if self._children_view is None:
-            self._children_view = _ReadOnlyList(self._children_list)
+            self._children_view = _ReadOnlyList(children)
         return self._children_view
 
     @property
@@ -329,6 +387,9 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         cached-identity (``grandchild.path is path``) and a mutable return would
         let a caller corrupt the cache.
         """
+        # Also on a cache hit, the path is a dependency (R5.2).
+        if _native.active:
+            _native.track(self, "path")
         if self._path_cache is None:
             self._path_cache = _ReadOnlyList(self._build_path())
         return self._path_cache
@@ -350,10 +411,20 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
 
     # ── Structural mutation ──────────────────────────────────────────────────
 
+    # Each structural call is one library mutation while native tracking is on
+    # (R5.7, R15.2): refused inside an evaluation frame before it changes
+    # anything, run untracked, and settled once when it returns.
+
     def add_child(self, child: TVM) -> None:
         """Add *child* to this node's children, set its parent, and publish
         :class:`~vmx.messages.TreeStructureChangedMessage`.
         """
+        if _native.active:
+            _native.run("add_child()", partial(self._add_child, child))
+            return
+        self._add_child(child)
+
+    def _add_child(self, child: TVM) -> None:
         self._reject_structural_reentry()
         if child is None:
             raise child_is_none()
@@ -364,6 +435,12 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         """Remove *child* from this node's children and publish
         :class:`~vmx.messages.TreeStructureChangedMessage`.
         """
+        if _native.active:
+            _native.run("remove_child()", partial(self._remove_child, child))
+            return
+        self._remove_child(child)
+
+    def _remove_child(self, child: TVM) -> None:
         self._reject_structural_reentry()
         if child is None:
             raise child_is_none()
@@ -381,16 +458,19 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
             return  # not a child — no-op
         self._children_list.pop(index)
         child._set_hierarchical_parent(None, notify=False)
+        if _native.active:
+            _commit_children(self)
         # The structure message goes first; the child's Parent message follows, so a
         # change made by a Parent subscriber is published after it (ADR-0284).
-        self._hub.send(
+        _send_from_node(
+            self,
             TreeStructureChangedMessage(
                 sender=self,
                 sender_name=self._name,
                 change=TreeStructureChange.REMOVED,
                 affected=child,
                 index=index,
-            )
+            ),
         )
         child._notify_parent_changed()
 
@@ -398,6 +478,12 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         """Move *child* from its current parent to this node and publish a
         REPARENTED :class:`~vmx.messages.TreeStructureChangedMessage`.
         """
+        if _native.active:
+            _native.run("reparent_child()", partial(self._reparent_child, child))
+            return
+        self._reparent_child(child)
+
+    def _reparent_child(self, child: TVM) -> None:
         self._reject_structural_reentry()
         if child is None:
             raise child_is_none()
@@ -457,21 +543,35 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
             self._tree_root()._parked_attach_items.extend(child._parked_attach_items)
             child._parked_attach_items.clear()
 
+        if _native.active:
+            # R15.2: the children of both parents; the link committed the child's nodes.
+            _commit_children(self)
+            if old_index >= 0:
+                assert old_parent is not None
+                _commit_children(old_parent)
+
         reparented = explicit_reparent or old_parent is not None
-        # The structure message goes first; the child's Parent message follows, so a
-        # change made by a Parent subscriber is published after it (ADR-0284).
-        self._hub.send(
-            TreeStructureChangedMessage(
-                sender=self,
-                sender_name=self._name,
-                change=(
-                    TreeStructureChange.REPARENTED if reparented else TreeStructureChange.ADDED
+        try:
+            # The structure message goes first; the child's Parent message follows, so a
+            # change made by a Parent subscriber is published after it (ADR-0284).
+            _send_from_node(
+                self,
+                TreeStructureChangedMessage(
+                    sender=self,
+                    sender_name=self._name,
+                    change=(
+                        TreeStructureChange.REPARENTED if reparented else TreeStructureChange.ADDED
+                    ),
+                    affected=child,
+                    index=-1 if reparented else new_index,
                 ),
-                affected=child,
-                index=-1 if reparented else new_index,
             )
-        )
-        child._notify_parent_changed()
+            child._notify_parent_changed()
+        finally:
+            # R4.2 c: a child added or moved under an activated node is activated, also
+            # when a publication raised. Activation is never undone, so a batch attach
+            # that rolls the child back leaves it activated, which is harmless.
+            activate_attached(self, (child,))
 
     def _reject_reparent_cycle(self, child: TVM) -> None:
         """Refuse a move that would make *child* this node or its ancestor (HIER-018).
@@ -521,6 +621,20 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         already-attached nodes are reported rather than raised. Only genuine
         missing-parent items are retained by the ``PARK`` policy.
         """
+        if _native.active:
+            return _native.run(
+                "attach_many()",
+                partial(self._attach_many, items, key_of, parent_key_of, on_missing_parent),
+            )
+        return self._attach_many(items, key_of, parent_key_of, on_missing_parent)
+
+    def _attach_many(
+        self,
+        items: Iterable[TVM],
+        key_of: Callable[[TVM], Hashable],
+        parent_key_of: Callable[[TVM], Hashable | None],
+        on_missing_parent: MissingParentPolicy,
+    ) -> BatchAttachResult[TVM]:
         self._reject_structural_reentry()
         self._reject_if_disposed()
         root = self._tree_root()
@@ -547,10 +661,15 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
                 existing.setdefault(key, node)
         except Exception as exc:  # selectors are consumer code; contain them
             root._parked_attach_items.extend(parked)
-            # A resent parked instance is in both lists; it is rejected once, as
-            # parked (HIER-029).
-            parked_ids = {id(item) for item in parked}
-            for item in [*parked, *(item for item in incoming if id(item) not in parked_ids)]:
+            # A parked instance and a repeated incoming instance are each
+            # rejected once (HIER-029, ADR-0281 rule 2).
+            seen_ids = {id(item) for item in parked}
+            fresh: list[TVM] = []
+            for item in incoming:
+                if id(item) not in seen_ids:
+                    seen_ids.add(id(item))
+                    fresh.append(item)
+            for item in [*parked, *fresh]:
                 rejections.append(
                     BatchAttachRejection(
                         item,
@@ -774,6 +893,12 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         Invalidating an unmaterialized node is a no-op. A disposed node
         refuses (spec/18 §7.1).
         """
+        if _native.active:
+            _native.run("invalidate_children()", self._invalidate_children)
+            return
+        self._invalidate_children()
+
+    def _invalidate_children(self) -> None:
         self._reject_structural_reentry()
         self._reject_if_disposed()
         self._drop_children_cache()
@@ -787,12 +912,15 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
                 child._restamp_subtree(child)
         self._children_list = None
         self._children_view = None
-        self._hub.send(
+        if _native.active:
+            _commit_children(self)
+        _send_from_node(
+            self,
             PropertyChangedMessage.create(
                 sender=self,
                 sender_name=self._name,
                 property_name="children",
-            )
+            ),
         )
 
     def invalidate_subtree(self) -> None:
@@ -801,6 +929,12 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         A disposed node refuses. A disposed descendant keeps its cache, and
         its materialized children are still visited (spec/18 §7.1).
         """
+        if _native.active:
+            _native.run("invalidate_subtree()", self._invalidate_subtree)
+            return
+        self._invalidate_subtree()
+
+    def _invalidate_subtree(self) -> None:
         self._reject_structural_reentry()
         self._reject_if_disposed()
         self._invalidate_subtree_nodes()
@@ -908,12 +1042,45 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
     def _rollback_batch_attach(parent: TVM, child: TVM) -> None:
         if parent._children_list is not None:
             parent._children_list[:] = [item for item in parent._children_list if item is not child]
+            if _native.active:
+                _commit_children(parent)
         child._hierarchical_parent = None
         child._restamp_subtree(child)
 
     def _ensure_children_materialized(self) -> None:
         if self._children_list is None:
-            self._children_list = self._materialize_children()
+            self._materialize_and_activate()
+
+    def _materialize_and_activate(self) -> list[TVM]:
+        """Materialize the children, then activate them under an activated node (R4.2 c).
+
+        The factory runs untracked: its reads are no dependency of a frame
+        that reads :attr:`children` (R5.7). The cache is set first, so a
+        baseline that reads :attr:`children` does not call the factory again.
+        Activation runs untracked and never raises for a failing baseline, so
+        a computed's getter may read :attr:`children`. Inside such a getter
+        the factory still runs in an evaluation frame, where a registration
+        raises ``ReactiveWriteError`` (R16.7).
+
+        While native tracking is on, the materialization is one library
+        mutation that is not refused: it commits the nodes of the hydrated
+        children, and inside an evaluation those commits wait until the
+        outermost evaluation returns (R15.2). A getter or a hook runs it, so a
+        failure of its drain goes to the stream-fed route.
+        """
+        if _native.active:
+            return _native.run(None, self._materialize_and_activate_now, stream_fed=True)
+        return self._materialize_and_activate_now()
+
+    def _materialize_and_activate_now(self) -> list[TVM]:
+        children = untracked(self._materialize_children)
+        self._children_list = children
+        activate_attached(self, tuple(children))
+        return children
+
+    def _reactive_children(self) -> tuple[TVM, ...]:
+        """The materialized children; the activation cascade materializes nothing (R4.1)."""
+        return () if self._children_list is None else tuple(self._children_list)
 
     def _build_path(self) -> list[TVM]:
         chain: list[Any] = []
@@ -940,15 +1107,24 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
     # Publishes this node's parent property change on its own hub. A structural call
     # sends it after the receiver's TreeStructureChangedMessage (spec/18 §7, ADR-0284).
     def _notify_parent_changed(self) -> None:
-        self._hub.send(PropertyChangedMessage.create(self, self._name, "parent"))
+        _send_from_node(self, PropertyChangedMessage.create(self, self._name, "parent"))
 
     def _restamp_subtree(self, root: TVM) -> None:
         """Stamp *root* on this node and each materialized descendant, and clear their
-        path caches. One iterative traversal (ADR-0248 R3)."""
+        path caches. One iterative traversal (ADR-0248 R3).
+
+        Every caller changed this node's parent: while native tracking is on, its
+        link nodes commit, and the depth and path of each visited node (R15.2).
+        """
+        native = _native.active
+        if native:
+            _native.commit(self, "parent", "is_root", "is_first", "is_last")
         stack: list[TVM] = [self]  # type: ignore[list-item]
         while stack:
             node = stack.pop()
             node._structural_root = root
             node._path_cache = None
+            if native:
+                _native.commit(node, "depth", "path")
             if node._children_list is not None:
                 stack.extend(node._children_list)

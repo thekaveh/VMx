@@ -160,8 +160,14 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
     private var routerToken: AnyObject?
     private let gate = NSCondition()
     private let diagnosticHandler: ((MessageHubOverflowError) -> Void)?
+    /// The handler as the reactive layer reads it: a drain that a view-model on
+    /// this hub started reports its overflow here (R9.6 of the registered
+    /// reactive state proposal, §4.5).
+    var reactiveDiagnosticHandler: ((MessageHubOverflowError) -> Void)? { diagnosticHandler }
     /// Whether a drain applies the development drain bound (spec/03 §3.3).
-    private let developmentDiagnostics: Bool
+    /// The reactive layer reads it as the switch of a view-model on this hub
+    /// (R19.11, `ComponentVMBase.developmentDiagnostics`).
+    let developmentDiagnostics: Bool
     private var pending: [any Message] = []
     private var pendingHead = 0
     private var disposed = false
@@ -354,7 +360,13 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
         }
     }
 
+    /// Delivers the queued messages. A delivery runs untracked: an observer
+    /// never records a read into the frame of the code that sent (R5.8).
     private func drain() {
+        ReactiveLibrary.run(.call) { deliverQueued() }
+    }
+
+    private func deliverQueued() {
         var delivered = 0
         var messageTypes = Set<String>()
 

@@ -6,7 +6,7 @@
 // materialization), HIER-003 (depth 0/1/2 in a three-level tree), HIER-004
 // (path root-first; cached identity-stable on re-read), HIER-005 (isLeaf /
 // isRoot derivation), HIER-006 (isFirst / isLast sibling predicates, both false
-// for root).
+// for root), HIER-053 (a node reports the component view-model type).
 //
 // Ported from the TypeScript HIER-001..006 blocks
 // (tests/conformance/hier-001-to-014-hierarchical-vm.test.ts).
@@ -162,5 +162,11 @@ final class HierarchicalIdentityTests: XCTestCase {
         // Root has no parent → both predicates false.
         XCTAssertFalse(root.isFirst)
         XCTAssertFalse(root.isLast)
+    }
+
+    /// HIER-053 — A node whose class declares no type reports the component
+    /// view-model type.
+    func testHier053NodeReportsTheComponentType() {
+        XCTAssertEqual(leafNode(MessageHub()).type, .component)
     }
 }

@@ -153,6 +153,11 @@ mod errors;
 mod lifecycle;
 mod membership;
 mod messages;
+// Outside its tests only activation is called yet: the registration helpers
+// have no caller until #2131 or a later phase, which removes this attribute.
+#[cfg_attr(not(test), allow(dead_code))]
+mod reactive;
+mod reconcile;
 mod selection_inputs;
 mod services;
 mod sync_support;
@@ -214,7 +219,8 @@ pub use collections::{
 mod composites;
 pub use composites::{
     CompositeVm, CompositeVmBuilder, CompositeVmOptions, FilteredCompositeVm, FilteredCursorPolicy,
-    ModeledCompositeVm, ModeledCompositeVmBuilder, SelectableVmCollection, VmCollection,
+    KeyedCompositeVm, KeyedRetention, ModeledCompositeVm, ModeledCompositeVmBuilder,
+    SelectableVmCollection, VmCollection,
 };
 
 mod groups;
@@ -269,6 +275,9 @@ pub use change_set::{ChangeSet, ChangeSetDiff};
 
 mod selection_set;
 pub use selection_set::SelectionSet;
+
+mod choice_state;
+pub use choice_state::{ChoiceOption, ChoiceState};
 
 /// Returns the embedded language-neutral lifecycle transition fixture.
 ///

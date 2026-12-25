@@ -38,6 +38,8 @@ open class ForwardingComponentVM<Model>: ComponentVMOf<Model> {
             hub: wrapped.hub,
             dispatcher: wrapped.dispatcher
         )
+        // R3.8: the identity's activation cascade reaches this decorator.
+        _followReactiveIdentity()
     }
 
     override var _ownershipIdentity: ComponentVMBase { _wrapped._ownershipIdentity }
@@ -127,6 +129,9 @@ open class ForwardingComponentVM<Model>: ComponentVMOf<Model> {
         _wrapped._awaitSettle(from: transient, callback)
     }
     override func _cancelSettleWait(_ id: UInt64) { _wrapped._cancelSettleWait(id) }
+    override func _isInTransition(_ transient: ConstructionStatus) -> Bool {
+        _wrapped._isInTransition(transient)
+    }
 
     // ── Selection ───────────────────────────────────────────────────────
     open override func canSelect() -> Bool {

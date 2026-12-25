@@ -1,6 +1,7 @@
 /**
  * The reactive graph core of the registered reactive state layer (phase 1, internal): nodes and versions, tracking
- * frames, writes and settles, change scopes, the drain queue and the producer flush.
+ * frames, writes and settles, change scopes, the drain queue and the producer flush. Phase 3a adds library operations,
+ * the publication hold and the commits of native nodes (R5.7, R15.2), which `native.ts` drives.
  *
  * The graph knows nothing about view-models. An owner supplies its state through `NodeOwner`, a published node through
  * its `publish` callback, and a command or a reaction through `Frame`.
@@ -28,7 +29,8 @@ export interface NodeOwner {
   readonly developmentDiagnostics: boolean;
 }
 
-export type GraphNodeKind = "state" | "signal" | "computed" | "memo" | "announcement" | "invalidation";
+/** A native node is a version node of a VMx library property (R15.1): each commit adds one to its value. */
+export type GraphNodeKind = "state" | "signal" | "computed" | "memo" | "announcement" | "invalidation" | "native";
 
 const CLEAN = 0;
 const CHECK = 1;
@@ -71,6 +73,8 @@ export interface QueueEntry {
   readonly owner: NodeOwner | null;
   /** Names the entry in the overflow diagnostic (R9.6). */
   readonly key: string;
+  /** The bound counts by this field (R9.6): the node of an announcement, the frame of a raise or a run. */
+  readonly identity: object;
   run(): void;
 }
 
@@ -190,7 +194,7 @@ export abstract class ReactionFrame extends Frame {
 
   /** The run entry: delivered by the drain, and skipped when the frame is no longer dirty (R9.2). */
   runEntry(): QueueEntry {
-    return { kind: "run", owner: this.owner, key: this.key, run: () => this.process() };
+    return { kind: "run", owner: this.owner, key: this.key, identity: this, run: () => this.process() };
   }
 
   /**
@@ -227,6 +231,26 @@ interface Tracker {
 
 let tracker: Tracker | null = null;
 let evaluationDepth = 0;
+/**
+ * Called when the outermost evaluation returns: native tracking installs it to commit the native nodes that library
+ * changes deferred inside evaluations (R15.2). Null while native tracking is off.
+ */
+let evaluationReturned: (() => void) | null = null;
+
+/** Installs the call made when the outermost evaluation returns; native tracking passes null when it turns off. */
+export function setEvaluationReturned(fn: (() => void) | null): void {
+  evaluationReturned = fn;
+}
+
+/** True while a frame records reads (R5.1). */
+export function isTracking(): boolean {
+  return tracker !== null;
+}
+
+/** True inside an evaluation frame, where a write throws `ReactiveWriteError` (R16.7). */
+export function inEvaluation(): boolean {
+  return evaluationDepth > 0;
+}
 
 function link(node: ReactiveNode, consumer: Consumer): void {
   if (node.observers.has(consumer)) return;
@@ -279,7 +303,14 @@ export function runFrame<T>(consumer: Consumer, fn: () => T, options: FrameOptio
     if (options.evaluation) evaluationDepth -= 1;
     commitSources(t);
     if (consumer instanceof DerivedNode) updateHeight(consumer);
+    // A derived node calls it once its outcome is stored (`evaluate`).
+    else if (options.evaluation) leftEvaluation();
   }
+}
+
+/** The deferred native commits wait for the outermost evaluation to return (R15.2). */
+function leftEvaluation(): void {
+  if (evaluationDepth === 0 && evaluationReturned !== null) evaluationReturned();
 }
 
 /** Runs `fn` without recording its reads in the running frame (R5.5). An evaluation frame stays one. */
@@ -290,6 +321,23 @@ export function untracked<T>(fn: () => T): T {
     return fn();
   } finally {
     tracker = previous;
+  }
+}
+
+/**
+ * Runs `fn` untracked and as an evaluation frame that records nothing (an activation, R4.1): its reads are no
+ * dependency of the running frame, and a write inside it throws `ReactiveWriteError`.
+ */
+export function evaluationScope<T>(fn: () => T): T {
+  const previous = tracker;
+  tracker = null;
+  evaluationDepth += 1;
+  try {
+    return fn();
+  } finally {
+    evaluationDepth -= 1;
+    tracker = previous;
+    leftEvaluation();
   }
 }
 
@@ -325,6 +373,7 @@ export function compareValues(equals: Equality<unknown>, a: unknown, b: unknown)
   } finally {
     evaluationDepth -= 1;
     tracker = previous;
+    leftEvaluation();
   }
 }
 
@@ -491,17 +540,19 @@ function evaluate(node: DerivedNode, report: boolean): void {
       if (report && settling) reportStreamFed(error);
       markObservers(node);
     }
-    return;
+  } else {
+    const changed = !hadValue || hadError || !compareForNode(node, previous, next);
+    node.evaluated = true;
+    node.hasError = false;
+    node.error = undefined;
+    if (changed) {
+      node.value = next;
+      node.version += 1;
+      markObservers(node);
+    }
   }
-  const changed = !hadValue || hadError || !compareForNode(node, previous, next);
-  node.evaluated = true;
-  node.hasError = false;
-  node.error = undefined;
-  if (changed) {
-    node.value = next;
-    node.version += 1;
-    markObservers(node);
-  }
+  // After the outcome is stored, so that a deferred native commit can mark this node dirty again (R15.2).
+  leftEvaluation();
 }
 
 /** The error for a node that is read during its own evaluation; the node's evaluation then fails with it (R16.8). */
@@ -603,6 +654,11 @@ export function writeSources(changes: Iterable<readonly [ReactiveNode, unknown]>
 /** One write that bumps version nodes: always accepted (R6.1, invalidation nodes). */
 export function bumpVersions(nodes: Iterable<ReactiveNode>): void {
   assertWritable("An invalidation");
+  if (bump(nodes)) afterCommit();
+}
+
+/** Adds one to each version node and marks its dependents (R6.3). Returns true when a node was committed. */
+function bump(nodes: Iterable<ReactiveNode>): boolean {
   let accepted = false;
   for (const node of nodes) {
     if (ownerDisposing(node)) continue;
@@ -616,7 +672,37 @@ export function bumpVersions(nodes: Iterable<ReactiveNode>): void {
     node.version += 1;
     markObservers(node);
   }
-  if (accepted) afterCommit();
+  return accepted;
+}
+
+/** Native commits made inside evaluation frames, committed when the outermost evaluation returns (R15.2). */
+const deferredNatives: ReactiveNode[] = [];
+
+/**
+ * Commits native nodes at their publication point (R15.1, R15.2): each one changes, so its dependents are marked. It
+ * settles nothing: the library operation around it settles. Inside an evaluation frame nothing can be marked. A
+ * library change that runs there (a lazy children factory that a computed calls) defers its commits until the
+ * outermost evaluation returns, and a publication commits nothing (R16.7).
+ */
+export function commitNativeNodes(nodes: readonly ReactiveNode[], publication: boolean): void {
+  if (nodes.length === 0) return;
+  if (evaluationDepth === 0) bump(nodes);
+  else if (!publication) deferredNatives.push(...nodes);
+}
+
+/**
+ * Commits the deferred native commits once no evaluation runs (R15.2), as one library mutation: inside a settle they
+ * join it, otherwise they settle as one write. Its drain failure goes to the stream-fed route, as the evaluation that
+ * deferred them has returned already.
+ */
+export function commitDeferredNatives(): void {
+  if (deferredNatives.length === 0) return;
+  const nodes = deferredNatives.splice(0);
+  try {
+    libraryOperation("mutation", () => bump(nodes));
+  } catch (error) {
+    reportStreamFed(error);
+  }
 }
 
 /** Settles and drains after an accepted write, unless a change scope is open (R6.4, R7.1). */
@@ -657,6 +743,71 @@ export function change<R>(fn: () => R): R {
   return result as R;
 }
 
+/**
+ * The kinds of library operation (R5.7, R15.2):
+ * - `call`: an operation that commits no native node itself: a lifecycle call, a selection call, a filtered-view
+ *   change. It only runs untracked. Each status transition inside a lifecycle call is its own publication, so a
+ *   lifecycle call is one write per transition.
+ * - `mutation`: also one write of the native nodes that it commits, settled when the outermost operation returns.
+ * - `batched`: a mutation inside an open container batch. Its commits keep reads fresh and settle when the batch
+ *   closes, after its `reset`, or with a write that settles before.
+ * - `publication`: a mutation that also holds the drain until it returns, so that the entries that its observers
+ *   queue are delivered after the library's own messages.
+ */
+export type OperationKind = "call" | "mutation" | "batched" | "publication";
+
+/** The open mutations and publications (R15.2). */
+let operationDepth = 0;
+
+/** True inside a library mutation or publication (R15.2). */
+export function inLibraryOperation(): boolean {
+  return operationDepth > 0;
+}
+
+/**
+ * Runs one VMx library operation of `kind` untracked (R5.7, R5.8): its reads are no dependency of the frame that
+ * called it. A mutation is one write: the native commits made inside it settle once, when the outermost operation
+ * returns, after the library's own messages and callbacks. A write that user code makes during the operation (a hub
+ * observer, `onModelChanged`) is its own write and settles at once, together with the native commits made before it.
+ * Inside a change scope the scope settles (R7.1); inside an evaluation frame nothing settles (R15.2). A failure of the
+ * operation takes precedence over a diagnostic of its drain, as in a change scope (R7.3).
+ */
+export function libraryOperation<T>(kind: OperationKind, fn: () => T): T {
+  const saved = tracker;
+  tracker = null;
+  if (kind === "call") {
+    try {
+      return fn();
+    } finally {
+      tracker = saved;
+    }
+  }
+  operationDepth += 1;
+  if (kind === "publication") holdDepth += 1;
+  let failed = false;
+  let error: unknown;
+  let result: T | undefined;
+  try {
+    result = fn();
+  } catch (err) {
+    failed = true;
+    error = err;
+  }
+  operationDepth -= 1;
+  if (kind === "publication") holdDepth -= 1;
+  tracker = saved;
+  if (changeDepth === 0 && !settling && evaluationDepth === 0) {
+    try {
+      if (operationDepth === 0 && kind !== "batched" && epoch !== null) settle();
+      if (holdDepth === 0) drain();
+    } catch (drainError) {
+      if (!failed) throw drainError;
+    }
+  }
+  if (failed) throw error;
+  return result as T;
+}
+
 function isEager(node: DerivedNode): boolean {
   if (ownerDisposing(node)) return false;
   return node.eagerPublished || node.frameObservers > 0;
@@ -670,7 +821,7 @@ function byHeightThenIndex(a: ReactiveNode, b: ReactiveNode): number {
 function settle(): void {
   const e = epoch;
   if (e === null) return;
-  drainOwner = epochOwner;
+  if (!drainOwnerHeld) drainOwner = epochOwner;
   epochOwner = null;
   epochOwnerSet = false;
   settling = true;
@@ -687,6 +838,9 @@ function settle(): void {
   } finally {
     settling = false;
     epoch = null;
+    // A deferred native commit that joined this settle names no owner for the next epoch (R19.11).
+    epochOwner = null;
+    epochOwnerSet = false;
   }
 
   const changed = new Set<ReactiveNode>();
@@ -702,7 +856,9 @@ function settle(): void {
   announced.sort(byHeightThenIndex);
   for (const node of announced) {
     const publish = node.publish;
-    if (publish !== null) enqueue({ kind: "announce", owner: node.owner, key: describe(node), run: publish });
+    if (publish !== null) {
+      enqueue({ kind: "announce", owner: node.owner, key: describe(node), identity: node, run: publish });
+    }
   }
 
   // (b) command raises, then (c) reaction runs, each by index (R6.6 b, c). The edges are installed at read time, so
@@ -730,13 +886,12 @@ const DRAIN_LIMIT = 10_000;
 const queue: (QueueEntry | undefined)[] = [];
 let head = 0;
 let draining = false;
-/**
- * A library publication holds the drain until it returns (R15.2). Native nodes are phase 3, so no publication holds it
- * yet and the counter stays at zero.
- */
+/** A library publication holds the drain until it returns (R15.2): the open publications. */
 let holdDepth = 0;
+/** A drain that a publication held keeps the bound owner of the write that asked for it first (R19.11). */
+let drainOwnerHeld = false;
 /** Queued announcement entries per owner, so that a direct send with nothing queued costs one lookup (R9.8). */
-const queuedAnnouncements = new Map<NodeOwner, number>();
+const queuedAnnouncements = new Map<object, number>();
 /** Producer flushes deliver synchronously; this bounds their nesting (R9.8). */
 const FLUSH_DEPTH_LIMIT = 32;
 let flushDepth = 0;
@@ -757,16 +912,60 @@ function dequeued(entry: QueueEntry): void {
   else queuedAnnouncements.delete(entry.owner);
 }
 
-function overflowMessage(counts: ReadonlyMap<string, number>): string {
-  const repeats = [...counts.entries()]
-    .filter(([, count]) => count > 1)
-    .sort((a, b) => b[1] - a[1])
+/** How often the active drain processed one entry (R9.6). */
+interface Repetition {
+  readonly key: string;
+  count: number;
+}
+/** The repetitions of the active drain by entry identity; null while no drain runs or its bound is off. */
+let drainCounts: Map<object, Repetition> | null = null;
+/**
+ * Set while `drainCounts` belongs to the coming drain: a producer flush under a publication hold delivers entries of
+ * the drain that the hold defers, so it counts them for that drain (R9.6, R9.8).
+ */
+let drainCountsOpen = false;
+/** Set when a delivery of the active drain passed the bound; the drain throws it (R9.6). */
+let drainOverflow: ReactiveOverflowError | null = null;
+
+function overflowMessage(repetitions: Iterable<Repetition>): string {
+  const repeats = [...repetitions]
+    .filter(({ count }) => count > 1)
+    .sort((a, b) => b.count - a.count)
     .slice(0, 10)
-    .map(([key, count]) => `${key} x${String(count)}`);
+    .map(({ key, count }) => `${key} x${String(count)}`);
   return (
     `Reactive drain processed one entry more than ${String(DRAIN_LIMIT)} times; cycle involving: ` +
     repeats.join(", ")
   );
+}
+
+/** Starts the repetition counts of the coming drain, whose bound owner is `bound` (R9.6), unless they are open. */
+function openCounts(bound: NodeOwner | null): void {
+  if (drainCountsOpen) return;
+  drainCounts = developmentDiagnosticsFor(bound) ? new Map<object, Repetition>() : null;
+  drainCountsOpen = true;
+}
+
+function closeCounts(): void {
+  drainCounts = null;
+  drainOverflow = null;
+  drainCountsOpen = false;
+}
+
+/** Counts one delivery of the active drain (R9.6, R9.8). Returns false when the entry passed the bound. */
+function countDelivery(entry: QueueEntry): boolean {
+  if (drainOverflow !== null) return false;
+  const counts = drainCounts;
+  if (counts === null) return true;
+  let repetition = counts.get(entry.identity);
+  if (repetition === undefined) {
+    repetition = { key: entry.key, count: 0 };
+    counts.set(entry.identity, repetition);
+  }
+  repetition.count += 1;
+  if (repetition.count <= DRAIN_LIMIT) return true;
+  drainOverflow = new ReactiveOverflowError(overflowMessage(counts.values()));
+  return false;
 }
 
 /**
@@ -774,15 +973,25 @@ function overflowMessage(counts: ReadonlyMap<string, number>): string {
  * and returns (R9.3), so delivery never recurses on the call stack. Entries run untracked, so an observer never records
  * into the frame that caused the delivery (R5.8). A failing entry goes to the stream-fed route and the drain continues
  * (R16.10). The drain's bound owner is the owner that its starting write committed (R19.11). It is fixed when the drain
- * starts, so a write made during the drain does not change it.
+ * starts, so a write made during the drain does not change it. A drain that a publication holds starts when the hold
+ * ends, with the owner of the first write that asked for it.
  */
 export function drain(): void {
+  if (draining) {
+    drainOwner = null;
+    return;
+  }
+  if (holdDepth > 0) {
+    if (drainOwner !== null) drainOwnerHeld = true;
+    return;
+  }
   const bound = drainOwner;
   drainOwner = null;
-  if (draining || holdDepth > 0) return;
+  drainOwnerHeld = false;
   if (head >= queue.length) {
     queue.length = 0;
     head = 0;
+    closeCounts();
     return;
   }
   draining = true;
@@ -790,26 +999,27 @@ export function drain(): void {
   tracker = null;
   // R9.6: a cycle detector counts repetitions of one entry. One write that fans out to many distinct entries is finite
   // and is never cut; an entry that keeps coming back is. The bound applies only when the owner's diagnostics are on.
-  const counts = developmentDiagnosticsFor(bound) ? new Map<string, number>() : null;
+  // A producer flush under the publication hold that deferred this drain counted for it already.
+  openCounts(bound);
   try {
     while (head < queue.length) {
       const entry = queue[head];
       head += 1;
       if (entry === undefined) continue;
       dequeued(entry);
-      if (counts !== null) {
-        const count = (counts.get(entry.key) ?? 0) + 1;
-        counts.set(entry.key, count);
-        if (count > DRAIN_LIMIT) throw new ReactiveOverflowError(overflowMessage(counts));
-      }
+      if (!countDelivery(entry)) break;
       if (entry.owner !== null && entry.owner.disposing) continue;
       try {
         entry.run();
       } catch (error) {
         reportStreamFed(error);
       }
+      // A producer flush inside the run passed the bound (R9.8).
+      if (drainOverflow !== null) break;
     }
+    if (drainOverflow !== null) throw drainOverflow;
   } finally {
+    closeCounts();
     // An abandoned rest of the queue (the development overflow) leaves no pending count behind.
     for (let i = head; i < queue.length; i += 1) {
       const entry = queue[i];
@@ -826,12 +1036,14 @@ export function drain(): void {
  * Producer order (R9.8): before `owner` sends a message outside the graph, delivers, in queue order, the queued
  * announcements up to and including the last one of `owner`. The end is found again after each delivery, so an
  * announcement of `owner` that an observer queues during the flush also precedes the send. Command raises and reaction
- * runs keep their places. The deliveries run untracked.
+ * runs keep their places. The deliveries run untracked. Outside a drain the entries belong to the drain that a
+ * publication holds, so the flush counts them for that drain (R9.6).
  */
-export function flushProducer(owner: NodeOwner): void {
+export function flushProducer(owner: object): void {
   // A flush delivers synchronously. Past a fixed depth the entries stay in the queue, where the drain delivers them in
   // order and its development bound (R9.6) names the cycle.
   if (!queuedAnnouncements.has(owner) || flushDepth >= FLUSH_DEPTH_LIMIT) return;
+  if (!draining && holdDepth > 0) openCounts(drainOwner);
   const savedTracker = tracker;
   tracker = null;
   flushDepth += 1;
@@ -840,6 +1052,9 @@ export function flushProducer(owner: NodeOwner): void {
     for (let i = head; i < queue.length && queuedAnnouncements.has(owner); i += 1) {
       const entry = queue[i];
       if (entry === undefined || entry.kind !== "announce") continue;
+      // Over the bound the entry stays queued and the drain throws (R9.6). The flush does not throw: it usually runs in
+      // an rxjs observer, which would report the error later instead of failing the write.
+      if (!countDelivery(entry)) break;
       queue[i] = undefined;
       dequeued(entry);
       if (entry.owner !== null && entry.owner.disposing) continue;

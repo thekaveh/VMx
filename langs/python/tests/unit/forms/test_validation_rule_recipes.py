@@ -7,6 +7,7 @@ No conformance ID (a recipe; #381).
 from __future__ import annotations
 
 import dataclasses
+import re
 from collections.abc import Callable
 from typing import Any, TypeVar
 
@@ -73,7 +74,7 @@ def _form() -> FormVM[Connection]:
             # Fail fast: the URL rule runs only when the field is not empty.
             "endpoint": first_error(
                 lambda m: "Required" if not m.endpoint.strip() else None,
-                lambda m: None if m.endpoint.startswith(("http://", "https://")) else "Not a URL",
+                lambda m: None if re.fullmatch(r"https?://\S+", m.endpoint) else "Not a URL",
             ),
             "port": when(
                 lambda m: m.custom_port,
@@ -88,6 +89,12 @@ def _form() -> FormVM[Connection]:
 def test_required_gives_one_error_per_named_field() -> None:
     form = _form()
     assert form.errors == {"bucket": "Required", "region": "Required", "endpoint": "Required"}
+    form.set_model(dataclasses.replace(form.model, endpoint="s3.example"))
+    assert form.field_error("endpoint") == "Not a URL"
+    form.set_model(dataclasses.replace(form.model, endpoint="https://"))
+    assert form.field_error("endpoint") == "Not a URL"
+    form.set_model(dataclasses.replace(form.model, endpoint="https://s3.example"))
+    assert form.field_error("endpoint") is None
     form.dispose()
 
 

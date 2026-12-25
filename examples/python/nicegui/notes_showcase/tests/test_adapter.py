@@ -235,8 +235,7 @@ async def test_a_released_command_binding_shows_no_later_failure(
     assert [record for record in caplog.records if record.exc_info] == []
 
 
-async def test_bind_derived_property_accepts_a_property_without_a_first_value() -> None:
-    # #794: the first value arrives without a value_changed emission.
+async def test_bind_derived_property_shows_a_first_value_after_binding() -> None:
     source: Subject[str] = Subject()
     derived = from_one(source, transform=str.upper)
 
@@ -247,6 +246,7 @@ async def test_bind_derived_property_accepts_a_property_without_a_first_value() 
     async with user_simulation(page) as user:
         await user.open("/")
         source.on_next("first")
+        await user.should_see("FIRST")
         source.on_next("second")
         await user.should_see("SECOND")
 

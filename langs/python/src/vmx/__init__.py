@@ -28,6 +28,8 @@ from vmx.aggregates import (
 )
 from vmx.builders import BuilderValidationError
 from vmx.capabilities import (
+    ChoiceOption,
+    ChoiceState,
     ExpandableState,
     Filterable,
     IApprovable,
@@ -72,6 +74,7 @@ from vmx.collections import (
     ServicedObservableCollection,
     TokenPagedComposition,
     VmCollectionProto,
+    reconcile,
 )
 from vmx.commands import (
     AsyncRelayCommand,
@@ -113,6 +116,8 @@ from vmx.composites import (
     CompositeVMOfBuilder,
     FilteredCompositeVM,
     FilteredCursorPolicy,
+    KeyedCompositeVM,
+    KeyedRetention,
     ScoredFilteredCompositeVM,
 )
 from vmx.dialogs import (
@@ -172,6 +177,7 @@ from vmx.services import (
     NullMessageHub,
     RxDispatcher,
     TransactionalMessageHubProto,
+    submit_background,
 )
 from vmx.state import (
     AsyncResourceError,
@@ -186,7 +192,7 @@ from vmx.state import (
     AsyncResourceVM,
     DiscriminatorVM,
 )
-from vmx.tree import find, walk, walk_expanded
+from vmx.tree import children_of, find, walk, walk_expanded
 
 __all__ = [
     "NULL_DIALOG_SERVICE",
@@ -228,6 +234,8 @@ __all__ = [
     "ChangeSet",
     "ChangeSetDiff",
     "ChildOrder",
+    "ChoiceOption",
+    "ChoiceState",
     "CollectionChangedEvent",
     "CollectionChangedMessage",
     "Command",
@@ -285,6 +293,8 @@ __all__ = [
     "ISelectable",
     "ISelectionTogglable",
     "IUpdatable",
+    "KeyedCompositeVM",
+    "KeyedRetention",
     "KeyedServicedObservableCollection",
     "Message",
     "MessageHub",
@@ -329,6 +339,7 @@ __all__ = [
     "VmCollectionProto",
     "__min_spec_version__",
     "__version__",
+    "children_of",
     "confirm",
     "confirm_with_dialog_service",
     "find",
@@ -343,6 +354,8 @@ __all__ = [
     "observe_property",
     "precede_with",
     "property_value_changed_messages_for",
+    "reconcile",
+    "submit_background",
     "subscribe_value",
     "succeed_with",
     "walk",

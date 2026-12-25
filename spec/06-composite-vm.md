@@ -6,10 +6,11 @@ selected one.
 
 ## 1. Variants
 
-| Variant                         | Children source                                      | `Current` |
-| ------------------------------- | ---------------------------------------------------- | --------- |
-| `CompositeVM<VM>` (non-modeled) | builder factory `() -> Iterable<VM>`                 | yes       |
-| `CompositeVM<M, VM>` (modeled)  | model factory `() -> Iterable<M>` + mapper `M -> VM` | yes       |
+| Variant                            | Children source                                      | `Current` |
+| ---------------------------------- | ---------------------------------------------------- | --------- |
+| `CompositeVM<VM>` (non-modeled)    | builder factory `() -> Iterable<VM>`                 | yes       |
+| `CompositeVM<M, VM>` (modeled)     | model factory `() -> Iterable<M>` + mapper `M -> VM` | yes       |
+| `KeyedCompositeVM<TKey, VM>` (§10) | `Open(key, create)`, one child per key               | yes       |
 
 The non-modeled builder factory is evaluated once, on the first `construct()`,
 as for `GroupVM` (chapter 07 §3). A built composite has no children before
@@ -518,6 +519,111 @@ channel:
 `docs/content/primitives/disposal-contract.md` §6.8.5 and are not part of
 `COMP-057`.
 
+### 4.5 Keyed reconcile (spec v3.30, ADR-0451)
+
+A keyed reconcile makes the children of a composite or a group equal a snapshot
+of items, matched by key. It adds the children of new keys, updates the known
+ones in place, moves children into snapshot order and removes the others, in one
+batch. It is a helper over the shared collection capability (chapter 01 §1.4). It
+is no member of that capability or of `ICompositeVM<VM>`:
+
+```
+reconcile(collection: VmCollection<VM>, items: Iterable<I>,
+    itemKey: I -> K,
+    childKey: VM -> K,
+    create: I -> VM,
+    update: (VM, I) -> void = none)
+```
+
+| Flavor     | Form                                                                     |
+| ---------- | ------------------------------------------------------------------------ |
+| C#         | `collection.Reconcile(items, itemKey, childKey, create, update)`         |
+| Python     | `reconcile(collection, items, item_key=, child_key=, create=, update=)`  |
+| TypeScript | `reconcile(collection, items, { itemKey, childKey, create, update })`    |
+| Swift      | `try collection.reconcile(items, itemKey:, childKey:, create:, update:)` |
+| Rust       | `collection.reconcile(&items, item_key, child_key, create, update)?`     |
+
+Rust has the method on `CompositeVm`, `GroupVm`, `ModeledCompositeVm` and
+`ForwardingCompositeVm`, and its `update` is required. The key functions, `create`
+and `update` are the callbacks of these rules:
+
+1. **Preflight.** A disposed collection raises the disposed error. The helper then
+   reads `items` once, and once the key of each item and of each current child, in
+   order (ADR-0097). A key that two items or two children have raises the
+   duplicate-key error. A failure of `items` or of a key function propagates.
+   Until here nothing has changed, and neither `create` nor `update` has run. The
+   helper reads no key again, so a key that `update` changes counts in the next
+   reconcile.
+1. **One at a time.** While a reconcile of a collection runs, another one of the
+   same collection raises the re-entrant error before it reads a key. This covers
+   a call from a callback, from a subscriber of the `Reset`, from another thread
+   and through a forwarding decorator of the collection.
+1. **Batch.** Rules 4 to 6 run inside one batch scope (§4.1).
+1. **Remove.** Each child whose key no item has is removed, in child order. The
+   removal of `Current` clears `Current` as usual (§3).
+1. **Place.** For each item in order, a child with the item's key moves to the
+   item's index when it is elsewhere, and `update` then receives the child and
+   the item. An item whose key no child has goes to `create`, and the result is
+   inserted at the item's index. That insert is an ordinary one, with ownership
+   transfer (§4.2) and `AutoConstructOnAdd` (§5.1). A `Disposed` child is still a
+   member, so it keeps its key.
+1. **Checks.** The callbacks see the children as they are at that moment. After
+   each callback and each change, the helper checks that the collection still
+   holds what the helper left there, and at the end that the children are those of
+   the items, in order. When something else changed them, it raises the
+   changed-collection error. When a callback disposed the collection, it raises the
+   disposed error. Rule 8 then applies.
+1. **Publication.** The batch closes normally (§4.1). The collection publishes one
+   local `Reset` and one hub `Reset` when its members or their order changed, and
+   nothing otherwise. A call of `update` alone publishes nothing from the
+   collection. The `Current` messages of rule 4 are not part of the batch, so they
+   come before the `Reset`.
+1. **Failure.** When a callback or a change of the collection fails, the helper
+   stops there and keeps the changes that it made. It closes the batch, applies
+   rule 9, and then raises that failure. A child that `create` returned and the
+   collection refused stays the caller's, and the helper does not dispose it.
+1. **Removed children.** After the batch has closed, each child that rule 4
+   removed is destructed when it is `Constructed`, and then disposed, in the order
+   of removal. A failure of one step stops no other step. The helper does not wait
+   for the destruct hook of a background child, so the disposal can supersede a
+   hook that has not started (chapter 02 §2.4). A child that has an owner
+   again is skipped: `create` returned it, or a callback gave it a parent or
+   registered it as a member.
+1. **Result.** After a success, the children are those of the items, in order,
+   each kept child is the same instance, and `Current` is unchanged unless rule 4
+   removed it.
+
+The call raises the first failure only, in this order: a failure of rules 4 to 6,
+of the `Reset` publication in a flavor that raises it (chapter 03 §3.6), and of
+rule 9.
+
+A `Reset` can be later than rule 9. When the caller has a batch open on the
+collection, or a membership transaction of another thread is open, the `Reset`
+follows the end of that scope (§4.1), but the removed children are disposed
+before the call returns.
+
+A reconcile that a subscriber of the collection's own change starts fails at its
+first change of the members, because the membership transaction is still open
+(§4.2). By then, `update` and `create` can have run.
+
+The errors are:
+
+| Case               | C#                          | Python         | TypeScript | Swift `VMCollectionReconcileError` | Rust `VmxError`                  |
+| ------------------ | --------------------------- | -------------- | ---------- | ---------------------------------- | -------------------------------- |
+| Duplicate key      | `ArgumentException`         | `ValueError`   | `Error`    | `.duplicateKey`                    | `InvalidArgument`                |
+| Disposed           | `ObjectDisposedException`   | `RuntimeError` | `Error`    | `.disposed`                        | `Disposed`                       |
+| Re-entrant         | `InvalidOperationException` | `RuntimeError` | `Error`    | `.reconcileInProgress`             | `OwnershipTransactionInProgress` |
+| Changed collection | `InvalidOperationException` | `RuntimeError` | `Error`    | `.membershipChanged`               | `OwnershipTransactionInProgress` |
+
+The refusal of an insert, a removal or a move keeps the error of that call. In
+Swift, a composite and a group report it as `ContainerOwnershipError`. For another
+`VMCollection`, whose changes cannot report a refusal, the checks of rule 6 find
+it as `.membershipChanged`.
+
+The work of the helper is linear in the number of items and children, beside the
+cost of the collection's own inserts, removals and moves. The number of moves is
+not minimal (`COMP-067`..`COMP-069`).
+
 ## 5. Children construction orchestration
 
 The non-modeled `CompositeVM<VM>` may be built with the fluent builder or the
@@ -747,6 +853,11 @@ command the helper built (ADR-0210).
 
 The helper is opt-in; the base `CompositeVM<M, VM>` retains its current shape.
 
+The actions are synchronous callables. An application that needs an awaited and confirmed Save or Delete
+on each item gives the item its own `AsyncRelayCommand` (chapter 04 §10) instead of this helper, and asks
+for confirmation inside the command's task (ADR-0361, ADR-0431). Each such command acts on its own item,
+so the current-item check of ADR-0283 does not apply to it.
+
 ## 8. Search / filter (spec v2.0, source reactivity v3.19)
 
 A composite (or group) MAY opt into search/filter via the `SearchableState`
@@ -901,13 +1012,17 @@ filtered view owns the visible projection and its own current slot in the visibl
 domain. When the source mutates or the predicate changes, the projection is
 recomputed and current is reconciled according to a cursor policy:
 
-- `SnapToFirst`: if current is filtered out, select the first visible item.
-- `Clear`: if current is filtered out, clear current.
-- `PreserveIfVisible`: keep current only if it remains visible, otherwise clear.
+- `SnapToFirst`: after each recompute, if current is null or filtered out,
+  select the first visible item (null when nothing is visible). A null current
+  set by `SetCurrent(null)` therefore lasts only until the next recompute.
+- `Clear`: if current is filtered out, clear current. A null current stays null.
+- `PreserveIfVisible`: a deprecated alias of `Clear` with the same behavior
+  (ADR-0443). Every flavor keeps the member and marks it deprecated.
 
-The policy is a construction argument, `SnapToFirst` by default. It also sets
-the start state: a `SnapToFirst` view starts on the first visible item, and a
-`Clear` or `PreserveIfVisible` view starts with no current item.
+Under every policy, a current item that stays visible stays current. The policy
+is a construction argument, `SnapToFirst` by default. It also sets the start
+state: a `SnapToFirst` view starts on the first visible item, and a `Clear` view
+starts with no current item.
 
 `Changed` fires once after each projection recompute (a source mutation, a
 predicate change, or a refresh), and once when `SetCurrent` or a visible move
@@ -970,11 +1085,103 @@ runs neither the predicate nor the scorer of the unreachable view. A C#
 `ScoredFilteredCompositeVM` with a null scorer detaches the same way. Swift and
 Rust predicates and scorers return plain values and cannot fail.
 
-## 10. Conformance
+## 10. Keyed composite (spec v3.30, ADR-0452)
 
-Chapter 12 §8 and §20 hold the `COMP` and `SRCH` IDs, and §30 holds the `DISP`
-IDs. The table maps each ID to the rules of this chapter, and chapter 12 states
-the behavior of each ID.
+`KeyedCompositeVM<TKey, VM>` is a composite that opens one child per key, for example one page per tab or one
+inspector per selected kind:
+
+```
+KeyedCompositeVM<TKey, VM> : CompositeVM<VM>:
+    KeyedCompositeVM(name, hub, dispatcher, retention: KeyedRetention = DisposeInactive)
+    Open(key: TKey, create: TKey -> VM) : VM
+    TryGet(key: TKey) : VM?
+    ActiveKey : TKey?                     # the key of Current
+    Close(key: TKey) : bool
+
+KeyedRetention: DisposeInactive | RetainAll
+```
+
+| Flavor     | Open                            | Lookup             | Active key                          | Close            | `KeyedRetention`                 |
+| ---------- | ------------------------------- | ------------------ | ----------------------------------- | ---------------- | -------------------------------- |
+| C#         | `Open(key, create)`             | `TryGet(key)`      | `ActiveKey`, `TryGetActiveKey(out)` | `Close(key)`     | `DisposeInactive`, `RetainAll`   |
+| Python     | `open(key, create)`             | `get(key)`         | `active_key`                        | `close(key)`     | `DISPOSE_INACTIVE`, `RETAIN_ALL` |
+| TypeScript | `open(key, create)`             | `get(key)`         | `activeKey`                         | `close(key)`     | `DisposeInactive`, `RetainAll`   |
+| Swift      | `try open(key, create:)`        | `get(key)`         | `activeKey`                         | `try close(key)` | `.disposeInactive`, `.retainAll` |
+| Rust       | `open(key, \|key\| Ok(child))?` | `get_by_key(&key)` | `active_key()`                      | `close(&key)?`   | `DisposeInactive`, `RetainAll`   |
+
+It has no children factory, and it always works as with `AutoConstructOnAdd(true)` (§5.1) and `AsyncSelection(false)`
+(§3). The retention is fixed at construction. The keys are compared as in the flavor's hash map, and they need a stable
+equality and hash (chapter 21 §2.9). A Rust `KeyedCompositeVm` wraps a `CompositeVm`, as the modeled composite does.
+`as_composite()` returns it, and the keys follow every change that is made there. Its constructor takes the retention as
+a required argument, because Rust has no default arguments.
+
+1. **One call at a time.** While an `Open` or a `Close` of the container runs, another `Open` or `Close` of it raises
+   the re-entrant error and changes nothing. This covers a call from `create`, from a hook, from a subscriber and from
+   another thread.
+1. **Existing key.** `Open` of a key that has a child makes that child current and returns it. It does not call
+   `create`. A child that is `Disposed` is still a member, so it keeps its key. `Open` then raises the refusal of the
+   setter (§4.3 rule 2), until `Close` ends the key.
+   - The change of `Current` checks where it commits that the child still has its key. Another thread, or a callback, can
+     take the child out after `Open` found it, and can add it again without a key (rule 7). The key has no child then, so
+     `Open` selects nothing yet and goes on with rule 3.
+1. **New key, construct first.** `Open` calls `create(key)` and adds the result as `Add` does (§4.2, §5.1), so a
+   `Constructed` container constructs it. The child gets the key when the add admits it (§4.3 rule 2), so a subscriber
+   of the add finds it by the key. Then `Open` makes it current.
+   - When `create` fails, nothing changes. When the add fails, for example because the child's construct fails, the add
+     rolls back. `Open` then disposes the new child by the candidate-cleanup rule of chapter 08 §2, which skips a child
+     that belongs to someone else, and raises the failure. When the setter refuses the new child, for example because
+     it is `Disposed`, that child leaves again as in rule 4, and `Open` raises the refusal. In each case the previous
+     child stays current and keeps its key.
+   - A callback of the add can make the new child current and then dispose it. The setter refuses the child then too, but
+     the switch has happened. So the new child stays a member with its key, rule 4 applies, and `Open` raises the
+     refusal.
+   - `Open` does not wait for the construct of a background child. The child is current while it is `Constructing`, and
+     a later failure does not bring the previous child back.
+   - While the container is `Destructed`, the child is added without a construct and becomes current. While it is
+     `Constructing`, the add constructs the child (§5.1). While it is `Destructing`, the selection changes nothing
+     (§4.3 rule 8), so rule 4 does not apply, and the next construct selects the child of rule 8.
+1. **Leave.** Under `DisposeInactive`, once rule 2 or 3 has made a child current, the previous child leaves. It is the
+   active child that the container remembered when `Open` started (rule 8). So an `Open` after a destruct ends the child
+   that was active before the destruct, and an unkeyed `Current` never leaves. The previous child stays when it is the
+   opened child, or when a callback made it current again. A child that leaves is removed, loses its key, is destructed
+   when it is `Constructed`, and is then disposed, as in §4.5 rule 9. A child whose removal the container refuses (§4.2)
+   stays a member with its key. The removal checks where it commits that the child still has its key. A child that has
+   lost it belongs to the caller (rule 7): it is not removed and not disposed. No other child is touched. A failure of a
+   subscriber, of the removal, of the destruct or of the dispose stops no later step, and `Open` raises the first one
+   when the switch is complete.
+1. **`RetainAll`.** Nothing leaves. The previous child stays a member and keeps its key.
+1. **`Close(key)`.** It returns false for a key without a child. Otherwise that child leaves as in rule 4, under either
+   policy, and `Close` returns true. The removal clears `Current` when the child is current. When the child has lost its
+   key before the removal commits, nothing leaves, and `Close` returns false.
+1. **Other changes.** The other operations of a composite stay available. A child that `Add`, `Insert`, a replacement or
+   a keyed reconcile adds has no key. This includes a child that a callback adds during an `Open`, also the opened child
+   when the callback removed it first. A keyed child that `Remove`, `RemoveAt`, `Clear`, a replacement, a transfer to
+   another container or a keyed reconcile takes out loses its key where that change commits. The container does not
+   dispose it; only a reconcile does (§4.5 rule 9). A change that is rolled back keeps the key, and so does `Move`. A
+   selection through the setter, `select_component` or the child's `Select` disposes nothing, so an inactive child can
+   stay under both policies. `ActiveKey` is the key of `Current`, or null when `Current` is null or has no key.
+1. **Reconstruct.** The container remembers the active key. Each change of `Current` replaces it, and a null or unkeyed
+   `Current` forgets it, except the clear of a destruct (§5). At the time of §3.2, each construct makes the child of
+   that key current, if it is still a member.
+1. **Disposal.** Disposing the container follows §5. After `Disposed`, `TryGet` and `ActiveKey` are null, and `Close`
+   returns false. `Open` still calls `create`. The add then refuses the child (§4.4), and rule 3 applies.
+1. **Messages.** `Open` and `Close` publish what the add, the selection and the removal publish, in this order, and
+   nothing more. `ActiveKey` changes only together with `Current`, so the `Current` message announces it too. When the
+   caller has a batch open, the `Reset` follows the end of that batch (§4.1), after the previous child is disposed.
+
+The re-entrant error is `InvalidOperationException` in C#, `RuntimeError` in Python, `Error` in TypeScript,
+`KeyedCompositeError.operationInProgress` in Swift and `VmxError::OwnershipTransactionInProgress` in Rust. Every other
+failure keeps the error of the step that failed.
+
+Without an active key, C# `ActiveKey` returns the default value of `TKey`, which is a possible key when `TKey` is a value
+type. `TryGetActiveKey` tells the two apart. In every flavor, a key type that has a null-like value has the same
+ambiguity in `ActiveKey`.
+
+## 11. Conformance
+
+Chapter 12 §8 and §20 hold the `COMP` and `SRCH` IDs, §30 holds the `DISP` IDs,
+and §35 holds the `KEYED` IDs. The table maps each ID to the rules of this
+chapter, and chapter 12 states the behavior of each ID.
 
 | IDs                                            | Rules                                                                                           |
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -1005,6 +1212,12 @@ the behavior of each ID.
 | `COMP-061`                                     | §9 `Refresh()` recompute without a source change (ADR-0307)                                     |
 | `COMP-062`..`COMP-065`                         | §9 first, last and wrap moves (ADR-0333)                                                        |
 | `COMP-066`                                     | §4.1 batch exit after a failed operation (ADR-0408)                                             |
+| `COMP-067`..`COMP-069`                         | §4.5 keyed reconcile (ADR-0451)                                                                 |
+| `KEYED-001`                                    | §10 rules 2, 3, 7 and 10: opening and finding a child by key                                    |
+| `KEYED-002`                                    | §10 rules 4, 5 and 10: the leave of the previous child                                          |
+| `KEYED-003`                                    | §10 rules 3 and 4: failures of an open                                                          |
+| `KEYED-004`                                    | §10 rules 6, 7 and 9: close, other changes and disposal                                         |
+| `KEYED-005`                                    | §10 rules 1 and 8: one call at a time, and reconstruct                                          |
 | `SRCH-001`..`SRCH-008`                         | §8, §8.1 and §8.2 source changes, timing and ownership (ADR-0198)                               |
 | `SRCH-009`                                     | §8.2 failing predicate or subscriber (ADR-0191)                                                 |
 | `SRCH-010`                                     | §8.2 failed post-subscribe reconcile releases the signal (ADR-0232)                             |

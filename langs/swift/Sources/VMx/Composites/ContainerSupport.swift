@@ -20,7 +20,10 @@ enum ContainerSupport {
     /// ordinary `send`, so hub transactions defer it. A container whose
     /// disposal is requested or deferred publishes nothing. The check runs
     /// after the local subscribers return, so a subscriber that disposes the
-    /// container suppresses the hub message of that change (ADR-0190).
+    /// container suppresses the hub message of that change (ADR-0190). The
+    /// delivery is a library publication of the container (R9.8, R15.2): the
+    /// container's queued announcements come first. The membership change
+    /// committed the native `count` node where it was made.
     static func deliverCollectionChanged(
         _ event: CollectionChangedEvent,
         from container: ComponentVMBase,
@@ -28,9 +31,11 @@ enum ContainerSupport {
         gate: NSRecursiveLock,
         disposalPending: () -> Bool
     ) {
-        subject.send(event)
-        guard !gate.withLock(disposalPending) else { return }
-        container.hub.send(event.hubMessage(sentBy: container))
+        container._libraryPublication {
+            subject.send(event)
+            guard !gate.withLock(disposalPending) else { return }
+            container.hub.send(event.hubMessage(sentBy: container))
+        }
     }
 
     /// Supplies the construct walk with each child added while it runs whose

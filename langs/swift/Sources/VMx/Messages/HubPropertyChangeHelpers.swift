@@ -3,7 +3,9 @@
 // Two small helpers every full-parity flavor ships — the Swift expression of the
 // C#/Python/TypeScript `WhenPropertyChanged` / `PropertyValueChangedMessagesFor`
 // hub extensions. Both are cold: each subscription joins the sender's keyed route
-// (`messages(from:)`, spec/03 §3.7).
+// (`messages(from:)`, spec/03 §3.7). With native tracking on, each subscription
+// also activates the view-model that the sender names (registered reactive
+// state, R4.2 f; ReactiveActivation.swift).
 //
 import Combine
 
@@ -28,7 +30,7 @@ extension MessageHubProtocol {
         _ sender: AnyObject,
         _ propertyName: String
     ) -> AnyPublisher<PropertyChangedMessage, Never> {
-        messages(from: sender)
+        ReactiveActivation.activatingSender(messages(from: sender), sender)
             .compactMap { $0 as? PropertyChangedMessage }
             .filter { $0.propertyName == propertyName }
             .eraseToAnyPublisher()
@@ -50,7 +52,7 @@ extension MessageHubProtocol {
         _ otherPropertyNames: String...
     ) -> AnyPublisher<PropertyChangedMessage, Never> {
         let names = Set([firstPropertyName, secondPropertyName] + otherPropertyNames)
-        return messages(from: sender)
+        return ReactiveActivation.activatingSender(messages(from: sender), sender)
             .compactMap { $0 as? PropertyChangedMessage }
             .filter { names.contains($0.propertyName) }
             .eraseToAnyPublisher()

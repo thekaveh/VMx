@@ -2,6 +2,7 @@ import Combine
 import Foundation
 //
 // AsyncRelayCommandTests — CMD-012, CMD-016, CMD-018, CMD-019, CMD-020, CMD-025, CMD-027, CMD-028.
+// AsyncRelayCommandWhenIdleTests.swift holds the settlement IDs.
 //
 // See spec/04-commands.md §10, ADR-0056, and ADR-0195.
 //
@@ -124,7 +125,7 @@ private final class ReentrantAdmissionState: @unchecked Sendable {
     }
 }
 
-final class AsyncRelayCommandTests: XCTestCase {
+class AsyncRelayCommandTests: XCTestCase {
 
     // MARK: - CMD-012
 

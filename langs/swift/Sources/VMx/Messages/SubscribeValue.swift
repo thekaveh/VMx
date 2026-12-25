@@ -8,6 +8,11 @@ public func subscribeValue<Source: ComponentVMBase, Value>(
     isEqual: @escaping (Value, Value) throws -> Bool,
     fireImmediately: Bool = false
 ) throws -> AnyCancellable {
+    // Registered reactive state, trigger (f) (R4.2 f): with native tracking
+    // on, the view-model that `source` names is activated before the first
+    // selector call. A trigger, unlike `Reactive.activate`, is not refused
+    // inside an evaluation frame.
+    if Reactive.nativeTracking { ReactiveActivation.activate(source._ownershipIdentity) }
     var current = try selector(source)
 
     if fireImmediately {

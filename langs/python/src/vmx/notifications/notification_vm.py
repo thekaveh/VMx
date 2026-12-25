@@ -9,6 +9,7 @@ import logging
 import threading
 from collections.abc import Callable
 from datetime import timedelta
+from functools import partial
 from typing import ClassVar
 
 import reactivex as rx
@@ -20,6 +21,8 @@ from reactivex.subject import Subject
 from vmx._disposal import _run_disposal_steps
 from vmx._disposal_scope import _DisposalScope
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import ReactiveNode
 from vmx._subscriber_failures import log_stream_fed_failure
 from vmx.commands.relay_command import RelayCommand
 from vmx.notifications.notification import Notification
@@ -77,6 +80,14 @@ class NotificationVM(_DisposalScope):
         :attr:`property_changed` while the notification fades (spec/16-notifications.md §6).  When
         ``None`` (default) the two properties are poll-only.
     """
+
+    # remaining_time and is_resolved are native nodes of registered reactive
+    # state, and opacity reads the first (R15.1). Each announced change commits
+    # them with ``_lock`` released and before the hub or a subscriber runs
+    # (R15.2); the clock alone commits nothing.
+
+    # The native nodes that frames read, made on demand (vmx._reactive.native).
+    _native_nodes: dict[str, ReactiveNode] | None = None
 
     # False only for the VM that :meth:`without_expiry` builds: it arms no lifespan timer.
     _expires: ClassVar[bool] = True
@@ -139,7 +150,7 @@ class NotificationVM(_DisposalScope):
             ops.skip(1),
             ops.filter(_is_not_present),
             ops.take(1),
-        ).subscribe(on_next=lambda _: self._notify_external_resolve())
+        ).subscribe(on_next=lambda _: self.__resolved_by_hub())
 
         if self._expires:
             timer = scheduler.schedule_relative(
@@ -208,6 +219,8 @@ class NotificationVM(_DisposalScope):
         Keeps its value from the first resolution or disposal (ADR-0197,
         NOTIF-019), so a bound view and a poll read the same value.
         """
+        if _native.active:
+            _native.track_object(self, "remaining_time")
         with self._lock:
             if self._kept_remaining is not None:
                 return self._kept_remaining
@@ -228,6 +241,8 @@ class NotificationVM(_DisposalScope):
     @property
     def is_resolved(self) -> bool:
         """True once the notification has been resolved (manually or by timer)."""
+        if _native.active:
+            _native.track_object(self, "is_resolved")
         return self._is_resolved
 
     @property
@@ -242,6 +257,16 @@ class NotificationVM(_DisposalScope):
 
         Sets :attr:`is_resolved` and cancels the timer.
         """
+        if _native.active:
+            _native.mutate("notify_external_resolve()", self._notify_external_resolve)
+            return
+        self._notify_external_resolve()
+
+    def __resolved_by_hub(self) -> None:
+        # The hub causes this, so a failure of the drain does not reach it.
+        if _native.active:
+            _native.mutate(None, self._notify_external_resolve, stream_fed=True)
+            return
         self._notify_external_resolve()
 
     def dispose(self) -> None:
@@ -250,12 +275,20 @@ class NotificationVM(_DisposalScope):
         Every teardown step runs even when one raises; the first failure is
         re-raised afterwards (the shared ``_run_disposal_steps`` convention).
         """
+        if _native.active:
+            _native.mutate("dispose()", self.__dispose)
+            return
+        self.__dispose()
+
+    def __dispose(self) -> None:
         with self._lock:
             if self._disposed:
                 return
             self._disposed = True
             self._keep_render_state()
             steps = self._teardown_steps()
+        if _native.active:
+            _native.release_object(self)
         _run_disposal_steps(*steps)
 
     def _teardown_steps(self) -> list[Callable[[], None]]:
@@ -322,6 +355,8 @@ class NotificationVM(_DisposalScope):
             detached = [sub for sub in (self._timer_sub, self._tick_sub) if sub is not None]
             self._timer_sub = None
             self._tick_sub = None
+        if _native.active:
+            _native.commit_object(self, "is_resolved", "remaining_time")
         for sub in detached:
             sub.dispose()
         return True
@@ -345,9 +380,16 @@ class NotificationVM(_DisposalScope):
     def _schedule_decay_tick(self) -> None:
         """Schedule the next periodic decay tick (spec/16-notifications.md §6)."""
         tick = self._scheduler.schedule_relative(
-            self._tick_interval, lambda sched, _state: self._decay_tick()
+            self._tick_interval, lambda sched, _state: self.__decay()
         )
         self._hold_tick(tick)
+
+    def __decay(self) -> None:
+        # The timer causes this, so a failure of the drain does not reach it.
+        if _native.active:
+            _native.mutate(None, self._decay_tick, stream_fed=True)
+            return
+        self._decay_tick()
 
     def _decay_tick(self) -> None:
         """Raise property_changed for the decaying state and reschedule.
@@ -358,6 +400,8 @@ class NotificationVM(_DisposalScope):
         """
         if self._disposed or self._is_resolved:
             return
+        if _native.active:
+            _native.commit_object(self, "remaining_time")
         self._raise_contained("remaining_time")
         self._raise_contained("opacity")
         if self.remaining_time > timedelta(0):
@@ -425,12 +469,18 @@ class NotificationVM(_DisposalScope):
 
     def _dismiss(self) -> None:
         """Resolve with Approve and cancel the timer. Idempotent; inert once disposed."""
+        if _native.active:
+            _native.mutate(None, partial(self.__resolve, NotificationReaction.APPROVE))
+            return
+        self.__resolve(NotificationReaction.APPROVE)
+
+    def __resolve(self, reaction: NotificationReaction) -> None:
         if not self._try_claim_resolution():
             return
         # The changes are raised even when the hub resolve raises (ADR-0257). A
         # DismissCommand caller still gets that failure; the timer path logs it.
         try:
-            self._hub.resolve(self._notification, NotificationReaction.APPROVE)
+            self._hub.resolve(self._notification, reaction)
         finally:
             self._raise_resolved_changes()
 
@@ -440,12 +490,10 @@ class NotificationVM(_DisposalScope):
         Idempotent; inert once disposed (DISP-004), like the C# and TypeScript
         resolution paths (#730).
         """
-        if not self._try_claim_resolution():
+        if _native.active:
+            _native.mutate(None, partial(self.__resolve, reaction))
             return
-        try:
-            self._hub.resolve(self._notification, reaction)
-        finally:
-            self._raise_resolved_changes()
+        self.__resolve(reaction)
 
     def _notify_external_resolve(self) -> None:
         """Handle external hub resolution: set is_resolved + cancel timer."""

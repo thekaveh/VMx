@@ -21,6 +21,12 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+- `Tree.ChildrenOf(node)` lists the children that `Walk`, `Find` and `WalkExpanded` visit below one node, in walk order, as a lazy sequence. The walks read children only through it, so a custom tree view or parent map needs no copy of the child rule (spec/13 §2.1, ADR-0464, #1653, `UTIL-007`).
+
+- `DerivedProperty<TValue>` gains `Values`, a stream that replays the current value to each new subscriber and then delivers each later value, the first one included. Each value arrives after its `ValueChanged` emission, in the order in which the property stored it, also when a subscriber changes a source during a delivery. The stream completes on `Dispose()`, and a later subscriber receives completion only (spec/15 §4.3, ADR-0450, #364). `DPROP-018` to `DPROP-020` conformance tests cover it.
+
+- `TokenPagedComposition.Restore(items, nextToken)` installs saved items and their token without a fetch, and `Reset()` returns to the never-loaded state. Both supersede a load or refresh in flight and publish the steps of a replacing refresh, and neither changes a disposed pager. With `cleanupItem`, the pager owns the restored items (spec/21 §6.2, ADR-0454, `COL-099`..`COL-101`, #1624).
+
 Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
 
 Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
@@ -259,7 +265,17 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `AsyncResourceState<T>.ValueOr(fallback)` returns the carried value or the fallback (spec/23 §2, ADR-0362, `ARES-020`, #378).
 
+- `ChoiceState<T>` holds one value among a fixed list, for a segmented control or a group of option cards. `Select(value)` changes `Current` and emits it on `CurrentChanged`, `SelectCommand` selects its parameter, and `Options` gives one `ChoiceOption<T>` for each value, with its label, its state and its place beside the current value. An `enabled` delegate can block values. The helper publishes nothing on a hub; its owner forwards `CurrentChanged`. `CHOICE-001` to `CHOICE-005` cover it (spec/14 §5, ADR-0449, #2181).
+
+- `collection.Reconcile(items, itemKey, childKey, create, update)` in `VMx.Collections` makes the children of a `CompositeVM<VM>` or a `GroupVM<VM>` equal a snapshot of items, matched by key: it removes the children without an item, moves and updates the known ones, and creates the new ones. One batch covers all changes, so the collection publishes one `Reset`, or nothing when its members and their order stay. A kept child keeps its instance and `Current`. Each removed child is destructed when it is Constructed, and then disposed, after the `Reset`. Duplicate keys, a disposed collection and a nested reconcile are refused before any change. `COMP-067` to `COMP-069` cover it (spec/06 §4.5, ADR-0451, #578).
+
+- `KeyedCompositeVM<TKey, VM>` is a composite that opens one child per key: a tab, a mode or a selected kind. `Open(key, create)` selects the child of a key, or creates, adds, constructs and selects a new one. With the default `KeyedRetention.DisposeInactive`, the previous child is then removed, destructed when it is Constructed, and disposed; `RetainAll` keeps it. A failed create or construct keeps the previous child. `TryGet(key)`, `ActiveKey` and `TryGetActiveKey(out key)` read the keys, and `Close(key)` ends a child. A child that leaves in another way loses its key and is not disposed. A reconstruct selects the active key again. `KEYED-001` to `KEYED-005` cover it (spec/06 §10, ADR-0452, #618).
+
+- `AsyncRelayCommand.WhenIdleAsync()` waits until the run in flight has settled: its body has ended, `IsExecuting` is false and the completion `CanExecuteChanged` was raised. It replaces a poll of `IsExecuting` before a restart or a disposal: call `Cancel()`, await `WhenIdleAsync()`, then `Dispose()`. The task never faults, and it is already complete on an idle or disposed idle command. The member is on the class only, not on `IAsyncCommand` (spec/04 §10.7, ADR-0468, `CMD-029`, `CMD-030`, #1617).
+
 ### Changed
+
+- `ComponentVMBase.Type` is virtual and returns `ViewModelType.Component`; a subclass no longer needs to override it (spec/01 §1.3, ADR-0465, #1654). It was abstract, and every existing override still compiles and wins. `HIER-053` and `ARES-022` conformance tests: a `HierarchicalVM` node and an `AsyncResourceVM` report `Component`.
 
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). C# already discards the `Reset` failure on that path, its stream-fed route; no source change.
 
@@ -426,11 +442,16 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `AsyncRelayCommand` documents that it ignores a passed parameter (ADR-0416, #1595).
 
+- Document that an empty `FileFilter` extension list means no restriction
+  (ADR-0444).
+
 ### Deprecated
 
 - `DerivedProperty.FromMany`: use `FromSources` (ADR-0327, #1586).
 
 - The public parameterless constructors of `RelayCommandBuilder`, `RelayCommandBuilder<T>` and `AsyncRelayCommandBuilder`: use `RelayCommand.Builder()`, `RelayCommand<T>.Builder()` and `AsyncRelayCommand.Builder()` (ADR-0327, #1586). The next C# major removes them.
+
+- `FilteredCursorPolicy.PreserveIfVisible` is deprecated: it behaves exactly like `Clear`, so use `Clear`. `COMP-033` now covers all three policies (ADR-0443, #1764).
 
 ### Fixed
 
@@ -1282,6 +1303,8 @@ A fixed aggregate slot refuses a view-model that another view-model registered w
 
 - `AsyncResourceVM<T>.Reset()` publishes nothing further when its cleanup callback starts an operation or disposes the resource. Before, a load started from the callback was followed by a second `State` change, which read `Loading`, and three more `CanExecuteChanged` raises (spec/23 §4, ADR-0410, `ARES-021`, #2747).
 
+- `AttachMany` rejects a repeated incoming instance once when a key selector fails while the existing tree is indexed. Before, each copy of the instance got a `SelectorFailed` rejection; the classify phase already rejected it once (`HIER-029`, ADR-0281 rule 2, #2983).
+
 ## [VMx.Notifications 1.2.0] — unreleased source version
 
 First NuGet release of `VMx.Notifications`. No earlier version of this package
@@ -1295,6 +1318,8 @@ was published. Its earlier changes are recorded inside the `VMx` sections of
 - Changed: the `net8.0` build declares `IsAotCompatible` (#1713).
 
 ### Fixed
+
+- Disposing one `NotificationHub.Pending` subscription no longer detaches the other subscriptions of the same observer. A failed replay removes only its own subscription.
 
 - A cross-thread notification-hub `Post`, `Resolve` or `Dispose` wait joins the wait-for graph. A cyclic wait is refused and returns at once; its snapshot is delivered later, in order (ADR-0280, `NOTIF-024`, #1877).
 

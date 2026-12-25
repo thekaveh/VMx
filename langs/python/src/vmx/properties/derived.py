@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from functools import partial
 from typing import Generic, TypeVar, cast
 
 import reactivex as rx
@@ -15,7 +16,10 @@ from typing_extensions import deprecated
 
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import ReactiveNode, untracked
 from vmx._subscriber_failures import FanOutSubject, isolated, log_stream_fed_failure
+from vmx.properties._current_value_stream import CurrentValueStream
 
 _logger = logging.getLogger(__name__)
 
@@ -38,7 +42,11 @@ def _guarded_map(
         ) -> abc.DisposableBase:
             def on_next(value: object) -> None:
                 try:
-                    result = project(value)
+                    # R5.8: a frame whose code makes the source emit does not
+                    # record what the transform reads.
+                    result = (
+                        untracked(partial(project, value)) if _native.active else project(value)
+                    )
                 except Exception:
                     log_stream_fed_failure(
                         _logger,
@@ -69,6 +77,9 @@ def _on_source_error(error: Exception) -> None:
 class DerivedProperty(Generic[TValue]):
     """A read-only-or-read-write value computed from source observables."""
 
+    # The native nodes that frames read, made on demand (vmx._reactive.native).
+    _native_nodes: dict[str, ReactiveNode] | None = None
+
     def __init__(
         self,
         derived_stream: Observable[TValue],
@@ -78,24 +89,51 @@ class DerivedProperty(Generic[TValue]):
         self._value: TValue
         self._has_value = False
         self._changes: FanOutSubject[TValue] = FanOutSubject()
+        self._values: CurrentValueStream[TValue] = CurrentValueStream(
+            _logger, "DerivedProperty.values"
+        )
         self._can_set = can_set
         self._set_action = set_action
         self._disposed = False
 
-        def _on_next(v: TValue) -> None:
-            if not self._has_value:
-                self._value = v
-                self._has_value = True
-                return
-            if v == self._value:
+        def _store(v: TValue) -> None:
+            first = not self._has_value
+            if not first and v == self._value:
                 return
             self._value = v
-            self._changes.on_next(v)
+            self._has_value = True
+            self._values.set(v)
+            if _native.active:
+                # The first value too: a reader of ``value`` that failed recovers.
+                with _native.publication(self, "value"):
+                    _publish(v, first)
+                return
+            _publish(v, first)
+
+        def _publish(v: TValue, first: bool) -> None:
+            try:
+                # The first value is not a value_changed emission (DPROP-009).
+                if not first:
+                    self._changes.on_next(v)
+            finally:
+                self._values.deliver()
+
+        def _on_next(v: TValue) -> None:
+            # value is a native node of registered reactive state (R15.1). The
+            # source causes a new value, so a failure of the drain that follows
+            # it does not reach that source.
+            if _native.active:
+                _native.mutate(None, partial(_store, v), stream_fed=True)
+                return
+            _store(v)
 
         self._subscription = derived_stream.subscribe(on_next=_on_next, on_error=_on_source_error)
 
     @property
     def value(self) -> TValue:
+        # Also while there is no value: the first one then evaluates the reader again.
+        if _native.active:
+            _native.track_object(self, "value")
         if not self._has_value:
             raise RuntimeError("Derived property has no value yet — no source has emitted.")
         return self._value
@@ -108,6 +146,16 @@ class DerivedProperty(Generic[TValue]):
             completes_after_dispose(self._changes), _logger, "DerivedProperty.value_changed"
         )
 
+    @property
+    def values(self) -> Observable[TValue]:
+        """Replay the current value to each new subscriber, then deliver each later value.
+
+        The first value is included, and each value arrives after its
+        ``value_changed`` emission. The stream completes on ``dispose()``, and a
+        later subscriber receives completion only (spec/15 §4.3, ADR-0450).
+        """
+        return self._values.observable()
+
     def can_set(self, value: TValue) -> bool:
         # A disposed property rejects writes (spec/15 §4).
         if self._disposed:
@@ -115,18 +163,34 @@ class DerivedProperty(Generic[TValue]):
         return self._can_set(value) if self._can_set is not None else False
 
     def set_value(self, value: TValue) -> None:
+        if _native.active:
+            # The set action is user code, so its writes are announced as they happen.
+            _native.run("set_value()", partial(self.__set_value, value))
+            return
+        self.__set_value(value)
+
+    def __set_value(self, value: TValue) -> None:
         if not self.can_set(value):
             raise ValueError("can_set returned False for the given value")
         if self._set_action is not None:
             self._set_action(value)
 
     def dispose(self) -> None:
+        if _native.active:
+            _native.mutate("dispose()", self.__dispose)
+            return
+        self.__dispose()
+
+    def __dispose(self) -> None:
         if self._disposed:
             return
         self._disposed = True
+        if _native.active:
+            _native.release_object(self)
         _run_disposal_steps(
             self._subscription.dispose,
             self._changes.on_completed,
+            self._values.complete,
             self._changes.dispose,
         )
 

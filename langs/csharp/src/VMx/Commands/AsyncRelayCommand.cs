@@ -3,6 +3,7 @@ using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
+using VMx.Reactive;
 
 namespace VMx.Commands;
 
@@ -26,9 +27,12 @@ namespace VMx.Commands;
 ///   <see cref="ExecuteAsync"/>; on the fire-and-forget <see cref="Execute"/> path —
 ///   which has no caller to propagate to — it is routed to <see cref="Errors"/>
 ///   instead of being swallowed (mirrors ConfirmationDecoratorCommand, ADR-0049).
+/// - <see cref="WhenIdleAsync"/> waits until the run in flight has settled: its body has
+///   ended, the in-flight state is clear and the completion <see cref="CanExecuteChanged"/>
+///   was raised (spec/04 §10.7, ADR-0468).
 /// - Builder is IMMUTABLE (BLD-001): every setter returns a NEW builder instance.
 /// </summary>
-public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDisposable
+public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDisposable, INativeNodeSource
 {
     private readonly Func<CancellationToken, Task>? _task;
     private readonly Func<bool>? _predicate;
@@ -48,6 +52,9 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     private const int NoCancellation = 0;
     private const int CommandCancellation = 1;
     private const int ExternalCancellation = 2;
+    // The settlement of the run that was admitted last (spec/04 §10.7). Each run has
+    // its own: a CanExecuteChanged handler of the completion can start the next run.
+    private TaskCompletionSource<bool>? _settled;
 
     internal AsyncRelayCommand(
         Func<CancellationToken, Task>? task,
@@ -72,12 +79,42 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     {
         get
         {
+            TrackIsExecuting();
             lock (_gate)
             {
                 return _isExecuting;
             }
         }
     }
+
+    // IsExecuting is a native node of registered reactive state (R10.5, R15.1).
+    // A command that is disposed while it runs keeps the node until the run
+    // completes, because IsExecuting changes then.
+    private void TrackIsExecuting()
+    {
+        if (!ReactiveGraph.NativeTracking) return;
+        bool released;
+        lock (_gate) released = _disposed && !_isExecuting;
+        if (!released) NativeNodes.Track(this, nameof(IsExecuting));
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        if (name is not nameof(IsExecuting)) return false;
+        TrackIsExecuting();
+        return true;
+    }
+
+    // One change of IsExecuting: its commit, outside the gate, then the raise
+    // that follows it (R10.5, R15.2). The execution reports through its task,
+    // so a failure of an observer of a dependent does not fail it.
+    private void PublishIsExecuting(Action<AsyncRelayCommand> raise)
+        => ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Publication, (Self: this, Raise: raise),
+            static s =>
+            {
+                if (ReactiveGraph.NativeTracking) NativeNodes.Commit(s.Self, nameof(IsExecuting));
+                s.Raise(s.Self);
+            }, streamFed: true);
 
     /// <summary>
     /// Surfaces a fault from the fire-and-forget <see cref="Execute"/> path (a throwing
@@ -188,7 +225,7 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
         ExceptionDispatchInfo? firstError = null;
         try
         {
-            RaiseStartNotification();
+            PublishIsExecuting(static self => self.RaiseStartNotification());
             try
             {
                 await _task(cts.Token).ConfigureAwait(false);
@@ -211,15 +248,47 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
 
         FirstFailure.Capture(ref firstError, externalRegistration.Dispose);
         FirstFailure.Capture(ref firstError, cts.Dispose);
+        bool disposed;
+        TaskCompletionSource<bool>? settled;
         lock (_gate)
         {
+            settled = _settled;
             if (ReferenceEquals(_cts, cts))
                 _cts = null;
             _isExecuting = false;
             _cancellationOrigin = NoCancellation;
+            disposed = _disposed;
         }
-        FirstFailure.Capture(ref firstError, RaiseCanExecuteChanged);
+        FirstFailure.Capture(ref firstError, this,
+            static self => self.PublishIsExecuting(static command => command.RaiseCanExecuteChanged()));
+        if (disposed && ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
+        settled?.TrySetResult(true);
         firstError?.Throw();
+    }
+
+    /// <summary>
+    /// Waits until the run in flight has settled (spec/04 §10.7, ADR-0468): its body has
+    /// ended, <see cref="IsExecuting"/> is false and the completion
+    /// <see cref="CanExecuteChanged"/> was raised.
+    /// </summary>
+    /// <remarks>
+    /// The wait covers the run that was admitted last before this call. A run admitted
+    /// later is not waited for, so the command can be executing again when the task
+    /// completes. The call cancels nothing: to stop a run and wait for it, call
+    /// <see cref="Cancel"/> first. The body of the run must not await it, and a
+    /// <see cref="CanExecuteChanged"/> handler of the start or the completion must not block
+    /// its thread on it, because the run cannot settle before both have returned.
+    /// </remarks>
+    /// <returns>
+    /// A task that never faults and is never cancelled. It is already complete on an idle
+    /// command, also after <see cref="Dispose"/>.
+    /// </returns>
+    public Task WhenIdleAsync()
+    {
+        lock (_gate)
+        {
+            return _settled?.Task ?? Task.CompletedTask;
+        }
     }
 
     /// <inheritdoc/>
@@ -267,10 +336,12 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     public void Dispose()
     {
         CancellationTokenSource? cts;
+        bool executing;
         lock (_gate)
         {
             if (_disposed) return;
             _disposed = true;
+            executing = _isExecuting;
             cts = _cts;
             if (cts is not null)
                 Interlocked.CompareExchange(
@@ -278,6 +349,7 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
                     CommandCancellation,
                     NoCancellation);
         }
+        if (!executing && ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
         ExceptionDispatchInfo? firstError = null;
         if (cts is not null)
             FirstFailure.Capture(ref firstError, () => CancelIgnoringDisposed(cts));
@@ -322,6 +394,7 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
                 CancelIgnoringDisposed(cts);
             });
             _cts = cts;
+            _settled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _isExecuting = true;
             return cts;
         }

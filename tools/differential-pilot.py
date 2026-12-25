@@ -45,15 +45,21 @@ def _expected_map(traces: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     return {t["id"]: expected(t) for t in traces["traces"]}
 
 
-def _known(
-    traces: dict[str, Any] | None = None,
-) -> tuple[set[tuple[str, int, str, str, str]], list[dict[str, Any]]]:
+def _entry_key(entry: dict[str, Any]) -> tuple[str, int, str, str, str]:
+    """Return ``(trace id, step, field, against, flavor)`` of one ``known.json`` entry."""
+    trace = _read(ROOT / entry["trace_file"])
+    return (trace["id"], entry["step"], entry["field"], entry["against"], entry["flavor"])
+
+
+def _known() -> tuple[set[tuple[str, int, str, str, str]], list[dict[str, Any]]]:
     entries = _read(KNOWN_FILE) if KNOWN_FILE.exists() else []
-    keys: set[tuple[str, int, str, str, str]] = set()
-    for entry in entries:
-        trace = _read(ROOT / entry["trace_file"])
-        keys.add((trace["id"], entry["step"], entry["field"], entry["against"], entry["flavor"]))
-    return keys, entries
+    return {_entry_key(entry) for entry in entries}, entries
+
+
+def _stale(entries: list[dict[str, Any]], report: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the known entries that match no item of the report's ``known`` list."""
+    matched = {(m["id"], m["step"], m["field"], m["against"], m["flavor"]) for m in report["known"]}
+    return [entry for entry in entries if _entry_key(entry) not in matched]
 
 
 def _run_typescript(traces: dict[str, Any], workdir: Path) -> dict[str, Any]:
@@ -88,13 +94,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
     report = compare(
         traces, _expected_map(traces), _read(args.python), _read(args.typescript), keys
     )
-    matched = {(m["id"], m["step"], m["field"], m["against"], m["flavor"]) for m in report["known"]}
-    stale = [
-        e
-        for e in entries
-        if (_read(ROOT / e["trace_file"])["id"], e["step"], e["field"], e["against"], e["flavor"])
-        not in matched
-    ]
+    stale = _stale(entries, report)
     if args.report:
         _write(args.report, report)
     counts = (
@@ -174,13 +174,7 @@ def cmd_pilot(args: argparse.Namespace) -> int:
     py, ts = _run_both(batch)
     keys, entries = _known()
     report = compare(batch, _expected_map(batch), py, ts, keys, elapsed_seconds=None)
-    matched = {(m["id"], m["step"], m["field"], m["against"], m["flavor"]) for m in report["known"]}
-    stale = [
-        e
-        for e in entries
-        if (_read(ROOT / e["trace_file"])["id"], e["step"], e["field"], e["against"], e["flavor"])
-        not in matched
-    ]
+    stale = _stale(entries, report)
     elapsed = time.monotonic() - started
     summary = {
         "traces": report["traces"],

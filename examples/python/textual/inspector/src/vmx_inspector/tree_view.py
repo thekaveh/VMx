@@ -1,10 +1,11 @@
-"""Tree widget built from a VMx hierarchy via ``walk(root)``."""
+"""Tree widget built from a VMx hierarchy via ``children_of(vm)``."""
 
 from __future__ import annotations
 
 from textual.widgets import Tree
 from textual.widgets.tree import TreeNode
 from vmx.components.protocols import ComponentVMProto
+from vmx.tree import children_of
 
 
 def populate_tree(tree: Tree[ComponentVMProto], root: ComponentVMProto) -> None:
@@ -27,17 +28,25 @@ def _add_subtree(
     vm: ComponentVMProto,
 ) -> TreeNode[ComponentVMProto]:
     node = parent_node.add(_node_label(vm), data=vm)
-    if hasattr(vm, "__iter__"):
-        try:
-            for child in vm:
-                if isinstance(child, ComponentVMProto):
-                    _add_subtree(node, child)
-        except TypeError:
-            pass
+    for child in children_of(vm):
+        _add_subtree(node, child)
     return node
 
 
-def refresh_node_label(node: TreeNode[ComponentVMProto]) -> None:
-    """Update the label of *node* to reflect the VM's current state."""
+def refresh_subtree(node: TreeNode[ComponentVMProto]) -> bool:
+    """Update *node* and every node below it to the current state of their VMs.
+
+    A node whose VM has other children now is rebuilt: an aggregate gets new
+    slot VMs on a reconstruct. Returns True when a node was rebuilt.
+    """
     if node.data is not None:
         node.set_label(_node_label(node.data))
+        children = list(children_of(node.data))
+        if [id(child.data) for child in node.children] != [id(vm) for vm in children]:
+            node.remove_children()
+            for child_vm in children:
+                _add_subtree(node, child_vm)
+            node.expand_all()
+            return True
+    # A list, not a generator: every child is refreshed after the first rebuild too.
+    return any([refresh_subtree(child) for child in node.children])

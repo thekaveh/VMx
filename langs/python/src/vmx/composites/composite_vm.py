@@ -18,6 +18,8 @@ from typing_extensions import deprecated
 from vmx._first_failure import run_every_step
 from vmx._indexes import _reject_bool_index
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import native as _native
+from vmx._reactive.graph import in_frame
 from vmx._refusals import child_is_none, transaction_in_progress
 from vmx._renamed_keywords import UNSET, _Unset, resolve_optional, resolve_required
 from vmx._subscriber_failures import FanOutSubject
@@ -43,6 +45,7 @@ from vmx.components._container_helpers import (
     join_if_pending,
     maybe_auto_construct,
     release_membership_transaction_locked,
+    run_mutation,
     seal_or_next_late,
     wait_for_foreign_transaction_locked,
 )
@@ -55,6 +58,7 @@ from vmx.components._unowned_candidates import dispose_unowned_candidates
 from vmx.components.base import (
     _ComponentVMBase,
     _leave_selection_scope,
+    _notify_committed,
 )
 from vmx.components.child_order import ChildOrder, _in_destruct_order, _require_child_order
 from vmx.components.protocols import ViewModelType
@@ -202,6 +206,9 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     @property
     def current_child(self) -> object | None:
+        # The current native node, read through the parent surface (R15.1, R5.3).
+        if _native.active:
+            _native.track(self, "current")
         with self._membership_gate:
             return self._current
 
@@ -274,6 +281,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             first_error: BaseException | None = None
             with self._membership_gate:
                 self._transaction_staged = False
+                self._member_left_locked(child)
             try:
                 if was_current:
                     self._apply_current_change(None, kind=_CLEAR, only_replacing=child)
@@ -320,8 +328,15 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         """
         return completes_after_dispose(self._collection_changed_subject)
 
+    # The membership is one native node of registered reactive state (R15.1):
+    # count, len(), iteration, item access, in and snapshot() read it, and
+    # index(), index_of() and copy_to() read it through snapshot(). It commits
+    # where the children list changes (index_add).
+
     def snapshot(self) -> tuple[VM, ...]:
         """Return the current ordered child-membership snapshot."""
+        if _native.active:
+            _native.track(self, "count")
         with self._membership_gate:
             return tuple(self._children)
 
@@ -329,11 +344,22 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         """Subscribe to payload-free structural child-membership pulses."""
         return self.on_collection_changed.subscribe(lambda _event: callback())
 
+    def _reactive_children(self) -> tuple[VM, ...]:
+        """The activation cascade visits the children in order (R4.1 step 2).
+
+        It does not call ``snapshot()``, which a subclass may override: a hub
+        helper activates its sender (R4.2 f), and it needs no member of it.
+        """
+        with self._membership_gate:
+            return tuple(self._children)
+
     # ── current property ─────────────────────────────────────────────────────
 
     @property
     def current(self) -> VM | None:
         """The currently selected child, or None."""
+        if _native.active:
+            _native.track(self, "current")
         with self._membership_gate:
             return self._current
 
@@ -356,6 +382,13 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         - If async_selection is True, validates now, then dispatches via the
           foreground scheduler; the delivery validates again.
         """
+        # R5.7, R15.2: a library mutation while native tracking is on.
+        if _native.active:
+            _native.run(
+                "current assignment",
+                lambda: self._set_current(value, async_sel=self._async_selection),
+            )
+            return
         self._set_current(value, async_sel=self._async_selection)
 
     # ── Selection methods ─────────────────────────────────────────────────────
@@ -366,6 +399,12 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         A call that only the Destructing rule refuses changes nothing and
         raises nothing (spec/06 §3.1, §4.3 rule 8, ADR-0188).
         """
+        if _native.active:
+            _native.run("select_component()", partial(self._select_component, vm))
+            return
+        self._select_component(vm)
+
+    def _select_component(self, vm: VM) -> None:
         if not self._can_select_component(vm, destructing_refuses=False):
             raise _cannot_select(vm)
         # The commit checks Constructed again under its locks, so a destruct
@@ -374,6 +413,12 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     def deselect_component(self, vm: VM) -> None:
         """Deselect *vm*.  Raises if *vm* is not the current selection."""
+        if _native.active:
+            _native.run("deselect_component()", partial(self._deselect_component, vm))
+            return
+        self._deselect_component(vm)
+
+    def _deselect_component(self, vm: VM) -> None:
         with self._membership_gate:
             # Every selection call fails inside the caller's own uncommitted
             # transaction (spec/06 §4.3 rule 4).
@@ -394,6 +439,9 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         is not inside its own uncommitted membership transaction (spec/06
         §3.1, ADR-0173, ADR-0188).
         """
+        # A query over the membership is transparent (R5.3): it reads the membership node.
+        if _native.active:
+            _native.track(self, "count")
         return self._can_select_component(vm, destructing_refuses=True)
 
     def _can_select_component(self, vm: VM | None, *, destructing_refuses: bool) -> bool:
@@ -413,10 +461,14 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
     @property
     def count(self) -> int:
         """Number of children."""
+        if _native.active:
+            _native.track(self, "count")
         with self._membership_gate:
             return len(self._children)
 
     def __len__(self) -> int:
+        if _native.active:
+            _native.track(self, "count")
         with self._membership_gate:
             return len(self._children)
 
@@ -424,6 +476,8 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         return iter(self.snapshot())
 
     def __contains__(self, item: object) -> bool:
+        if _native.active:
+            _native.track(self, "count")
         with self._membership_gate:
             return is_indexed_member(self._member_index, item)
 
@@ -434,10 +488,22 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
     def __getitem__(self, index: slice) -> list[VM]: ...
 
     def __getitem__(self, index: int | slice) -> VM | list[VM]:
+        if _native.active:
+            _native.track(self, "count")
         with self._membership_gate:
             return self._children[index]
 
+    # Each structural change below is one library mutation while native
+    # tracking is on (R5.7, R15.2): refused inside an evaluation frame before it
+    # changes anything, run untracked, and settled once when it returns.
+
     def __setitem__(self, index: int, value: VM) -> None:
+        if _native.active:
+            run_mutation(self, "__setitem__()", partial(self._set_item, index, value))
+            return
+        self._set_item(index, value)
+
+    def _set_item(self, index: int, value: VM) -> None:
         _reject_bool_index(index)
         # Emit the actual position; a negative index counts from the end
         # (mirrors insert and ObservableList).
@@ -492,7 +558,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         )
 
     def __delitem__(self, index: int) -> None:
-        self._remove_at(index)
+        self._remove_at(index, "__delitem__()")
 
     def index(self, value: VM, start: int = 0, stop: int | None = None) -> int:
         """Return the index of *value* in children."""
@@ -515,6 +581,12 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         whose ``new_index`` is the actual insertion position (stdlib
         semantics: negatives count from the end, out-of-range clamps).
         """
+        if _native.active:
+            run_mutation(self, "insert()", partial(self._insert, index, item))
+            return
+        self._insert(index, item)
+
+    def _insert(self, index: int, item: VM) -> None:
         _reject_bool_index(index)
         if item is None:
             raise child_is_none()
@@ -546,6 +618,12 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     def append(self, item: VM) -> None:
         """Append *item*, emitting a collection-changed event."""
+        if _native.active:
+            run_mutation(self, "append()", partial(self._append, item))
+            return
+        self._append(item)
+
+    def _append(self, item: VM) -> None:
         if item is None:
             raise child_is_none()
 
@@ -572,17 +650,25 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     def add(self, item: VM) -> None:
         """Alias for ``append``."""
+        if _native.active:
+            run_mutation(self, "add()", partial(self.append, item))
+            return
         self.append(item)
 
     def remove(self, item: VM) -> bool:
         """Remove first occurrence of *item*.  Returns True on success."""
+        if _native.active:
+            return run_mutation(self, "remove()", partial(self._remove, item))
+        return self._remove(item)
+
+    def _remove(self, item: VM) -> bool:
         begin_membership_transaction(self)
         succeeded = False
         try:
             with _current_change_coordinator:
                 with self._membership_gate:
                     idx = next((i for i, child in enumerate(self._children) if child is item), -1)
-                    if idx < 0:
+                    if idx < 0 or self._lost_key_locked(item):
                         succeeded = True
                         return False
                     removed, was_current = self._remove_at_locked(idx)
@@ -613,10 +699,16 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     def remove_at(self, index: int) -> None:
         """Remove child at *index*."""
-        self._remove_at(index)
+        self._remove_at(index, "remove_at()")
 
     def clear(self) -> None:
         """Remove all children, emitting a Reset event. An empty clear emits nothing."""
+        if _native.active:
+            run_mutation(self, "clear()", self._clear)
+            return
+        self._clear()
+
+    def _clear(self) -> None:
         begin_membership_transaction(self)
         succeeded = False
         try:
@@ -628,6 +720,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                     for child in self._children:
                         if child._parent is self:
                             child._set_parent(None)
+                        self._member_left_locked(child)
                     self._children.clear()
                     index_clear(self)
                 if previous is not None:
@@ -659,6 +752,12 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         Move is a membership change (spec/06 §4.2), so it holds the membership
         transaction through publication (ADR-0264).
         """
+        if _native.active:
+            run_mutation(self, "move()", partial(self._move, from_index, to_index))
+            return
+        self._move(from_index, to_index)
+
+    def _move(self, from_index: int, to_index: int) -> None:
         begin_membership_transaction(self)
         succeeded = False
         try:
@@ -699,7 +798,14 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         for i, child in enumerate(children):
             target[array_index + i] = child
 
-    def _remove_at(self, index: int) -> None:
+    def _remove_at(self, index: int, operation: str | None = None) -> None:
+        # A rollback of the population calls it with no operation name: not refused.
+        if _native.active:
+            run_mutation(self, operation, partial(self._remove_child_at, index))
+            return
+        self._remove_child_at(index)
+
+    def _remove_child_at(self, index: int) -> None:
         _reject_bool_index(index)
         begin_membership_transaction(self)
         succeeded = False
@@ -740,6 +846,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         index_remove(self, item)
         if item._parent is self:
             item._set_parent(None)
+        self._member_left_locked(item)
         was_current = self._current is item
         if was_current:
             self._current = None
@@ -754,6 +861,9 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         disposed, a single ``CollectionChangedEvent(action='reset')`` is emitted
         iff at least one mutation occurred while any batch was open.
         """
+        # R5.7: opening a batch is refused inside an evaluation frame; closing it is not.
+        if _native.active:
+            return _native.run("batch_update()", partial(enter_batch, self))
         return enter_batch(self)
 
     def _exit_batch(self) -> None:
@@ -874,6 +984,12 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     def dispose(self) -> None:
         """Dispose cascade (LIFE-013): depth-first dispose each child, then self."""
+        # R5.7: refused inside an evaluation frame before anything changes, else untracked.
+        if _native.active and in_frame():
+            _native.call("dispose()", lambda: _CompositeVMBase.dispose(self))
+            return
+        # Disposal starts here, also when a transaction defers the rest (R3.4, R13.3 step 1).
+        self._reactive_disposal_started = True
         with self._membership_condition:
             if self._dispose_requested:
                 return
@@ -984,6 +1100,28 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             if dispose_refused and candidates and not hooks_started:
                 dispose_unowned_candidates(self, candidates)
 
+    # ── Member hooks (overridden by KeyedCompositeVM) ─────────────────────────
+    #
+    # Each one runs under the membership gate, in the section that commits the
+    # change and before anything publishes it. It must not call back.
+
+    def _member_admitted_locked(self, child: VM) -> None:
+        """An add, insert, replacement or population admitted *child*."""
+
+    def _member_left_locked(self, child: VM) -> None:
+        """*child* left for good. The rollback of a failed change is no leave."""
+
+    def _current_committed_locked(self, value: VM | None) -> None:
+        """A selection or a clear made *value* current. The leave of a child reports itself."""
+
+    def _lost_key_locked(self, child: VM) -> bool:
+        """Whether the running call of a ``KeyedCompositeVM`` must not select or remove *child*.
+
+        The child then lost its key after the call found it. The section that commits the
+        change asks first.
+        """
+        return False
+
     # ── Private helpers ───────────────────────────────────────────────────────
 
     def _stage_admission_locked(self, children: Sequence[VM]) -> None:
@@ -1001,8 +1139,11 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         It becomes a member for selection before collection-changed
         publishes, and the owner thread may select again.
         """
+        staged = self._staged_population
         self._staged_population = None
         self._transaction_staged = False
+        for child in staged or ():
+            self._member_admitted_locked(child)
 
     def _admit_after_transfer_commit(self) -> None:
         """Admit the staged child or population after the transfer commits.
@@ -1161,6 +1302,8 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 ):
                     return
                 if not clear:
+                    if value is not None and self._lost_key_locked(value):
+                        return
                     refusal = self._selection_refusal_locked(
                         value, disposed=disposed, require_constructed=require_constructed
                     )
@@ -1176,6 +1319,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 ):
                     return
                 self._current = value
+                self._current_committed_locked(value)
                 previous_flag_changed = (
                     previous._commit_is_current(False) if previous is not None else False
                 )
@@ -1214,6 +1358,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             with self._membership_gate:
                 if detached._parent is self:
                     detached._set_parent(None)
+                self._member_left_locked(detached)
                 if self._current is not detached:
                     return
                 self._current = None
@@ -1251,16 +1396,44 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         previous_flag_changed: bool,
         value_flag_changed: bool,
     ) -> None:
-        """Publish one committed selection change outside the membership gate."""
+        """Publish one committed selection change outside the membership gate.
 
+        While native tracking is on, a selection move is one library mutation:
+        ``current`` and both ``is_current`` flags commit before the first
+        delivery and settle once, after the callback (R15.2).
+        """
+        if not _native.active:
+            self._publish_current_change(previous, value, previous_flag_changed, value_flag_changed)
+            return
+
+        def move() -> None:
+            _native.commit(self, "current")
+            if previous is not None and previous_flag_changed:
+                _native.commit(previous, "is_current")
+            if value is not None and value_flag_changed:
+                _native.commit(value, "is_current")
+            self._publish_current_change(previous, value, previous_flag_changed, value_flag_changed)
+
+        # Outside a public selection call (a destruct or dispose clear, the walk's
+        # selector) it is the outermost operation, inside a hook: its drain failure
+        # is stream-fed. Inside a public call, that call's operation settles.
+        _native.run(None, move, stream_fed=True)
+
+    def _publish_current_change(
+        self,
+        previous: VM | None,
+        value: VM | None,
+        previous_flag_changed: bool,
+        value_flag_changed: bool,
+    ) -> None:
         # Update IsCurrent on affected children.
         if previous is not None and previous_flag_changed:
             previous._publish_is_current()
         if value is not None and value_flag_changed:
             value._publish_is_current()
 
-        # Emit PropertyChangedMessage("current") on the hub.
-        self._notify_property_changed("current")
+        # Emit PropertyChangedMessage("current") on the hub; the move committed it.
+        _notify_committed(self, "current")
 
         # Invoke the optional builder-registered on_current_changed callback
         # AFTER state update + hub publish + INPC raise so every observer sees

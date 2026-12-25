@@ -245,6 +245,41 @@ describe("HIER-029", () => {
     expect(result.rejections[0]?.reason).toBe(BatchAttachRejectionReason.SelectorFailed);
     expect(root.parkedAttachCount).toBe(1);
   });
+
+  it("rejects a repeated incoming instance once when indexing the tree fails", () => {
+    const root = new Node("root");
+    const item = new Node("X");
+
+    const result = root.attachMany([item, item], {
+      keyOf: (node) => {
+        if (node === root) throw new Error("bad key");
+        return node.model.key;
+      },
+      parentKeyOf: (node) => node.model.parentKey,
+      onMissingParent: MissingParentPolicy.Park,
+    });
+
+    expect(result.rejections.map((r) => r.item)).toEqual([item]);
+    expect(result.rejections[0]?.reason).toBe(BatchAttachRejectionReason.SelectorFailed);
+    expect(root.parkedAttachCount).toBe(0);
+  });
+
+  it("rejects a repeated incoming instance whose selector fails once", () => {
+    const root = new Node("root");
+    const item = new Node("X");
+
+    const result = root.attachMany([item, item], {
+      keyOf: (node) => {
+        if (node === item) throw new Error("bad key");
+        return node.model.key;
+      },
+      parentKeyOf: (node) => node.model.parentKey,
+      onMissingParent: MissingParentPolicy.Park,
+    });
+
+    expect(result.rejections.map((r) => r.item)).toEqual([item]);
+    expect(result.rejections[0]?.reason).toBe(BatchAttachRejectionReason.SelectorFailed);
+  });
 });
 
 describe("HIER-030", () => {

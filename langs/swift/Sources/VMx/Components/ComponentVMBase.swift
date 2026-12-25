@@ -77,8 +77,9 @@ open class ComponentVMBase {
     private weak var parentStorage: ParentVM?
     private weak var ownershipParentStorage: OwnershipParentVM?
     private weak var forwardingOwnerStorage: ComponentVMBase?
-    /// The view-model that registered this one with `ownMember(_:)`, until
-    /// that view-model takes its members for disposal (spec/02 §7.1).
+    /// The view-model that registered this one with `ownMember(_:)` or
+    /// `member(_:)`, until that view-model takes its members for disposal,
+    /// or this one reaches Disposed (spec/02 §7.1, R11.5).
     private weak var memberOwnerStorage: ComponentVMBase?
     /// The identities of the two links above. A check compares these, so it
     /// loads, and later releases, no strong reference under the lock.
@@ -192,14 +193,33 @@ open class ComponentVMBase {
     private var activePropertyNotifications = 0
     private var propertyNotificationTeardownPending = false
     private var ownedCleanups: [() throws -> Void] = []
-    /// Member VMs registered through `ownMember`, in registration order.
+    /// Member VMs registered through `ownMember` or `member`, in registration
+    /// order: the one member list (R11.1).
     private var ownedMembers: [ComponentVMBase] = []
+    /// The ownership identities of the entries of `ownedMembers` that
+    /// `member(_:)` registered: the members that follow this view-model's
+    /// construct, destruct and activation and that the walks visit (R11.1).
+    private var lifecycleMemberIDs = Set<ObjectIdentifier>()
+    /// The generation of the construct whose member walk is over (R11.4,
+    /// R13.1 step 4). A member registered while that construct is still
+    /// Constructing is constructed at once.
+    private var memberWalkGeneration: UInt64 = 0
     /// Set under `lifecycleLock` when the base disposal starts, at the entry of
     /// `_disposeAtHookBoundary(children:)`, before the cascade over children and
     /// members. Every `dispose()` path reaches it. From then on a re-entrant or
     /// concurrent `dispose()` returns at once, and `ownMember` disposes a new
     /// member at once (spec/02 §7.1).
     private var baseDisposeStarted = false
+    /// Guards `_reactiveFlags`, `_reactiveStorage` and the nodes stored in
+    /// this view-model's reactive wrappers (#2125). A leaf lock: no user code
+    /// runs, no graph call is made and no other lock is taken while it is
+    /// held.
+    final let _reactiveLock = NSLock()
+    /// Bound, activated, disposal started (R3, R4.3, R13.3 step 1).
+    final var _reactiveFlags = ReactiveVMFlags()
+    /// The registered reactive state, created when there are bound wrappers
+    /// or forwarding decorators to keep (ReactiveViewModel.swift).
+    final var _reactiveStorage: ReactiveVMState?
 
     private final class LifecyclePublication {
         let status: ConstructionStatus
@@ -396,39 +416,49 @@ open class ComponentVMBase {
                 triggers.append(selectionTriggerSubject.eraseToAnyPublisher())
             }
         }
-        let command = RelayCommand(task: task, predicate: predicate, triggers: triggers)
+        // A built-in command is a library command: its predicate runs untracked (R10.10).
+        let command = RelayCommand(
+            task: task, predicate: predicate, triggers: triggers, concurrentDelivery: false,
+            untrackedPredicate: true)
         let builtAfterDisposal = triggersDisposed
         self[keyPath: slot] = command
         lifecycleLock.unlock()
         if builtAfterDisposal {
-            command.dispose()
+            // The getter may run inside a computed, where `dispose()` traps (R5.7).
+            command.disposeNow()
         }
         return command
     }
 
     // ── Status ──────────────────────────────────────────────────────────
 
-    public var status: ConstructionStatus { _statusSnapshot() }
+    /// A native node: a read inside a frame is tracked (R15.1).
+    public var status: ConstructionStatus { _tracked("status", _statusSnapshot()) }
 
-    public var isConstructed: Bool { _statusSnapshot() == .constructed }
+    /// A native node: a read inside a frame is tracked (R15.1).
+    public var isConstructed: Bool { _tracked("isConstructed", _statusSnapshot() == .constructed) }
 
     // ── isCurrent ───────────────────────────────────────────────────────
 
+    /// A native node: a read inside a frame is tracked (R15.1).
     public var isCurrent: Bool {
-        return lifecycleLock.withLock {
-            return _isCurrent
-        }
+        _tracked("isCurrent", lifecycleLock.withLock { _isCurrent })
     }
 
     /// Commits the flag and reserves its paired notification without invoking
     /// consumer code. Composite selection uses this phase for atomic state.
     /// Once disposal is requested, a commit to `false` still clears the flag
     /// and reports no change to publish, and a commit to `true` changes
-    /// nothing (spec/02 §3 invariant 3, ADR-0189).
+    /// nothing (spec/02 §3 invariant 3, ADR-0189). A change commits the
+    /// native `isCurrent` node here, as part of the selection's one write
+    /// (R15.2).
     func _commitIsCurrent(_ value: Bool) -> Bool {
         lifecycleLock.lock()
         if disposalRequested || _status == .disposed {
-            if !value { _isCurrent = false }
+            if !value && _isCurrent {
+                _isCurrent = false
+                _commitNative(["isCurrent"])
+            }
             lifecycleLock.unlock()
             return false
         }
@@ -437,6 +467,7 @@ open class ComponentVMBase {
             return false
         }
         _isCurrent = value
+        _commitNative(["isCurrent"])
         activePropertyNotifications += 1
         lifecycleLock.unlock()
         return true
@@ -471,7 +502,14 @@ open class ComponentVMBase {
     // ── propertyChanged publisher ───────────────────────────────────────
 
     public var propertyChanged: AnyPublisher<String, Never> {
-        propertyChangedSubject.eraseToAnyPublisher()
+        propertyChangedSubject
+            .handleEvents(receiveSubscription: { [weak self] _ in
+                // R4.2 b: a subscription activates this view-model. A forwarding
+                // decorator returns the wrapped view-model's publisher, so a
+                // subscription through it activates the wrapped identity.
+                if let self { ReactiveActivation.activate(self) }
+            })
+            .eraseToAnyPublisher()
     }
 
     // ── backgroundErrors publisher ──────────────────────────────────────
@@ -487,6 +525,10 @@ open class ComponentVMBase {
     /// child's error; subscribe to the child. The publisher finishes when
     /// the VM is disposed, so a failure whose rollback runs after `dispose()`
     /// is not sent.
+    ///
+    /// The same holds for an `_onDestruct()` that runs only once view-models
+    /// it waits on settled in the background: `destruct()` does not throw its
+    /// error, which is sent here after the rollback.
     public var backgroundErrors: AnyPublisher<Error, Never> {
         backgroundErrorsSubject.eraseToAnyPublisher()
     }
@@ -497,14 +539,23 @@ open class ComponentVMBase {
     /// no `protected`; this is the cross-module analogue of C#'s
     /// `protected RaisePropertyChanged`).
     public func _raisePropertyChanged(_ propertyName: String) {
+        // R9.8, R19.3: the queued announcements are delivered before the send
+        // is admitted.
+        let tracking = _prepareSend(of: propertyName, byHelper: false)
         guard _beginPropertyPublication() else { return }
         defer { _endPropertyPublication() }
-        propertyChangedSubject.send(propertyName)
+        // R15.3: the name's announcement node commits before the emission.
+        _libraryPublication(tracking: tracking, flushing: false, announcing: propertyName) {
+            propertyChangedSubject.send(propertyName)
+        }
     }
 
     /// Publishes one hub message followed by one VM-local property change for
     /// state that a subclass has already equality-gated and assigned.
     public func _notifyPropertyChanged(_ propertyName: String) {
+        // R9.8, R19.3: unless the graph makes this call, the queued
+        // announcements are delivered before the call is admitted.
+        let tracking = _prepareSend(of: propertyName, byHelper: true)
         lifecycleLock.lock()
         guard !disposalRequested,
             _status != .disposed,
@@ -516,20 +567,28 @@ open class ComponentVMBase {
         activePropertyNotifications += 1
         lifecycleLock.unlock()
 
-        _publishAdmittedPropertyChanged(propertyName)
+        _publishAdmittedPropertyChanged(propertyName, tracking: tracking, flushing: false)
     }
 
-    private func _publishAdmittedPropertyChanged(_ propertyName: String) {
+    /// The helper's publication, and `isCurrent`'s. With `flushing`, the
+    /// queued announcements come first (R9.8). The name's announcement node
+    /// commits before anything is delivered, also for the graph's own
+    /// announcement (R15.3, §6 question 1).
+    private func _publishAdmittedPropertyChanged(
+        _ propertyName: String, tracking: Bool? = nil, flushing: Bool = true
+    ) {
         defer {
             _endPropertyPublication()
         }
 
-        hub.send(
-            PropertyChangedMessage(
-                sender: self, senderName: name, propertyName: propertyName
-            ))
-        // Complete the admitted pair even when a hub observer disposes this VM.
-        propertyChangedSubject.send(propertyName)
+        _libraryPublication(tracking: tracking, flushing: flushing, announcing: propertyName) {
+            hub.send(
+                PropertyChangedMessage(
+                    sender: self, senderName: name, propertyName: propertyName
+                ))
+            // Complete the admitted pair even when a hub observer disposes this VM.
+            propertyChangedSubject.send(propertyName)
+        }
     }
 
     private func _beginPropertyPublication(allowDisposed: Bool = false) -> Bool {
@@ -552,6 +611,7 @@ open class ComponentVMBase {
         lifecycleLock.unlock()
         if shouldComplete {
             propertyChangedSubject.send(completion: .finished)
+            _releaseAnnouncementNodes()
         }
     }
 
@@ -640,12 +700,21 @@ open class ComponentVMBase {
         }
     }
 
+    /// Inside an evaluation frame it throws `ReactiveError.write` and changes
+    /// nothing (R5.7, R16.7); the same holds for `destruct()` and
+    /// `reconstruct()`. A lifecycle call runs untracked.
     public func construct() throws {
-        try _runTransition(.construct, hook: { try $0._onConstruct() })
+        try ReactiveLibrary.refuse("construct()")
+        try ReactiveLibrary.run(.call) {
+            try _runTransition(.construct, hook: { try $0._onConstruct() })
+        }
     }
 
     public func destruct() throws {
-        try _runTransition(.destruct, hook: { try $0._onDestruct() })
+        try ReactiveLibrary.refuse("destruct()")
+        try ReactiveLibrary.run(.call) {
+            try _runTransition(.destruct, hook: { try $0._onDestruct() })
+        }
     }
 
     /// The one body of construct and destruct, run for one direction value.
@@ -653,16 +722,36 @@ open class ComponentVMBase {
         _ transition: _Transition,
         hook: @escaping (ComponentVMBase) throws -> Void
     ) throws {
+        _flushProducer()
         guard
             let admission = try _admit(
                 transition.operation,
                 transient: transition.transient,
                 idempotent: transition.settled
             )
-        else { return }
+        else {
+            // A construct of a constructed view-model still reaches activation,
+            // which activates a forwarding decorator made since (R3.8, R4.3).
+            if transition.settled == .constructed { ReactiveActivation.activate(self) }
+            return
+        }
+        // R13.2 step 2: before Destructing is published, the reactions pause
+        // and the reaction scope closes.
+        let stopsReactions = transition.settled == .destructed && _pauseReactions()
         _publishLifecycle(admission.plan)
         let generation = admission.generation
         let current = admission.current
+        // R4.2 a, R13.1 step 2: the first construct activates this view-model
+        // after Constructing is published and before `_onConstruct`, on the
+        // inline and the background path. Activation is idempotent.
+        if transition.settled == .constructed { ReactiveActivation.activate(self) }
+        // R13.2 step 3: the constructed-kind reactions stop, outside the hook
+        // lease and on this thread, also for a background hook. A cleanup that
+        // disposed this view-model ends the destruct here.
+        if stopsReactions {
+            _stopConstructedReactions()
+            guard _isTransition(generation) else { return }
+        }
 
         if background {
             dispatcher.scheduleBackground { [weak self] in
@@ -681,8 +770,9 @@ open class ComponentVMBase {
                     status: transition.transient
                 )
             else { return }
+            let members: LifecycleDeferral?
             do {
-                try hook(self)
+                members = try _runHook(transition.settled, hook)
             } catch {
                 _abandonChildTransition()
                 _finishHook(lease)
@@ -693,15 +783,40 @@ open class ComponentVMBase {
             #if DEBUG
                 _runAfterHookReleaseForTesting()
             #endif
-            _completeTransitionAfterChildren(
-                success: transition.settled,
-                rollback: current,
-                generation: generation
-            )
+            if transition.settled == .constructed {
+                try _constructMembersAfterHook(generation: generation) {
+                    [weak self] succeeded, _ in
+                    self?._completeTransition(
+                        succeeded ? .constructed : current, generation: generation)
+                }
+            } else if let members {
+                let deferral = _destructHookAfterMembers(
+                    members, generation: generation, background: false)
+                deferral.onOutcome { [weak self] succeeded, failure in
+                    self?._completeTransition(
+                        succeeded ? .destructed : current, generation: generation)
+                    // `destruct()` does not throw the error of this
+                    // `_onDestruct()`, so it has no caller (ADR-0200 §2.1,
+                    // ADR-0409).
+                    if let failure { self?.backgroundErrorsSubject.send(failure) }
+                }
+            } else {
+                _completeTransitionAfterChildren(
+                    success: transition.settled,
+                    rollback: current,
+                    generation: generation
+                )
+            }
         }
     }
 
     public func reconstruct() throws {
+        try ReactiveLibrary.refuse("reconstruct()")
+        try ReactiveLibrary.run(.call) { try _reconstruct() }
+    }
+
+    private func _reconstruct() throws {
+        _flushProducer()
         guard
             let admission = try _admit(
                 "reconstruct",
@@ -709,8 +824,14 @@ open class ComponentVMBase {
                 idempotent: nil
             )
         else { return }
+        // R13.2 steps 2 and 3, as in `_runTransition`.
+        let stopsReactions = _pauseReactions()
         _publishLifecycle(admission.plan)
         let generation = admission.generation
+        if stopsReactions {
+            _stopConstructedReactions()
+            guard _isTransition(generation) else { return }
+        }
 
         guard
             let destructLease = _claimHook(
@@ -718,8 +839,9 @@ open class ComponentVMBase {
                 status: .destructing
             )
         else { return }
+        let members: LifecycleDeferral?
         do {
-            try _onDestruct()
+            members = try _runHook(.destructed) { try $0._onDestruct() }
         } catch {
             _abandonChildTransition()
             _finishHook(destructLease)
@@ -727,13 +849,18 @@ open class ComponentVMBase {
             throw error
         }
         _finishHook(destructLease)
-        if let deferral = _takeLifecycleDeferral() {
-            // A background child is still destructing: run the construct
-            // phase only once every child has reached Destructed (spec/02 §6).
-            deferral.onSettle { [weak self] succeeded in
+        if let deferral = _hookDeferral(members: members, generation: generation, background: false)
+        {
+            // A background child or member is still destructing: run the
+            // construct phase only once every one has reached Destructed
+            // (spec/02 §6, R13.2 step 4).
+            deferral.onOutcome { [weak self] succeeded, failure in
                 guard let self else { return }
                 guard succeeded else {
                     self._completeTransition(.constructed, generation: generation)
+                    // An `_onDestruct()` that ran after the member walk has
+                    // no caller either (ADR-0263 §2.2).
+                    if let failure { self._reportReconstructFailure(failure) }
                     return
                 }
                 // The construct phase rolls back before it throws. No caller is
@@ -753,6 +880,8 @@ open class ComponentVMBase {
     /// The Destructed → Constructing → Constructed half of `reconstruct()`.
     private func _reconstructConstructPhase(generation: UInt64) throws {
         guard _commitStatus(.destructed, generation: generation) else { return }
+        // R12.10: Destructed removes the reactions of the construct it ends.
+        _removeConstructScopedReactions()
         guard _commitStatus(.constructing, generation: generation) else { return }
 
         guard
@@ -770,16 +899,17 @@ open class ComponentVMBase {
             throw error
         }
         _finishHook(constructLease)
-        _completeTransitionAfterChildren(
-            success: .constructed,
-            rollback: .destructed,
-            generation: generation
-        )
+        try _constructMembersAfterHook(generation: generation) { [weak self] succeeded, _ in
+            self?._completeTransition(
+                succeeded ? .constructed : .destructed, generation: generation)
+        }
     }
 
     /// Runs a background lifecycle hook and marshals its terminal status
-    /// (deferred until pending children settle) back to the foreground. A
-    /// hook error goes to `backgroundErrors` after the rollback (ADR-0409).
+    /// (deferred until pending children and members settle) back to the
+    /// foreground. A hook error, or a member's synchronous construct or
+    /// destruct error, goes to `backgroundErrors` after the rollback
+    /// (ADR-0409).
     private func _runBackgroundHook(
         generation: UInt64,
         status: ConstructionStatus,
@@ -789,14 +919,15 @@ open class ComponentVMBase {
     ) {
         guard let lease = _claimHook(generation, status: status) else { return }
         var failure: Error?
+        var members: LifecycleDeferral?
         do {
-            try hook(self)
+            members = try _runHook(success, hook)
         } catch {
             _abandonChildTransition()
             failure = error
         }
         _finishHook(lease)
-        let finish: (ConstructionStatus) -> Void = { [weak self, failure] terminal in
+        let finish: (ConstructionStatus, Error?) -> Void = { [weak self] terminal, failure in
             self?.dispatcher.scheduleForeground { [weak self] in
                 self?._completeTransition(terminal, generation: generation)
                 if let failure = failure {
@@ -804,10 +935,22 @@ open class ComponentVMBase {
                 }
             }
         }
-        if failure == nil, let deferral = _takeLifecycleDeferral() {
-            deferral.onSettle { succeeded in finish(succeeded ? success : rollback) }
+        if let failure {
+            finish(rollback, failure)
+        } else if success == .constructed {
+            // A member's synchronous failure reaches `finish` through the
+            // completion; its rethrow has no caller here.
+            try? _constructMembersAfterHook(generation: generation) { succeeded, failure in
+                finish(succeeded ? success : rollback, failure)
+            }
+        } else if let deferral = _hookDeferral(
+            members: members, generation: generation, background: true)
+        {
+            deferral.onOutcome { succeeded, failure in
+                finish(succeeded ? success : rollback, failure)
+            }
         } else {
-            finish(failure != nil ? rollback : success)
+            finish(success, nil)
         }
     }
 
@@ -831,6 +974,184 @@ open class ComponentVMBase {
         }
     }
 
+    // ── Member walks (R13.1 step 4, R13.2 step 4) ───────────────────────
+
+    /// The hook region of a transition, run under its lease. A destruct
+    /// first destructs the lifecycle members in reverse registration order
+    /// with the rules of the child-transition helper (R13.2 step 4, spec/02
+    /// §6.1); then `hook` runs. When that walk waits on a background member,
+    /// `hook` has not run, and the walk's deferral is returned; once the
+    /// lease is released, `_destructHookAfterMembers` runs the rest after it
+    /// settles. A walk that a disposal
+    /// stopped runs no hook after it (LIFE-015). A construct runs `hook`
+    /// only; its member walk follows the lease (`_constructMembersAfterHook`).
+    private func _runHook(
+        _ settled: ConstructionStatus,
+        _ hook: (ComponentVMBase) throws -> Void
+    ) throws -> LifecycleDeferral? {
+        if settled == .destructed {
+            let members = _lifecycleMembers()
+            if !members.isEmpty {
+                try _transitionContainerChildren(members.reversed(), construct: false)
+                if let deferral = _takeLifecycleDeferral() { return deferral }
+                if _isDisposalRequested() { return nil }
+            }
+        }
+        try hook(self)
+        return nil
+    }
+
+    /// The deferral of a hook region that `_runHook` ran, read after its
+    /// lease is released: the deferral of the children that the hook waits
+    /// on, or, when the member walk waits, the rest of the destruct after it
+    /// (`_destructHookAfterMembers`).
+    private func _hookDeferral(
+        members: LifecycleDeferral?,
+        generation: UInt64,
+        background: Bool
+    ) -> LifecycleDeferral? {
+        guard let members else { return _takeLifecycleDeferral() }
+        return _destructHookAfterMembers(members, generation: generation, background: background)
+    }
+
+    /// The rest of a destruct whose member walk waits on a background member
+    /// (R13.2 steps 4 and 5). Once the walk settles, `_onDestruct()` runs
+    /// under a new lease, so `_transitionChildren` works there: through
+    /// `dispatcher.scheduleBackground` for a `background` hook, else on the
+    /// foreground thread that resumed the walk. Call it after the first lease
+    /// is released. The returned deferral settles once `_onDestruct()` and the
+    /// children it waits on settled. A member that did not reach Destructed
+    /// fails it, and so does a throwing `_onDestruct()`, whose error it
+    /// carries. A disposal leaves it unsettled, as it leaves a cancelled walk.
+    private func _destructHookAfterMembers(
+        _ members: LifecycleDeferral,
+        generation: UInt64,
+        background: Bool
+    ) -> LifecycleDeferral {
+        let done = LifecycleDeferral(resume: { [weak self] work in
+            self?.dispatcher.scheduleForeground(work)
+        })
+        members.onSettle { [weak self] succeeded in
+            guard succeeded else { return done.settle(false) }
+            guard let self else { return }
+            if background {
+                self.dispatcher.scheduleBackground { [weak self] in
+                    self?._runDeferredDestructHook(generation: generation, settling: done)
+                }
+            } else {
+                self._runDeferredDestructHook(generation: generation, settling: done)
+            }
+        }
+        return done
+    }
+
+    /// `_onDestruct()` under a new lease, after the member walk settled
+    /// (`_destructHookAfterMembers`).
+    private func _runDeferredDestructHook(generation: UInt64, settling done: LifecycleDeferral) {
+        // A disposal admits no further hook: `done` stays unsettled.
+        guard let lease = _claimHook(generation, status: .destructing) else { return }
+        do {
+            try _onDestruct()
+        } catch {
+            _abandonChildTransition()
+            _finishHook(lease)
+            done.settle(false, failure: error)
+            return
+        }
+        _finishHook(lease)
+        guard let children = _takeLifecycleDeferral() else { return done.settle(true) }
+        children.onSettle { done.settle($0) }
+    }
+
+    /// R13.1 step 4 after the construct hook's lease is released: once the
+    /// children that `_onConstruct()` waits on settled, the member walk runs
+    /// (`_constructMembers`), then `complete` commits. `complete` receives
+    /// `false` when a child or a member did not reach Constructed. The error
+    /// of a member whose construct throws before any wait goes to `complete`
+    /// too, and is then thrown here, after `complete` rolled back (spec/02
+    /// §2.5). After a wait, a failing member rolls the owner back with no
+    /// error, as a failing child does: the walk reports none.
+    private func _constructMembersAfterHook(
+        generation: UInt64,
+        complete: @escaping (_ succeeded: Bool, _ failure: Error?) -> Void
+    ) throws {
+        let settled: (Bool) -> Void = { complete($0, nil) }
+        guard let children = _takeLifecycleDeferral() else {
+            do {
+                try _constructMembers(generation: generation, settled: settled)
+            } catch {
+                complete(false, error)
+                throw error
+            }
+            return
+        }
+        children.onSettle { [weak self] succeeded in
+            guard let self else { return }
+            guard succeeded else { return settled(false) }
+            do {
+                try self._constructMembers(generation: generation, settled: settled)
+            } catch {
+                settled(false)
+            }
+        }
+    }
+
+    /// The construct member walk (R13.1 step 4): constructs the lifecycle
+    /// members in registration order with the rules of the child-transition
+    /// helper (spec/02 §6.1): it skips a Constructed or Disposed member, joins
+    /// one in transition, and waits on a background member. Each pass walks
+    /// the members not visited yet, so a member registered during the walk is
+    /// visited, and a member disposed meanwhile has left the list (R11.4,
+    /// R11.5). `visited` keeps each visited member alive until the walk ends,
+    /// so a new member cannot reuse its identifier. In the lock section that
+    /// finds none left, the walk is marked over for `generation`, and
+    /// `settled(true)` follows. A pass that waits continues on the foreground
+    /// once the member settles; a member that fails after that calls
+    /// `settled(false)`, and one that fails before any wait throws. A failure
+    /// abandons the transition's walks first. Members that reached
+    /// Constructed stay Constructed.
+    private func _constructMembers(
+        generation: UInt64,
+        visited: [ObjectIdentifier: ComponentVMBase] = [:],
+        settled: @escaping (Bool) -> Void
+    ) throws {
+        var visited = visited
+        while true {
+            let pending = lifecycleLock.withLock { () -> [ComponentVMBase] in
+                let pending = _lifecycleMembersLocked().filter {
+                    visited[ObjectIdentifier($0)] == nil
+                }
+                if pending.isEmpty, transitionGeneration == generation {
+                    memberWalkGeneration = generation
+                }
+                return pending
+            }
+            if pending.isEmpty { return settled(true) }
+            for member in pending { visited[ObjectIdentifier(member)] = member }
+            do {
+                try _transitionContainerChildren(pending, construct: true)
+            } catch {
+                _abandonChildTransition()
+                throw error
+            }
+            guard let deferral = _takeLifecycleDeferral() else { continue }
+            deferral.onSettle { [weak self, visited] succeeded in
+                guard let self else { return }
+                guard succeeded else {
+                    self._abandonChildTransition()
+                    return settled(false)
+                }
+                do {
+                    try self._constructMembers(
+                        generation: generation, visited: visited, settled: settled)
+                } catch {
+                    settled(false)
+                }
+            }
+            return
+        }
+    }
+
     /// Publishes the terminal status, then releases the in-flight guard, then
     /// resumes any parent waiting on this transition — so a resumed parent
     /// observes the fully published status and may start the next transition.
@@ -838,6 +1159,17 @@ open class ComponentVMBase {
         _ status: ConstructionStatus,
         generation: UInt64
     ) {
+        // R13.1 step 5: a construct that completes opens the reaction scope
+        // and starts its reactions before Constructed is published, and
+        // before the container seal, which flips the status, so a first run
+        // sees Constructing (R12.1).
+        if status == .constructed, Reactive.nativeTracking, _isConstructing(generation) {
+            _startConstructedReactions()
+        }
+        // Before the seal can flip the status (R9.8, R15.2), also what the
+        // starts queued: no user code runs between that commit and its
+        // publication.
+        _flushProducer()
         if status == .constructed, let walker = _sealWalker(generation) {
             // Commit or keep walking (spec/06 §5.1): the seal joins each late
             // child an add attached since the walk's last pull, then flips the
@@ -865,12 +1197,18 @@ open class ComponentVMBase {
             _clearSealWalker(walker)
         }
         lifecycleLock.lock()
+        // The status the transition leaves: a construct, or a destruct.
+        var from: ConstructionStatus?
         if transitionGeneration == generation {
             activeChildWalker = nil
             sealWalker = nil
+            from = _status
         }
         lifecycleLock.unlock()
-        _ = _commitStatus(status, generation: generation)
+        // R13.1 step 5: a construct that rolls back stops the reactions that
+        // it started, last in first out.
+        if status == .destructed, from == .constructing { _stopConstructedReactions() }
+        let committed = _commitStatus(status, generation: generation)
         lifecycleLock.lock()
         var waiters: [(id: UInt64, callback: () -> Void)] = []
         if transitionGeneration == generation {
@@ -880,7 +1218,43 @@ open class ComponentVMBase {
             settleWaiters.removeAll()
         }
         lifecycleLock.unlock()
+        if committed {
+            // R13.2: after a destruct rolled back to Constructed, the stopped
+            // reactions, and those registered during it, start again.
+            if status == .constructed, from == .destructing { _startConstructedReactions() }
+            // R12.10, R13.2 step 6: Destructed removes the reactions of the
+            // construct it ends, also when a construct rolls back.
+            if status == .destructed { _removeConstructScopedReactions() }
+        }
         for waiter in waiters { waiter.callback() }
+    }
+
+    /// True while the transition `generation` is in flight (R13.2 step 3: a
+    /// cleanup may have disposed this view-model).
+    private func _isTransition(_ generation: UInt64) -> Bool {
+        lifecycleLock.withLock { transitionGeneration == generation }
+    }
+
+    /// True while the construct `generation` is in flight and Constructing:
+    /// not a destruct that rolls back (R13.1 step 5).
+    private func _isConstructing(_ generation: UInt64) -> Bool {
+        lifecycleLock.withLock { transitionGeneration == generation && _status == .constructing }
+    }
+
+    /// What a reaction registered now finds (R12.2, R12.10): whether the
+    /// reaction scope is open, and whether this view-model is Constructing.
+    /// The sequences keep the scope once the view-model has reactions; the
+    /// first reaction takes it from here. It is open while Constructed with
+    /// no transition in flight, and while a construct is past its member walk
+    /// (R13.1 step 5): during the starts, the seal and the Constructed
+    /// publication. It is closed once a destruct is admitted.
+    final func _reactionWindow() -> (scopeOpen: Bool, constructing: Bool) {
+        lifecycleLock.withLock {
+            let walkOver = inFlight && memberWalkGeneration == transitionGeneration
+            let settled = _status == .constructed && !inFlight
+            let starting = (_status == .constructing || _status == .constructed) && walkOver
+            return (!disposalRequested && (settled || starting), _status == .constructing)
+        }
     }
 
     // ── Child transitions (spec/02 §6) ──────────────────────────────────
@@ -927,6 +1301,9 @@ open class ComponentVMBase {
                 _status == .constructing,
                 let sealWalker, sealWalker.generation == transitionGeneration
             else { return false }
+            // R15.2: state first, before the flip is visible (a mark only);
+            // the Constructed publication that follows settles it.
+            _commitStatusNodes(from: _status, to: .constructed)
             _status = .constructed
             commitPending = true
             return true
@@ -1203,21 +1580,43 @@ open class ComponentVMBase {
     }
 
     /// The cascade is `children`, then the members registered with
-    /// `ownMember`. With no hook admitted, or one admitted on this thread,
+    /// `ownMember` or `member`. With no hook admitted, or one admitted on this thread,
     /// hook admission closes and the cascade runs before this VM publishes
     /// Disposed. With a hook admitted on another thread, this VM publishes
     /// Disposed now. The cascade then runs in `_finishDisposalNow` when that
     /// hook's lease is released, also on a wait cycle.
     private func _disposeAtHookBoundary(children: (() -> [ComponentVMBase])?) {
+        // R13.3 step 1: the disposal starts before anything is disposed.
+        let reactions = _startReactiveDisposal()
+        // R5.7: the disposal runs untracked.
+        ReactiveLibrary.run(.call) { _disposeUntracked(children: children, reactions: reactions) }
+    }
+
+    private func _disposeUntracked(children: (() -> [ComponentVMBase])?, reactions: Bool) {
         lifecycleLock.lock()
         if baseDisposeStarted || disposalRequested || _status == .disposed {
             lifecycleLock.unlock()
             return
         }
         baseDisposeStarted = true
+        if reactions {
+            // R13.3 step 2: the reactions that started are torn down, last in
+            // first out, while the children and members that they used are
+            // still alive. A teardown that disposes this view-model returns at
+            // once, and one that starts a lifecycle call fails as during the
+            // inline cascade below (spec/02 §7.2).
+            if activeHookLease == nil || activeHookLease?.threadID == ThreadWaitGraph.currentThread
+            {
+                hookAdmissionClosed = true
+            }
+            lifecycleLock.unlock()
+            _tearDownReactions()
+            lifecycleLock.lock()
+        }
         // A container's children first, then the members (spec/02 §7.1).
         let members = ownedMembers
         ownedMembers.removeAll()
+        lifecycleMemberIDs.removeAll()
         for member in members where member._ownershipIdentity._memberOwner === self {
             member._ownershipIdentity._setMemberOwner(nil)
         }
@@ -1237,9 +1636,22 @@ open class ComponentVMBase {
             // Depth-first, before this VM publishes Disposed. Swift dispose
             // does not throw, so every child and member is attempted.
             for vm in cascade() { vm.dispose() }
+            // R9.5: while this view-model can still announce, before
+            // disposal is requested.
+            _flushProducer()
             lifecycleLock.lock()
         } else {
             deferredDisposalCascade = cascade
+            if _hasQueuedAnnouncements() {
+                // R9.5, as above. As in the cascade branch, no hook is
+                // admitted while the lock is released for the flush.
+                if lease == nil || lease?.threadID == ThreadWaitGraph.currentThread {
+                    hookAdmissionClosed = true
+                }
+                lifecycleLock.unlock()
+                _flushProducer()
+                lifecycleLock.lock()
+            }
         }
 
         if disposalRequested || _status == .disposed {
@@ -1280,6 +1692,29 @@ open class ComponentVMBase {
         // The dispose clear runs after Disposed, in both disposal orders, and
         // before `dispose()` returns (spec/06 §4.3 rule 9, ADR-0189).
         (holder as? ChildDisposalObserver)?.childDisposed(self)
+        // R11.5: a member that reaches Disposed leaves its owner's list,
+        // whoever disposed it.
+        _memberOwner?._memberDidDispose(self)
+        // R17.1: the native nodes are released last, after the dispose clear
+        // committed `isCurrent`.
+        releaseNativeNodes()
+    }
+
+    /// The producer flush of this view-model (R9.8): its queued
+    /// announcements are delivered before it assigns a status, so no user
+    /// code runs between the status commit and its publication (R15.2), and
+    /// before it requests its disposal, while it can still announce (R9.5).
+    /// The flush settles nothing, so inside an open change scope the scope is
+    /// not settled here (R17.4). Call it holding no lock.
+    private func _flushProducer() {
+        guard Reactive.nativeTracking else { return }
+        ReactiveDrain.flushProducer(self)
+    }
+
+    /// True when this view-model has announcements queued in the drain (R9.8).
+    private func _hasQueuedAnnouncements() -> Bool {
+        guard Reactive.nativeTracking else { return false }
+        return ReactiveGraph.shared.withLock { $0.queuedAnnouncements(of: self) > 0 }
     }
 
     // ── Selection ───────────────────────────────────────────────────────
@@ -1310,7 +1745,10 @@ open class ComponentVMBase {
             && _statusSnapshot() == .constructed
     }
 
+    /// Inside an evaluation frame it traps (R5.7, R16.7), as `deselect()`
+    /// does.
     public func select() {
+        ReactiveLibrary.trap("select()")
         guard !_isDisposalRequested() else { return }
         if let owner = _forwardingSelectionOwner {
             owner.select()
@@ -1327,6 +1765,7 @@ open class ComponentVMBase {
     }
 
     public func deselect() {
+        ReactiveLibrary.trap("deselect()")
         guard !_isDisposalRequested() else { return }
         if let owner = _forwardingSelectionOwner {
             owner.deselect()
@@ -1382,15 +1821,8 @@ open class ComponentVMBase {
         if identity === owner {
             return "ownMember: a view-model cannot register itself as its own member"
         }
-        var visited = Set<ObjectIdentifier>()
-        var cursor: ComponentVMBase? = owner
-        while let current = cursor, visited.insert(ObjectIdentifier(current)).inserted {
-            cursor =
-                current._transferOwnershipParent?.ownershipOwner._ownershipIdentity
-                ?? current._memberOwner
-            if cursor === identity {
-                return "ownMember: member registration would create an ownership cycle"
-            }
+        if _wouldCloseOwnerCycle(identity) {
+            return "ownMember: member registration would create an ownership cycle"
         }
         let registeredBy = identity._memberOwner
         if registeredBy === owner { return nil }
@@ -1426,8 +1858,9 @@ open class ComponentVMBase {
     /// ``_transitionChildren(_:construct:after:)`` in the lifecycle hooks to
     /// construct and destruct it. A member registered after this VM's
     /// `dispose()` started is disposed at once. The member records this VM
-    /// as its owner until this VM takes its members for disposal, and
-    /// registering it again from this VM keeps one registration. A
+    /// as its owner until this VM takes its members for disposal, or the
+    /// member reaches `.disposed` and leaves the list, and registering it
+    /// again from this VM keeps one registration. A
     /// forwarding decorator registers the member on the component it wraps,
     /// as `own` does (ADR-0151).
     ///
@@ -1457,6 +1890,176 @@ open class ComponentVMBase {
         return member
     }
 
+    // ── Members registered with an owner (R11) ──────────────────────────
+
+    /// Whether registering `identity` as a member of this view-model would
+    /// close an owner cycle (R11.3, spec/02 §7.1): `identity` is this
+    /// view-model's ownership identity, or an owner above it. The walk steps
+    /// from each view-model to the owner of its container, else to its
+    /// hierarchical parent, else to its member owner, by ownership identity,
+    /// and it stops at a view-model it visited. So a view-model that holds
+    /// this one at any depth closes a cycle (#669's reading of R11.3).
+    final func _wouldCloseOwnerCycle(_ identity: ComponentVMBase) -> Bool {
+        var visited = Set<ObjectIdentifier>()
+        var cursor: ComponentVMBase? = _ownershipIdentity
+        while let current = cursor, visited.insert(ObjectIdentifier(current)).inserted {
+            if current === identity { return true }
+            cursor =
+                current._transferOwnershipParent?.ownershipOwner._ownershipIdentity
+                ?? (current as? _HierarchicalNode)?._hierarchicalParentNode?._ownershipIdentity
+                ?? current._memberOwner?._ownershipIdentity
+        }
+        return false
+    }
+
+    /// The members that `member(_:)` registered, in registration order
+    /// (R11.1): a snapshot for the member walks, the activation cascade and
+    /// the tree walks. A forwarding decorator answers with the members of the
+    /// view-model it wraps (R3.8). A view-model registered only with
+    /// `ownMember` is not among them.
+    final func _lifecycleMembers() -> [ComponentVMBase] {
+        let identity = _ownershipIdentity
+        return identity.lifecycleLock.withLock { identity._lifecycleMembersLocked() }
+    }
+
+    /// `_lifecycleMembers()`; call under `lifecycleLock`.
+    private func _lifecycleMembersLocked() -> [ComponentVMBase] {
+        guard !lifecycleMemberIDs.isEmpty else { return [] }
+        return ownedMembers.filter {
+            lifecycleMemberIDs.contains(ObjectIdentifier($0._ownershipIdentity))
+        }
+    }
+
+    /// The outcome of a registration's locked section.
+    private enum _MemberAdmission {
+        case registered(constructNow: Bool)
+        case repeated
+        case ownedElsewhere
+        case disposeNow
+    }
+
+    /// Registers `member` as a member of this view-model (R11.1), which is an
+    /// ownership identity. `member(_:)` calls it untracked, outside every
+    /// evaluation frame. The checks run in the prototype's order
+    /// (`registerMember`): the owner itself is refused (R11.3); a repeat
+    /// returns (R11.1); an owner whose disposal started disposes the member
+    /// at once (R11.4); a member whose disposal started registers nothing
+    /// (R11.5). Then, holding the member's ownership gate, which a
+    /// container's add holds too, another owner, a container or hierarchical
+    /// parent and an owner cycle are refused (R11.3), and the member is
+    /// linked and listed. A view-model that `ownMember` registered keeps its
+    /// position. After every lock is released, an activated owner activates
+    /// the member (R4.2 c), and a Constructed owner, or a Constructing one
+    /// whose member walk is over, constructs it (R11.4). That construct's
+    /// error propagates, and the member stays registered.
+    final func _registerMember(_ member: ComponentVMBase) throws {
+        let identity = member._ownershipIdentity
+        let key = ObjectIdentifier(identity)
+        guard identity !== self else {
+            throw ReactiveError.usage("\(reactiveLabel): a view-model cannot be its own member")
+        }
+        let (repeated, ownerDisposing) = lifecycleLock.withLock {
+            (
+                lifecycleMemberIDs.contains(key),
+                baseDisposeStarted || disposalRequested || _status == .disposed
+            )
+        }
+        if repeated { return }
+        if ownerDisposing || _reactiveDisposalStarted {
+            member.dispose()
+            return
+        }
+        if member._reactiveDisposalStarted || identity._isDisposalRequested() { return }
+        let admission: _MemberAdmission
+        do {
+            admission = try withOwnershipReservationBatch([identity]) {
+                try _admitMember(member, identity: identity)
+            }
+        } catch let error as ReactiveError {
+            throw error
+        } catch {
+            // The gate's holder waits on this thread (spec/03 §4.1).
+            throw _memberRefusal(member, "an ownership operation that waits on this thread has it")
+        }
+        switch admission {
+        case .disposeNow:
+            member.dispose()
+        case .repeated:
+            break
+        case .ownedElsewhere:
+            throw _memberRefusal(member, "it already has an owner")
+        case .registered(let constructNow):
+            _activateAttached([member])
+            guard constructNow else { return }
+            do {
+                try member.construct()
+            } catch let error as StatusTransitionError {
+                // A member already constructing is joined, not started again
+                // (spec/02 §6.1, ADR-0218 rule 6).
+                guard member._isInTransition(.constructing) || member.status == .constructed else {
+                    throw error
+                }
+            }
+        }
+    }
+
+    /// The refusals and the locked section of `_registerMember`. Call it
+    /// holding `identity`'s ownership gate.
+    private func _admitMember(
+        _ member: ComponentVMBase,
+        identity: ComponentVMBase
+    ) throws -> _MemberAdmission {
+        if let registeredBy = identity._memberOwner, registeredBy !== self {
+            throw _memberRefusal(member, "it already has an owner")
+        }
+        if member._transferOwnershipParent != nil
+            || (identity as? _HierarchicalNode)?._hierarchicalParentNode != nil
+        {
+            throw _memberRefusal(member, "it has a container parent")
+        }
+        if _wouldCloseOwnerCycle(identity) {
+            throw _memberRefusal(member, "it would close an owner cycle")
+        }
+        return lifecycleLock.withLock { () -> _MemberAdmission in
+            if baseDisposeStarted || disposalRequested || _status == .disposed {
+                return .disposeNow
+            }
+            let registeredBy = identity._memberOwner
+            if registeredBy != nil, registeredBy !== self { return .ownedElsewhere }
+            guard lifecycleMemberIDs.insert(ObjectIdentifier(identity)).inserted else {
+                return .repeated
+            }
+            if registeredBy == nil {
+                ownedMembers.append(member)
+                identity._setMemberOwner(self)
+            }
+            let walkOver = _status == .constructing && memberWalkGeneration == transitionGeneration
+            return .registered(constructNow: _status == .constructed || walkOver)
+        }
+    }
+
+    /// The usage error of a refused registration (R11.3, §4.7).
+    private func _memberRefusal(_ member: ComponentVMBase, _ reason: String) -> ReactiveError {
+        .usage("Cannot register '\(member.name)' as a member of \(reactiveLabel): \(reason)")
+    }
+
+    /// R11.5: `member`, an ownership identity whose member owner is this
+    /// view-model, reached Disposed. It leaves `ownedMembers` and the
+    /// lifecycle members, and its owner link is cleared, under
+    /// `lifecycleLock` (R18.9). The removed entry, which may be a forwarding
+    /// decorator of `member`, is released after the lock.
+    final func _memberDidDispose(_ member: ComponentVMBase) {
+        let removed = lifecycleLock.withLock { () -> ComponentVMBase? in
+            guard member._memberOwner === self else { return nil }
+            member._setMemberOwner(nil)
+            lifecycleMemberIDs.remove(ObjectIdentifier(member))
+            return ownedMembers.firstIndex { $0._ownershipIdentity === member }
+                .map { ownedMembers.remove(at: $0) }
+        }
+        // The removed entry is released here, after the lock.
+        withExtendedLifetime(removed) {}
+    }
+
     private func disposeOwnedResources() {
         lifecycleLock.lock()
         let resources = Array(ownedCleanups.reversed())
@@ -1475,6 +2078,14 @@ open class ComponentVMBase {
     private func _statusSnapshot() -> ConstructionStatus {
         return lifecycleLock.withLock {
             return _status
+        }
+    }
+
+    /// True once this VM published Disposed (R13.3 step 5): from here its
+    /// reactive nodes accept no write and evaluate nothing (R5.6, R6.2).
+    final func _hasPublishedDisposed() -> Bool {
+        return lifecycleLock.withLock {
+            return _status == .disposed
         }
     }
 
@@ -1544,6 +2155,7 @@ open class ComponentVMBase {
         _ status: ConstructionStatus,
         generation: UInt64
     ) -> Bool {
+        _flushProducer()
         lifecycleLock.lock()
         // Once the inline dispose cascade has started, the next and last
         // status is `.disposed`: a settled commit, a rollback, a queued
@@ -1672,8 +2284,21 @@ open class ComponentVMBase {
                 _status != .disposed
             else { return }
         }
+        // R15.2: state first, before the status is assigned (a mark only).
+        // The publication that delivers this status is a library publication
+        // (`_deliverLifecyclePublication`), and it settles the commit when it
+        // returns: one write per status transition.
+        _commitStatusNodes(from: _status, to: publication.status)
         _status = publication.status
         publication.succeeded = true
+    }
+
+    /// Commits `status`, and `isConstructed` when it changes, for a status
+    /// transition (R15.1, R15.2). Call under `lifecycleLock`.
+    private func _commitStatusNodes(from old: ConstructionStatus, to new: ConstructionStatus) {
+        guard old != new else { return }
+        let flipsConstructed = (old == .constructed) != (new == .constructed)
+        _commitNative(flipsConstructed ? ["status", "isConstructed"] : ["status"])
     }
 
     private func _publishLifecycle(_ plan: LifecyclePublicationPlan) {
@@ -1783,23 +2408,30 @@ open class ComponentVMBase {
         }
     }
 
+    /// The status publication, a library publication (R15.2). Its producer
+    /// flush ran before the status was assigned (`_flushProducer`), so no
+    /// user code runs between the commit and the publication. A status that
+    /// another thread queued is delivered here after that thread's flush;
+    /// what may be queued meanwhile is #2164's (threading).
     private func _deliverLifecyclePublication(
         _ publication: LifecyclePublication
     ) {
-        hub.send(
-            ConstructionStatusChangedMessage(
-                sender: self,
-                senderName: name,
-                status: publication.status
-            ))
-        guard _publicationIsCurrent(publication) else { return }
-        _publishStatusProperty("status")
-        guard _publicationIsCurrent(publication) else { return }
-        _publishStatusProperty("isConstructed")
-        guard _publicationIsCurrent(publication) else { return }
-        statusTriggerSubject.send(())
-        guard _publicationIsCurrent(publication) else { return }
-        publication.afterDelivery()
+        let delivered = _libraryPublication(flushing: false) { () -> Bool in
+            hub.send(
+                ConstructionStatusChangedMessage(
+                    sender: self,
+                    senderName: name,
+                    status: publication.status
+                ))
+            guard _publicationIsCurrent(publication) else { return false }
+            _publishStatusProperty("status")
+            guard _publicationIsCurrent(publication) else { return false }
+            _publishStatusProperty("isConstructed")
+            guard _publicationIsCurrent(publication) else { return false }
+            statusTriggerSubject.send(())
+            return _publicationIsCurrent(publication)
+        }
+        if delivered { publication.afterDelivery() }
     }
 
     private func _publicationIsCurrent(
@@ -1873,6 +2505,8 @@ open class ComponentVMBase {
         // A cascade deferred behind an admitted foreign hook runs only now.
         for vm in cascade?() ?? [] { vm.dispose() }
         _onDispose()
+        // R13.3 step 7: the graph release (R17.1).
+        _releaseReactiveGraph()
         disposeOwnedResources()
 
         lifecycleLock.lock()
@@ -1900,6 +2534,7 @@ open class ComponentVMBase {
             selectionTriggerSubject.send(completion: .finished)
             if shouldCompleteProperties {
                 propertyChangedSubject.send(completion: .finished)
+                _releaseAnnouncementNodes()
             }
         }
 
