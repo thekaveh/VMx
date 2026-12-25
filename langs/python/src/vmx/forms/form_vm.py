@@ -610,7 +610,7 @@ class FormVM(_DisposalScope, Generic[TM]):
         replay: Callable[[], None],
         queue_notices: Callable[[_Notices, bool], None],
     ) -> bool:
-        """Run one ``set_model`` or deny call. Return ``True`` when it must run again.
+        """Run one ``set_model``, ``reset`` or deny call. Return ``True`` when it must run again.
 
         Admission and commit take the state lock; *prepare* runs between them
         with no lock held (spec/20 §5.4, ADR-0215). *check* runs at admission,

@@ -6854,10 +6854,10 @@ until the test releases it, and then succeeds, with `resetOnApproved` configured
 ### FORM-050 — A reset from the post-persist commit is queued
 
 **Given** a `FormVM<TM>` with model `a`, a persister that succeeds, and
-`resetOnApproved` that calls `Reset(c)` and returns `c`
+`resetOnApproved` that calls `Reset(c)` and returns `r`
 **And** an `OnApproved` observer that reads `Model` and `Snapshot`
 **When** an approval of `a` succeeds
-**Then** the observer reads `Model == c` and `Snapshot == c`
+**Then** the observer reads `Model == r` and `Snapshot == r`
 **And** after `OnApproved` returns, `Model == c` and `Snapshot == c`
 
 **Given** a `FormVM<TM>` with model `a`, a persister that succeeds, and an
