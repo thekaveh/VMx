@@ -1,4 +1,3 @@
-import Combine
 //
 // NotificationVMTests.swift — NOTIF-011..016, NOTIF-018, NOTIF-019, NOTIF-021, NOTIF-025 and NOTIF-026 conformance.
 //
@@ -24,6 +23,7 @@ import Combine
 // Reference-type recorders (`Poster`, `NameRecorder`, `PendingRecorder`) are
 // used for every @escaping / async closure capture to avoid value-copy loss.
 //
+import Combine
 import XCTest
 
 @testable import VMx

@@ -1,4 +1,3 @@
-import Combine
 //
 // NotificationBridgeTests.swift — NOTIF-009/010 conformance.
 //
@@ -14,6 +13,7 @@ import Combine
 //   sink), the continuation is already registered.  We then call resolve()
 //   outside the sink — safe, no risk of resolving-before-post race.
 //
+import Combine
 import XCTest
 
 @testable import VMx

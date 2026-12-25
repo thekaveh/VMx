@@ -1,4 +1,3 @@
-import Combine
 //
 // NotebookVM — leaf view-model for a notebook tree node.
 //
@@ -14,6 +13,7 @@ import Combine
 // subclassing enabled by ADR-0066: `hub`, `dispatcher`, and
 // `_notifyPropertyChanged` are `public` on the base class.
 //
+import Combine
 import Foundation
 import VMx
 

@@ -1,4 +1,3 @@
-import Combine
 //
 // AsyncRelayCommandBuilder — immutable fluent builder for `AsyncRelayCommand`.
 //
@@ -6,6 +5,7 @@ import Combine
 // Every setter returns a NEW builder (BLD-001 immutability contract).
 // `.triggers(_:)` is additive: multiple calls accumulate (spec §6).
 //
+import Combine
 import Foundation
 
 public struct AsyncRelayCommandBuilder {

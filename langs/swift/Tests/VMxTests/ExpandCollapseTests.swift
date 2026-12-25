@@ -1,4 +1,3 @@
-import Combine
 //
 // Expand/collapse conformance tests — EXP-001..011
 // (spec/14-capabilities.md §2.2, spec/13-tree-utilities.md, spec/05 §8).
@@ -14,6 +13,7 @@ import Combine
 // NOTE: `swift test` cannot run on a CommandLineTools-only host (no XCTest
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
+import Combine
 import XCTest
 
 @testable import VMx

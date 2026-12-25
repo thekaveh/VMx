@@ -45,8 +45,8 @@ owner.
 This is the exact code compiled and exercised by
 `langs/swift/Tests/VMxTests/SwiftUIRecipeTests.swift`: appear, disappear, and
 appear again; owned versus borrowed cleanup; Save and its enabled state; and a
-surfaced construction failure. CI runs them on `macos-15` runners with the default
-Xcode and, on pushes, Xcode 16.0.
+surfaced construction failure. CI runs them on `macos-15` with the default Xcode;
+pushes also run them with Xcode 16.0 and on `macos-26` with its default Xcode.
 
 <!-- checked-snippet: langs/swift/Tests/VMxTests/SwiftUIRecipeTests.swift#swiftui-recipe -->
 

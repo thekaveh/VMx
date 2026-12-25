@@ -1,4 +1,3 @@
-import Combine
 //
 // HierarchicalVM capability composition conformance tests — HIER-012, HIER-013, HIER-014.
 //
@@ -13,6 +12,7 @@ import Combine
 // NOTE: `swift test` cannot run on a CommandLineTools-only host (no XCTest
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
+import Combine
 import XCTest
 
 @testable import VMx

@@ -1,4 +1,3 @@
-import Combine
 //
 // RelayCommand conformance tests.
 //
@@ -7,6 +6,7 @@ import Combine
 // (truth-table fixture) are covered by RelayCommandOfTests /
 // RelayCommandTruthTableTests (Phase 3 Inc 4).
 //
+import Combine
 import XCTest
 
 @testable import VMx

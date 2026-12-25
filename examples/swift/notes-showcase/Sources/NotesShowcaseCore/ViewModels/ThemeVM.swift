@@ -1,4 +1,3 @@
-import Combine
 //
 // ThemeVM — Theme-as-a-VM for the Notes-Showcase Swift flagship.
 //
@@ -10,6 +9,7 @@ import Combine
 //   base's now-`public` `hub` and firing the `propertyChanged` side-channel via
 //   `_notifyPropertyChanged` (cross-module subclassing enabled by ADR-0066).
 //
+import Combine
 import Foundation
 import VMx
 

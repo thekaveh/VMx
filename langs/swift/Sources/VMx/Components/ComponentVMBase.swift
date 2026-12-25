@@ -1,4 +1,3 @@
-import Combine
 //
 // ComponentVMBase — open base class for every VMx viewmodel.
 //
@@ -14,6 +13,7 @@ import Combine
 //
 // See spec/05-component-vm.md and spec/02-lifecycle.md.
 //
+import Combine
 import Foundation
 
 open class ComponentVMBase {

@@ -1,4 +1,3 @@
-import Combine
 //
 // RelayCommand — concrete `Command` backed by a predicate + task closure.
 //
@@ -26,6 +25,7 @@ import Combine
 //   (R10.2, `RelayCore`). `execute()` and `dispose()` run untracked, and `execute()` traps inside
 //   an evaluation frame (R5.7).
 //
+import Combine
 import Foundation
 
 public final class RelayCommand: Command, ReasonedCommand {

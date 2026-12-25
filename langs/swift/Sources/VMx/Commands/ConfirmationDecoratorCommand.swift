@@ -1,4 +1,3 @@
-import Combine
 //
 // ConfirmationDecoratorCommand — gates execution on an async confirm delegate.
 //
@@ -45,6 +44,7 @@ import Combine
 // therefore typed `() async throws -> Bool` so that CMDD-010's throwing-confirm
 // scenario is directly testable.
 //
+import Combine
 import Foundation
 
 public final class ConfirmationDecoratorCommand: Command, ReasonedCommand {

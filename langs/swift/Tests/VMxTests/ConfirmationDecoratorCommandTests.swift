@@ -1,4 +1,3 @@
-import Combine
 //
 // ConfirmationDecoratorCommand conformance tests — CMDD-007, CMDD-008,
 // CMDD-009, CMDD-010, CMDD-018.
@@ -13,6 +12,7 @@ import Combine
 // `ErrorBox`) — a plain `var` array captured by an @escaping async closure
 // is not observed at the call site in Swift and would produce spurious failures.
 //
+import Combine
 import XCTest
 
 @testable import VMx

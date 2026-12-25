@@ -1,4 +1,3 @@
-import Combine
 //
 // DecoratorCommand — wraps a single inner command with pre/post + extra-predicate.
 //
@@ -25,6 +24,7 @@ import Combine
 //   dispose() run untracked, and execute() traps inside an evaluation frame
 //   (R5.7).
 //
+import Combine
 import Foundation
 
 public final class DecoratorCommand: Command, ReasonedCommand {

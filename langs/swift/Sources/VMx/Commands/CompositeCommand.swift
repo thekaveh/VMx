@@ -1,4 +1,3 @@
-import Combine
 //
 // CompositeCommand — aggregates N inner commands.
 //
@@ -20,6 +19,7 @@ import Combine
 //   R10.8). execute() and dispose() run untracked, and execute() traps
 //   inside an evaluation frame (R5.7).
 //
+import Combine
 import Foundation
 
 public final class CompositeCommand: Command, ReasonedCommand {

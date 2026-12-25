@@ -1,4 +1,3 @@
-import Combine
 //
 // TreeSelection<TModel, TVM> — opt-in "one current node per tree" helper.
 //
@@ -23,6 +22,7 @@ import Combine
 //
 // See spec/18-hierarchical-vm.md §10 and ADR-0164.
 //
+import Combine
 import Foundation
 
 /// Errors from `TreeSelection`.

@@ -1,4 +1,3 @@
-import Combine
 //
 // RelayCommandOf<T> — parameterized concrete command backed by a predicate + task closure.
 //
@@ -22,6 +21,7 @@ import Combine
 //   `execute(_:)` and `dispose()` run untracked, and `execute(_:)` traps inside an evaluation
 //   frame (R5.7).
 //
+import Combine
 import Foundation
 
 public final class RelayCommandOf<T> {

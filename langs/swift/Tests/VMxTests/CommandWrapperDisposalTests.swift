@@ -1,4 +1,3 @@
-import Combine
 //
 // CommandWrapperDisposalTests — conformance tests CMDD-011, CMDD-012, CMDD-013
 // and CMDD-019 (the wrapper disposal notification, #1459).
@@ -11,6 +10,7 @@ import Combine
 // clause does not apply to Swift (spec/04-commands.md §8.4, ADR-0184). The
 // post-action still runs from `DecoratorCommand`'s `defer` (ADR-0062 §2.5).
 //
+import Combine
 import XCTest
 
 @testable import VMx

@@ -1,9 +1,9 @@
-import Combine
 //
 // CompositeCommand conformance tests — CMDD-001, CMDD-002, CMDD-003, CMDD-020.
 //
 // See spec/04-commands.md §8.1 and ADR-0012.
 //
+import Combine
 import XCTest
 
 @testable import VMx

@@ -1,4 +1,3 @@
-import Combine
 //
 // ComponentVM conformance tests.
 //
@@ -6,6 +5,7 @@ import Combine
 // Swift — external writes trap per ADR-0037; the test verifies the
 // readonly builder and internal update path).
 //
+import Combine
 import XCTest
 
 @testable import VMx

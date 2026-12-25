@@ -1,4 +1,3 @@
-import Combine
 //
 // ConfirmationVM — render-side ViewModel for a confirmation Notification.
 //
@@ -9,6 +8,7 @@ import Combine
 // auto-resolve on lifespan expiry — a timeout means "user did not decide", so
 // the notification stays pending until an explicit action.
 //
+import Combine
 import Foundation
 
 public final class ConfirmationVM: NotificationVM {

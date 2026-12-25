@@ -134,11 +134,12 @@ gives the shared callback, reevaluation, and ownership rules.
 
 ## 7.5.6. Current Example Coverage
 
+- Console demo: `examples/swift/console/hello-vmx/`
 - SwiftUI flagship: `examples/swift/notes-showcase/`
 
-The Swift flavor is at full library parity. Its current example surface is
-narrower than the other languages, but the flagship README points to the same
-cross-flavor scenario contract and parity matrix.
+The Swift flavor is at full library parity. Its examples are the console demo
+and the SwiftUI flagship; the flagship README points to the same cross-flavor
+scenario contract and parity matrix.
 
 ## 7.5.7. Coverage
 

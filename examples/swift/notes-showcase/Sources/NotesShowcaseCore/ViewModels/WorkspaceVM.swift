@@ -1,4 +1,3 @@
-import Combine
 //
 // WorkspaceVM — composition root for the Notes Showcase.
 //
@@ -25,6 +24,7 @@ import Combine
 //   `focusedGetter` and `self._focusCell`, which would otherwise form a
 //   forward-reference cycle inside the init body.
 //
+import Combine
 import Foundation
 import VMx
 

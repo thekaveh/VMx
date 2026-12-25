@@ -1,4 +1,3 @@
-import Darwin
 //
 // ThreadWaitGraph — the one process-wide wait-for graph for synchronous VMx
 // waits that another thread resolves (spec/03 §4.1, ADR-0172): message-hub
@@ -33,6 +32,7 @@ import Darwin
 // container gate, an ownership gate or a lifecycle lock when it calls in, but
 // the graph never takes another lock or calls out while it holds its own.
 //
+import Darwin
 import Foundation
 
 final class ThreadWaitGraph: @unchecked Sendable {

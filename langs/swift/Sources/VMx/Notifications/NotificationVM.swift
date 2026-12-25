@@ -1,4 +1,3 @@
-import Combine
 //
 // NotificationVM — render-side ViewModel for a Notification.
 //
@@ -31,6 +30,7 @@ import Combine
 // `open` (not `final`): `ConfirmationVM` subclasses it and overrides
 // `armsExpiryTimer()` / `onExpire()` / `dispose()`.
 //
+import Combine
 import Foundation
 
 open class NotificationVM {
