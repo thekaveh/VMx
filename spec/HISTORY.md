@@ -1436,3 +1436,5 @@ v3.30.0 also records that the Python `ManualDispatcher` of `vmx.testing` reports
 v3.30.0 also states that the failed fetch of a token-pager run that a later load or refresh superseded takes the failure route of its own command (chapter 21 §6.2, ADR-0476, #3152, `COL-102`). No library changes.
 
 v3.30.0 also makes a Rust filtered view keep its previous comparer when a comparer panics in `set_order`, as C#, Python and TypeScript do (chapter 06 §9, ADR-0477, #3149, `COMP-059`). Six catalog entries now mark the clauses that a flavor cannot test.
+
+v3.30.0 also gives the typed property stream a threading rule: a subscription delivers one value at a time and no older value after a newer one, and its last value equals the property when no notification is in progress (chapter 05 §2.4 rule 8, ADR-0478, #3025). No conformance ID is added.

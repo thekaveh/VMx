@@ -465,6 +465,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 - Two owners on two threads no longer both register one member. `OwnMember` checks the member's owner and records the registration as one step, under a lock that all owners share (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
 
+- A subscription of `ObserveProperty` delivers one value at a time and no older value after a newer one when the property changes on more than one thread, and its last value equals the property when no notification is in progress. Before, it called the getter and the subscriber under a lock, so a subscriber that waited for a thread which changed the property blocked forever. A change that a subscriber makes is delivered after the value that it handles (spec 05 §2.4 rule 8, ADR-0478, #3025).
+
 - A change that an `ExpandableState.IsExpandedChanged` subscriber makes while it receives a value is delivered after that value has reached every subscriber. Before, a later subscriber received the new value first and the old value last. `IsExpanded` still changes at once (spec 05 §8, ADR-0474, `EXP-011`, #3150).
 
 - A value that reaches a `DerivedProperty` while another thread disposes it is dropped, as in Swift and Rust. Before, the call that made the source emit could throw `ObjectDisposedException`, and the later subscribers of that source missed the value (#3151).

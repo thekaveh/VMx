@@ -1435,7 +1435,12 @@ fn send_sync_cell_model_component_is_send_and_sync() {
 #[test]
 fn typed_property_stream_starts_with_the_current_value() {
     let vm = ComponentVm::with_model("vm", 1, MessageHub::new(), NullDispatcher::new());
-    let observable = observe_property(&vm, "model", |vm: &ComponentVm<i32>| vm.model());
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&reads);
+    let observable = observe_property(&vm, "model", move |vm: &ComponentVm<i32>| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        vm.model()
+    });
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&seen);
     let _subscription = observable.subscribe(move |value| sink.lock().unwrap().push(value));
@@ -1444,9 +1449,11 @@ fn typed_property_stream_starts_with_the_current_value() {
 
     vm.set_model(2);
     assert_eq!(*seen.lock().unwrap(), vec![1, 2]);
+    let reads_before = reads.load(Ordering::SeqCst);
 
     vm.notify_property_changed("other");
     assert_eq!(*seen.lock().unwrap(), vec![1, 2]);
+    assert_eq!(reads.load(Ordering::SeqCst), reads_before);
 }
 
 /// CVM-015 — An unchanged value emits nothing; a custom equality suppresses a custom-equal value; a second subscriber starts from its own current value

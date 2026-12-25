@@ -1,6 +1,6 @@
 //
-// observeProperty unit tests (spec/05 §2.4, rules 1 to 6). Rule 7 does not apply:
-// a Swift key path cannot fail.
+// observeProperty unit tests (spec/05 §2.4, rules 1 to 6 and 8). Rule 7 does not
+// apply: a Swift key path cannot fail.
 //
 import Combine
 import XCTest
@@ -34,6 +34,63 @@ private final class PropertyProbeVM: ComponentVMBase {
     func notify(_ name: String) {
         _notifyPropertyChanged(name)
     }
+}
+
+/// A probe that runs `hook(thread name, before the read)` around each read of
+/// `shared`, which a test changes with or without a notification.
+private final class ThreadedProbeVM: ComponentVMBase {
+    private let lock = NSLock()
+    private var stored = 0
+    var hook: ((String, Bool) -> Void)?
+
+    var shared: Int {
+        let name = Thread.current.name ?? ""
+        hook?(name, true)
+        let value = lock.withLock { stored }
+        hook?(name, false)
+        return value
+    }
+
+    func setQuietly(_ value: Int) { lock.withLock { stored = value } }
+
+    /// Changes the value on a thread with the given name. The returned semaphore
+    /// signals when the notification has returned.
+    func change(on name: String, to value: Int) -> DispatchSemaphore {
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread { [self] in
+            setQuietly(value)
+            _notifyPropertyChanged("shared")
+            done.signal()
+        }
+        thread.name = name
+        thread.start()
+        return done
+    }
+}
+
+/// Values recorded on more than one thread.
+private final class SharedLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [Int] = []
+    var values: [Int] { lock.withLock { stored } }
+    func append(_ value: Int) { lock.withLock { stored.append(value) } }
+}
+
+/// A gate: a thread arrives and waits until the test opens it.
+private final class Gate: @unchecked Sendable {
+    private let arrival = DispatchSemaphore(value: 0)
+    private let opening = DispatchSemaphore(value: 0)
+
+    func wait() {
+        arrival.signal()
+        _ = opening.wait(timeout: .now() + hangGuard)
+        // A second arrival passes.
+        opening.signal()
+    }
+
+    func awaitArrival() -> DispatchTimeoutResult { arrival.wait(timeout: .now() + hangGuard) }
+
+    func open() { opening.signal() }
 }
 
 /// A subscriber that requests no demand at subscription and records the values it receives.
@@ -211,6 +268,78 @@ final class ObservePropertyTests: XCTestCase {
         }
         vm.setCount(1)
         XCTAssertEqual(values, [0, 1, 2])
+        cancel.cancel()
+    }
+
+    private func makeThreadedVM() -> ThreadedProbeVM {
+        ThreadedProbeVM(name: "probe", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
+    }
+
+    private func finished(_ done: DispatchSemaphore) -> Bool {
+        done.wait(timeout: .now() + hangGuard) == .success
+    }
+
+    // Rule 8: a change on another thread during the first read follows the baseline.
+    func testRule8ChangeDuringTheBaselineReadFollowsTheBaseline() {
+        let vm = makeThreadedVM()
+        var isFirst = true
+        var changeReturned = false
+        vm.hook = { [unowned vm] _, before in
+            guard !before, isFirst else { return }
+            isFirst = false
+            changeReturned = self.finished(vm.change(on: "other", to: 5))
+        }
+        let log = SharedLog()
+
+        let cancel = observeProperty(vm, "shared", \.shared).sink { log.append($0) }
+
+        XCTAssertTrue(changeReturned, "the change does not wait for the baseline read")
+        XCTAssertEqual(log.values, [0, 5])
+        cancel.cancel()
+    }
+
+    // Rule 8: a read that a newer change overtook is not delivered.
+    func testRule8OvertakenReadIsNotDelivered() {
+        let vm = makeThreadedVM()
+        let gate = Gate()
+        vm.hook = { name, before in if name == "slow", !before { gate.wait() } }
+        let log = SharedLog()
+        let cancel = observeProperty(vm, "shared", \.shared).sink { log.append($0) }
+
+        let slow = vm.change(on: "slow", to: 1)
+        XCTAssertEqual(gate.awaitArrival(), .success)
+        // The slow thread read 1 and has not stored it. This change overtakes it.
+        XCTAssertTrue(finished(vm.change(on: "fast", to: 2)))
+        gate.open()
+        XCTAssertTrue(finished(slow))
+
+        XCTAssertEqual(log.values, [0, 2])
+        cancel.cancel()
+    }
+
+    // Rule 8: of two overlapping reads, the one with the older value does not come last.
+    func testRule8OverlappingNotificationsDeliverNoOlderValueLast() {
+        let vm = makeThreadedVM()
+        let firstGate = Gate()
+        let secondGate = Gate()
+        vm.hook = { name, before in
+            if name == "first", before { firstGate.wait() }
+            if name == "second", !before { secondGate.wait() }
+        }
+        let log = SharedLog()
+        let cancel = observeProperty(vm, "shared", \.shared).sink { log.append($0) }
+
+        let first = vm.change(on: "first", to: 1)
+        XCTAssertEqual(firstGate.awaitArrival(), .success)
+        let second = vm.change(on: "second", to: 1)
+        XCTAssertEqual(secondGate.awaitArrival(), .success)
+        vm.setQuietly(2)  // changed, and not announced yet
+        firstGate.open()
+        XCTAssertTrue(finished(first))
+        secondGate.open()
+        XCTAssertTrue(finished(second))
+
+        XCTAssertEqual(log.values, [0, 2])
         cancel.cancel()
     }
 }
