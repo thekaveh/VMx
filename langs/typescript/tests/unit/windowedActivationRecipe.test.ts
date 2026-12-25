@@ -89,14 +89,6 @@ describe("windowed activation recipe", () => {
     let created = 0;
     const all: ComponentVMOf<Row>[] = [];
     const hub = new MessageHub();
-    // docs-snippet:start windowed-activation-use
-    const rowsInView = new WindowedActivation<number, Row>({
-      // A list of 1,000 rows: only the rows in view have a view-model.
-      create: (row) => new ComponentVMOf({ name: `row-${row.id}`, model: row, hub, dispatcher: NullDispatcher.INSTANCE }),
-      modelOf: (id) => rows[id]!,
-      maxSpare: 4,
-    });
-    // docs-snippet:end windowed-activation-use
     const window = new WindowedActivation<number, Row>({
       create: (row) => {
         created += 1;
@@ -107,10 +99,27 @@ describe("windowed activation recipe", () => {
       modelOf: (id) => rows[id]!,
       maxSpare,
     });
-    rowsInView.dispose();
     const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i);
     return { window, range, all, created: () => created };
   }
+
+  it("the documented instance shows the rows in view", () => {
+    const rows = Array.from({ length: 1_000 }, (_, id) => ({ id, label: `row ${id}` }));
+    const hub = new MessageHub();
+    // docs-snippet:start windowed-activation-use
+    const rowsInView = new WindowedActivation<number, Row>({
+      // A list of 1,000 rows: only the rows in view have a view-model.
+      create: (row) => new ComponentVMOf({ name: `row-${row.id}`, model: row, hub, dispatcher: NullDispatcher.INSTANCE }),
+      modelOf: (id) => rows[id]!,
+      maxSpare: 4,
+    });
+    // docs-snippet:end windowed-activation-use
+    rowsInView.show([0, 1, 2]);
+    expect(rowsInView.activeCount).toBe(3);
+    expect(rowsInView.get(2)?.model.label).toBe("row 2");
+    expect(rowsInView.get(2)?.isConstructed).toBe(true);
+    rowsInView.dispose();
+  });
 
   it("keeps a bounded working set while scrolling and reuses view-models", () => {
     const { window, range, all, created } = setup();

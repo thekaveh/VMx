@@ -220,6 +220,8 @@ command's change stream with the input's stream (ADR-0356). Disposing the relay 
 both subscriptions and leaves the inner command to its owner. A Boolean `DerivedProperty`
 works the same way through its change stream.
 
+<!-- checked-snippet: langs/typescript/tests/unit/decoratorGateRecipe.test.ts#decorator-gate -->
+
 ```typescript
 const gated = RelayCommand.builder()
   .predicate(() => host.isOnline && save.canExecute())
