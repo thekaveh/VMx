@@ -12,7 +12,7 @@ call inside a getter only makes a coroutine.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, MutableSequence
 from functools import partial
 from typing import Any
 
@@ -34,7 +34,7 @@ from tests.unit.reactive.library_support import (
     view_state,
 )
 from tests.unit.reactive.native_support import Mirror, messages, probe
-from tests.unit.reactive.support import RecordingFrame
+from tests.unit.reactive.support import GraphVM, RecordingFrame, StubEffect
 from vmx._reactive.errors import ReactiveWriteError
 from vmx._reactive.graph import run_frame
 from vmx.capabilities.choice_state import ChoiceState
@@ -399,19 +399,67 @@ async def test_each_operation_refuses_inside_an_evaluation(build: Callable[[], C
 
 @pytest.mark.parametrize("build", CASES, ids=lambda build: build.__name__.strip("_"))
 async def test_each_operation_runs_untracked_in_another_frame(build: Callable[[], Case]) -> None:
-    """R5.7: an operation that a frame may run adds nothing to its dependencies.
-
-    ``pop()`` is a ``MutableSequence`` mixin: it reads the item itself, before
-    the deletion that it calls.
-    """
+    """R5.7: an operation that a frame may run adds nothing to its dependencies."""
     _read, operations = build()
     for name in operations:
-        if name in {"pop", "batch_update"} or name.endswith("approve_async"):
+        if name == "batch_update" or name.endswith("approve_async"):
             continue
         frame = RecordingFrame()
         _read, fresh = build()
         run_frame(frame, fresh[name], evaluation=False)
         assert frame.sources == [], name
+
+
+def _serviced() -> ServicedObservableCollection[int]:
+    return ServicedObservableCollection()
+
+
+def _keyed() -> KeyedServicedObservableCollection[int, int]:
+    return KeyedServicedObservableCollection(lambda item: item)
+
+
+@pytest.mark.parametrize("make", [_serviced, _keyed])
+def test_an_effect_that_pops_runs_once_and_removes_one_item(
+    make: Callable[[], MutableSequence[int]],
+) -> None:
+    """R5.7, R9.2: the read inside ``pop()`` is no dependency of the effect."""
+    items = make()
+    items.extend([1, 2, 3, 4])
+    popped: list[int] = []
+
+    StubEffect(GraphVM("vm").owner, lambda: popped.append(items.pop())).start()
+
+    assert popped == [4]
+    assert list(items) == [1, 2, 3]
+
+
+@pytest.mark.parametrize("operation", ["extend", "__iadd__"])
+@pytest.mark.parametrize("make", [_serviced, _keyed])
+def test_an_effect_that_extends_does_not_follow_the_other_collection(
+    make: Callable[[], MutableSequence[int]], operation: str
+) -> None:
+    """R5.7: ``a.extend(b)`` and ``a += b`` record no read of *b*."""
+    a, b = make(), make()
+    b.append(1)
+    runs: list[None] = []
+
+    def body() -> None:
+        runs.append(None)
+        getattr(a, operation)(b)
+
+    StubEffect(GraphVM("vm").owner, body).start()
+    b.append(2)
+
+    assert len(runs) == 1
+    assert list(a) == [1]
+
+
+@pytest.mark.parametrize("make", [_serviced, _keyed])
+def test_a_pop_of_an_empty_collection_is_refused_inside_an_evaluation(
+    make: Callable[[], MutableSequence[int]],
+) -> None:
+    """R5.7: the refusal comes before the index check."""
+    refuses(lambda: None, {"pop": make().pop})
 
 
 def test_an_operation_records_nothing_of_what_the_keys_read() -> None:

@@ -939,6 +939,7 @@ module vmx
     def insert(self, index: 'int', value: 'T') -> 'None'
     def move(self, from_index: 'int', to_index: 'int') -> 'None'
     property on_collection_changed [get] -> rx.Observable[CollectionChangedMessage[T]]
+    def pop(self, index: 'int' = -1) -> 'T'
     def remove(self, value: 'T') -> 'None'
     def remove_at(self, index: 'int') -> 'T'
     def replace(self, index: 'int', new_item: 'T') -> 'T'
@@ -1210,9 +1211,11 @@ module vmx
     def __setitem__(self, index: 'int | slice', value: 'T | Iterable[T]') -> 'None'
     def append(self, value: 'T') -> 'None'
     def clear(self) -> 'None'
+    def extend(self, values: 'Iterable[T]') -> 'None'
     def insert(self, index: 'int', value: 'T') -> 'None'
     def move(self, from_index: 'int', to_index: 'int') -> 'None'
     property on_collection_changed [get] -> rx.Observable[CollectionChangedMessage[T]]
+    def pop(self, index: 'int' = -1) -> 'T'
     def remove(self, value: 'T') -> 'None'
     def remove_at(self, index: 'int') -> 'T'
     def replace(self, index: 'int', new_item: 'T') -> 'T'

@@ -9,6 +9,8 @@ from collections.abc import Iterable
 from functools import partial
 from typing import TypeVar, overload
 
+from typing_extensions import Self
+
 from vmx._indexes import _reject_bool_index
 from vmx._reactive import native as _native
 from vmx._subscriber_failures import FanOutSubject
@@ -113,6 +115,18 @@ class ServicedObservableCollection(_ServicedCollectionBase[T]):
         self._items.append(value)
         self._emit(CollectionChangedMessage.for_add(self, value, index))
 
+    def extend(self, values: Iterable[T]) -> None:
+        """Append every value of *values* in order, each with its own Add event."""
+        if _native.active:
+            _native.mutate("extend()", partial(super().extend, values))
+            return
+        super().extend(values)
+
+    def __iadd__(self, values: Iterable[T]) -> Self:
+        """``+=`` is :meth:`extend`."""
+        self.extend(values)
+        return self
+
     def clear(self) -> None:
         """Remove all items and emit a Reset event."""
         if _native.active:
@@ -145,6 +159,10 @@ class ServicedObservableCollection(_ServicedCollectionBase[T]):
         del self._items[index]
         self._emit(CollectionChangedMessage.for_remove(self, item, resolved_index))
         return item
+
+    def pop(self, index: int = -1) -> T:
+        """Remove and return the item at *index*, by default the last one."""
+        return self.remove_at(index)
 
     def replace(self, index: int, new_item: T) -> T:
         """Replace the item at *index* and return the former item."""
