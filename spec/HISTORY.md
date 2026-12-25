@@ -1440,3 +1440,5 @@ v3.30.0 also makes a Rust filtered view keep its previous comparer when a compar
 v3.30.0 also gives the typed property stream a threading rule: a subscription delivers one value at a time and no older value after a newer one, and its last value equals the property when no notification is in progress (chapter 05 §2.4 rule 8, ADR-0478, #3025). No conformance ID is added.
 
 v3.30.0 also records that a command can be disposed inside an evaluation frame of registered reactive state, also from its own predicate, as chapter 04 §8.4 says (ADR-0479, #3098). No conformance ID is added.
+
+v3.30.0 also records that a later task of the development diagnostics waits 100 ms on the default scheduler of C#, Python and Rust, so a check does not run between two statements of the caller (ADR-0480, #3103). No conformance ID is added.
