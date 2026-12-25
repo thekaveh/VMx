@@ -482,6 +482,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`). A null projected child fails with the null-child error. A null child from a plain `CompositeVM` children factory now fails with the same error, `Error("child must not be null")`, before anything attaches. Plain factories still dispose nothing.
 
+- A null child from a `GroupVM` children factory fails with the null-child error of a `CompositeVM`, `Error("child must not be null")`, before anything attaches (#3164). Before, the duplicate check failed with a raw `TypeError`.
+
 - A confirmed modeled-CRUD Update or Delete runs only on the item current when the prompt opened; a selection change while the prompt is open skips the action (ADR-0283, `COMP-056`, #1906).
 
 - A modeled leaf's setter prepares the hint, commits `Model` and `ModeledHint` together, then notifies. A failing hinter changes nothing, and a nested assignment supersedes the outer hint notification and callback (ADR-0282, `CVM-013`, #1879).

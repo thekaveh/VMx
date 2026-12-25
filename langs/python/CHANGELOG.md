@@ -436,6 +436,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - A null projected child fails with the null-child error. A null child from a plain `CompositeVM` children factory now fails with the same error, `ValueError`, before anything attaches. Plain factories still dispose nothing.
 
+- A null child from a `GroupVM` children factory fails with the null-child error of a `CompositeVM`, `ValueError`, before anything attaches (#3164). Before, the duplicate check failed with a raw `AttributeError`.
+
 - A confirmed modeled-CRUD Update or Delete runs only on the item current when the prompt opened; a selection change while the prompt is open skips the action (ADR-0283, `COMP-056`, #1906).
 
 - A modeled leaf's setter prepares the hint, commits `Model` and `ModeledHint` together, then notifies. A failing hinter changes nothing, and a nested assignment supersedes the outer hint notification and callback (ADR-0282, `CVM-013`, #1879).

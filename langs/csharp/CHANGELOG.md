@@ -474,6 +474,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 - A null projected child fails with the null-child error. A null child from a plain `CompositeVM` children factory now fails with the same error, `ArgumentNullException`, before anything attaches. Plain factories still dispose nothing.
 
+- A null child from a `GroupVM` children factory fails with the null-child error of a `CompositeVM`, `ArgumentNullException`, before anything attaches (#3164). Before, the error named an internal parameter, and two null children failed with the duplicate-child error.
+
 - A confirmed modeled-CRUD Update or Delete runs only on the item current when the prompt opened; a selection change while the prompt is open skips the action (ADR-0283, `COMP-056`, #1906).
 
 - A modeled leaf's setter prepares the hint, commits `Model` and `ModeledHint` together, then notifies. A failing hinter changes nothing, and a nested assignment supersedes the outer hint notification and callback (ADR-0282, `CVM-013`, #1879).
