@@ -165,7 +165,30 @@ print(user_vm.modeled_hint)  # "Alice Smith"  (modeled_hinter result)
 print(user_vm.status.name)  # CONSTRUCTED
 ```
 
-The same helper serves your own message types. A view-model sends an application message, such as a navigation request, and the host subscribes to that class only; the handler's argument has the class's type:
+The same helper serves your own message types. A view-model sends an application message, such as a navigation request:
+
+<!-- checked-snippet: langs/python/tests/unit/messages/test_messages_of.py#request-message -->
+
+```python
+@dataclass(frozen=True)
+class NavigateRequest:
+    """An application message: the hub carries any Message."""
+
+    sender_object: object
+    sender_name: str
+    route: str
+```
+
+In this example, a toolbar view-model is the sender, and the host collects the routes:
+
+```python
+from vmx.components import ComponentVM
+
+toolbar = ComponentVM.builder().name("toolbar").services(hub, dispatcher).build()
+routes: list[str] = []
+```
+
+The host subscribes to that class only; the handler's argument has the class's type:
 
 <!-- checked-snippet: langs/python/tests/unit/messages/test_messages_of.py#request-host -->
 
@@ -368,11 +391,8 @@ hub, so the full shutdown sequence appears after them.
 
 Register each long-lived command or subscription with `self._own(...)` where the
 view-model creates it. `dispose()` then releases each one once, after `on_dispose`, in
-reverse registration order:
-
-```python
-self._approve_command = self._own(AsyncRelayCommand.builder()...build())
-```
+reverse registration order. For example, a subclass `__init__` writes
+`self.close_command = self._own(RelayCommand.builder().task(lambda: None).build())`.
 
 The helper is described in [Owning Long-Lived Resources](../primitives/viewmodel-families/component-family.md#6236-owning-long-lived-resources).
 
