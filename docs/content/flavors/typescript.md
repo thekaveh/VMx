@@ -408,7 +408,13 @@ Implementing an abstract member does not need it. The
 [reserved-name pitfall](../primitives/viewmodel-families/component-family.md#62312-common-pitfalls)
 lists the members that the base class owns.
 
-## 7.4.10. Pointers
+## 7.4.10. Dialog Services
+
+An `IDialogService` implementer treats an omitted `severity` as `"info"`: it
+reads `severity ?? "info"`, because a TypeScript interface cannot carry a
+default value.
+
+## 7.4.11. Pointers
 
 - Flavor README:
   [langs/typescript/README.md](../../../langs/typescript/README.md)
@@ -421,7 +427,7 @@ lists the members that the base class owns.
 - React recipe:
   [React Integration](../integration/react.md)
 
-## 7.4.11. Current Example Coverage
+## 7.4.12. Current Example Coverage
 
 - Console: `examples/typescript/console/hello-vmx/`
 - React flagship: `examples/typescript/react/notes-showcase/`
