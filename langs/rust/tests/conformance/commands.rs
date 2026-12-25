@@ -1844,13 +1844,14 @@ fn async_relay_failing_can_execute_changed_handler_is_isolated() {
         .task(|_| Ok(()))
         .trigger(trigger.clone())
         .build();
+    let dispose = || command.dispose();
     assert_failing_handler_isolated(
         &trigger,
         command.can_execute_changed(),
         || {
             command.raise_can_execute_changed();
         },
-        None,
+        Some(&dispose),
     );
 }
 
