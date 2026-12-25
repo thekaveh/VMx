@@ -174,7 +174,10 @@ Swift ship `ManualDispatcher` in the main library (ADR-0351).
 The flagship and inspector are the fastest way to see the hub, lifecycle, and
 tree helpers under a real host.
 
-None of these sample applications calls Python `AsyncResourceVM`. The tracked
+The Textual flagship loads each notebook's notes through a Python
+`AsyncResourceVM`, in
+`examples/python/textual/notes_showcase/src/notes_showcase/viewmodels/notes_view_vm.py`.
+The NiceGUI page reuses that view-model. The tracked
 [`langs/python/tests/unit/state/test_async_resource_threading.py`](../../../langs/python/tests/unit/state/test_async_resource_threading.py)
 is the runnable coverage for caller-thread cancellation and disposal.
 

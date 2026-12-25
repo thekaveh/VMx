@@ -91,8 +91,6 @@ class NoteFormVM(ComponentVM, IReconstructable):
         # ``bind_to`` so we can dispose the previous one before re-subscribing
         # (previously the prior closure leaked on every rebind).
         self._bind_subscription: DisposableBase | None = None
-        # Inner approvals admitted so far; see ``_approve_form_async``.
-        self._admissions = 0
         # Save order (#1379): the note id and number of the save each form
         # runs, and the save-order state of each note id with a save running.
         # A successful save refreshes its list row and rebinds the editor only
@@ -489,7 +487,7 @@ class NoteFormVM(ComponentVM, IReconstructable):
         self._approval_started = True
         try:
             try:
-                if not await self._approve_form_async(form):
+                if not await form.try_approve_async():
                     return
                 self._emit_draft_changes()
                 if self._notification_hub is not None:
@@ -523,30 +521,6 @@ class NoteFormVM(ComponentVM, IReconstructable):
             self._retired_forms.add(form)
         else:
             form.dispose()
-
-    async def _approve_form_async(self, form: FormVM[NoteModel]) -> bool:
-        """Run one inner approval and return ``True`` only when it saved.
-
-        ``FormVM`` admits one approval at a time (spec/20 §5.3): a call made
-        while a save is pending is refused and returns without persisting or
-        emitting ``on_approved``. A call saved when the form admitted it (only
-        an admitted approval runs :meth:`_persist`, which counts it) and then
-        published its approval. The admission check keeps a refused call from
-        claiming a pending save that publishes meanwhile on another thread.
-        """
-        approved = False
-
-        def _on_approved(_model: NoteModel) -> None:
-            nonlocal approved
-            approved = True
-
-        subscription = form.on_approved.subscribe(on_next=_on_approved)
-        try:
-            admissions = self._admissions
-            await form.approve_async()
-            return self._admissions != admissions and approved
-        finally:
-            subscription.dispose()
 
     def _handle_approved(self, source: FormVM[NoteModel], model: NoteModel) -> None:
         self._emit_draft_changes()
@@ -634,8 +608,6 @@ class NoteFormVM(ComponentVM, IReconstructable):
             form.deny_command.execute()
 
     async def _persist(self, form: FormVM[NoteModel], note: NoteModel) -> None:
-        # The form calls its persister only for an admitted approval.
-        self._admissions += 1
         save = self._begin_save(form, note.id)
         try:
             await self._repo.save_note(note)

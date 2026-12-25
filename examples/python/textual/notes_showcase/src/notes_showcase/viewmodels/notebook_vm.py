@@ -1,4 +1,4 @@
-"""NotebookVM — leaf VM for a notebook tree node.
+"""NotebookVM — one node of the notebooks tree.
 
 Capabilities (plan §3.b.5, scenario §6.2):
     ``ISelectable``, ``IExpandable``, ``ICollapsible``, ``IExpansionTogglable``,
