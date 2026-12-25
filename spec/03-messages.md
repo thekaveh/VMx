@@ -157,10 +157,10 @@ The contract is **lossless deferral**, not message coalescing:
    delivered by the current iterative drain after the in-flight message has
    reached its current subscribers. Delivery MUST NOT recurse on the call
    stack.
-1. Disposing the hub during a transaction completes the stream and drops the
-   undelivered queue. Subsequent sends remain no-ops. A `Batch` on a disposed
-   hub, or on a hub whose disposal is requested, runs its body. The body holds
-   no scope that another call waits for (ADR-0184).
+1. Disposing the hub during a transaction drops the undelivered queue; §3.8
+   states the rest of hub disposal. A `Batch` on a disposed hub, or on a hub
+   whose disposal is requested, runs its body. The body holds no scope that
+   another call waits for (ADR-0184).
 
 Outside a transaction, an ordinary top-level `Send` remains hot and
 synchronous: it drains its message (and any finite re-entrant descendants)
@@ -356,6 +356,31 @@ gains a required member.
    `PropertyValueChangedMessagesFor`, each form of `whenPropertyChanged`, and
    `subscribeValue` (Rust `subscribe_value`). They keep their message-type and
    property-name filters. `Messages` and its order are unchanged.
+
+### 3.8 Hub disposal
+
+The concrete hub owns disposal: `MessageHub.Dispose()` in C#, `dispose()` in
+Python, TypeScript and Swift, and `MessageHub::dispose()` in Rust. The
+`IMessageHub` contract has no disposal member.
+
+1. Disposal completes the `Messages` stream once, and each keyed subscriber of
+   §3.7 completes with it. When several callers race to dispose the hub, exactly
+   one performs the terminal work; every later disposal has no effect. In Rust,
+   `subscribe` and `subscribe_sender` take no completion callback, and
+   `subscribe_with_completion` runs its callback once.
+1. Disposal drops the messages that are still queued. When a subscriber disposes
+   the hub during a delivery, C#, Python, Swift and Rust deliver the current
+   message to its remaining subscribers and then complete the stream. TypeScript
+   completes the stream at once, so a subscriber that has not received the
+   current message does not receive it (ADR-0009 §2.51).
+1. After disposal, `Send` is a no-op: no subscriber receives the message.
+1. A subscription made after disposal receives completion only (chapter 01 §4,
+   ADR-0310).
+1. A `Batch` on a disposed hub runs its body, and the body's sends are no-ops
+   (§3.3 rule 6, ADR-0184).
+
+A disposal during a transaction, a drain or a borrowed scope also follows §3.3
+rule 6 and §4.2.
 
 ## 4. Threading
 
@@ -777,8 +802,8 @@ See ADR-0347.
 ## 8. Conformance
 
 Chapter 12 §4 holds the `HUB` IDs, §5 the `PROP` and `SUBV` IDs, §11 the `FWD` IDs,
-and §16 the `NULL` IDs. The table maps each ID to the rules of this chapter, and
-chapter 12 states the behavior of each ID.
+§16 the `NULL` IDs, and §30 the `DISP` IDs. The table maps each ID to the rules of
+this chapter, and chapter 12 states the behavior of each ID.
 
 | IDs                             | Rules                                         |
 | ------------------------------- | --------------------------------------------- |
@@ -796,3 +821,4 @@ chapter 12 states the behavior of each ID.
 | `FWD-007`                       | §7.1, §7.2 sender rule and §7.4 (ADR-0233)    |
 | `NULL-001`                      | §6 `NullMessageHub`                           |
 | `NULL-003`                      | §6 and chapter 11 §5 paired null variants     |
+| `DISP-003`                      | §3.8 hub disposal (ADR-0084)                  |

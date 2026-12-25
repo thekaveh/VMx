@@ -718,36 +718,59 @@ the conceptual shape is identical. Swift's implementation uses Swift structured 
 cancellable body and Combine for the `canExecuteChanged` / `errors` channels
 (ADR-0076).
 
+### 10.6 Disposal of an in-flight command
+
+Disposing an `AsyncRelayCommand` while an execution is in flight requests the
+cancellation of that execution once, through the command's own cancellation
+channel, as `Cancel()` does (§10.3). A second disposal has no effect. §10.2
+states the disposal notification and when the run leaves the in-flight state.
+
+- The awaited `ExecuteAsync` settles when the body ends, as it does after
+  `Cancel()` (§10.3). A run that ends by the cancellation completes normally by
+  default and surfaces the flavor's cancellation error in the throwing mode. In
+  Rust, `join()` on the handle that `execute_async` returns then gives
+  `Ok(Ok(()))` by default and `Ok(Err(VmxError::Cancelled))` in the throwing
+  mode.
+- After disposal the command is inert, as §5 states for `RelayCommand`:
+  `CanExecute` returns `false`, and a later `Execute` or `ExecuteAsync` does not
+  start the task. `IsExecuting` becomes `false` when the body of the cancelled
+  run ends.
+- Disposal completes `errors` once (§10.4). A later fault of a run that
+  `Execute` started is therefore not delivered.
+- In Python, each request raises `CancelledError` in the body again. A disposal
+  that follows an unfinished `cancel()` can therefore interrupt the body's
+  cleanup. In the other flavors a second request changes nothing.
+
 ## 11. Conformance
 
 Chapter 12 §6 holds the `CMD` IDs, §18 the `CMDD` IDs, and §30 the `DISP` IDs.
 The table maps each ID to the rules of this chapter, and chapter 12 states the
 behavior of each ID.
 
-| IDs                                            | Rules                                                                 |
-| ---------------------------------------------- | --------------------------------------------------------------------- |
-| `CMD-001`..`CMD-003`                           | §1 command contract, §2 predicate semantics                           |
-| `CMD-004`                                      | §4 triggers                                                           |
-| `CMD-005`                                      | §5 `RelayCommand<T>`                                                  |
-| `CMD-006`                                      | §3 task semantics                                                     |
-| `CMD-007`                                      | §7 fixture (`fixtures/command-truthtable.json`)                       |
-| `CMD-008`..`CMD-011`                           | §9 fluent composition                                                 |
-| `CMD-012`                                      | §10 async command cancellation (ADR-0056)                             |
-| `CMD-013`                                      | §5 relay command disposal (ADR-0068)                                  |
-| `CMD-014`..`CMD-019`                           | §4.3 imperative re-evaluation (ADR-0086)                              |
-| `CMD-020`                                      | §10.4 task faults (ADR-0195)                                          |
-| `CMD-021`                                      | §4 failing `CanExecuteChanged` handlers (ADR-0191)                    |
-| `CMD-022`                                      | §10.2 in-flight state until the body ends (ADR-0267)                  |
-| `CMD-023`                                      | §10.2 a failing start observer does not cancel the run (ADR-0276)     |
-| `CMD-024`                                      | §2 raising predicate (ADR-0293)                                       |
-| `CMD-025`                                      | §5 and §10.2 disposal notification (ADR-0311)                         |
-| `CMD-026`                                      | §9.5 `WithParameter` (ADR-0329)                                       |
-| `CMD-027`, `CMD-028`                           | §5.1 blocked reason (ADR-0330)                                        |
-| `CMDD-001`..`CMDD-003`, `CMDD-020`             | §8.1 `CompositeCommand` (ADR-0269)                                    |
-| `CMDD-004`..`CMDD-006`                         | §8.2 `DecoratorCommand`                                               |
-| `CMDD-007`..`CMDD-009`                         | §8.3 `ConfirmationDecoratorCommand`                                   |
-| `CMDD-010`, `CMDD-018`                         | §8.3.1 async gating and the `errors` channel (ADR-0049, ADR-0195)     |
-| `CMDD-011`..`CMDD-013`, `CMDD-019`, `CMDD-023` | §8.4 wrapper disposal (ADR-0134, ADR-0222, ADR-0354)                  |
-| `CMDD-014`..`CMDD-017`                         | §8.3.2 asynchronous inner commands (ADR-0145)                         |
-| `CMDD-021`, `CMDD-022`                         | §8.1 to §8.3 blocked reason (ADR-0331)                                |
-| `DISP-002`                                     | §5 and §10 repeated disposal of an in-flight async command (ADR-0084) |
+| IDs                                            | Rules                                                             |
+| ---------------------------------------------- | ----------------------------------------------------------------- |
+| `CMD-001`..`CMD-003`                           | §1 command contract, §2 predicate semantics                       |
+| `CMD-004`                                      | §4 triggers                                                       |
+| `CMD-005`                                      | §5 `RelayCommand<T>`                                              |
+| `CMD-006`                                      | §3 task semantics                                                 |
+| `CMD-007`                                      | §7 fixture (`fixtures/command-truthtable.json`)                   |
+| `CMD-008`..`CMD-011`                           | §9 fluent composition                                             |
+| `CMD-012`                                      | §10 async command cancellation (ADR-0056)                         |
+| `CMD-013`                                      | §5 relay command disposal (ADR-0068)                              |
+| `CMD-014`..`CMD-019`                           | §4.3 imperative re-evaluation (ADR-0086)                          |
+| `CMD-020`                                      | §10.4 task faults (ADR-0195)                                      |
+| `CMD-021`                                      | §4 failing `CanExecuteChanged` handlers (ADR-0191)                |
+| `CMD-022`                                      | §10.2 in-flight state until the body ends (ADR-0267)              |
+| `CMD-023`                                      | §10.2 a failing start observer does not cancel the run (ADR-0276) |
+| `CMD-024`                                      | §2 raising predicate (ADR-0293)                                   |
+| `CMD-025`                                      | §5 and §10.2 disposal notification (ADR-0311)                     |
+| `CMD-026`                                      | §9.5 `WithParameter` (ADR-0329)                                   |
+| `CMD-027`, `CMD-028`                           | §5.1 blocked reason (ADR-0330)                                    |
+| `CMDD-001`..`CMDD-003`, `CMDD-020`             | §8.1 `CompositeCommand` (ADR-0269)                                |
+| `CMDD-004`..`CMDD-006`                         | §8.2 `DecoratorCommand`                                           |
+| `CMDD-007`..`CMDD-009`                         | §8.3 `ConfirmationDecoratorCommand`                               |
+| `CMDD-010`, `CMDD-018`                         | §8.3.1 async gating and the `errors` channel (ADR-0049, ADR-0195) |
+| `CMDD-011`..`CMDD-013`, `CMDD-019`, `CMDD-023` | §8.4 wrapper disposal (ADR-0134, ADR-0222, ADR-0354)              |
+| `CMDD-014`..`CMDD-017`                         | §8.3.2 asynchronous inner commands (ADR-0145)                     |
+| `CMDD-021`, `CMDD-022`                         | §8.1 to §8.3 blocked reason (ADR-0331)                            |
+| `DISP-002`                                     | §10.6 disposal of an in-flight async command (ADR-0084)           |
