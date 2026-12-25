@@ -22,8 +22,8 @@ The issue asked whether VMx should ship an optional, availability-gated Observat
 1. The SwiftUI recipe's `ObservableObject` adapter (`ViewModelAdapter`) stays the supported binding. It
    stays a checked recipe in the test target, not a library type (ADR-0067 §4).
 1. An app whose own models use `@Observable` binds a VMx view-model with that adapter, held in
-   `@StateObject` (owned) or `@ObservedObject` (borrowed). SwiftUI accepts both kinds of model in one
-   view tree.
+   `@StateObject` when the view creates the adapter, or in `@ObservedObject` when a parent creates it
+   and passes it in. SwiftUI accepts both kinds of model in one view tree.
 1. The question reopens when either (a) VMx raises its Swift floors to iOS 17, macOS 14, tvOS 17 and
    watchOS 10, so that Observation needs no availability gate, or (b) a consumer reports measured extra
    redraws or code from the `ObservableObject` adapter in an Observation app.
@@ -55,3 +55,10 @@ The issue asked whether VMx should ship an optional, availability-gated Observat
   library, and nothing new outweighs that.
 - **An availability-gated Observation recipe class in the test target now.** There is no consumer to
   shape it; reason (a) or (b) above reopens it.
+
+## 5. Amendments
+
+- **Correction (2026-12):** §2 rule 3 originally read "held in
+  `@StateObject` (owned) or `@ObservedObject` (borrowed)". The property wrapper depends on who
+  creates the adapter, not on who owns the view-model: the recipe's `NoteView` creates its adapter
+  and holds it in `@StateObject` in both ownership modes.
