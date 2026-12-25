@@ -186,8 +186,8 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IReasonedCommand, I
     }
 
     /// <summary>
-    /// Makes the decorator inert, unsubscribes from the inner command's
-    /// <c>CanExecuteChanged</c>, raises this decorator's
+    /// Makes the decorator inert, detaches from the inner command's
+    /// <c>CanExecuteChanged</c> if attached, raises this decorator's
     /// <see cref="CanExecuteChanged"/> once, and completes the
     /// <see cref="Errors"/> channel (spec §8.4, ADR-0134). Idempotent. A pending confirmation that resolves later
     /// runs no inner command and emits nothing; the inner command stays owned by its

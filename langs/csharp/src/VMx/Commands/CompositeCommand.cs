@@ -93,11 +93,11 @@ public sealed class CompositeCommand : ICommand, IReasonedCommand, IDisposable
     }
 
     /// <summary>
-    /// Makes the composite inert, unsubscribes from inner <c>CanExecuteChanged</c>
-    /// events, and raises this composite's <see cref="CanExecuteChanged"/> once
-    /// (spec §8.4, ADR-0134). Idempotent. The inner commands stay owned by
-    /// their creator, and their own handlers receive nothing. Every handler
-    /// runs; the first failure is rethrown.
+    /// Makes the composite inert, detaches from the inner commands'
+    /// <c>CanExecuteChanged</c> events if attached, and raises this composite's
+    /// <see cref="CanExecuteChanged"/> once (spec §8.4, ADR-0134). Idempotent.
+    /// The inner commands stay owned by their creator, and their own handlers
+    /// receive nothing. Every handler runs; the first failure is rethrown.
     /// </summary>
     public void Dispose()
     {

@@ -1,4 +1,4 @@
-"""Conformance tests: CMDD-001..013, CMDD-018 and CMDD-020 — command decorators.
+"""Conformance tests: CMDD-001..013, CMDD-018, CMDD-020 and CMDD-023 — command decorators.
 
 Per spec/04-commands.md §Decorators, ADR-0012 and ADR-0195.
 """
@@ -620,6 +620,7 @@ def test_CMDD_023_inner_failure_wins_when_post_also_fails() -> None:
 
     decorator = DecoratorCommand(
         RelayCommand.builder().task(_raise_inner).build(),
+        pre_execute=lambda: log.append("pre"),
         post_execute=_raise_post,
     )
 
@@ -627,7 +628,7 @@ def test_CMDD_023_inner_failure_wins_when_post_also_fails() -> None:
         decorator.execute()
 
     assert raised.value is inner_error
-    assert log == ["post"]
+    assert log == ["pre", "post"]
 
 
 @pytest.mark.conformance("CMDD-023")
