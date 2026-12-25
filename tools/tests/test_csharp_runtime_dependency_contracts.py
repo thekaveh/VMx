@@ -37,9 +37,13 @@ SERVICING_FAMILY = (
     "System.Collections.Immutable",
     "System.Text.Json",
 )
+# The 11.x servicing packages do not support net8.0 or net9.0, so the family stays on
+# 10.x while VMx targets net8.0 (#3027).
+SERVICING_FAMILY_IGNORED = ">=11.0.0"
 # Deliberate holds: the held version and the Dependabot ignore range that keeps it.
 HOLDS = {"Microsoft.Extensions.DependencyInjection": ("8.0.1", ">=9.0.0")}
 LEDGER_HOLD = "`Microsoft.Extensions.DependencyInjection` remains `8.0.1`"
+LEDGER_SERVICING_HOLD = "the .NET servicing family `11+`"
 
 
 def regeneration_command(lockfile: Path) -> str:
@@ -118,20 +122,39 @@ def test_servicing_family_moves_together() -> None:
     )
 
 
+def dependabot_ignores(name: str, versions: str) -> bool:
+    return bool(
+        re.search(
+            rf'dependency-name: {re.escape(name)}\n\s+versions: \["{re.escape(versions)}"\]',
+            DEPENDABOT.read_text(encoding="utf-8"),
+        )
+    )
+
+
+@pytest.mark.parametrize("name", SERVICING_FAMILY)
+def test_servicing_family_stays_on_10_and_dependabot_ignores_11(name: str) -> None:
+    assert PINS[name].startswith("10."), (
+        f"hold: {name} stays on 10.x while VMx targets net8.0 (contract ledger section 2); "
+        f"Directory.Packages.props has {PINS[name]}"
+    )
+    assert dependabot_ignores(name, SERVICING_FAMILY_IGNORED), (
+        f"hold: .github/dependabot.yml must ignore {name} {SERVICING_FAMILY_IGNORED}"
+    )
+
+
 @pytest.mark.parametrize(("name", "hold"), sorted(HOLDS.items()))
 def test_holds_keep_their_version_and_dependabot_ignore_rule(
     name: str, hold: tuple[str, str]
 ) -> None:
     version, ignored = hold
-    config = DEPENDABOT.read_text(encoding="utf-8")
 
     assert PINS[name] == version, (
         f"hold: {name} stays at {version} (contract ledger section 2); "
         f"Directory.Packages.props has {PINS[name]}"
     )
-    assert re.search(
-        rf'dependency-name: {re.escape(name)}\n\s+versions: \["{re.escape(ignored)}"\]', config
-    ), f"hold: .github/dependabot.yml must ignore {name} {ignored}"
+    assert dependabot_ignores(name, ignored), (
+        f"hold: .github/dependabot.yml must ignore {name} {ignored}"
+    )
 
 
 def test_test_projects_run_the_held_dependency_injection_runtime() -> None:
@@ -185,8 +208,9 @@ def test_netstandard_switch_adds_the_packages_the_netstandard_build_needs() -> N
     assert "System.Collections.Immutable" not in packages
 
 
-def test_ledger_names_the_version_source_and_the_hold() -> None:
+def test_ledger_names_the_version_source_and_the_holds() -> None:
     ledger = " ".join(LEDGER.read_text(encoding="utf-8").split())
 
     assert "versions are the pins in `langs/csharp/Directory.Packages.props`" in ledger
     assert LEDGER_HOLD in ledger
+    assert LEDGER_SERVICING_HOLD in ledger

@@ -100,6 +100,15 @@ updates:
         versions: [">=9.0.0"]
       - dependency-name: xunit.v3
         versions: [">=4.0.0"]
+      # The 11.x servicing packages do not support net8.0 or net9.0 (#3027).
+      - dependency-name: Microsoft.Bcl.AsyncInterfaces
+        versions: [">=11.0.0"]
+      - dependency-name: Microsoft.Extensions.DependencyInjection.Abstractions
+        versions: [">=11.0.0"]
+      - dependency-name: System.Collections.Immutable
+        versions: [">=11.0.0"]
+      - dependency-name: System.Text.Json
+        versions: [">=11.0.0"]
     groups:
       # One .NET servicing release ships these packages. A pull request that
       # moves only one of them fails restore with NU1109 (#1361).
