@@ -98,6 +98,7 @@ def _preload_scripts() -> None:
     _preload("create-starter.py", "create_starter")
     _preload("smoke-nuget-consumer.py", "smoke_nuget_consumer")
     _preload("smoke-rust-consumer.py", "smoke_rust_consumer")
+    _preload("smoke-vue-consumer.py", "smoke_vue_consumer")
     _preload("render-csharp-release-notes.py", "render_csharp_release_notes")
     _preload("select-csharp-release.py", "select_csharp_release")
     _preload("swift-test-watchdog.py", "swift_test_watchdog")

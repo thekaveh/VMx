@@ -127,7 +127,7 @@ jobs:
         # hooks installed could otherwise land mis-formatted markdown. Pinned
         # to the same 0.7.x + pinned plugins as .pre-commit-config.yaml.
         # Tracked files only, matching the hook's
-        # ^((spec|docs)/.*|(langs/[^/]+|packages/react)/CHANGELOG)\.md$ scope.
+        # ^((spec|docs)/.*|(langs/[^/]+|packages/(react|vue))/CHANGELOG)\.md$ scope.
         # The exclusion list must match the hook's exclude list; tools/tests/
         # test_mdformat_scope.py fails when the two differ.
         # Git pathspec `*` crosses directory separators, so the spec/ and docs/ globs
@@ -137,7 +137,7 @@ jobs:
         # langs/<flavor>/CHANGELOG.md files.
         run: |
           git ls-files 'spec/*.md' 'docs/*.md' \
-            ':(glob)langs/*/CHANGELOG.md' 'packages/react/CHANGELOG.md' \
+            ':(glob)langs/*/CHANGELOG.md' 'packages/react/CHANGELOG.md' 'packages/vue/CHANGELOG.md' \
             | grep -Ev '^(docs/content/architecture/lifecycle-messaging\.md|docs/content/examples/rust-tui-notes-showcase\.md|docs/content/primitives/(command-families|services-messages-dispatching)\.md|docs/content/primitives/viewmodel-families/(composite-family|forwarding-wrapper-family|hierarchical-family)\.md|docs/content/primitives/viewmodel-families/specialized/(confirmation-vm|discriminator-vm|form-vm|modal-vm|notification-vm)\.md)$' \
             | xargs uv --project langs/python run \
                 --with "mdformat==0.7.22" --with "mdformat-gfm==1.0.0" --with "mdformat-tables==1.0.0" \

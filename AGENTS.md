@@ -40,7 +40,7 @@ keys consumed by tools, tests, and review checklists.
 - **Tool tests and lint.** The `tools/tests/` command and the ruff rule for `tools/` are in [`CONTRIBUTING.md` §2.6](CONTRIBUTING.md#26-cross-cutting-checks-conformance--example-app-contracts).
 - **Swift.** `swift test` needs full Xcode (XCTest). If it reports that the Xcode license is not accepted, run `sudo xcodebuild -license accept` once. Do not chain a member access onto a dictionary lookup, as in `dict[key]?.field`; CI rejects every `]?.` (§2.4).
 - **Rust packaging.** Run `cargo package` in its own `CARGO_TARGET_DIR`, as §2.5 shows. In a shared target directory it leaves a stale `vmx-rs` library that later test builds link. If that has happened, run `cargo clean -p vmx-rs` there once.
-- **Pre-commit.** Run `pre-commit install` once. The hooks run ruff on Python, eslint on TypeScript, and `dotnet format --verify-no-changes` on C#. mdformat formats `spec/`, `docs/`, `langs/*/CHANGELOG.md`, and `packages/react/CHANGELOG.md`. Other hooks check whitespace, line endings, YAML, JSON, large files, and merge-conflict markers. mdformat is pinned to 0.7.x, because 1.0 is incompatible with `mdformat-gfm`.
+- **Pre-commit.** Run `pre-commit install` once. The hooks run ruff on Python, eslint on TypeScript, and `dotnet format --verify-no-changes` on C#. mdformat formats `spec/`, `docs/`, `langs/*/CHANGELOG.md`, `packages/react/CHANGELOG.md`, and `packages/vue/CHANGELOG.md`. Other hooks check whitespace, line endings, YAML, JSON, large files, and merge-conflict markers. mdformat is pinned to 0.7.x, because 1.0 is incompatible with `mdformat-gfm`.
 
 ## 4. When changing behavior
 

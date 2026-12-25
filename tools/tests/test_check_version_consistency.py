@@ -1989,6 +1989,29 @@ def test_main_exits_zero_when_indev_version_untagged(tmp_path: Path, monkeypatch
     assert rc == 0
 
 
+def test_main_gates_the_vue_changelog_and_its_release_tag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _make_repo_v3(tmp_path)
+    vue = tmp_path / "packages" / "vue"
+    vue.mkdir(parents=True)
+    (vue / "package.json").write_text('{"version": "0.1.0"}', encoding="utf-8")
+    changelog = vue / "CHANGELOG.md"
+    changelog.write_text("## [Unreleased]\n\n## [0.1.0]\n\n- First.\n", encoding="utf-8")
+    monkeypatch.setattr(cvc, "get_git_tags", lambda _root: set(_TAGS_2_6_ONLY))
+    args = ["--repo-root", str(tmp_path), "--release-tag", "vue-v0.1.0"]
+    assert cvc.main(args) == 0
+    capsys.readouterr()
+
+    changelog.write_text(
+        "## [Unreleased]\n\n- Pending.\n\n## [0.0.9]\n\n- Old.\n", encoding="utf-8"
+    )
+    assert cvc.main(args) == 1
+    output = capsys.readouterr().out
+    assert "  vue: CHANGELOG section '0.1.0' is missing for current version" in output
+    assert f"  {changelog}: [Unreleased] contains substantive notes" in output
+
+
 def test_main_exempts_independently_versioned_current_flavor(
     tmp_path: Path, monkeypatch: object
 ) -> None:
