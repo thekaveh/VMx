@@ -228,6 +228,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `AsyncRelayCommand::when_idle()` returns an `AsyncValue<()>` that resolves when the execution in flight has settled: its action has ended, `is_executing()` is false and the completion `can_execute_changed` message was sent. It replaces a poll of `is_executing()` before a restart or a disposal: call `cancel()`, wait for `when_idle()`, then `dispose()`. The handle carries no failure and no panic of the action, and it is already resolved on an idle or disposed idle command. Each call returns a handle of its own (spec/04 §10.7, ADR-0468, `CMD-029`, `CMD-030`, #1617).
 
+- `NOTIF-025` conformance test: a `NotificationVm` decay tick raises `RemainingTime`, then `Opacity`, and no tick interval raises no tick change (ADR-0316, #1859).
+
 ### Changed
 
 - Internal: `runtime.rs` is split into per-area modules (errors, lifecycle, messages, services, tree, membership, child walks, component core), the crate root re-exports each public item by name instead of a glob, the `FormVm` engine types moved to `forms/engine.rs`, the notification view-models to `notification_vms.rs` and `Localizer` to `localization.rs`. Public paths are unchanged (#1950).

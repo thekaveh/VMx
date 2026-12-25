@@ -44,12 +44,20 @@ once under the [Disposal Contract](../../disposal-contract.md).
 
 ## 6.2.9.4.4. Cross-Language Surface
 
-| Concept           | C#               | Python            | TypeScript       | Swift            | Rust                |
-| ----------------- | ---------------- | ----------------- | ---------------- | ---------------- | ------------------- |
-| Type              | `NotificationVM` | `NotificationVM`  | `NotificationVM` | `NotificationVM` | `NotificationVm`    |
-| Lifespan default  | 60 s             | 60 s              | 60 s             | 60 s             | 60 s                |
-| Dismiss command   | `DismissCommand` | `dismiss_command` | `dismissCommand` | `dismissCommand` | `dismiss_command()` |
-| No-expiry factory | `WithoutExpiry`  | `without_expiry`  | `withoutExpiry`  | `withoutExpiry`  | `without_expiry`    |
+| Concept           | C#                | Python             | TypeScript        | Swift             | Rust                     |
+| ----------------- | ----------------- | ------------------ | ----------------- | ----------------- | ------------------------ |
+| Type              | `NotificationVM`  | `NotificationVM`   | `NotificationVM`  | `NotificationVM`  | `NotificationVm`         |
+| Lifespan default  | 60 s              | 60 s               | 60 s              | 60 s              | 60 s                     |
+| Dismiss command   | `DismissCommand`  | `dismiss_command`  | `dismissCommand`  | `dismissCommand`  | `dismiss_command()`      |
+| No-expiry factory | `WithoutExpiry`   | `without_expiry`   | `withoutExpiry`   | `withoutExpiry`   | `without_expiry`         |
+| Change stream     | `PropertyChanged` | `property_changed` | `propertyChanged` | `propertyChanged` | `property_changes()`     |
+| Tick interval     | `tickInterval`    | `tick_interval`    | `tickIntervalMs`  | `tickInterval`    | `with_tick_interval(ms)` |
+| Lifespan read     | `Lifespan`        | `lifespan`         | `lifespanMs`      | `lifespan`        | `lifespan_ms()`          |
+
+The tick interval is a constructor argument; Rust sets it with
+`with_tick_interval`. With a positive tick interval, each decay tick raises
+`RemainingTime`, then `Opacity`. With no tick interval, the default, the VM
+raises no change before its resolution (spec/16 §6, ADR-0316, `NOTIF-025`).
 
 Swift accepts any `NotificationScheduler`: `DispatchQueue.main`,
 `RunLoop.main` or `OperationQueue.main` in an app, and `VirtualTimeScheduler`
