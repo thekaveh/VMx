@@ -882,6 +882,19 @@ both directions. C# cannot declare variance on a class.
   `type` as a property (TS2610). It waits for the TypeScript 4.0 major
   (ADR-0465, #1654, #2789).
 
+### 2.52 Equal-key report of registered reactive state (Swift)
+
+- **C#, Python, Rust and TypeScript**: a development diagnostic reports a keyed
+  resource that reloads for a new key of equal structure
+  ([proposal](../proposals/2026-11-15-registered-reactive-state.md) R19.8). Rust
+  reports it only under a custom equality. The other three have no diagnostics
+  yet (#2157, #2158, #2159).
+- **Swift**: makes no such report. The documentation of `keyedResource` tells
+  authors to use a value-type key.
+- **Reason**: Swift can compare two class keys only through `Mirror`, which reads
+  every stored property. A read of an `unowned` reference to a released object
+  ends the process, and a diagnostic must not change behavior (#3102).
+
 ## 3. Rationale
 
 ADR-0006 already declares the principle; this ADR is its operational catalogue.
