@@ -611,6 +611,8 @@ message once
 **And** the keyed subscribers for B receive nothing
 **And** a keyed subscriber for A that throws does not stop a second keyed
 subscriber for A
+**And** a keyed subscriber added during a delivery, and a `Messages` subscriber
+that a keyed subscriber adds during a delivery, do not receive that message
 **And** the keyed subscriber of the `NullMessageHub` receives nothing
 
 ### HUB-017 — Keyed subscriptions release their entries and complete with the hub
