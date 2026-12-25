@@ -942,8 +942,12 @@ form does not apply
 **When** `ExecuteAsync` is awaited
 **Then** the task ran once, the call completes without the observer's failure,
 `IsExecuting` is `false`, and a second observer saw both notifications
+(not Swift: its change publisher has the failure type `Never`, so no start observer
+can fail. The Swift test asserts that type, the one run and both notifications.)
 
 > Spec: `04-commands.md §10.2`, `03-messages.md §3.6`, ADR-0276.
+
+> Exemptions: Swift structural.
 
 ### CMD-024 — a raising predicate makes `CanExecute` return false
 
@@ -1708,6 +1712,11 @@ the VM class
 **And** the order matches insertion order (`o1` precedes `o2`)
 **And** other (non-additive) setters such as `Name` and `Task` continue to overwrite
 on repeated calls per BLD-001's standard semantics
+
+The order clause does not apply to Rust: the command builder keeps its trigger list
+private, and each trigger raises the same notification, so no member shows the order.
+
+> Exemptions: Rust not-applicable.
 
 ### BLD-006 — Common VM options factories match builder semantics
 
@@ -2563,9 +2572,14 @@ the inner command's `CanExecuteChanged`
 **Then** in Python and TypeScript, the wrapper's change stream completes once, because
 it passes the inner completion through
 **And** in Rust, a decorator's change hub completes when the inner hub completes
-**And** C# and Swift name no completion rule
+**And** in Swift, the wrapper's change publisher does not complete
 **And** whether the wrapper's own change stream completes when the wrapper is disposed
 is flavor-defined (spec/04 §8.4)
+
+The clauses on the inner disposal do not apply to C#: `CanExecuteChanged` is an event,
+and an event has no completion.
+
+> Exemptions: C# not-applicable.
 
 ### CMDD-020 — CompositeCommand stops at a child whose Execute throws
 
@@ -3539,9 +3553,9 @@ still the one named when the prompt opened.
 **When** the comparer is cleared
 **Then** `Visible` is `[b1, a, b2, c]`
 **And** after `Dispose()`, setting a comparer fires nothing
-**And** in C#, Python and TypeScript only, when a comparer that throws is set, the error propagates and `Visible` is unchanged
+**And** in C#, Python, TypeScript and Rust, when a comparer that throws (Rust: panics) is set, the error propagates and `Visible` is unchanged
 
-> Spec: `06-composite-vm.md` §9, ADR-0306.
+> Spec: `06-composite-vm.md` §9, ADR-0306, ADR-0477.
 
 > Exemptions: Swift structural.
 
@@ -4191,6 +4205,11 @@ a legacy `index` or typed item payload
 **When** an item is added on thread T
 **Then** the hub message is received on thread T
 **And** no scheduler or dispatcher is involved in the delivery
+
+TypeScript runs on one thread, so its test checks that the hub message is received
+before `push()` returns.
+
+> Exemptions: TypeScript single-thread.
 
 ### COL-005 — `ObservableList<T>` `ItemAdded` payload shape
 
@@ -5860,8 +5879,8 @@ removed from the root
 **And** TypeScript reports it through rxjs, Rust catches the panic, and each
 call returns normally
 **And** the removal returns normally in every flavor
-**And** in C#, Python and TypeScript, a completion observer that fails does
-not stop a later one when the helper is disposed, and C# and Python rethrow
+**And** in C#, Python, TypeScript and Rust, a completion observer that fails
+does not stop a later one when the helper is disposed, and C# and Python rethrow
 that failure from `Dispose`
 **And** Swift, whose `CurrentChanged` has the failure type `Never`, asserts
 that structure and the delivery to both subscribers
@@ -6564,7 +6583,13 @@ run after construction, and again after earlier successful `SetModel` calls
 **When** `SetModel` is then called with a candidate the validator accepts
 **Then** the assignment settles and publishes as `FORM-030` requires
 
+(not Swift: a field validator returns `String?` and cannot throw. The Swift test
+rejects the marked candidate instead, and asserts that the validator runs before
+the form commits anything.)
+
 > Spec: `20-form-vm.md §5.2/§5.4`, ADR-0144.
+
+> Exemptions: Swift structural.
 
 ### FORM-036 — model-validator, equality, and deny failures are atomic
 
@@ -7380,6 +7405,12 @@ otherwise owned by the aggregate
 **Then** membership bookkeeping and unrelated item subscriptions remain valid
 beyond only the host reactive primitive's documented subscriber behavior
 **And** message-hub subscriber isolation is not implied
+
+In Swift and Rust, a member cannot be null and a selected stream cannot fail
+(spec/21 §9.5), so their tests check disposal and ownership. A Swift subscriber
+cannot fail either; the Rust test checks one that panics.
+
+> Exemptions: Swift structural; Rust structural.
 
 ### AGCH-011 — the subscribers of one envelope receive it in subscription order
 

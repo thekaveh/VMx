@@ -1,6 +1,6 @@
 # ADR 0306 — `FilteredCompositeVM` takes an optional comparer with stable ties
 
-- **Status:** Accepted
+- **Status:** Accepted (Decision rule 6 amended by ADR-0477)
 - **Date:** 2026-12-08
 - **Spec version:** 3.30.0 (chapter 06 §9; chapter 12 `COMP-059` and `COMP-060`)
 - **Extends:** [ADR-0070](0070-filtered-and-scored-composite-views.md) and

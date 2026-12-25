@@ -2379,12 +2379,11 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
         lock(&self.inner.visible).clone()
     }
 
-    /// Computes the projection from the source and the current predicate,
-    /// scorer and comparer. Only a recompute stores it.
-    fn compute_visible(&self) -> Vec<T> {
+    /// Computes the projection from the source, the current predicate and
+    /// scorer, and `order`. Only a recompute stores it.
+    fn compute_visible(&self, order: Option<&OrderFn<T>>) -> Vec<T> {
         let predicate = lock(&self.inner.predicate).clone();
         let scorer = lock(&self.inner.scorer).clone();
-        let order = lock(&self.inner.order).clone();
         let mut indexed = self
             .inner
             .source
@@ -2403,7 +2402,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
                 |(left_index, left_score, left_item), (right_index, right_score, right_item)| {
                     right_score
                         .cmp(left_score)
-                        .then_with(|| match &order {
+                        .then_with(|| match order {
                             Some(compare) => compare(left_item, right_item),
                             None => std::cmp::Ordering::Equal,
                         })
@@ -2511,13 +2510,24 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// Items that compare equal keep source order. On a scored view the order
     /// is descending score, then `compare`, then source order (ADR-0306). A
     /// disposed projection ignores the call.
+    ///
+    /// # Panics
+    ///
+    /// A panic of `compare` during this call resumes on the caller. The
+    /// projection keeps its previous comparer, visible items and current item,
+    /// and it sends nothing (ADR-0477).
     pub fn set_order<F>(&self, compare: F)
     where
         F: Fn(&T, &T) -> std::cmp::Ordering + Send + Sync + 'static,
     {
         self.mutation("FilteredCompositeVm::set_order", || {
-            replace_locked(&self.inner.order, Some(Arc::new(compare)));
-            self.recompute();
+            let compare: OrderFn<T> = Arc::new(compare);
+            let source_ids = self.source_member_ids();
+            // The comparer is stored only after it ordered the items.
+            let visible = self.compute_visible(Some(&compare));
+            replace_locked(&self.inner.order, Some(compare));
+            replace_locked(&self.inner.source_ids, source_ids);
+            self.publish_projection(self.install_projection(visible));
         });
     }
 
@@ -2701,14 +2711,20 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
         self.inner.changed.dispose();
     }
 
-    /// Reconciles the current item, publishes the paging-source stream, and
-    /// sends one change notification. `visible`, and `current` when the
-    /// reconciliation moved it, commit before both sends (R15.2).
+    /// Computes and stores the projection, reconciles the current item, and
+    /// publishes the change.
     fn recompute(&self) {
         if *lock(&self.inner.disposed) {
             return;
         }
-        let names = if self.reconcile_current() {
+        self.publish_projection(self.reconcile_current());
+    }
+
+    /// Publishes the paging-source stream and sends one change notification.
+    /// `visible`, and `current` when the reconciliation moved it, commit before
+    /// both sends (R15.2).
+    fn publish_projection(&self, current_moved: bool) {
+        let names = if current_moved {
             FILTERED_NATIVES
         } else {
             &FILTERED_NATIVES[..1]
@@ -2737,13 +2753,20 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     }
 
     /// Computes the projection once, stores it as the cached `visible`, and
-    /// reconciles `current` against it. Every recompute, the constructor,
-    /// `with_order` and an unseen source change reach this method. Returns
-    /// whether `current` changed.
-    #[allow(deprecated)] // PreserveIfVisible is a deprecated alias of Clear (ADR-0443).
+    /// reconciles `current` against it. The constructor, `with_order`, an
+    /// unseen source change and every recompute except `set_order` reach this
+    /// method. Returns whether `current` changed.
     fn reconcile_current(&self) -> bool {
         replace_locked(&self.inner.source_ids, self.source_member_ids());
-        let visible = self.compute_visible();
+        let order = lock(&self.inner.order).clone();
+        let visible = self.compute_visible(order.as_ref());
+        self.install_projection(visible)
+    }
+
+    /// Stores `visible` and reconciles `current` against it. Returns whether
+    /// `current` changed.
+    #[allow(deprecated)] // PreserveIfVisible is a deprecated alias of Clear (ADR-0443).
+    fn install_projection(&self, visible: Vec<T>) -> bool {
         replace_locked(&self.inner.visible, visible.clone());
         let previous = lock(&self.inner.current).clone();
         let current_is_visible = previous
