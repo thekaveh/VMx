@@ -1643,11 +1643,14 @@ module vmx.testing
   class ManualDispatcher(object)
     def __init__(self) -> 'None'
     property background [get] -> SchedulerBase
+    property background_queued_count [get] -> int
     def dispose(self) -> 'None'
     def flush_all(self) -> 'None'
     def flush_background(self) -> 'None'
     def flush_foreground(self) -> 'None'
     property foreground [get] -> SchedulerBase
+    property foreground_queued_count [get] -> int
+    property queued_count [get] -> int
   class PropertyChangeRecorder(object)
     def __enter__(self) -> 'PropertyChangeRecorder'
     def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', traceback: 'TracebackType | None') -> 'None'

@@ -128,6 +128,9 @@ and the [disposal contract](../primitives/disposal-contract.md).
 - `ManualDispatcher` queues foreground and background work until the test calls
   `flush_foreground()`, `flush_background()` or `flush_all()`. If a queued item
   raises, the flush stops and re-raises; items still queued run on the next flush.
+  `queued_count`, `foreground_queued_count` and `background_queued_count` count the
+  items that still wait. End a test that uses `ManualDispatcher` with
+  `assert dispatcher.queued_count == 0`.
 - `create_test_services()` returns a `TestServices` object: a new message hub and an
   immediate dispatcher. Call its `dispose()` when the test ends.
 - `record_property_changes(hub, sender=..., property_name=...)` keeps the

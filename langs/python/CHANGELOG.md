@@ -44,7 +44,7 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592).
 
-- `vmx.testing`: `ManualDispatcher`, `create_test_services()`, and property and collection change recorders (ADR-0351, #367).
+- `vmx.testing`: `ManualDispatcher`, `create_test_services()`, and property and collection change recorders (ADR-0351, #367). `ManualDispatcher` reports the items that still wait with `queued_count`, `foreground_queued_count` and `background_queued_count` (ADR-0475, #2996).
 
 - `messages_of(hub, message_type)` in `vmx.messages` and `vmx`: the hub messages of one class as a typed `Observable` (spec 03 §7.5, informative, ADR-0347, #1582).
 
