@@ -112,4 +112,4 @@ None. ADR-0173 returned the two ignored COMP-026 Rust tests to the suite.
 | §2.10       | Cross-thread membership admission                                                             | ADR-0187  | [#1493](https://github.com/thekaveh/VMx/pull/1493) |
 | §2.11       | Lifecycle call during a container's inline dispose cascade                                    | ADR-0175  | [#1216](https://github.com/thekaveh/VMx/pull/1216) |
 | §3 (part)   | Swift: throwing inner command in CMDD-010 and CMDD-013, and the FORM-035/036 deny snapshotter | ADR-0184  | [#1490](https://github.com/thekaveh/VMx/pull/1490) |
-| §1.2 (part) | Throwing `DerivedProperty` transform or failing source                                        | ADR-0358  | this pull request                                  |
+| §1.2 (part) | Throwing `DerivedProperty` transform or failing source                                        | ADR-0358  | [#2873](https://github.com/thekaveh/VMx/pull/2873) |

@@ -218,6 +218,21 @@ final class DerivedPropertyTests: XCTestCase {
         dp.dispose()
     }
 
+    /// DPROP-017 — a value-equal new instance is not republished.
+    func testDprop017ValueEqualInstanceIsNotRepublished() throws {
+        struct Point: Equatable { let x: Int }
+        let source = PassthroughSubject<Point, Never>()
+        let dp = DerivedProperty<Point>.from(source.eraseToAnyPublisher()) { $0 }
+        var observed: [Point] = []
+        let cancel = dp.valueChanged.sink { observed.append($0) }
+        source.send(Point(x: 1))
+        source.send(Point(x: 1))
+        XCTAssertEqual(observed, [])
+        XCTAssertEqual(try dp.value, Point(x: 1))
+        cancel.cancel()
+        dp.dispose()
+    }
+
     /// DPROP-018 — `values` replays the current value, then delivers each later
     /// value. Its failure type is `Never`, so subscriber A cannot fail.
     func testDprop018ValuesReplaysThenDeliversEachLaterValue() throws {
