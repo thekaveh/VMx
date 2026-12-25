@@ -226,8 +226,8 @@ def redraw(name: str) -> None:
 changes = facade.property_changed.subscribe(redraw)
 ```
 
-The C# facade is a `ComponentVMBaseOfM` over a `record struct`. The base class
-compares models with `EqualityComparer`, so an equal projection raises no
+The C# facade is a `ComponentVM<M>` over a `record struct`. It compares models
+with `EqualityComparer<M>.Default`, so an equal projection raises no
 `PropertyChanged`:
 
 <!-- checked-snippet: langs/csharp/tests/VMx.Tests/Integration/GameViewLayerRecipeTests.cs#cs-facade -->
@@ -235,7 +235,11 @@ compares models with `EqualityComparer`, so an equal projection raises no
 ```csharp
 // A facade for the selected unit, keyed by its entity id. The inert hub
 // keeps per-entity changes off the shared UI hub.
-var facade = new UnitFacade(ProjectUnit(entity, unit), NullMessageHub.Instance, NullDispatcher.Instance);
+var facade = ComponentVM<UnitView>.Builder()
+    .Name($"unit-{entity}")
+    .Services(NullMessageHub.Instance, NullDispatcher.Instance)
+    .Model(ProjectUnit(entity, unit))
+    .Build();
 facade.Construct();
 facade.PropertyChanged += (_, e) =>
 {
@@ -257,7 +261,7 @@ model comparison is `==`, so an equal projection publishes nothing:
 let facade = try ComponentVMOf<UnitView>.builder()
     .name("unit-\(entity)")
     .model(GameViewLayerRecipeTests.projectUnit(entity, unit))
-    .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
+    .services(hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
     .build()
 try facade.construct()
 let changes = facade.propertyChanged.sink { name in
@@ -313,5 +317,7 @@ they never leave the process.
   that a renderer packs from its changes (#1660)
 - [Change Set](../primitives/builders-collections-tree-utilities.md) (#1658)
 - [Selection Set](../primitives/builders-collections-tree-utilities.md) (#1643)
+- [Windowed Activation For Large Lists](../primitives/vm-collection-contract.md#699-windowed-activation-for-large-lists) (#391)
+- [3D Scenes And Renderers](index.md#9131-3d-scenes-and-renderers) (#1687)
 - [Ticks And Interpolation](../primitives/state-reactive-helpers.md#65312-ticks-and-interpolation):
   when each tick runs, and how a frame draws between two ticks
