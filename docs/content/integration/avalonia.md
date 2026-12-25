@@ -32,7 +32,7 @@ Avalonia bindings on Avalonia's headless UI thread.
 Create the adapter on Avalonia's UI thread, for example in a view's
 constructor. There `SynchronizationContext.Current` posts to
 `Dispatcher.UIThread`, so no extra scheduler package is needed. The checked code
-below runs under the `Avalonia.Headless.XUnit` 12.1.6 pin of `NotesShowcase.Tests`:
+below runs under the `Avalonia.Headless.XUnit` 12.2.1 pin of `NotesShowcase.Tests`:
 
 <!-- checked-snippet: examples/csharp/avalonia/NotesShowcase.Tests/Views/AvaloniaRecipeTests.cs#avalonia-create-adapter -->
 
