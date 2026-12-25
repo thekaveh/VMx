@@ -27,19 +27,19 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 - `TokenPagedComposition.Restore(items, nextToken)` installs saved items and their token without a fetch, and `Reset()` returns to the never-loaded state. Both supersede a load or refresh in flight and publish the steps of a replacing refresh, and neither changes a disposed pager. With `cleanupItem`, the pager owns the restored items (spec/21 §6.2, ADR-0454, `COL-099`..`COL-101`, #1624).
 
-Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
+- Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
 
-Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
+- Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
 
-Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
+- Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
 
-Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
+- Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
 
 - `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current`, and `walk` yields a node once per path (ADR-0401, #1960).
 
 - `UTIL-006` conformance test: `Walk`, `Find` and `WalkExpanded` read the children of a view-model that is not a container from its `IEnumerable<IComponentVM>` implementation, its tree-children hook, and a view-model without one is a leaf (spec/13 §2, ADR-0402, #1612).
 
-Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
+- Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
 
 - `ExpandableState.SetExpanded(bool expanded)` sets the expansion from a Boolean: true has the effect of `Expand()` and false of `Collapse()` (spec/05 §8, ADR-0339, EXP-010). A call with the current value emits nothing on `IsExpandedChanged` and re-evaluates no command, and a call after `Dispose()` does nothing. `IsExpanded` stays read-only.
 
@@ -459,13 +459,13 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `ChangeSet.Pending` reaches every subscriber when one throws, and a failing subscriber stays attached. The mark or `Dispose` call rethrows the first failure after every subscriber ran, as `SelectionSet` already did. Before, the first failure stopped the later subscribers, detached the failing one, and left a host's flush unscheduled (spec/03 §3.6, ADR-0398, `COL-098`, #2783).
 
-A fixed aggregate slot refuses a view-model that another view-model registered with `OwnMember`, with the `InvalidOperationException` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
+- A fixed aggregate slot refuses a view-model that another view-model registered with `OwnMember`, with the `InvalidOperationException` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
 
-`OwnMember` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, and an owner above the registering view-model, with `InvalidOperationException`; a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
+- `OwnMember` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, and an owner above the registering view-model, with `InvalidOperationException`; a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 
-`DerivedProperty` keeps its last value and stays subscribed when its transform or source fails; the failure is reported on the stream-fed route (spec 15 §4.2, ADR-0358, #374). No version bump: no public API changes.
+- `DerivedProperty` keeps its last value and stays subscribed when its transform or source fails; the failure is reported on the stream-fed route (spec 15 §4.2, ADR-0358, #374).
 
-- Command wrappers attach to their inner command only while their own `CanExecuteChanged` has a handler, so an undisposed wrapper from `Confirm`, `PrecedeWith`, `SucceedWith` or `WrapWith` no longer leaks (ADR-0355, #371). No version bump: no public API changes.
+- Command wrappers attach to their inner command only while their own `CanExecuteChanged` has a handler, so an undisposed wrapper from `Confirm`, `PrecedeWith`, `SucceedWith` or `WrapWith` no longer leaks (ADR-0355, #371).
 
 - The lifecycle table loads through a source-generated context. Before, the
   first `Construct()` in a trimmed or NativeAOT app threw (#1713).
@@ -1299,10 +1299,6 @@ A fixed aggregate slot refuses a view-model that another view-model registered w
 
 - `AttachMany` rejects a resent parked item once when its key or parent-key selector fails, in the classify phase and in the index phase. Before, the parked copy and the incoming copy each got a `SelectorFailed` rejection (`HIER-029`, ADR-0281, #2739).
 
-- `NotificationHub.Pending` keeps a subscriber that throws attached, so it receives every later snapshot. `Pending` subscribes observers directly instead of through `Observable.Create`, whose auto-detach observer disposed a subscriber the first time it threw. A subscriber whose first snapshot throws is still refused and left out of the list (ADR-0274, #2782).
-
-- A new `NotificationHub.Pending` subscriber receives its replay before any snapshot that another thread delivers, as with the `BehaviorSubject` of 3.29. A delivery gate serializes the replay with deliveries; a replay handler that blocks until another thread's drainer runs can deadlock, as in 3.29 (#1876, #2776).
-
 - `AsyncResourceVM<T>.Reset()` publishes nothing further when its cleanup callback starts an operation or disposes the resource. Before, a load started from the callback was followed by a second `State` change, which read `Loading`, and three more `CanExecuteChanged` raises (spec/23 §4, ADR-0410, `ARES-021`, #2747).
 
 - `AttachMany` rejects a repeated incoming instance once when a key selector fails while the existing tree is indexed. Before, each copy of the instance got a `SelectorFailed` rejection; the classify phase already rejected it once (`HIER-029`, ADR-0281 rule 2, #2983).
@@ -1327,6 +1323,10 @@ was published. Its earlier changes are recorded inside the `VMx` sections of
 - A cross-thread notification-hub `Post`, `Resolve` or `Dispose` wait joins the wait-for graph. A cyclic wait is refused and returns at once; its snapshot is delivered later, in order (ADR-0280, `NOTIF-024`, #1877).
 
 - A failing `Pending` subscriber no longer drops the snapshots queued behind it. Each snapshot reaches every subscriber, and a caller raises only its own failure (ADR-0274, `NOTIF-022`).
+
+- `NotificationHub.Pending` keeps a subscriber that throws attached, so it receives every later snapshot. `Pending` subscribes observers directly instead of through `Observable.Create`, whose auto-detach observer disposed a subscriber the first time it threw. A subscriber whose first snapshot throws is still refused and left out of the list (ADR-0274, #2782).
+
+- A new `NotificationHub.Pending` subscriber receives its replay before any snapshot that another thread delivers, as with the `BehaviorSubject` of 3.29. A delivery gate serializes the replay with deliveries; a replay handler that blocks until another thread's drainer runs can deadlock, as in 3.29 (#1876, #2776).
 
 - Fixed: every command of a disposing `NotificationVM` or `ConfirmationVM` now
   reports `CanExecute` false from the start of `Dispose()` (ADR-0196, spec/16
