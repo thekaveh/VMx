@@ -1418,3 +1418,5 @@ v3.30.0 also states hub disposal in chapter 03 §3.8 and the disposal of an in-f
 v3.30.0 also clarifies that the `IAsyncCommand` contract of chapter 04 §10.1 is a public type in C#, TypeScript and Swift only; Python and Rust ship the concrete `AsyncRelayCommand` (ADR-0467, #1844). No conformance ID is added.
 
 v3.30.0 also adds one awaitable to `AsyncRelayCommand` that waits until the run in flight has settled, `WhenIdleAsync`, `when_idle` or `whenIdle`, in every flavor (chapter 04 §10.7, ADR-0468, #1617, `CMD-029`, `CMD-030`).
+
+In Python, a lifecycle call from another thread waits while the last transition publishes its settled status (chapters 02 §2.4 and 03 §4.1, ADR-0469, #2850).

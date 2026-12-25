@@ -456,6 +456,10 @@ class ComponentVMBase(ABC, _DisposalScope):
         # ── Lifecycle state ──────────────────────────────────────────────────
         self._status: ConstructionStatus = ConstructionStatus.DESTRUCTED
         self._in_flight: bool = False
+        # Present while the in-flight transition publishes its settled status,
+        # and signalled when that transition ends. Another thread's lifecycle
+        # call waits for the signal (see _admit_transition).
+        self._settlement: threading.Event | None = None
         self._lifecycle_waiters: list[Future[None]] = []
         self._deferred_lifecycle_future: Future[None] | None = None
         # Set only by a container's commit step: its Constructed state is
@@ -860,9 +864,7 @@ class ComponentVMBase(ABC, _DisposalScope):
 
     def _run_transition(self, transition: _Transition, hook: Callable[[], None]) -> None:
         """The one body of construct and destruct, run for one direction value."""
-        with self._lifecycle_lock:
-            admitted = self._admit_transition_locked(transition.operation, transition.settled)
-        if not admitted:
+        if not self._admit_transition(transition.operation, transition.settled):
             if transition is _CONSTRUCT:
                 # A construct of a Constructed VM activates the forwarding
                 # decorators that registered on it since (R3.8, R4.3).
@@ -874,6 +876,29 @@ class ComponentVMBase(ABC, _DisposalScope):
             self._schedule_background_transition(transition, hook)
         else:
             self._run_transition_inline(transition, hook)
+
+    def _admit_transition(self, operation: str, idempotent: ConstructionStatus | None) -> bool:
+        """Admit a lifecycle transition, after a transition that only publishes has ended.
+
+        A transition keeps the in-flight guard while it publishes its settled
+        status. Another thread's call waits until that transition ends, and
+        the state it then finds decides it (spec/02 §2.4). The thread that
+        delivers the publication never waits, nor does a call whose wait would
+        close a wait-for cycle. The guard refuses those at once.
+        """
+        may_wait = True
+        while True:
+            with self._lifecycle_lock:
+                settlement = self._settlement
+                if (
+                    not may_wait
+                    or settlement is None
+                    or self._lifecycle_drainer_thread == threading.get_ident()
+                    or self._hook_admission_closed
+                    or self._status is ConstructionStatus.DISPOSED
+                ):
+                    return self._admit_transition_locked(operation, idempotent)
+            may_wait = _wait_for_lifecycle_owner(settlement, settlement)
 
     def _admit_transition_locked(
         self, operation: str, idempotent: ConstructionStatus | None
@@ -1022,8 +1047,7 @@ class ComponentVMBase(ABC, _DisposalScope):
         if _native.active and in_frame():
             _native.call("reconstruct()", lambda: ComponentVMBase.reconstruct(self))
             return
-        with self._lifecycle_lock:
-            self._admit_transition_locked("reconstruct", None)
+        self._admit_transition("reconstruct", None)
 
         # Destruct phase. Publication must happen after releasing the state
         # lock so opposing lifecycle observers cannot retain two VM locks.
@@ -1058,7 +1082,9 @@ class ComponentVMBase(ABC, _DisposalScope):
     def _continue_reconstruct_with_construct_phase(self) -> bool:
         # Once disposal started, the destruct phase commits nothing and the
         # construct phase does not start (spec/02 §7.2, ADR-0175).
-        if not self._set_status(ConstructionStatus.DESTRUCTED, unless_abandoned=True):
+        if not self._set_status(
+            ConstructionStatus.DESTRUCTED, unless_abandoned=True, settles=False
+        ):
             return False
         try:
             admitted = self._set_status(ConstructionStatus.CONSTRUCTING, unless_abandoned=True)
@@ -1098,8 +1124,10 @@ class ComponentVMBase(ABC, _DisposalScope):
                 try:
                     completed.result()
                 except BaseException:
-                    self._set_status(ConstructionStatus.CONSTRUCTED, unless_abandoned=True)
-                    self._clear_in_flight()
+                    try:
+                        self._set_status(ConstructionStatus.CONSTRUCTED, unless_abandoned=True)
+                    finally:
+                        self._clear_in_flight()
                     return
 
                 try:
@@ -1715,13 +1743,25 @@ class ComponentVMBase(ABC, _DisposalScope):
             return self._status is ConstructionStatus.DISPOSED
 
     def _clear_in_flight(self) -> None:
-        """Clear the lifecycle in-flight guard under the lifecycle lock."""
+        """End the transition: clear the guard, complete its waiters, then wake blocked calls.
+
+        This thread wakes the calls itself. A wake queued for another drainer
+        could wait for a thread that one of those calls blocks.
+        """
         with self._lifecycle_lock:
             self._in_flight = False
+            settlement = self._settlement
+            self._settlement = None
             waiters = self._take_lifecycle_waiters_locked()
             publication, should_drain = self._enqueue_waiter_completion_locked(waiters)
-        if publication is not None:
-            self._await_lifecycle_publication(publication, should_drain)
+        try:
+            if publication is not None:
+                self._await_lifecycle_publication(publication, should_drain)
+        finally:
+            if settlement is not None:
+                # Release before wake (#1182).
+                WAITS.release(settlement)
+                settlement.set()
 
     def _fail_in_flight(self, error: BaseException) -> None:
         """Clear the guard and fail every joined lifecycle waiter."""
@@ -1888,23 +1928,16 @@ class ComponentVMBase(ABC, _DisposalScope):
 
     def _start_lifecycle_future(self, operation: Callable[[], None]) -> Future[None]:
         waiter: Future[None] = Future()
+        operation()
+        # Registered after the call: the call can wait for an earlier
+        # transition, whose end completes every waiter registered by then.
         with self._lifecycle_lock:
-            self._lifecycle_waiters.append(waiter)
-        try:
-            operation()
-        except BaseException:
-            with self._lifecycle_lock:
-                if waiter in self._lifecycle_waiters:
-                    self._lifecycle_waiters.remove(waiter)
-            raise
-        with self._lifecycle_lock:
-            if not self._in_flight and self._is_settled(self._status):
-                if waiter in self._lifecycle_waiters:
-                    self._lifecycle_waiters.remove(waiter)
-                publication, should_drain = self._enqueue_waiter_completion_locked([waiter])
-            else:
-                publication = None
-                should_drain = False
+            if self._status is not ConstructionStatus.DISPOSED and (
+                self._in_flight or not self._is_settled(self._status)
+            ):
+                self._lifecycle_waiters.append(waiter)
+                return waiter
+            publication, should_drain = self._enqueue_waiter_completion_locked([waiter])
         if publication is not None:
             self._await_lifecycle_publication(publication, should_drain)
         return waiter
@@ -1993,7 +2026,11 @@ class ComponentVMBase(ABC, _DisposalScope):
         self._await_deferred_completion(future, settled)
 
     def _set_status(
-        self, new_status: ConstructionStatus, *, unless_abandoned: bool = False
+        self,
+        new_status: ConstructionStatus,
+        *,
+        unless_abandoned: bool = False,
+        settles: bool = True,
     ) -> bool:
         """Admit a state change atomically, then publish it outside the state lock.
 
@@ -2001,6 +2038,10 @@ class ComponentVMBase(ABC, _DisposalScope):
         Disposed commits (spec/02 §7.2, ADR-0175). With ``unless_abandoned``,
         a commit that follows a hook, or a deferred completion, publishes
         nothing once disposal has started (#755, #1167).
+
+        A settled status ends the transition, unless ``settles`` is false.
+        Another thread's lifecycle call then waits until the caller clears the
+        in-flight guard (see :meth:`_admit_transition`).
 
         While native tracking is on, this VM's queued announcements go first
         (R9.8), and the transition is one write that holds the drain until its
@@ -2025,6 +2066,9 @@ class ComponentVMBase(ABC, _DisposalScope):
                 # The publication starts: a committed Constructed is no longer
                 # pending, so subscribers observe a completed transition.
                 self._construct_publication_pending = False
+                if settles and self._is_settled(new_status):
+                    self._settlement = threading.Event()
+                    WAITS.acquire(self._settlement, threading.get_ident())
                 publication, should_drain = self._enqueue_lifecycle_publication_locked(new_status)
 
             self._await_lifecycle_publication(publication, should_drain)
@@ -2036,8 +2080,9 @@ class ComponentVMBase(ABC, _DisposalScope):
     def _restore_status_after_publication_failure(self, status: ConstructionStatus) -> None:
         # Gated like a rollback: once disposal started, the restore commits
         # nothing, and the VM's next status is Disposed (spec/02 §7.2).
+        # The guard stays set until _fail_in_flight, so the restore settles nothing.
         try:
-            self._set_status(status, unless_abandoned=True)
+            self._set_status(status, unless_abandoned=True, settles=False)
         except BaseException:
             # The original transition publication failure remains primary.
             pass

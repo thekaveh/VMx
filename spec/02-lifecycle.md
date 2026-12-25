@@ -180,6 +180,11 @@ same primitive together with an in-flight guard: a second `construct()` /
 than rely on an unsynchronized `Status` read. The enforcement primitive is
 named normatively so flavors do not detect re-entrancy with a racy status read.
 
+In Python, the guard stays set until the settled status is published. A lifecycle
+call on the thread that delivers that publication raises, unless §4 makes it a
+no-op. A call on another thread waits until the transition has ended, and the state
+that it then finds decides it (chapter 03 §4.1, ADR-0469).
+
 Hook admission is part of the same atomic transition decision. Once a
 construct/destruct hook is admitted, foreign `dispose()` publishes the terminal
 status but waits for that hook and its container action before running terminal
