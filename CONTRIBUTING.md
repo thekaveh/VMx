@@ -385,11 +385,12 @@ these rules:
 | `docs/content` pages | Site | Not allowed. These pages are also site and wiki pages: link the source page, and the generator maps the link for each surface. |
 | Repository Markdown | Wiki | Not allowed. Link the site page instead. |
 | Site | Repository or wiki | Not allowed. The generator keeps each published surface self-contained. |
-| Wiki | Site or repository | Not allowed, for the same reason. | When a docs/content page
-links to a repository file that is not a published page, the generator keeps
-the link label and adds the repository path in inline code, for example
-``C# (`langs/csharp/CHANGELOG.md`)``. Do not write prose that only works as a
-link.
+| Wiki | Site or repository | Not allowed, for the same reason. |
+
+When a docs/content page links to a repository file that is not a published
+page, the generator keeps the link label and adds the repository path in inline
+code, for example ``C# (`langs/csharp/CHANGELOG.md`)``. Do not write prose that
+only works as a link.
 
 ## 3. Spec-driven changes
 
