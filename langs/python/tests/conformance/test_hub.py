@@ -1174,10 +1174,18 @@ def test_a_batch_owners_cyclic_nested_batch_borrows(monkeypatch: pytest.MonkeyPa
 @pytest.mark.conformance("HUB-014")
 def test_HUB_014_development_drain_bound_reports_a_publish_cycle() -> None:
     hub: MessageHub[Message] = MessageHub(development_diagnostics=True)
-    hub.messages.subscribe(lambda message: hub.send(message))
+    delivered = 0
+
+    def send_back(message: Message) -> None:
+        nonlocal delivered
+        delivered += 1
+        hub.send(message)
+
+    hub.messages.subscribe(send_back)
 
     with pytest.raises(RuntimeError, match="PropertyChangedMessage"):
         hub.send(_make_msg("cycle"))
+    assert delivered == 10_000
 
 
 @pytest.mark.conformance("HUB-015")
