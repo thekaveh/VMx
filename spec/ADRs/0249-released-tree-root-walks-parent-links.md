@@ -73,6 +73,13 @@ occur in them.
   line 35, commit d51a0815 on `fix/1912-csharp-hierarchy-root`), next to the strong
   `_hierarchicalParent` (line 32). C# is not on `origin/develop` yet.
 
+> **Note (paths since this ADR).** The Python and TypeScript line numbers in this
+> list describe `origin/develop` when this ADR was written, and the list is kept as
+> that record. Since then, pull request #2380 (for #1893) renamed the TypeScript file to
+> `langs/typescript/src/hierarchical/hierarchicalVM.ts`, and pull request #2223
+> merged the C# root field `_treeRoot` to `develop`. The Python fields are
+> unchanged; only their line numbers moved.
+
 Because a node holds a strong reference to its root, the root stays alive as long
 as the node does, and a detached node stores itself. So the stored root of these
 three flavors is never released while its node is alive, and they need no walk.
