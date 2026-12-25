@@ -546,6 +546,7 @@ export class GroupVM<VM extends ComponentVMBase>
   #populateChildren(): void {
     if (this.#populated || this.#childrenFactory === null) return;
     const children = [...this.#childrenFactory()];
+    for (const child of children) requireChild(child);
     if (new Set(children.map((child) => child._ownershipIdentity)).size !== children.length) {
       throw new Error(
         "Factory population contains a duplicate child identity (duplicate canonical child identity)",

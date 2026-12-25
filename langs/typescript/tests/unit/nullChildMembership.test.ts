@@ -19,12 +19,12 @@ function child(name: string): ComponentVM {
   return ComponentVM.builder().name(name).services(new MessageHub(), RxDispatcher.immediate()).build();
 }
 
-function container(kind: "group" | "composite"): Container {
+function container(kind: "group" | "composite", children: ComponentVM[] = []): Container {
   const builder = kind === "group" ? GroupVM.builder<ComponentVM>() : CompositeVM.builder<ComponentVM>();
   return builder
     .name(kind)
     .services(new MessageHub(), RxDispatcher.immediate())
-    .children(() => [])
+    .children(() => children)
     .build();
 }
 
@@ -63,6 +63,20 @@ describe("containers reject a missing child before the membership transaction", 
 
     target.dispose();
     expect(target.status).toBe(ConstructionStatus.Disposed);
+  });
+});
+
+describe("containers reject a missing child from the children factory", () => {
+  it.each(["group", "composite"] as const)("a %s attaches and disposes nothing", (kind) => {
+    const other = child("other");
+    const target = container(kind, [other, null as unknown as ComponentVM]);
+
+    expect(() => target.construct()).toThrow("child must not be null");
+
+    expect(target.snapshot()).toEqual([]);
+    expect(other._parent).toBeNull();
+    expect(other.status).toBe(ConstructionStatus.Destructed);
+    expect(target.status).toBe(ConstructionStatus.Destructed);
   });
 });
 
