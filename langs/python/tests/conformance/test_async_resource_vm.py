@@ -1834,6 +1834,39 @@ async def test_ares_021_reset_whose_cleanup_starts_a_load_publishes_one_state_ch
     vm.dispose()
 
 
+@pytest.mark.asyncio
+@pytest.mark.conformance("ARES-021")
+async def test_ares_021_reset_whose_cleanup_disposes_publishes_nothing_further() -> None:
+    state_changes = 0
+    changes_at_cleanup_end: int | None = None
+
+    async def loader() -> int:
+        return 1
+
+    def count(message: Message) -> None:
+        nonlocal state_changes
+        if isinstance(message, PropertyChangedMessage) and message.property_name == "state":
+            state_changes += 1
+
+    def cleanup(_: int) -> None:
+        nonlocal changes_at_cleanup_end
+        vm.dispose()
+        changes_at_cleanup_end = state_changes
+
+    hub: MessageHub[Message] = MessageHub()
+    vm = _vm(loader, hub=hub, cleanup=cleanup)
+    await vm.load()
+    assert vm.state == AsyncResourceReady(1)
+    # The disposal completes property_changed, so only the hub can show a later change.
+    hub.messages.subscribe(count)
+
+    vm.reset()
+
+    assert changes_at_cleanup_end is not None
+    assert state_changes == changes_at_cleanup_end
+    assert vm.status is ConstructionStatus.DISPOSED
+
+
 def _seeded_vm(
     loader: Callable[[], Awaitable[int]],
     seed: int,

@@ -1633,6 +1633,36 @@ describe("AsyncResourceVM conformance", () => {
       expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 2 });
       vm.dispose();
     });
+
+    it("publishes nothing further when the cleanup callback disposes the resource", async () => {
+      let stateChanges = 0;
+      let changesWhenCleanupReturned = -1;
+      const hub = new MessageHub();
+      const vm: AsyncResourceVM<number> = new AsyncResourceVM<number>({
+        name: "resource",
+        hub,
+        dispatcher: NullDispatcher.INSTANCE,
+        cleanupValue: () => {
+          vm.dispose();
+          changesWhenCleanupReturned = stateChanges;
+        },
+        loader: () => Promise.resolve(1),
+      });
+      await vm.load();
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 1 });
+      // The disposal completes propertyChanged, so only the hub can show a later change.
+      hub.messages.subscribe((message) => {
+        if (message instanceof PropertyChangedMessage && message.propertyName === "state") {
+          stateChanges += 1;
+        }
+      });
+
+      vm.reset();
+
+      expect(changesWhenCleanupReturned).toBeGreaterThanOrEqual(0);
+      expect(stateChanges).toBe(changesWhenCleanupReturned);
+      expect(vm.status).toBe(ConstructionStatus.Disposed);
+    });
   });
 
   describe("ARES-018", () => {

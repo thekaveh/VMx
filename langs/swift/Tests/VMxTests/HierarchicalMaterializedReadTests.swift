@@ -38,7 +38,7 @@ final class HierarchicalMaterializedReadTests: XCTestCase {
     /// HIER-050 — IsChildrenMaterialized is true exactly while the node holds a
     /// child cache: false before the first read, true after it, false after
     /// InvalidateChildren, true after an eager construct, and false after a
-    /// rejected hydration.
+    /// rejected hydration, whose next read calls the factory again.
     func testHier050ChildrenMaterializedFollowsChildCache() throws {
         let hub = MessageHub()
         var factoryCalls = 0
@@ -65,11 +65,21 @@ final class HierarchicalMaterializedReadTests: XCTestCase {
         XCTAssertTrue(eager.isChildrenMaterialized)
 
         let twin = node(hub, "twin")
-        let rejected = node(hub, "rejected") { _ in [twin, twin] }
+        var rejectedCalls = 0
+        let rejected = node(hub, "rejected") { _ in
+            rejectedCalls += 1
+            return rejectedCalls == 1 ? [twin, twin] : [twin]
+        }
         guard case .failure(.invalidFactoryOutput) = rejected.tryChildren() else {
             return XCTFail("a duplicate child must be rejected")
         }
         XCTAssertFalse(rejected.isChildrenMaterialized)
+        XCTAssertEqual(rejectedCalls, 1)
+        guard case .success = rejected.tryChildren() else {
+            return XCTFail("a later read must accept the corrected children")
+        }
+        XCTAssertEqual(rejectedCalls, 2)
+        XCTAssertTrue(rejected.isChildrenMaterialized)
     }
 
     // ── HIER-051 ─────────────────────────────────────────────────────────

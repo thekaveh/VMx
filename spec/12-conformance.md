@@ -3568,6 +3568,8 @@ still the one named when the prompt opened.
 **Then** `Current` is `a`, from any current item
 **When** `MoveToLastVisible()` is called
 **Then** `Current` is `c`, from any current item
+**And** on a view whose comparer orders `Visible` differently from the source,
+first and last select the first and last items of `Visible`
 
 > Spec: `06-composite-vm.md` §9, ADR-0333.
 
@@ -7630,6 +7632,8 @@ that load's change
 **When** `Reset` is called
 **Then** the counter holds exactly one `State` change since the call
 **And** `State` is `Loading`
+**And** when the cleanup callback disposes the resource instead, the reset
+publishes no `State` change after the callback returns
 
 ### ARES-022 — An async resource reports the Component view-model type
 
