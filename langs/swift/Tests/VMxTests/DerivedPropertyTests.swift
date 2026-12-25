@@ -154,7 +154,11 @@ final class DerivedPropertyTests: XCTestCase {
         var observed: [Int] = []
         let cancel = dp.valueChanged.sink { observed.append($0) }
         s1.send(1)
-        XCTAssertThrowsError(try dp.value)
+        XCTAssertThrowsError(try dp.value) { error in
+            guard case .noValueYet? = error as? DerivedPropertyError else {
+                return XCTFail("unexpected error: \(error)")
+            }
+        }
         s2.send(2)
         XCTAssertEqual(try dp.value, 3)
         XCTAssertEqual(observed, [])

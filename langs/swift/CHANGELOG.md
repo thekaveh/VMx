@@ -146,6 +146,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
 
+- `DPROP-014` conformance test: a `DerivedProperty` read before every source has emitted raises the no-value error, and the first value is silent (ADR-0272, #1767).
+
 - `CMDD-020` conformance test: the composite runs its children in order; a Swift child cannot throw (ADR-0269).
 
 - `HIER-053` and `ARES-022` conformance tests: a `HierarchicalVM` node and an `AsyncResourceVM` report `ViewModelType.component` (ADR-0465, #1654). No source change: Swift already reported it.

@@ -148,7 +148,7 @@ describe("DPROP-014", () => {
     const observed: number[] = [];
     const sub = dp.valueChanged.subscribe((v) => observed.push(v));
     s1.next(1);
-    expect(() => dp.value).toThrow(Error);
+    expect(() => dp.value).toThrow(/no value yet/);
     s2.next(2);
     expect(dp.value).toBe(3);
     expect(observed).toEqual([]);
