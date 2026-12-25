@@ -165,7 +165,8 @@ jobs:
 
   free-threaded:
     # Advisory: not in required.needs, and continue-on-error keeps the workflow run green
-    # until the free-threaded races in #2850 are fixed. The job still shows its result.
+    # until the job joins required.needs (#2850). The job still shows its result.
+    # The evidence and interleaving steps run even when pytest fails.
     timeout-minutes: 30
     name: build & test (ubuntu-latest / py3.14t, advisory)
     runs-on: ubuntu-latest
@@ -200,9 +201,11 @@ jobs:
           -c 'import sys, sysconfig; f = sysconfig.get_config_var("Py_GIL_DISABLED"); g = sys._is_gil_enabled(); print("Py_GIL_DISABLED", f, "GIL enabled", g); raise SystemExit(0 if f == 1 and not g else 1)'
 
       - name: Pytest
+        id: pytest
         run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m pytest -v --junitxml=conformance-results.xml -o junit_family=xunit1
 
       - name: Check executed conformance evidence
+        if: ${{ !cancelled() && steps.pytest.outcome != 'skipped' }}
         # Every library ID needs a passing executed case in pytest's own report,
         # not just a marker in the sources (tools/check-conformance-coverage.py).
         shell: bash
@@ -222,6 +225,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Repeat controlled lifecycle interleaving
+        if: ${{ !cancelled() && steps.pytest.outcome != 'skipped' }}
         shell: bash
         run: |
           set -euo pipefail
