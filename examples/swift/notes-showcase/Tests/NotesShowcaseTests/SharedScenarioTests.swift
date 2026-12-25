@@ -16,6 +16,7 @@ import XCTest
 
 private let flavor = "swift"
 
+@MainActor
 private final class ScenarioAdapter {
     let workspace: WorkspaceVM
     private var events: [String] = []
@@ -33,7 +34,7 @@ private final class ScenarioAdapter {
             exportDelay: 0
         )
         let hub = MessageHub()
-        workspace = try WorkspaceVM.builder().repository(repo).messageHub(hub).build()
+        workspace = try WorkspaceVM.mainThreadBuilder().repository(repo).messageHub(hub).build()
         hub.messages
             .compactMap { $0 as? ThemeChangedMessage }
             .sink { [unowned self] message in
@@ -229,6 +230,7 @@ private func differences(_ expected: [String: Any], _ actual: [String: Any]) -> 
     }
 }
 
+@MainActor
 final class SharedScenarioTests: XCTestCase {
     func testSharedNotesScenarioMatchesTheSemanticExpectation() async throws {
         let scenario = try loadScenario("notes-showcase-scenario.json")

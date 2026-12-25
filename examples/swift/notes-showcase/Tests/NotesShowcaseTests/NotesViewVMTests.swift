@@ -35,17 +35,16 @@ private func buildVM(
     pageSize: Int = 5
 ) throws -> NotesViewVM {
     let hub = MessageHub()
-    let dispatcher = ImmediateDispatcher.shared
+    let dispatcher = MainThreadDispatcher()
     return try NotesViewVM.builder()
         .name("notes")
         .services(hub: hub, dispatcher: dispatcher)
         .repository(repo)
         .pageSize(pageSize)
         // Tests drive search through the immediate `vm.search()` path. Keep the
-        // debounced path idle for the test's lifetime: the search scheduler
-        // defaults to `DispatchQueue.main`, and Combine re-emits the initial
-        // term after the debounce, which would re-run the view on the main
-        // thread while the async test body mutates the VM off-main.
+        // debounced path idle for the test's lifetime: Combine re-emits the
+        // initial term after the debounce, which would re-run the view between
+        // two steps of a test.
         .searchDebounce(.seconds(3600))
         .build()
 }
@@ -174,6 +173,7 @@ let searchRuleCases: [(query: String, titles: [String])] = [
 
 // MARK: - NotesViewVMTests
 
+@MainActor
 final class NotesViewVMTests: XCTestCase {
 
     // MARK: - bindTo
@@ -607,7 +607,7 @@ final class NotesViewVMTests: XCTestCase {
     func testDirectDispose_releasesLiveNoteChildrenAndBindingState() async throws {
         let vm = try NotesViewVM.builder()
             .name("notes")
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
+            .services(hub: MessageHub(), dispatcher: MainThreadDispatcher())
             .repository(makeRepo(loadNotesDelay: 0))
             .build()
         try vm.construct()

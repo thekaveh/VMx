@@ -615,7 +615,8 @@ public final class WorkspaceVM: ComponentVMBase {
     /// Optional: `name(_:)` (default `"workspace"`), `dialogService(_:)`
     /// (default `NullDialogService.shared`), `notificationHub(_:)` (default
     /// a fresh `NotificationHub`), `messageHub(_:)` (default a fresh
-    /// `MessageHub`), `dispatcher(_:)` (default `ImmediateDispatcher.shared`),
+    /// `MessageHub`), `dispatcher(_:)` (default `ImmediateDispatcher.shared`; an
+    /// app passes one whose foreground is the UI thread),
     /// `notificationScheduler(_:)` (default `DispatchQueue.main`),
     /// `themeFactory(_:)` (default a fresh `ThemeVM`).
     public struct WorkspaceVMBuilder {
