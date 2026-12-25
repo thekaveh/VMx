@@ -24,6 +24,11 @@ export class RecordingMessageHub implements ITransactionalMessageHub {
     return this.#hub.messages;
   }
 
+  /** The wrapped hub's sender-keyed route (spec/03-messages.md §3.7). */
+  messagesFrom(sender: object): Observable<IMessage> {
+    return this.#hub.messagesFrom(sender);
+  }
+
   /** A copy of the messages delivered so far. */
   get records(): readonly IMessage[] {
     return [...this.#records];

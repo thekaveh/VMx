@@ -93,6 +93,31 @@ describe("RecordingMessageHub", () => {
 
     expect(thrown).toBe(failure);
   });
+
+  it("offers the sender-keyed route of the hub it wraps", () => {
+    const hub = new RecordingMessageHub();
+    const other = { name: "other" };
+    const routed: string[] = [];
+    const subscription = hub.messagesFrom(sender).subscribe((message) => {
+      routed.push((message as PropertyChangedMessage<object>).propertyName);
+    });
+
+    hub.send(changed("mine"));
+    hub.send(PropertyChangedMessage.create(other, "Other", "theirs"));
+
+    expect(routed).toEqual(["mine"]);
+    expect(hub.records).toHaveLength(2);
+    subscription.unsubscribe();
+    hub.dispose();
+  });
+
+  it("completes a route subscription made after disposal", () => {
+    const hub = new RecordingMessageHub();
+    hub.dispose();
+    let completed = 0;
+    hub.messagesFrom(sender).subscribe({ complete: () => completed++ });
+    expect(completed).toBe(1);
+  });
 });
 
 describe("ManualDispatcher", () => {
