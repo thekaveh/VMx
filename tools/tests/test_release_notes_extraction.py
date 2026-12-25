@@ -26,6 +26,11 @@ STEPS = {
         "react",
         "packages/react/CHANGELOG.md",
     ),
+    "vue": (
+        "Extract Vue adapter release notes and create GitHub Release",
+        "vue",
+        "packages/vue/CHANGELOG.md",
+    ),
     "rust": ("Extract Rust release notes", "rust", "langs/rust/CHANGELOG.md"),
     "swift": ("Extract Swift release notes", "swift", "langs/swift/CHANGELOG.md"),
 }
@@ -113,11 +118,15 @@ def test_each_job_rejects_a_version_that_only_shares_a_prefix(tmp_path: Path, fl
 
 def _manifest_versions() -> dict[str, str]:
     manifests = cvc.collect_manifests(ROOT)
-    react = json.loads((ROOT / "packages/react/package.json").read_text(encoding="utf-8"))
+    adapters = {
+        name: json.loads((ROOT / f"packages/{name}/package.json").read_text(encoding="utf-8"))
+        for name in ("react", "vue")
+    }
     return {
         "python": manifests["python"]["version"],
         "typescript": manifests["typescript"]["version"],
-        "react": react["version"],
+        "react": adapters["react"]["version"],
+        "vue": adapters["vue"]["version"],
         "rust": manifests["rust"]["version"],
         "swift": manifests["swift"]["version"],
     }

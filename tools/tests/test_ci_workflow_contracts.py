@@ -516,6 +516,7 @@ def test_registry_publish_jobs_alone_hold_id_token_and_an_environment() -> None:
         "python-publish",
         "typescript-publish",
         "react-publish",
+        "vue-publish",
         "rust-publish",
     }
     assert oidc == environments == publishers
@@ -523,6 +524,7 @@ def test_registry_publish_jobs_alone_hold_id_token_and_an_environment() -> None:
         ("python", "python-dist-${{ github.run_id }}"),
         ("typescript", "typescript-release-${{ github.run_id }}"),
         ("react", "react-release-${{ github.run_id }}"),
+        ("vue", "vue-release-${{ github.run_id }}"),
     ):
         build = jobs[f"{flavor}-build"]
         publish = jobs[f"{flavor}-publish"]
@@ -532,7 +534,7 @@ def test_registry_publish_jobs_alone_hold_id_token_and_an_environment() -> None:
         assert f"name: {artifact}" in publish
         assert f"needs: [{flavor}-build, release-metadata]" in publish
         assert "actions/checkout@" not in publish
-    for flavor in ("typescript", "react"):
+    for flavor in ("typescript", "react", "vue"):
         publish = jobs[f"{flavor}-publish"]
         assert publish.count('npm publish "$TARBALL" --access public') == 2
     assert "smoke-rust-consumer.py" in jobs["rust-test"]

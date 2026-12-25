@@ -366,6 +366,7 @@ package also has its own documents:
 | Swift         | [README](langs/swift/README.md)           | [CHANGELOG](langs/swift/CHANGELOG.md)           | [RELEASING](langs/swift/RELEASING.md)           |
 | Rust          | [README](langs/rust/README.md)            | [CHANGELOG](langs/rust/CHANGELOG.md)            | [RELEASING](langs/rust/RELEASING.md)            |
 | React adapter | [README](packages/react/README.md)        | [CHANGELOG](packages/react/CHANGELOG.md)        | [RELEASING](packages/react/RELEASING.md)        |
+| Vue adapter   | [README](packages/vue/README.md)          | [CHANGELOG](packages/vue/CHANGELOG.md)          | [RELEASING](packages/vue/RELEASING.md)          |
 
 [`SECURITY.md`](SECURITY.md) lists the supported versions and tells you how to
 report a vulnerability. [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) holds the
