@@ -27,6 +27,12 @@
 // work. The VM has no lock, so pass a serial scheduler on the thread that uses
 // the VM, such as `DispatchQueue.main` for a main-thread UI.
 //
+// Registered reactive state (phase 3b, behind the internal switch):
+// `isResolved` and `remaining` are native nodes, and `opacity` reads the node
+// of `remaining` (R15.1). A resolution commits both before the hub resolves,
+// and a decay tick commits `remaining` before its first emission (R15.2).
+// Inside an evaluation frame a resolution or a disposal traps (R5.7).
+//
 // `open` (not `final`): `ConfirmationVM` subclasses it and overrides
 // `armsExpiryTimer()` / `onExpire()` / `dispose()`.
 //
@@ -58,6 +64,8 @@ open class NotificationVM {
     private var timerCancellable: AnyCancellable?
     private var tickCancellable: AnyCancellable?
     private var pendingCancellable: AnyCancellable?
+    /// The native nodes (R15.1, ReactiveObjectNodes.swift).
+    var _reactiveNatives = ReactiveObjectNatives()
 
     // MARK: - Public surface
 
@@ -115,7 +123,9 @@ open class NotificationVM {
             .dropFirst()
             .filter { !$0.contains { $0 === target } }
             .prefix(1)
-            .sink { [weak self] _ in self?.notifyExternalResolve() }
+            .sink { [weak self] _ in
+                ReactiveLibrary.run(.publication) { self?.notifyExternalResolve() }
+            }
 
         if emitsDecayTicks { scheduleDecayTick() }
     }
@@ -151,7 +161,7 @@ open class NotificationVM {
     /// Remaining time in seconds, decaying toward 0 via the injected scheduler.
     /// Keeps its value from the first resolution or disposal (NOTIF-019).
     public var remaining: TimeInterval {
-        keptRemaining ?? computeRemaining()
+        _tracked("remaining", keptRemaining ?? computeRemaining())
     }
 
     /// Reads the remaining time from the scheduler clock. Returns 0 once the
@@ -173,7 +183,7 @@ open class NotificationVM {
 
     /// `true` once the notification has been resolved (manually, by the timer,
     /// or externally via the hub).
-    public var isResolved: Bool { resolved }
+    public var isResolved: Bool { _tracked("isResolved", resolved) }
 
     // ── Public methods ──────────────────────────────────────────────────────
 
@@ -182,17 +192,20 @@ open class NotificationVM {
     /// Every owned command reports `canExecute() == false` from the start of
     /// this call, also inside its disposal notifications (spec/16 §6.2).
     public func dispose() {
-        if disposed { return }
-        disposed = true
-        keepRemaining()
-        timerCancellable?.cancel()
-        timerCancellable = nil
-        tickCancellable?.cancel()
-        tickCancellable = nil
-        pendingCancellable?.cancel()
-        pendingCancellable = nil
-        dismissCommand.dispose()
-        propertyChangedSubject.send(completion: .finished)
+        ReactiveLibrary.trapping("dispose()", .publication) {
+            if disposed { return }
+            disposed = true
+            keepRemaining()
+            _releaseNativeNodes()
+            timerCancellable?.cancel()
+            timerCancellable = nil
+            tickCancellable?.cancel()
+            tickCancellable = nil
+            pendingCancellable?.cancel()
+            pendingCancellable = nil
+            dismissCommand.dispose()
+            propertyChangedSubject.send(completion: .finished)
+        }
     }
 
     // ── Open hooks (subclass override points) ────────────────────────────────
@@ -209,12 +222,18 @@ open class NotificationVM {
     // ── Resolution helpers (callable by subclasses) ──────────────────────────
 
     /// Resolves the hub with `.approve` and cancels the timer. Idempotent.
-    public func dismiss() { markResolved(reaction: .approve, notifyHub: true) }
+    public func dismiss() {
+        ReactiveLibrary.trapping("dismiss()", .publication) {
+            markResolved(reaction: .approve, notifyHub: true)
+        }
+    }
 
     /// Resolves the hub with `reaction` and cancels the timer. Idempotent.
     /// Used by `ConfirmationVM`'s approve/reject commands.
     public func resolveWith(_ reaction: NotificationReaction) {
-        markResolved(reaction: reaction, notifyHub: true)
+        ReactiveLibrary.trapping("resolveWith(_:)", .publication) {
+            markResolved(reaction: reaction, notifyHub: true)
+        }
     }
 
     // ── Private ──────────────────────────────────────────────────────────────
@@ -240,6 +259,7 @@ open class NotificationVM {
         if resolved || disposed { return }
         resolved = true
         keepRemaining()
+        _commitNative(["isResolved", "remaining"])
         timerCancellable?.cancel()
         timerCancellable = nil
         tickCancellable?.cancel()
@@ -259,8 +279,11 @@ open class NotificationVM {
     private func scheduleDecayTick() {
         tickCancellable = clock.schedule(tickInterval) { [weak self] in
             guard let self, !self.disposed, !self.resolved else { return }
-            self.raisePropertyChanged("remaining")
-            self.raisePropertyChanged("opacity")
+            ReactiveLibrary.run(.publication) {
+                self._commitNative(["remaining"])
+                self.raisePropertyChanged("remaining")
+                self.raisePropertyChanged("opacity")
+            }
             if self.remaining > 0 { self.scheduleDecayTick() }
         }
     }
@@ -275,6 +298,10 @@ open class NotificationVM {
         raisePropertyChanged("remaining")
         raisePropertyChanged("opacity")
     }
+}
+
+extension NotificationVM: ReactiveNamedNatives {
+    static var _reactiveNativeNames: [String: String] { ReactiveNatives.notification }
 }
 
 /// The VM behind `NotificationVM.withoutExpiry`: no expiry timer, and a

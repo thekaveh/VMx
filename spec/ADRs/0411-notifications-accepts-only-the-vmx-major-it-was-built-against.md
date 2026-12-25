@@ -1,6 +1,6 @@
 # ADR 0411 — VMx.Notifications accepts only the VMx major it was built against
 
-- **Status:** Accepted
+- **Status:** Accepted (§2 rule 2 amended by ADR-0486)
 - **Date:** 2026-12-18
 - **Spec version:** 3.30.0 (no normative change)
 - **Amends:** [ADR-0280](0280-notification-hub-delivery-wait-joins-the-wait-for-graph.md) §2 item 3.

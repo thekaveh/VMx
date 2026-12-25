@@ -3,7 +3,11 @@
 //! Spec: `spec/19-dialogs.md`.
 
 use super::{lock, Arc, AsyncValue, Mutex};
-use crate::reactive::mutation_or;
+use crate::reactive::{mutation_or, Natives, ReadSource};
+use crate::VmxResult;
+
+/// The native node of the dismissal (R15.1).
+const IS_DISMISSED: &str = "is_dismissed";
 
 #[derive(Clone)]
 /// A modal interaction with one first-wins result and a cancellation fallback.
@@ -13,6 +17,9 @@ pub struct ModalVm<T: Clone + Send + 'static> {
     // never sees a dismissed modal without its result.
     result: Arc<Mutex<Option<T>>>,
     completion: AsyncValue<T>,
+    /// The native node of `is_dismissed`, which `result` reads too, because
+    /// both change in the one dismissal (R15.1).
+    natives: Natives,
 }
 
 impl<T: Clone + Send + 'static> ModalVm<T> {
@@ -22,6 +29,7 @@ impl<T: Clone + Send + 'static> ModalVm<T> {
             cancellation_result,
             result: Arc::new(Mutex::new(None)),
             completion: AsyncValue::pending(),
+            natives: Natives::default(),
         }
     }
 
@@ -39,6 +47,7 @@ impl<T: Clone + Send + 'static> ModalVm<T> {
 
     /// Returns the first accepted dismissal result, when available.
     pub fn result(&self) -> Option<T> {
+        self.natives.track(IS_DISMISSED);
         lock(&self.result).clone()
     }
 
@@ -49,6 +58,7 @@ impl<T: Clone + Send + 'static> ModalVm<T> {
 
     /// Reports whether a result has been accepted.
     pub fn is_dismissed(&self) -> bool {
+        self.natives.track(IS_DISMISSED);
         lock(&self.result).is_some()
     }
 
@@ -70,7 +80,13 @@ impl<T: Clone + Send + 'static> ModalVm<T> {
             }
         };
         if accepted {
-            self.completion.resolve(result);
+            // R15.2: the node is committed before the completion resolves.
+            // Nothing changes after the dismissal, so the node is dropped too.
+            self.natives.publish(&[IS_DISMISSED], || {
+                self.natives.forget(&[IS_DISMISSED]);
+                self.natives.release();
+                self.completion.resolve(result);
+            });
         }
     }
 
@@ -84,5 +100,13 @@ impl<T: Clone + Send + 'static> ModalVm<T> {
     /// Returns a cloneable completion handle for the modal result.
     pub fn completion(&self) -> AsyncValue<T> {
         self.completion.clone()
+    }
+}
+
+impl<T: Clone + Send + 'static> ReadSource for ModalVm<T> {
+    fn track_read(&self, name: &str) -> VmxResult<()> {
+        // `result` reads the node of `is_dismissed`.
+        let name = if name == "result" { IS_DISMISSED } else { name };
+        self.natives.track_read("ModalVm", &[IS_DISMISSED], name)
     }
 }

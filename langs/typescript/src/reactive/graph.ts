@@ -746,9 +746,9 @@ export function change<R>(fn: () => R): R {
 
 /**
  * The kinds of library operation (R5.7, R15.2):
- * - `call`: an operation that commits no native node itself: a lifecycle call, a selection call, a filtered-view
- *   change. It only runs untracked. Each status transition inside a lifecycle call is its own publication, so a
- *   lifecycle call is one write per transition.
+ * - `call`: an operation that commits no native node itself: a lifecycle call, a selection call. It only
+ *   runs untracked. Each status transition inside a lifecycle call is its own publication, so a lifecycle call is one
+ *   write per transition.
  * - `mutation`: also one write of the native nodes that it commits, settled when the outermost operation returns.
  * - `batched`: a mutation inside an open container batch. Its commits keep reads fresh and settle when the batch
  *   closes, after its `reset`, or with a write that settles before.

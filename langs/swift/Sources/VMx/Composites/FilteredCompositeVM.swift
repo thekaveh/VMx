@@ -1,6 +1,14 @@
 //
 // FilteredCompositeVM.swift — visible projection over a CompositeVM source.
 //
+// Registered reactive state (phase 3b, behind the internal switch): `visible`
+// and `current` are native nodes, and `visibleCount` reads the node of
+// `visible` (R15.1). Each recompute and each cursor change is one library
+// publication that commits them where it stores the new values, before
+// `collectionChanged` and `changed` deliver (R15.2). Inside an evaluation
+// frame each mutation traps (R5.7). The cursor moves change `current` only
+// through `setCurrentResult(_:)`.
+//
 import Combine
 
 public enum FilteredCursorPolicy {
@@ -23,11 +31,16 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
     private let changedSubject = PassthroughSubject<Void, Never>()
     private let collectionChangedSubject = PassthroughSubject<CollectionChangedEvent, Never>()
     private var currentStorage: Child?
+    /// The native nodes (R15.1, ReactiveObjectNodes.swift).
+    var _reactiveNatives = ReactiveObjectNatives()
 
-    public var visible: [Child] { visibleStorage }
-    public var visibleCount: Int { visibleStorage.count }
+    /// A native node: a read inside a frame is tracked (R15.1).
+    public var visible: [Child] { _tracked("visible", visibleStorage) }
+    /// Reads the native node of `visible` (R15.1).
+    public var visibleCount: Int { _tracked("visible", visibleStorage.count) }
+    /// A native node: a read inside a frame is tracked (R15.1).
     public var current: Child? {
-        get { currentStorage }
+        get { _tracked("current", currentStorage) }
         set { setCurrent(newValue) }
     }
 
@@ -92,10 +105,12 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
     }
 
     public func setPredicate(_ predicate: @escaping (Child) -> Bool) {
-        // A disposed projection stays frozen (disposal contract, DISP-006).
-        guard !disposed else { return }
-        self.predicate = predicate
-        recompute()
+        ReactiveLibrary.trapping("setPredicate(_:)", .publication) {
+            // A disposed projection stays frozen (disposal contract, DISP-006).
+            guard !disposed else { return }
+            self.predicate = predicate
+            recompute()
+        }
     }
 
     /// Runs the current predicate again over the current source children and
@@ -104,16 +119,18 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
     /// search term. It publishes one reset and one `changed`. A disposed
     /// projection changes nothing (spec/06 §9, ADR-0307).
     public func refresh() {
-        recompute()
+        ReactiveLibrary.trapping("refresh()", .publication) { recompute() }
     }
 
     /// Sets the comparer that orders the visible items, or clears it with `nil`.
     /// Either change recomputes the projection once (spec/06 §9, ADR-0306).
     public func setOrder(_ areInIncreasingOrder: ((Child, Child) -> Bool)?) {
-        // A disposed projection stays frozen (disposal contract, DISP-006).
-        guard !disposed else { return }
-        order = areInIncreasingOrder
-        recompute()
+        ReactiveLibrary.trapping("setOrder(_:)", .publication) {
+            // A disposed projection stays frozen (disposal contract, DISP-006).
+            guard !disposed else { return }
+            order = areInIncreasingOrder
+            recompute()
+        }
     }
 
     /// Moves the cursor to `item`, which must be `nil` or a visible item.
@@ -133,6 +150,10 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
     /// stays frozen and ignores the call.
     @discardableResult
     public func setCurrentResult(_ item: Child?) -> Result<Void, CompositeMembershipError> {
+        ReactiveLibrary.trapping("setCurrentResult(_:)", .publication) { storeCurrent(item) }
+    }
+
+    private func storeCurrent(_ item: Child?) -> Result<Void, CompositeMembershipError> {
         guard !disposed else { return .success(()) }
         if let item, !visibleStorage.contains(where: { $0 === item }) {
             return .failure(
@@ -142,6 +163,7 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
         }
         if currentStorage === item { return .success(()) }
         currentStorage = item
+        _commitNative(["current"])
         changedSubject.send(())
         return .success(())
     }
@@ -222,23 +244,38 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
             .map(\.element)
     }
 
+    /// One library publication, also for a change of the source and for the
+    /// first recompute (R5.7, R15.2).
     func recompute() {
+        ReactiveLibrary.run(.publication) { publishProjection() }
+    }
+
+    private func publishProjection() {
         guard !disposed else { return }
         visibleStorage = orderedVisible()
+        let previous = currentStorage
         if let currentStorage, !visibleStorage.contains(where: { $0 === currentStorage }) {
             self.currentStorage = cursorPolicy == .snapToFirst ? visibleStorage.first : nil
         } else if currentStorage == nil && cursorPolicy == .snapToFirst {
             currentStorage = visibleStorage.first
         }
+        _commitNative(currentStorage === previous ? ["visible"] : ["visible", "current"])
         collectionChangedSubject.send(CollectionChangedEvent.reset())
         changedSubject.send(())
     }
 
     public func dispose() {
-        guard !disposed else { return }
-        disposed = true
-        cancellables.removeAll()
-        changedSubject.send(completion: .finished)
-        collectionChangedSubject.send(completion: .finished)
+        ReactiveLibrary.trapping("dispose()", .mutation) {
+            guard !disposed else { return }
+            disposed = true
+            cancellables.removeAll()
+            changedSubject.send(completion: .finished)
+            collectionChangedSubject.send(completion: .finished)
+            _releaseNativeNodes()
+        }
     }
+}
+
+extension FilteredCompositeVM: ReactiveNamedNatives {
+    static var _reactiveNativeNames: [String: String] { ReactiveNatives.filteredView }
 }

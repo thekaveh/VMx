@@ -10,9 +10,8 @@ use crate::{
     Subscription, ValueStream, VmxError, VmxResult, Weak,
 };
 
-/// The native node of [`TreeSelection`]: `current` announces its changes on
-/// `current_changed`, a library channel, so R15.1 makes it a native node
-/// (outside the R15.1 table; #2168 adds it to chapter 24).
+/// The native node of [`TreeSelection`] (R15.1): `current` announces its
+/// changes on `current_changed`.
 const CURRENT: &str = "current";
 
 /// Hub subscriptions keyed by [`MessageHub::identity`].
@@ -374,6 +373,12 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Tre
                 std::mem::take(&mut state.subscriptions),
             )
         };
+        if current.is_some() {
+            // R15.1: the disposal changed `current`. A commit that settles
+            // later still reaches its readers.
+            shared.natives.commit(&[CURRENT]);
+            shared.natives.forget(&[CURRENT]);
+        }
         shared.natives.release();
         let mut first_failure = None;
         for subscription in subscriptions.into_values() {

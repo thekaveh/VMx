@@ -410,6 +410,26 @@ final class ReactiveReadTests: ReactiveNativeTestCase {
             try node(of: dictionary, "keys1"), try node(of: dictionary.keys1, "count"))
         XCTAssertNil(decide(dictionary, "entries"))
 
+        // The filtered view, the tree selection, the modal and the
+        // notification view-model.
+        let view = FilteredCompositeVM(list)
+        XCTAssertIdentical(try node(of: view, "visibleCount"), try node(of: view, "visible"))
+        XCTAssertEqual(try node(of: view, "current").kind, .native)
+        XCTAssertNil(decide(view, "wrap"))
+        final class Branch: HierarchicalVM<String, Branch> {}
+        let branch = keep(
+            Branch(
+                model: "branch", childrenFactory: { _ in [] }, hub: hub, dispatcher: immediate,
+                name: "branch"))
+        XCTAssertEqual(try node(of: TreeSelection(root: branch), "current").kind, .native)
+        let modal = BasicModalVM(cancellationResult: 0)
+        XCTAssertIdentical(try node(of: modal, "result"), try node(of: modal, "isDismissed"))
+        let toast = NotificationVM(
+            notification: VMx.Notification(type: .notification, message: "toast"),
+            hub: NotificationHub(), scheduler: VirtualTimeScheduler())
+        XCTAssertEqual(try node(of: toast, "isResolved").kind, .native)
+        XCTAssertIdentical(try node(of: toast, "opacity"), try node(of: toast, "remaining"))
+
         // A registered computed: its node once activated; before, a plain call.
         let labelled = keep(Labelled(name: "labelled", hub: hub, dispatcher: immediate))
         _ = labelled.label

@@ -47,22 +47,37 @@ public final class BasicModalVM<Result: Sendable>: ModalVM, DismissalNotifyingMo
     // Replays the stored result to late subscribers. Never completed: the
     // per-subscriber `prefix(1)` completes each subscription instead.
     private let dismissedSubject = CurrentValueSubject<Result?, Never>(nil)
+    /// The native node of `isDismissed`, which `result` reads too, because
+    /// both change in the one dismissal (R15.1, ReactiveObjectNodes.swift).
+    var _reactiveNatives = ReactiveObjectNatives()
 
     public var dismissed: AnyPublisher<Result, Never> {
         dismissedSubject.compactMap { $0 }.prefix(1).eraseToAnyPublisher()
     }
 
-    public var result: Result? { latch.resolvedValue }
+    /// Reads the native node of `isDismissed` (R15.1).
+    public var result: Result? { _tracked("isDismissed", latch.resolvedValue) }
 
-    public var isDismissed: Bool { latch.resolvedValue != nil }
+    /// A native node: a read inside a frame is tracked (R15.1).
+    public var isDismissed: Bool { _tracked("isDismissed", latch.resolvedValue != nil) }
 
     public init(cancellationResult: Result) {
         self.cancellationResult = cancellationResult
     }
 
     public func dismiss(_ result: Result) {
-        // The signal fires after the state is set and before the waiters resume.
-        latch.resolve(result, beforeResume: { dismissedSubject.send(result) })
+        ReactiveLibrary.trapping("dismiss(_:)", .publication) {
+            // The signal fires after the state is set and before the waiters
+            // resume. The node is committed before it (R15.2) and then
+            // dropped, because nothing changes after the dismissal.
+            _ = latch.resolve(
+                result,
+                beforeResume: {
+                    _commitNative(["isDismissed"])
+                    _releaseNativeNodes()
+                    dismissedSubject.send(result)
+                })
+        }
     }
 
     public func dispose() {
@@ -72,4 +87,8 @@ public final class BasicModalVM<Result: Sendable>: ModalVM, DismissalNotifyingMo
     public func waitResult() async -> Result {
         await latch.wait()
     }
+}
+
+extension BasicModalVM: ReactiveNamedNatives {
+    static var _reactiveNativeNames: [String: String] { ReactiveNatives.modal }
 }

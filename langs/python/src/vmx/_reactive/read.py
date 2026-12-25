@@ -44,6 +44,7 @@ def _native_rows() -> Mapping[type, Mapping[str, tuple[str, ...]]]:
     from vmx.components.readonly_component_vm import ReadonlyComponentVMOf
     from vmx.composites.composite_vm import _CompositeVMBase
     from vmx.composites.filtered_composite_vm import FilteredCompositeVM
+    from vmx.dialogs.modal_vm import ModalVM
     from vmx.forms.form_vm import FormVM
     from vmx.hierarchical.hierarchical_vm import HierarchicalVM
     from vmx.hierarchical.tree_selection import TreeSelection
@@ -94,14 +95,15 @@ def _native_rows() -> Mapping[type, Mapping[str, tuple[str, ...]]]:
         SelectionSet: {**own("items"), "count": ("items",)},
         ChangeSet: {**own("count"), "is_empty": ("count",)},
         AsyncRelayCommand: own("is_executing"),
-        # Outside the R15.1 table, as SelectionSet and ChangeSet (#2168 adds the rows).
-        ChoiceState: own("current", "options"),
         FilteredCompositeVM: {**own("visible", "current"), "visible_count": ("visible",)},
         TreeSelection: own("current"),
         NotificationVM: {
             **own("remaining_time", "is_resolved"),
             "opacity": ("remaining_time",),
         },
+        ModalVM: {**own("is_dismissed"), "result": ("is_dismissed",)},
+        # Outside the R15.1 table, as SelectionSet and ChangeSet (#2168 adds the rows).
+        ChoiceState: own("current", "options"),
     }
 
 

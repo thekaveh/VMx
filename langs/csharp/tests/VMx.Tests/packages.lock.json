@@ -181,6 +181,12 @@
           "VMx": "[3.30.0, )"
         }
       },
+      "vmx.notifications": {
+        "type": "Project",
+        "dependencies": {
+          "VMx": "[3.30.0, )"
+        }
+      },
       "Microsoft.Extensions.DependencyInjection.Abstractions": {
         "type": "CentralTransitive",
         "requested": "[10.0.16, )",
@@ -372,6 +378,12 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.16, )",
+          "VMx": "[3.30.0, )"
+        }
+      },
+      "vmx.notifications": {
+        "type": "Project",
+        "dependencies": {
           "VMx": "[3.30.0, )"
         }
       },
@@ -572,6 +584,12 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.16, )",
+          "VMx": "[3.30.0, )"
+        }
+      },
+      "vmx.notifications": {
+        "type": "Project",
+        "dependencies": {
           "VMx": "[3.30.0, )"
         }
       },

@@ -11,16 +11,16 @@ use std::time::Duration;
 
 use super::native::{count, on_hub, Watch};
 use super::producer::{messages, on_a, producer};
-use super::support::{serial, Log, Names};
+use super::support::{serial, Log, Names, TestVm};
 use crate::reactive::{activate, Computed, Node, NodeValue, VmClass};
 use crate::{
     AggregateVm1, AsyncRelayCommand, AsyncResourceVm, ChangeSet, ChoiceState, ComponentVm,
     CompositeVm, DerivedProperty, DiscriminatorVm, ExpandableState, FilteredCompositeVm,
     FilteredCursorPolicy, FormVm, ForwardingComponentVm, GroupVm, HierarchicalVm,
-    KeyedServicedObservableCollection, Message, MessageHub, NullDispatcher, ObservableDictionary,
-    ObservableList, ObservableMultiDictionary, PagedComposition, ReadOnlyObservableList,
-    SearchableState, SelectionSet, ServicedObservableCollection, TokenPagedComposition,
-    TreeSelection, ValueStream, VmNode, VmxError, VmxResult,
+    KeyedServicedObservableCollection, Message, MessageHub, ModalVm, NullDispatcher,
+    ObservableDictionary, ObservableList, ObservableMultiDictionary, PagedComposition,
+    ReadOnlyObservableList, SearchableState, SelectionSet, ServicedObservableCollection,
+    TokenPagedComposition, TreeSelection, ValueStream, VmNode, VmxError, VmxResult,
 };
 
 /// The computed of `watch` ran once and was announced once since the last
@@ -599,7 +599,7 @@ fn a_change_set_mark_or_take_re_evaluates_a_computed_over_its_count() {
 #[test]
 fn a_tree_selection_change_re_evaluates_a_computed_over_current() {
     // R15.1 decides: `TreeSelection::current` announces on `current_changed`,
-    // so it is a native node (outside the R15.1 table, listed for #2168).
+    // so it is a native node.
     let _serial = serial();
     let hub = MessageHub::new();
     let root = HierarchicalVm::new("root", 0);
@@ -618,6 +618,88 @@ fn a_tree_selection_change_re_evaluates_a_computed_over_current() {
     root.remove_child(&child).unwrap();
     assert_once(&watch, &names, "a removal clears");
     assert_eq!(watch.c.get(), None);
+}
+
+#[test]
+fn a_disposed_tree_selection_commits_the_node_it_cleared() {
+    // R15.1, R15.2: `dispose` sets `current` to `None` without a
+    // `current_changed` message, so it commits the node before it drops it.
+    let _serial = serial();
+    let hub = MessageHub::new();
+    let root = HierarchicalVm::new("root", 0);
+    let selection = TreeSelection::new(&root);
+    selection.select(&root).unwrap();
+    let watch = Watch::new(
+        &hub,
+        with!(selection => move || selection.current().map(|node| node.name())),
+    );
+    let names = Names::of(&hub);
+    selection.dispose();
+    assert_once(&watch, &names, "dispose");
+    assert_eq!(watch.c.get(), None);
+}
+
+#[test]
+fn a_dismissal_re_evaluates_a_computed_over_is_dismissed_and_one_over_result() {
+    // R15.1, R15.2: `is_dismissed` is a native node, and `result` reads it
+    // too. The one dismissal commits it before the completion resolves, so a
+    // continuation reads a computed over it fresh. The node is then dropped.
+    let _serial = serial();
+    for (dismiss, result) in [
+        (
+            (|modal: &ModalVm<i32>| modal.dismiss(1)) as fn(&ModalVm<i32>),
+            1,
+        ),
+        (ModalVm::dispose, 0),
+    ] {
+        let modal = ModalVm::new(0);
+        let hubs = [MessageHub::new(), MessageHub::new()];
+        let dismissed = Watch::new(&hubs[0], with!(modal => move || modal.is_dismissed()));
+        let shown = Watch::new(&hubs[1], with!(modal => move || modal.result()));
+        let names = [Names::of(&hubs[0]), Names::of(&hubs[1])];
+        let node = read_node(&dismissed, "is_dismissed");
+        let seen = Log::<(bool, Option<i32>)>::default();
+        let computeds = (dismissed.c.clone(), shown.c.clone());
+        let _mapped = modal
+            .completion()
+            .map(with!(seen => move |_| seen.push((computeds.0.get(), computeds.1.get()))));
+        dismiss(&modal);
+        assert_eq!(seen.take(), [(true, Some(result))]);
+        assert_once(&dismissed, &names[0], "is_dismissed");
+        assert_once(&shown, &names[1], "result");
+        assert_eq!((dismissed.c.get(), shown.c.get()), (true, Some(result)));
+        assert!(node.upgrade().is_none(), "the dismissal dropped the node");
+        modal.dismiss(2);
+        assert_eq!(shown.runs(), 0, "a second dismissal changes nothing");
+        let later = Watch::new(&hubs[0], with!(modal => move || modal.is_dismissed()));
+        let data = crate::lock(&later.c.0.node.data);
+        assert!(
+            data.sources.iter().all(|node| node.name != "is_dismissed"),
+            "a read after the dismissal records nothing"
+        );
+    }
+}
+
+#[test]
+fn an_effect_over_a_node_that_a_disposal_changed_runs_again() {
+    // R6.6 (c), R15.1: the settle finds a reaction by the edges of the
+    // changed node, so the disposal keeps them.
+    let _serial = serial();
+    let vm = TestVm::new("reader");
+    let modal = ModalVm::new(0);
+    let root = HierarchicalVm::new("root", 0);
+    let selection = TreeSelection::new(&root);
+    selection.select(&root).unwrap();
+    let seen = Log::<(bool, bool)>::default();
+    let effect = vm.effect(with!(modal, selection, seen => move || {
+        seen.push((modal.is_dismissed(), selection.current().is_some()));
+    }));
+    effect.start().unwrap();
+    assert_eq!(seen.take(), [(false, true)]);
+    modal.dismiss(1);
+    assert_eq!(seen.take(), [(true, true)]);
+    selection.dispose();
+    assert_eq!(seen.take(), [(true, false)]);
 }
 
 /// The node `name` that the computed of `watch` read, held weakly.
@@ -784,7 +866,7 @@ fn a_library_publication_holds_the_drain_until_its_sends_return() {
     assert_eq!(log.take(), ["value_changed", "w.s"]);
 }
 
-// ── Native nodes outside the R15.1 table (R15.1 decides; #2168) ────────────
+// ── The filtered view and a form approval (R15.1, R15.2) ───────────────────
 
 /// A view-model `w` on `hub` with the computed `c` over `evaluate`, not yet
 /// activated, so a library subscriber can subscribe before it.

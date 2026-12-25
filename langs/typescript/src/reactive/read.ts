@@ -29,10 +29,13 @@ import { ComponentVMBase } from "../components/componentVMBase.js";
 import { ComponentVMOf } from "../components/componentVMOf.js";
 import { ReadonlyComponentVMOf } from "../components/readonlyComponentVMOf.js";
 import { CompositeVMBase } from "../composites/compositeVMBase.js";
+import { FilteredCompositeVM } from "../composites/filteredCompositeVM.js";
+import { ModalVM } from "../dialogs/modalVM.js";
 import { FormVM } from "../forms/formVM.js";
 import type { ForwardingWrapper } from "../forwarding/forwardingParents.js";
 import { GroupVM } from "../groups/groupVM.js";
 import { HierarchicalVM } from "../hierarchical/hierarchicalVM.js";
+import { TreeSelection } from "../hierarchical/treeSelection.js";
 import { NotificationVM } from "../notifications/notificationVM.js";
 import { DerivedProperty } from "../properties/derivedProperty.js";
 import { AsyncResourceVM } from "../state/asyncResourceVM.js";
@@ -80,6 +83,9 @@ const NATIVE_NAMES: readonly Row[] = [
   row(ChangeSet, "count", "isEmpty"),
   row(AsyncRelayCommand, "isExecuting"),
   row(NotificationVM, "isResolved", "remainingMs", "opacity"),
+  row(FilteredCompositeVM, "visible", "visibleCount", "current"),
+  row(TreeSelection, "current"),
+  row(ModalVM, "isDismissed", "result"),
 ];
 
 /** True when `name` is a native property of the library class of `source` (R15.1). */

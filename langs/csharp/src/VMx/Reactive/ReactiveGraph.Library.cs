@@ -8,10 +8,10 @@ namespace VMx.Reactive;
 internal enum LibraryOperationKind
 {
     /// <summary>
-    /// An operation that commits no native node itself: a lifecycle call, a
-    /// selection call or a filtered-view change. It only runs untracked. Each
-    /// status transition inside a lifecycle call is its own publication, so a
-    /// lifecycle call is one write per transition.
+    /// An operation that commits no native node itself: a lifecycle call or a
+    /// selection call. It only runs untracked. Each status transition inside a
+    /// lifecycle call is its own publication, so a lifecycle call is one write
+    /// per transition.
     /// </summary>
     Call,
 

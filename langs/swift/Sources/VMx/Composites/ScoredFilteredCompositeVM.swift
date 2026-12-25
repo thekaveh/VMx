@@ -42,6 +42,6 @@ public final class ScoredFilteredCompositeVM<Child: ComponentVMBase>: FilteredCo
     }
 
     public func refreshScores() {
-        recompute()
+        ReactiveLibrary.trapping("refreshScores()", .publication) { recompute() }
     }
 }

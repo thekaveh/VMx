@@ -59,6 +59,7 @@ from vmx.components.component_vm import ComponentVM
 from vmx.composites.composite_vm import CompositeVM
 from vmx.composites.filtered_composite_vm import FilteredCompositeVM
 from vmx.composites.scored_filtered_composite_vm import ScoredFilteredCompositeVM
+from vmx.dialogs.modal_vm import ModalVM
 from vmx.forms.form_vm import FormVM
 from vmx.messages.collection_changed import CollectionChangedMessage
 from vmx.messages.property_changed import PropertyChangedMessage
@@ -1255,7 +1256,7 @@ def _view_steps(
 
 
 def test_filtered_composite_vm_tracks() -> None:
-    """R15.1: visible, visible_count, iteration and current, outside the table (#2168)."""
+    """R15.1: visible, visible_count, iteration and current."""
     source, rows = make_rows("a", "b", "c")
     view = FilteredCompositeVM(source)
     tracks(lambda: view_state(view), *_view_steps(source, rows, view))
@@ -1323,7 +1324,7 @@ def test_scored_filtered_composite_vm_commits_first() -> None:
 
 
 def test_tree_selection_tracks() -> None:
-    """R15.1: current, also when a node leaves the tree, outside the table (#2168)."""
+    """R15.1: current, also when a node leaves the tree."""
     root, child, selection = make_tree()
     tracks(
         lambda: selection.current,
@@ -1367,11 +1368,44 @@ def test_tree_selection_commits_first() -> None:
     )
 
 
+# ── ModalVM ──────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("result", ["ok", "cancelled"])
+def test_modal_vm_tracks_and_commits_first(result: str) -> None:
+    """R15.1, R15.2: is_dismissed and result, by dismiss() and by dispose()."""
+    for commits in (False, True):
+        modal: ModalVM[str] = ModalVM("cancelled")
+        dismiss = partial(modal.dismiss, "ok") if result == "ok" else modal.dispose
+        read = partial(lambda modal: (modal.is_dismissed, modal.result), modal)
+        if commits:
+            commits_first(read, [modal.dismissed], dismiss)
+        else:
+            tracks(read, dismiss)
+        assert read() == (True, result)
+
+
+def test_modal_vm_a_second_dismissal_changes_nothing() -> None:
+    """R15.1: the dismissal drops the node, so a later read records nothing."""
+    modal: ModalVM[str] = ModalVM("cancelled")
+    hub = MessageHub()
+    reader = probe(hub, lambda: modal.result)
+    log = messages(hub, "probe")
+    modal.dismiss("ok")
+    modal.dismiss("late")
+    modal.dispose()
+    assert log == ["probe.value"]
+    assert reader.value == "ok"
+    frame = RecordingFrame()
+    run_frame(frame, lambda: modal.is_dismissed, evaluation=True)
+    assert frame.sources == []
+
+
 # ── NotificationVM and ConfirmationVM ────────────────────────────────────────
 
 
 def test_notification_vm_tracks() -> None:
-    """R15.1: remaining_time and opacity at each announced tick, and is_resolved (#2168)."""
+    """R15.1: remaining_time and opacity at each announced tick, and is_resolved."""
     hub, scheduler, notification = make_notification()
     vm = NotificationVM(
         notification, hub, scheduler, timedelta(seconds=10), tick_interval=timedelta(seconds=2)
