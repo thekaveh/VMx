@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- Conformance test `COL-102` for a failed token-pager load or refresh that a later run superseded (ADR-0476, #3152). No source change: Python already sent the failure to the command of the superseded run.
+
 - Conformance test `HUB-018` for a hub that a subscriber disposes during a delivery (ADR-0473, #3153). No source change: Python already delivered the current message first.
 
 - `children_of(node)` (in `vmx.tree` and `vmx`) yields the children that `walk`, `find` and `walk_expanded` visit below one node, in walk order. The walks read children only through it, so a custom tree view or parent map needs no copy of the child rule (spec/13 §2.1, ADR-0464, #1653, `UTIL-007`).

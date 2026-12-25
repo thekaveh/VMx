@@ -1432,3 +1432,5 @@ v3.30.0 also makes the TypeScript hub deliver the current message to every subsc
 v3.30.0 also makes `ExpandableState` deliver a change that a subscriber makes after the value in progress has reached every subscriber, as `ChoiceState` does (chapter 05 §8, ADR-0474, #3150, `EXP-011`).
 
 v3.30.0 also records that the Python `ManualDispatcher` of `vmx.testing` reports `queued_count`, `foreground_queued_count` and `background_queued_count`, as the other manual dispatchers do (ADR-0475, #2996). No conformance ID is added.
+
+v3.30.0 also states that the failed fetch of a token-pager run that a later load or refresh superseded takes the failure route of its own command (chapter 21 §6.2, ADR-0476, #3152, `COL-102`). No library changes.
