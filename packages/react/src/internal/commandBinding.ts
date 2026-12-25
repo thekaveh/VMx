@@ -15,14 +15,23 @@ function errorChannelOf(command: object): ErrorChannel | null {
 }
 
 /**
- * Re-read `read` on every `canExecuteChanged` notification. Shared by
- * `useCommand` and `useParameterizedCommand`, so every snapshot observes a
- * command the same way.
+ * The two values that a command hook renders, as one string: "1" or "0" for
+ * `canExecute`, then NUL and the reason when there is one. React compares a
+ * string by value, so the snapshot needs no cache.
  */
-export function useCommandSnapshot<S>(
+export function commandSnapshot(canExecute: boolean, reason: string | null | undefined): string {
+  return `${canExecute ? "1" : "0"}${reason == null ? "" : `\u0000${reason}`}`;
+}
+
+/**
+ * Re-read `read`, which returns a `commandSnapshot`, on every
+ * `canExecuteChanged` notification, through one subscription. Shared by
+ * `useCommand` and `useParameterizedCommand`.
+ */
+export function useCommandState(
   command: Pick<ICommand, "canExecuteChanged">,
-  read: () => S,
-): S {
+  read: () => string,
+): { readonly canExecute: boolean; readonly blockedReason: string | null } {
   const subscribe = useCallback(
     (notify: () => void): (() => void) => {
       // Disposal must re-render the binding, so a disposed command renders
@@ -38,15 +47,11 @@ export function useCommandSnapshot<S>(
     },
     [command],
   );
-  return useSyncExternalStore(subscribe, read, read);
-}
-
-/** Re-read `readCanExecute` on every `canExecuteChanged` notification. */
-export function useCanExecuteChanged(
-  command: Pick<ICommand, "canExecuteChanged">,
-  readCanExecute: () => boolean,
-): boolean {
-  return useCommandSnapshot(command, readCanExecute);
+  const snapshot = useSyncExternalStore(subscribe, read, read);
+  return {
+    canExecute: snapshot.startsWith("1"),
+    blockedReason: snapshot.length > 1 ? snapshot.slice(2) : null,
+  };
 }
 
 /**

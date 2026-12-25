@@ -166,7 +166,7 @@ release is 3.23.0.
 
 | Adapter | VMx TypeScript | React | RxJS | Registry status |
 | --- | --- | --- | --- | --- |
-| 0.1.3 | ^3.31.0 | ^18.3.1 or ^19.0.0 | ^7.8.0 | source version, not yet published |
+| 0.2.0 | ^3.31.0 | ^18.3.1 or ^19.0.0 | ^7.8.0 | source version, not yet published |
 | 0.1.2 | ^3.24.1 | ^18.3.1 or ^19.0.0 | ^7.8.0 | tagged (`react-v0.1.2`), not published on npm |
 | 0.1.1 | ^3.24.1 | ^18.3.1 or ^19.0.0 | ^7.8.0 | published on npm (`react-v0.1.1`, 2026-10-16) |
 

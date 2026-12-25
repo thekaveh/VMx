@@ -1424,3 +1424,5 @@ In Python, a lifecycle call from another thread waits while the last transition 
 In Rust, a tree attach refuses a node that a container holds, and the node keeps its container (chapter 18 §10, ADR-0470, #2981).
 
 In Python, `ModalVM`, `FilteredCompositeVM`, `ScoredFilteredCompositeVM` and `DiscriminatorVM` support the `with` statement too (ADR-0471, #3001).
+
+In `@thekaveh/vmx-react`, `useVmCollection` accepts `null` too (ADR-0472, #2999).
