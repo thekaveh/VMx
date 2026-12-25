@@ -21,6 +21,9 @@
 1. Effects run outside the reducer and return results as actions. Each result carries the id of its request, so a stale result changes nothing; a result after disposal is dropped.
 1. The checked TypeScript recipe in `state-reactive-helpers.md` §6.5.5.4 shows rules 2 to 5; every flavor applies them to its `ComponentVMOf`.
 
+> **Note (corrections since this ADR).** Rule 6 names §6.5.5.4. The reducer recipe is
+> §6.5.5.5 of `state-reactive-helpers.md`, as §3 says.
+
 ## 3. Consequences
 
 - No library, spec chapter, conformance or API baseline change.

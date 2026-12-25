@@ -29,6 +29,10 @@ Data sources, rule 2:
 | Pending work         | Owner-supplied    | `AsyncResourceVM.state` and `AsyncRelayCommand.isExecuting` (`asyncRelayCommand.ts:68`)                     |
 | Active subscriptions | Unavailable       | No flavor counts them: the reactive library owns each subscription                                          |
 
+> **Note (corrections since this ADR).** `componentVMBase.ts:1286` was the line of the status
+> message when this ADR merged. The message is sent in `_setStatus` of
+> `langs/typescript/src/components/componentVMBase.ts`.
+
 ## 3. Consequences
 
 - No library, spec chapter, conformance or API baseline change.

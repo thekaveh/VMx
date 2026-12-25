@@ -12,6 +12,10 @@
 - The RTS games record player orders and replay the simulation, never UI commands; the study's crate replays below the view-models (comment of 2026-12-03). The game guide #2511 already plans "Commands Push Orders". A command journal in VMx would duplicate the host's order queue.
 - No consumer asked for a replay testkit.
 
+> **Note (corrections since this ADR).** The cited lines of `typescript.md` were stale at
+> merge. The sentence that puts replay and time travel out of scope is in §7.4.8 "DevTools
+> Observability" of `docs/content/flavors/typescript.md`.
+
 ## 2. Decision
 
 1. VMx ships no replay facility, recording format, replay transport or command journal. The DevTools bridge stays observation-only (`langs/typescript/src/devtools/redux.ts:66-67`).

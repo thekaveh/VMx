@@ -13,6 +13,11 @@
 - Hub messages do not mark the start and end of work, so DevTools cannot derive durations (`langs/typescript/src/devtools/types.ts:13`, `:19`: `sequence`, `timestamp`).
 - Real tracers (OpenTelemetry and others) keep their own context and exporters; a VMx schema would sit between the app and its tracer.
 
+> **Note (corrections since this ADR).** The `loader` option is the `loader` member of
+> `AsyncResourceVMOptions` in `asyncResourceVM.ts`; line 40 was stale at merge. The native
+> cancellation signals and the timeout rule are in spec chapter 23 §7; lines 179 to 201 did
+> not include the timeout rule.
+
 ## 2. Decision
 
 1. VMx adds no telemetry schema, operation events, tracing hooks or exporter in any flavor, and no VMx package depends on a tracing library. DevTools events stay as shipped.

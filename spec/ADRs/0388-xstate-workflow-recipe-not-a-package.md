@@ -12,6 +12,9 @@
 - XState 5 takes a `clock` with `setTimeout` and `clearTimeout` (RTS study comment of 2026-12-03). Built over the scheduler, it keeps one clock per view-model (ADR-0219).
 - Games keep workflows in the simulation (same comment); flat timers are #2507's scope.
 
+> **Note (corrections since this ADR).** This ADR has no Evidence section. The three recipe
+> tests are in `examples/typescript/integration-recipes/tests/xstate.test.ts`.
+
 ## 2. Decision
 
 1. No statechart package; no published VMx package depends on XState. The recipe lives in the private example `examples/typescript/integration-recipes`, which pins `xstate` exactly.
