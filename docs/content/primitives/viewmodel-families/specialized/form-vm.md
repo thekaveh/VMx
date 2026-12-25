@@ -26,7 +26,7 @@ the host-specific editor surface.
 
 Important members:
 
-- `Model` plus `SetModel(...)`
+- `Model` plus `SetModel(...)` and `Reset(...)`
 - `Snapshot`
 - `IsDirty`
 - `Errors`, `IsValid`, `IsApproving`, `FieldError(...)`
@@ -210,11 +210,17 @@ superseded by a reset, or suppressed by disposal. Its failures throw, as
 | Builder                  | `FormVMBuilder<TM>`         | `FormVMBuilder[TM]`          | `FormVM.builder<TM>()`      | `FormVM<Model>.builder()` | `FormVm::builder()`       |
 | Mutator                  | `SetModel(...)`             | `set_model(...)`             | `setModel(...)`             | `setModel(...)`           | `set_model(...)`          |
 | Awaitable/direct approve | `ApproveAsync()`            | `approve_async()`            | `approveAsync()`            | `approveAsync()`          | `approve()`               |
+| Reset without persisting | `Reset(initial)`            | `reset(initial)`             | `reset(initial)`            | `reset(_:)`               | `reset(initial)`          |
+| Approval in flight       | `IsApproving`               | `is_approving`               | `isApproving`               | `isApproving`             | `is_approving()`          |
+| Approve and report       | `TryApproveAsync()`         | `try_approve_async()`        | `tryApproveAsync()`         | `tryApproveAsync()`       | `try_approve()`           |
 | Reset builder            | `ResetOnApproved`           | `reset_on_approved`          | `resetOnApproved`           | `resetOnApproved`         | `reset_on_approved`       |
 | Approval subscription    | `OnApproved.Subscribe(...)` | `on_approved.subscribe(...)` | `onApproved.subscribe(...)` | `onApproved.sink { ... }` | `subscribe_approved(...)` |
 | Error map                | `Errors`                    | `errors`                     | `errors`                    | `errors`                  | `error_map()`             |
 | Errors changed           | `ErrorsChanged`             | `errors_changed`             | `errorsChanged`             | `errorsChanged`           | `error_map_changes()`     |
 | Approve errors           | `ApproveErrors`             | `approve_errors`             | `approveErrors`             | `approveErrors`           | `approve_error_stream()`  |
+
+Rust `approve()` and `try_approve()` are synchronous. `try_approve()` returns
+`VmxResult<bool>`.
 
 Each approval subscription detaches on its own: dispose the C# `IDisposable`,
 Python disposable, or TypeScript `Subscription`, cancel the Swift
