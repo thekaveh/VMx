@@ -44,6 +44,7 @@ from vmx.aggregates.aggregate_vm import (
     AggregateVM6,
 )
 from vmx.collections import reconcile
+from vmx.collections.observable_list import ObservableList
 from vmx.components.component_vm import ComponentVM, ComponentVMOf
 from vmx.components.readonly_component_vm import ReadonlyComponentVMOf
 from vmx.composites.composite_vm import CompositeVM
@@ -573,6 +574,62 @@ def test_r15_2_a_write_inside_an_open_batch_settles_the_commits_before_it(
         assert names == ["source.n", "probe.value"]
     assert watcher.value == 1
     assert names == ["source.n", "probe.value"]
+
+
+@pytest.mark.parametrize(
+    ("hub_batch_outside", "expected"), [(False, "1 rows 2"), (True, "2 rows 2")]
+)
+def test_r7_2_r9_4_a_view_that_a_hub_batch_reaches_inside_a_list_batch_keeps_what_it_read(
+    native_tracking: None, hub_batch_outside: bool, expected: str
+) -> None:
+    """The view reads the title only when the hub delivers its announcement.
+
+    A value that is back at its settled value when the outermost batch closes is
+    not announced again. With the hub batch outside, the view reads after it.
+    """
+    hub: MessageHub[Any] = MessageHub()
+    rows: ObservableList[str] = ObservableList()
+    rows.replace_all(["a", "b"])
+    gate = Source(hub, "filter")
+    title = probe(hub, lambda: f"{len(rows)} rows {gate.n}", "title")
+    shown: list[str] = []
+
+    def show(message: object) -> None:
+        if isinstance(message, PropertyChangedMessage) and message.sender is title:
+            shown.append(title.value)
+
+    hub.messages.subscribe(show)
+
+    def first() -> None:
+        gate.set(n=2)
+        rows.remove_at(-1)
+
+    if hub_batch_outside:
+        with hub.batch(), rows.batch_update():
+            first()
+            rows.append("c")
+    else:
+        with rows.batch_update():
+            with hub.batch():
+                first()
+            rows.append("c")
+    assert shown[-1] == expected
+    assert title.value == "2 rows 2"
+
+
+def test_r7_2_a_view_that_reads_inside_a_list_batch_must_read_again_when_it_is_undone(
+    native_tracking: None,
+) -> None:
+    hub = MessageHub()
+    items: ObservableList[str] = ObservableList()
+    contents = probe(hub, lambda: list(items))
+    names = hub_names(hub)
+    with items.batch_update():
+        items.append("a")
+        shown = contents.value
+        items.clear()
+    assert (shown, contents.value) == (["a"], [])
+    assert names == []
 
 
 # ── The switch off ───────────────────────────────────────────────────────────

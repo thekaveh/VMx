@@ -17,7 +17,7 @@ use crate::{
     AggregateVm1, AsyncRelayCommand, AsyncResourceVm, ChangeSet, ChoiceState, ComponentVm,
     CompositeVm, DerivedProperty, DiscriminatorVm, ExpandableState, FilteredCompositeVm,
     FilteredCursorPolicy, FormVm, ForwardingComponentVm, GroupVm, HierarchicalVm,
-    KeyedServicedObservableCollection, MessageHub, NullDispatcher, ObservableDictionary,
+    KeyedServicedObservableCollection, Message, MessageHub, NullDispatcher, ObservableDictionary,
     ObservableList, ObservableMultiDictionary, PagedComposition, ReadOnlyObservableList,
     SearchableState, SelectionSet, ServicedObservableCollection, TokenPagedComposition,
     TreeSelection, ValueStream, VmNode, VmxError, VmxResult,
@@ -391,6 +391,71 @@ fn a_list_change_re_evaluates_a_computed_over_the_list_and_its_read_only_view() 
         "the batch is announced once"
     );
     assert_eq!(watch.c.get(), (4, Some(0), vec![0, 1, 2, 3], false));
+}
+
+#[test]
+fn a_view_that_a_hub_batch_reaches_inside_a_list_batch_keeps_what_it_read() {
+    // R7.2, R9.4: the view reads the title only when the hub delivers its
+    // announcement. A value that is back at its settled value when the
+    // outermost batch closes is not announced again. With the hub batch
+    // outside, the view reads after it.
+    let _serial = serial();
+    for (hub_batch_outside, expected) in [(false, "1 rows 2"), (true, "2 rows 2")] {
+        let hub = MessageHub::new();
+        let rows = ObservableList::<i32>::new(0);
+        rows.replace_all(vec![1, 2]);
+        let gate = on_hub("gate", &hub);
+        let filter = gate.reactive().observable("filter", 1).unwrap();
+        let title = Watch::new(
+            &hub,
+            with!(rows, filter => move || format!("{} rows {}", rows.len(), filter.get())),
+        );
+        let shown = Log::<String>::default();
+        let computed = title.c.clone();
+        let _view = hub.subscribe(with!(shown => move |message| {
+            if matches!(message, Message::PropertyChanged(change) if change.property_name == "c") {
+                shown.push(computed.get());
+            }
+        }));
+        let first = with!(rows, filter => move || {
+            filter.set(2).unwrap();
+            rows.remove_at(1).unwrap();
+        });
+        if hub_batch_outside {
+            hub.batch(|| {
+                rows.batch_update(|| {
+                    first();
+                    rows.push(3);
+                });
+            });
+        } else {
+            rows.batch_update(|| {
+                hub.batch(&first);
+                rows.push(3);
+            });
+        }
+        let shown = shown.take();
+        assert_eq!(shown.last().map(String::as_str), Some(expected));
+        assert_eq!(title.c.get(), "2 rows 2");
+    }
+}
+
+#[test]
+fn a_view_that_reads_inside_a_list_batch_must_read_again_when_the_batch_undoes_the_change() {
+    // R7.2
+    let _serial = serial();
+    let hub = MessageHub::new();
+    let list = ObservableList::<i32>::new(0);
+    let watch = Watch::new(&hub, with!(list => move || list.to_vec()));
+    let names = Names::of(&hub);
+    let mut shown = Vec::new();
+    list.batch_update(|| {
+        list.push(1);
+        shown = watch.c.get();
+        list.clear();
+    });
+    assert_eq!((shown, watch.c.get()), (vec![1], vec![]));
+    assert_eq!(names.take(), [""; 0]);
 }
 
 #[test]

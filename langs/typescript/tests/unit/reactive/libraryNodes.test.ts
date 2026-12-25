@@ -782,6 +782,38 @@ describe("class-specific commits (R15.2)", () => {
     expect(items.announced).toEqual(["b,c"]);
   });
 
+  // The view reads the title only when the hub delivers its announcement. A value that is back at its settled value when
+  // the outermost batch closes is not announced again.
+  it.each([
+    ["inside the list batch, keeps the value it read there", false, "1 rows 2"],
+    ["outside the list batch, shows the current value", true, "2 rows 2"],
+  ])("R7.2, R9.4 a view that an announcement of a hub batch reaches %s", (_, outside, expected) => {
+    const s = services();
+    const rows = observableList();
+    const filter = new Source(s, "filter");
+    const title = watch(s, () => `${String(rows.length)} rows ${String(filter.n)}`);
+    const first = (): void => {
+      filter.n = 2;
+      rows.pop();
+    };
+
+    if (outside) {
+      s.hub.batch(() =>
+        rows.withBatch(() => {
+          first();
+          rows.push("c");
+        }),
+      );
+    } else {
+      rows.withBatch(() => {
+        s.hub.batch(first);
+        rows.push("c");
+      });
+    }
+    expect(title.announced.at(-1)).toBe(expected);
+    expect(title.vm.value).toBe("2 rows 2");
+  });
+
   it("R15.2 a write inside a list batch delivers as it happens, and settles the batch's commits with it", () => {
     const s = services();
     const list = observableList();

@@ -1852,6 +1852,51 @@ A view renders `rangeOptions` and binds each row to `selectRange` with the row's
 modal frames, use
 [`DiscriminatorVM`](viewmodel-families/specialized/discriminator-vm.md).
 
+### 6.5.5.9. Reading Inside A Batch
+
+This section is about registered reactive state (ADR-0234), which lands with
+chapter 24. A registered computed is announced when its value at the close of
+the outermost batch differs from its last settled value. A value that changes
+and changes back inside the batch is not announced (ADR-0485). A view that read
+the value in between must read it again after the batch closes.
+
+**A hub batch inside a list batch.** `title` is a computed over `rows.length`
+and `filter`, `rows` has two items, and the view reads `title` when it is
+announced:
+
+```typescript
+rows.withBatch(() => {
+  hub.batch(() => {
+    vm.filter = "x";
+    rows.pop();
+  }); // the hub delivers here: the view shows "1 rows x"
+  rows.push("c"); // title is "2 rows x" again, and nothing is announced
+});
+```
+
+Open the hub batch outside the list batch. The hub then delivers after the list
+batch has closed, and the view shows `2 rows x`:
+
+```typescript
+hub.batch(() => {
+  rows.withBatch(() => {
+    vm.filter = "x";
+    rows.pop();
+    rows.push("c");
+  });
+});
+```
+
+**A direct read inside a list batch.** `contents` is a computed over `items`:
+
+```python
+with items.batch_update():
+    items.append("a")
+    shown = vm.contents  # ["a"]
+    items.clear()
+shown = vm.contents  # [], so read again after the batch
+```
+
 ## 6.5.6. Cross-Language Surface
 
 | Helper                    | Key surface                                                            |
