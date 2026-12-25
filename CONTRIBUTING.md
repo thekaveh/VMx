@@ -405,14 +405,17 @@ Behavior changes start in `spec/`. The rules are:
   `spec/VERSION`, `spec/ADRs/**`,
   `spec/fixtures/**` except `spec/fixtures/lifecycle-transitions.json`,
   `spec/12-conformance.md` (adding catalog
-  IDs is governed by the conformance-stub rule below, not by ADRs), and
+  IDs is governed by the conformance-test rule below, not by ADRs), and
   `spec/proposals/**` (historical planning artifacts; landed proposals are
   already covered by the ADR they introduced). The lifecycle table is normative
   runtime data, so a change to it needs an ADR or the `no-adr-needed` label.
-- A new conformance test ID in `spec/12-conformance.md` requires a matching test stub
+- A new conformance test ID in `spec/12-conformance.md` requires a matching, passing test
   in **every** active language flavor in the same PR. The `Enforce conformance coverage`
   step of the `conformance` CI workflow enforces this by running
-  `tools/check-conformance-coverage.py`. The marker forms it accepts are:
+  `tools/check-conformance-coverage.py`. Each flavor workflow also runs
+  `tools/check-conformance-execution.py` (§2.6), which fails unless every library ID has an
+  executed, passing test in that flavor; a skipped test does not count. The marker forms
+  that `tools/check-conformance-coverage.py` accepts are:
   `@pytest.mark.conformance("XXX-NNN")` (Python), `[Trait("Conformance", "XXX-NNN")]`
   (C#), `describe("XXX-NNN", ...)` (TypeScript), Swift doc / line comments
   where the ID is the first token after the marker (for example
@@ -458,8 +461,10 @@ A change to behavior takes these steps. The pull request template has a matching
 2. Add an ADR in `spec/ADRs/` describing the decision (numbered `NNNN-kebab-title.md`), and a
    row in `spec/ADRs/README.md`.
 3. If the change is normative, add an ID to `spec/12-conformance.md`, an entry in the source
-   chapter's `## Conformance` section, and a stub or marker in every catalog-complete
-   conformance suite (C#, Python, TypeScript, Swift, Rust).
+   chapter's `## Conformance` section, and a passing, marked test in every catalog-complete
+   conformance suite (C#, Python, TypeScript, Swift, Rust). So a new ID and its five
+   implementations land in one pull request; a feature that lands in steps adds its IDs in
+   the last step.
 4. Implement it in every flavor that ships the area. Keep the public surface idiomatic per
    ADR-0006 and the normative concepts aligned; new flavor differences require explicit spec
    or ADR support. Hub `PropertyChangedMessage` names follow the flavor idiom (`"IsValid"` /
