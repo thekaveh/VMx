@@ -27,6 +27,9 @@ namespace VMx.Commands;
 ///   <see cref="ExecuteAsync"/>; on the fire-and-forget <see cref="Execute"/> path —
 ///   which has no caller to propagate to — it is routed to <see cref="Errors"/>
 ///   instead of being swallowed (mirrors ConfirmationDecoratorCommand, ADR-0049).
+/// - <see cref="WhenIdleAsync"/> waits until the run in flight has settled: its body has
+///   ended, the in-flight state is clear and the completion <see cref="CanExecuteChanged"/>
+///   was raised (spec/04 §10.7, ADR-0468).
 /// - Builder is IMMUTABLE (BLD-001): every setter returns a NEW builder instance.
 /// </summary>
 public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDisposable, INativeNodeSource
@@ -49,6 +52,9 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     private const int NoCancellation = 0;
     private const int CommandCancellation = 1;
     private const int ExternalCancellation = 2;
+    // The settlement of the run that was admitted last (spec/04 §10.7). Each run has
+    // its own: a CanExecuteChanged handler of the completion can start the next run.
+    private TaskCompletionSource<bool>? _settled;
 
     internal AsyncRelayCommand(
         Func<CancellationToken, Task>? task,
@@ -243,8 +249,10 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
         FirstFailure.Capture(ref firstError, externalRegistration.Dispose);
         FirstFailure.Capture(ref firstError, cts.Dispose);
         bool disposed;
+        TaskCompletionSource<bool>? settled;
         lock (_gate)
         {
+            settled = _settled;
             if (ReferenceEquals(_cts, cts))
                 _cts = null;
             _isExecuting = false;
@@ -254,7 +262,33 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
         FirstFailure.Capture(ref firstError, this,
             static self => self.PublishIsExecuting(static command => command.RaiseCanExecuteChanged()));
         if (disposed && ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
+        settled?.TrySetResult(true);
         firstError?.Throw();
+    }
+
+    /// <summary>
+    /// Waits until the run in flight has settled (spec/04 §10.7, ADR-0468): its body has
+    /// ended, <see cref="IsExecuting"/> is false and the completion
+    /// <see cref="CanExecuteChanged"/> was raised.
+    /// </summary>
+    /// <remarks>
+    /// The wait covers the run that was admitted last before this call. A run admitted
+    /// later is not waited for, so the command can be executing again when the task
+    /// completes. The call cancels nothing: to stop a run and wait for it, call
+    /// <see cref="Cancel"/> first. The body of the run must not await it, and a
+    /// <see cref="CanExecuteChanged"/> handler of the start or the completion must not block
+    /// its thread on it, because the run cannot settle before both have returned.
+    /// </remarks>
+    /// <returns>
+    /// A task that never faults and is never cancelled. It is already complete on an idle
+    /// command, also after <see cref="Dispose"/>.
+    /// </returns>
+    public Task WhenIdleAsync()
+    {
+        lock (_gate)
+        {
+            return _settled?.Task ?? Task.CompletedTask;
+        }
     }
 
     /// <inheritdoc/>
@@ -360,6 +394,7 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
                 CancelIgnoringDisposed(cts);
             });
             _cts = cts;
+            _settled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             _isExecuting = true;
             return cts;
         }

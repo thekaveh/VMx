@@ -2044,3 +2044,319 @@ fn disposing_an_in_flight_async_command_notifies_once_after_its_start() {
     run.join().unwrap().unwrap();
     assert_eq!(*seen.lock().unwrap(), vec![Some(false), Some(false)]);
 }
+
+/// Waits until `condition` holds and fails the test when it does not.
+fn eventually(label: &str, condition: impl Fn() -> bool) {
+    let deadline = Instant::now() + NESTED_TIMEOUT;
+    while !condition() {
+        assert!(Instant::now() < deadline, "{label} did not happen in time");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// A command whose action ignores cancellation until the returned flag is true.
+fn gated_async_command() -> (AsyncRelayCommand, Arc<AtomicBool>) {
+    let release = Arc::new(AtomicBool::new(false));
+    let released = release.clone();
+    let command = AsyncRelayCommand::new(move |_token| {
+        while !released.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(())
+    });
+    (command, release)
+}
+
+/// CMD-029 — the wait completes after the cancelled run has settled
+#[test]
+fn when_idle_resolves_after_the_cancelled_execution_has_settled() {
+    let in_handler = Arc::new(AtomicBool::new(false));
+    let release = Arc::new(AtomicBool::new(false));
+    let handler_finished = Arc::new(AtomicBool::new(false));
+    let command = AsyncRelayCommand::new({
+        let (in_handler, release) = (in_handler.clone(), release.clone());
+        let handler_finished = handler_finished.clone();
+        move |token: CancellationToken| {
+            while !token.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            in_handler.store(true, Ordering::SeqCst);
+            while !release.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            handler_finished.store(true, Ordering::SeqCst);
+            Err(VmxError::Cancelled)
+        }
+    });
+    let wait = Arc::new(Mutex::new(None::<vmx::AsyncValue<()>>));
+    let completions = Arc::new(Mutex::new(Vec::new()));
+    let _subscription = command.can_execute_changed().subscribe({
+        let (command, wait, completions) = (command.clone(), wait.clone(), completions.clone());
+        move |_| {
+            if !command.is_executing() {
+                let settled = wait.lock().unwrap().as_ref().unwrap().try_get().is_some();
+                let finished = handler_finished.load(Ordering::SeqCst);
+                completions.lock().unwrap().push((finished, settled));
+            }
+        }
+    });
+
+    command.execute();
+    command.cancel();
+    *wait.lock().unwrap() = Some(command.when_idle());
+    eventually("the handler", || in_handler.load(Ordering::SeqCst));
+    assert!(command.is_executing());
+    assert_eq!(command.when_idle().try_get(), None);
+
+    release.store(true, Ordering::SeqCst);
+    let settled = command.when_idle();
+    within_timeout("when_idle", NESTED_TIMEOUT, move || settled.wait());
+    assert!(!command.is_executing());
+    // The completion message comes before the wait resolves.
+    assert_eq!(*completions.lock().unwrap(), [(true, false)]);
+    command.dispose();
+}
+
+/// CMD-030 — the wait completes at once on an idle command, also after disposal
+#[test]
+fn when_idle_is_resolved_on_an_idle_command() {
+    let used = AsyncRelayCommand::new(|_| Ok(()));
+    used.execute_async().join().unwrap().unwrap();
+    for command in [AsyncRelayCommand::new(|_| Ok(())), used] {
+        let notifications = Arc::new(AtomicUsize::new(0));
+        let counted = notifications.clone();
+        let _subscription = command.can_execute_changed().subscribe(move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+        });
+
+        assert_eq!(command.when_idle().try_get(), Some(()));
+        assert_eq!(notifications.load(Ordering::SeqCst), 0);
+
+        command.dispose();
+        assert_eq!(notifications.load(Ordering::SeqCst), 1);
+        assert_eq!(command.when_idle().try_get(), Some(()));
+        assert_eq!(notifications.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
+fn when_idle_carries_no_failure_and_no_panic_of_the_action() {
+    let failing = AsyncRelayCommand::new(|_| Err(VmxError::Other("boom".into())));
+    let errors = Arc::new(AtomicUsize::new(0));
+    let seen = errors.clone();
+    let _subscription = failing.error_stream().subscribe(move |_| {
+        seen.fetch_add(1, Ordering::SeqCst);
+    });
+    failing.execute();
+    let settled = failing.when_idle();
+    within_timeout("a failing action", NESTED_TIMEOUT, move || settled.wait());
+    assert!(!failing.is_executing());
+    eventually("the error", || errors.load(Ordering::SeqCst) == 1);
+
+    let release = Arc::new(Barrier::new(2));
+    let released = release.clone();
+    let panicking = AsyncRelayCommand::new(move |_| {
+        released.wait();
+        panic!("the action panics")
+    });
+    let run = panicking.execute_async();
+    let settled = panicking.when_idle();
+    release.wait();
+    within_timeout("a panicking action", NESTED_TIMEOUT, move || settled.wait());
+    assert!(!panicking.is_executing());
+    assert!(run.join().is_err());
+}
+
+#[test]
+fn when_idle_does_not_cover_an_execution_that_the_completion_message_starts() {
+    let releases = Arc::new([AtomicBool::new(false), AtomicBool::new(false)]);
+    let runs = Arc::new(AtomicUsize::new(0));
+    let command = AsyncRelayCommand::new({
+        let (releases, runs) = (releases.clone(), runs.clone());
+        move |_| {
+            let run = runs.fetch_add(1, Ordering::SeqCst);
+            while !releases[run].load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Ok(())
+        }
+    });
+    let restarted = Arc::new(AtomicBool::new(false));
+    let inside = Arc::new(Mutex::new(None));
+    let _subscription = command.can_execute_changed().subscribe({
+        let (command, inside) = (command.clone(), inside.clone());
+        move |_| {
+            if !command.is_executing() && !restarted.swap(true, Ordering::SeqCst) {
+                *inside.lock().unwrap() = command.when_idle().try_get();
+                command.execute();
+            }
+        }
+    });
+    command.execute();
+    let first = command.when_idle();
+
+    releases[0].store(true, Ordering::SeqCst);
+    within_timeout("the first execution", NESTED_TIMEOUT, move || first.wait());
+    assert!(command.is_executing(), "the second execution is in flight");
+    // A call from the completion message still covers the first execution.
+    assert_eq!(*inside.lock().unwrap(), None);
+
+    let second = command.when_idle();
+    assert_eq!(second.try_get(), None);
+    releases[1].store(true, Ordering::SeqCst);
+    within_timeout("the second execution", NESTED_TIMEOUT, move || {
+        second.wait()
+    });
+    assert!(!command.is_executing());
+}
+
+#[test]
+fn when_idle_after_dispose_covers_the_execution_and_each_caller_has_its_own_handle() {
+    let (command, release) = gated_async_command();
+    command.execute();
+    let before = command.when_idle();
+    drop(command.when_idle());
+    // `resolve` is public. It settles one caller's handle and no other.
+    assert!(command.when_idle().resolve(()));
+    command.dispose();
+    let after = command.when_idle();
+
+    assert!(command.is_executing());
+    assert_eq!(before.try_get(), None);
+    assert_eq!(after.try_get(), None);
+
+    release.store(true, Ordering::SeqCst);
+    within_timeout("a disposed command", NESTED_TIMEOUT, move || {
+        before.wait();
+        after.wait();
+    });
+    assert!(!command.is_executing());
+}
+
+#[test]
+fn when_idle_covers_every_execution_that_is_executing_reported() {
+    // Another thread that reads `is_executing` as true must find the settlement
+    // of that execution, not the one before it.
+    let (runs, ends) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let command = AsyncRelayCommand::new({
+        let runs = runs.clone();
+        move |_| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    });
+    let _subscription = command.can_execute_changed().subscribe({
+        let (command, ends) = (command.clone(), ends.clone());
+        move |_| {
+            if !command.is_executing() {
+                ends.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    });
+    let stop = Arc::new(AtomicBool::new(false));
+    let observer = std::thread::spawn({
+        let (command, ends, stop) = (command.clone(), ends.clone(), stop.clone());
+        move || {
+            let mut early = 0;
+            while !stop.load(Ordering::SeqCst) {
+                let ended = ends.load(Ordering::SeqCst);
+                if command.is_executing() {
+                    command.when_idle().wait();
+                    early += usize::from(ends.load(Ordering::SeqCst) == ended);
+                }
+            }
+            early
+        }
+    });
+    for _ in 0..2_000 {
+        command.execute();
+        command.when_idle().wait();
+    }
+    stop.store(true, Ordering::SeqCst);
+    assert_eq!(observer.join().unwrap(), 0);
+    assert_eq!(runs.load(Ordering::SeqCst), 2_000);
+}
+
+#[test]
+fn when_idle_resolves_although_a_can_execute_changed_subscriber_panics() {
+    let command = AsyncRelayCommand::new(|_| Ok(()));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    let _subscription = command.can_execute_changed().subscribe(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        panic!("the subscriber panics");
+    });
+    command.execute();
+    let settled = command.when_idle();
+    within_timeout("a panicking subscriber", NESTED_TIMEOUT, move || {
+        settled.wait()
+    });
+    assert!(!command.is_executing());
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "start and completion");
+}
+
+/// Starts an execution of `command` whose first `when_idle` handle has a
+/// continuation that waits until `holds` is false. Returns a second handle.
+fn hold_a_continuation(
+    command: &AsyncRelayCommand,
+    release: &AtomicBool,
+    holds: impl Fn() -> bool + Send + 'static,
+) -> vmx::AsyncValue<()> {
+    let first = command.when_idle().map(move |()| {
+        while holds() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+    drop(first);
+    let second = command.when_idle();
+    release.store(true, Ordering::SeqCst);
+    second
+}
+
+#[test]
+fn a_when_idle_continuation_runs_after_every_handle_has_resolved() {
+    let (command, release) = gated_async_command();
+    command.execute();
+    let third = command.when_idle();
+    let second = hold_a_continuation(&command, &release, move || third.try_get().is_none());
+    within_timeout(
+        "a continuation that waits for another handle",
+        NESTED_TIMEOUT,
+        move || second.wait(),
+    );
+}
+
+#[test]
+fn a_when_idle_continuation_does_not_hold_back_the_result_of_the_execution() {
+    // The error stream of a fire-and-forget execution.
+    let (release, failed) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let released = release.clone();
+    let failing = AsyncRelayCommand::new(move |_| {
+        while !released.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err(VmxError::Other("boom".into()))
+    });
+    let seen = failed.clone();
+    let _subscription = failing.error_stream().subscribe(move |_| {
+        seen.store(true, Ordering::SeqCst);
+    });
+    failing.execute();
+    let held = failed.clone();
+    hold_a_continuation(&failing, &release, move || !held.load(Ordering::SeqCst));
+    eventually("the error", || failed.load(Ordering::SeqCst));
+
+    // The awaitable entry point.
+    let (command, release) = gated_async_command();
+    let start = vmx::Command::as_async(&command).expect("an async command has an entry point");
+    let result = start();
+    let held = result.clone();
+    hold_a_continuation(&command, &release, move || held.try_get().is_none());
+    let settled = within_timeout("the awaitable result", NESTED_TIMEOUT, move || {
+        result.wait()
+    });
+    assert_eq!(settled, Ok(()));
+}

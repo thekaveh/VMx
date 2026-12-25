@@ -31,6 +31,9 @@ type CancellationOrigin = "command" | "external";
  *   `executeAsync`; on the fire-and-forget `execute()` path — which has no caller
  *   to propagate to — it is routed to the `errors` observable instead of becoming
  *   an unhandled rejection (mirrors ConfirmationDecoratorCommand, ADR-0049).
+ * - `whenIdle()` waits until the run in flight has settled: its body has ended,
+ *   the in-flight state is clear and the completion canExecuteChanged was sent
+ *   (spec/04 §10.7).
  * - Builder is immutable (BLD-001): every setter returns a NEW builder instance.
  */
 export class AsyncRelayCommand implements IAsyncCommand {
@@ -49,6 +52,8 @@ export class AsyncRelayCommand implements IAsyncCommand {
   // First cancellation channel to affect the current execution. A later command
   // cancel must not retroactively hide an already-external cancellation.
   #cancellationOrigin: CancellationOrigin | null = null;
+  /** Resolves when the run that was admitted last has settled (spec/04 §10.7). Null before the first run. */
+  #settled: Promise<void> | null = null;
 
   constructor(
     task: AsyncTask | null,
@@ -159,6 +164,11 @@ export class AsyncRelayCommand implements IAsyncCommand {
       }
     }
 
+    // Each run has its own settlement: a subscriber of the completion notification can start the next run.
+    let settle!: () => void;
+    this.#settled = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
     // With native tracking on, the publication of the start can fail (R9.6). It then ends the run like a failed task.
     const tracked = nativeTracking !== null;
     if (!tracked) Self.#setExecuting(this, true);
@@ -184,7 +194,11 @@ export class AsyncRelayCommand implements IAsyncCommand {
       }
       this.#controller = null;
       this.#cancellationOrigin = null;
-      operate(null, this, Self.#setExecuting, false);
+      try {
+        operate(null, this, Self.#setExecuting, false);
+      } finally {
+        settle();
+      }
     }
   }
 
@@ -201,6 +215,23 @@ export class AsyncRelayCommand implements IAsyncCommand {
     if (!this.#isExecuting) return;
     this.#cancellationOrigin ??= "command";
     this.#controller?.abort();
+  }
+
+  /**
+   * Waits until the run in flight has settled (spec/04 §10.7, ADR-0468).
+   *
+   * A run has settled when its body has ended, `isExecuting` is false and the
+   * completion `canExecuteChanged` was sent. The wait covers the run that was
+   * admitted last before this call; a run admitted later is not waited for, so
+   * the command can be executing again when the promise resolves. On an idle
+   * command the promise is already resolved, also after `dispose()`.
+   *
+   * It cancels nothing and never rejects. To stop a run and wait for it, call
+   * `cancel()` first. The body of the run must not await it: the run cannot
+   * settle before its body ends.
+   */
+  whenIdle(): Promise<void> {
+    return this.#settled ?? Promise.resolve();
   }
 
   #wasCommandCancellation(): boolean {

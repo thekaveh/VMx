@@ -288,6 +288,18 @@ final class TrackedAsyncRelayCommandTests: AsyncRelayCommandTests {
     }
 }
 
+final class TrackedAsyncRelayCommandWhenIdleTests: AsyncRelayCommandWhenIdleTests {
+    private var switches = ReactiveSwitches()
+    override func setUp() {
+        super.setUp()
+        switches.turnOn()
+    }
+    override func tearDown() {
+        super.tearDown()
+        switches.restore()
+    }
+}
+
 final class TrackedFluentCommandTests: FluentCommandTests {
     private var switches = ReactiveSwitches()
     override func setUp() {

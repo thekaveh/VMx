@@ -283,6 +283,23 @@ flavor unless the exceptions below say otherwise.
   first `Pending` subscriber failure after the hub state is committed (chapter 03 §3.6
   call-fed route, ADR-0278, `NOTIF-023`).
 
+`execute()` returns no awaitable. To wait for its run, await `when_idle()` on the async
+relay command. It returns when the body has ended, `is_executing` is false and the
+completion notification was sent, and it never raises a failure of the run:
+
+<!-- checked-snippet: langs/python/tests/unit/commands/test_when_idle_recipe.py#when-idle -->
+
+```python
+# execute() started a run of query_command, and it can still be in flight.
+# Shutdown: cancel, wait until the run has settled, then dispose.
+query_command.cancel()
+await query_command.when_idle()
+query_command.dispose()
+```
+
+The body of the run must not await its own `when_idle()`, because the run settles only
+after the body ends (spec 04 §10.7, ADR-0468).
+
 ### 6.8.5.3. TypeScript
 
 - The terminal status is `Disposed`; illegal lifecycle calls throw.
@@ -437,7 +454,7 @@ run can still be in its cleanup when `dispose()` returns.
 
 An owner that must wait for its work keeps each awaitable that it starts. At
 shutdown it cancels the work, awaits those awaitables, then disposes. VMx has
-no drain member for this (ADR-0419).
+no drain member for a view-model (ADR-0419).
 
 <!-- checked-snippet: langs/python/tests/unit/commands/test_drain_before_dispose_recipe.py#drain-before-dispose -->
 
@@ -451,6 +468,11 @@ export_command.cancel()
 await asyncio.gather(run, return_exceptions=True)
 export_command.dispose()
 ```
+
+A command that `execute()` started gives the owner no awaitable. `AsyncRelayCommand`
+has a wait for that run: `WhenIdleAsync()` in C#, `when_idle()` in Python and Rust, and
+`whenIdle()` in TypeScript and Swift. [The Python section](#6852-python) shows it in the
+same shutdown order.
 
 A disposed `AsyncResourceVM` ignores a late loader result (spec 23 §10), so a
 loader releases its own application resources in `finally`.

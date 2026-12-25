@@ -1006,6 +1006,32 @@ has started, and then returns `"busy"`, and whose task waits for a release
 
 > Spec: `04-commands.md §5.1` and §10.2, ADR-0330.
 
+### CMD-029 — The settlement awaitable completes after the cancelled run has settled
+
+**Given** an `AsyncRelayCommand` whose run is in flight, and whose body, once
+cancelled, waits for a release in its cancellation handler
+**When** `Cancel()` is called and then `WhenIdleAsync()`, before the release
+**Then** the wait has not completed, and `IsExecuting` is `true`
+**When** the release is given
+**Then** the wait completes, and raises no cancellation
+**And** by then the handler has finished, `IsExecuting` is `false`, and the
+completion `CanExecuteChanged` has been raised
+
+> Spec: `04-commands.md §10.7`, ADR-0468. The member is `when_idle` in Python and Rust,
+> and `whenIdle` in TypeScript and Swift.
+
+### CMD-030 — The settlement awaitable completes at once on an idle command
+
+**Given** an `AsyncRelayCommand` that has never run and one whose run has
+completed, each with a `CanExecuteChanged` subscriber
+**When** `WhenIdleAsync()` is called
+**Then** the wait completes at once, and the subscriber observes no notification
+**When** the command is disposed, and then `WhenIdleAsync()` is called
+**Then** the wait completes at once, and the subscriber has observed only the one
+disposal notification (ADR-0311)
+
+> Spec: `04-commands.md §10.7`, ADR-0468.
+
 ______________________________________________________________________
 
 ## 7. ComponentVM (`CVM-NNN`)

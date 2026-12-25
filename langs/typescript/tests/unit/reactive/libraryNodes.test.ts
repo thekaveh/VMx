@@ -1127,6 +1127,7 @@ describe("AsyncRelayCommand.isExecuting (R10.5, R15.1)", () => {
     await expect(load.executeAsync(external.signal)).rejects.toBeInstanceOf(ReactiveOverflowError);
     looping = false;
     expect(load.isExecuting).toBe(false);
+    await load.whenIdle(); // the failed start has settled (spec 04 §10.7)
     const run = load.executeAsync();
     expect(load.isExecuting).toBe(true);
     // The failed start left no listener that would mark the cancellation of this run as external.

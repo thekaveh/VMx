@@ -866,6 +866,7 @@ declare class AsyncRelayCommand implements IAsyncCommand {
     execute(): void;
     executeAsync(externalSignal?: AbortSignal): Promise<void>;
     cancel(): void;
+    whenIdle(): Promise<void>;
     dispose(): void;
     static builder(): AsyncRelayCommandBuilder;
 }

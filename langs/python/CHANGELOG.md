@@ -278,6 +278,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - `KeyedCompositeVM[K, VM]` is a composite that opens one child per key: a tab, a mode or a selected kind. `open(key, create)` selects the child of a key, or creates, adds, constructs and selects a new one. With the default `KeyedRetention.DISPOSE_INACTIVE`, the previous child is then removed, destructed when it is Constructed, and disposed; `RETAIN_ALL` keeps it. A failed create or construct keeps the previous child. `get(key)` and `active_key` read the keys, and `close(key)` ends a child. A child that leaves in another way loses its key and is not disposed. A reconstruct selects the active key again. `KEYED-001` to `KEYED-005` cover it (spec/06 §10, ADR-0452, #618).
 
+- `AsyncRelayCommand.when_idle()` waits until the run in flight has settled: its body has ended, `is_executing` is False and the completion `can_execute_changed` was sent. It replaces a poll of `is_executing` before a restart or a disposal: call `cancel()`, await `when_idle()`, then `dispose()`. It never raises a failure of the run, returns at once on an idle or disposed idle command, and can be awaited on any event loop (spec/04 §10.7, ADR-0468, `CMD-029`, `CMD-030`, #1617).
+
 ### Changed
 
 - **BREAKING:** the tree walks read `components()` only from VMx aggregates; define `__iter__` to list a view-model's children (ADR-0402, #1612). Before, `walk`, `walk_expanded` and `find` also read a `components()` method from any view-model without `__iter__`; such a view-model that is not an aggregate is now a leaf (spec/13 §2).
