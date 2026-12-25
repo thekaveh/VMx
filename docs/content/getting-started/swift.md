@@ -236,12 +236,8 @@ required field is missing.
 
 Register each long-lived subscription or command with `own(...)` where the view-model
 creates it. `dispose()` then releases each one once, after the disposal hook, in reverse
-registration order:
-
-```swift
-own(subscription)                                 // a Combine Cancellable
-own { [closeCommand] in closeCommand.dispose() }  // a command
-```
+registration order. For example, a subclass initializer writes `own(subscription)` for a
+Combine `Cancellable`, or `own { [closeCommand] in closeCommand.dispose() }` for a command.
 
 The helper is described in [Owning Long-Lived Resources](../primitives/viewmodel-families/component-family.md#6236-owning-long-lived-resources).
 

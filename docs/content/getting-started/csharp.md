@@ -293,12 +293,8 @@ Their failure and disposal-race rules are in
 
 Register each long-lived command or subscription with `Own` where the view-model
 creates it. `Dispose()` then releases each one once, after `OnDispose`, in reverse
-registration order:
-
-```csharp
-var close = Own(RelayCommand.Builder()/* ... */.Build());
-CloseCommand = close;
-```
+registration order. For example, a subclass constructor writes
+`CloseCommand = Own(RelayCommand.Builder().Task(() => { }).Build());`.
 
 The helper is described in [Owning Long-Lived Resources](../primitives/viewmodel-families/component-family.md#6236-owning-long-lived-resources).
 
