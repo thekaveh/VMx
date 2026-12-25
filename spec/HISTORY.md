@@ -1420,3 +1420,5 @@ v3.30.0 also clarifies that the `IAsyncCommand` contract of chapter 04 §10.1 is
 v3.30.0 also adds one awaitable to `AsyncRelayCommand` that waits until the run in flight has settled, `WhenIdleAsync`, `when_idle` or `whenIdle`, in every flavor (chapter 04 §10.7, ADR-0468, #1617, `CMD-029`, `CMD-030`).
 
 In Python, a lifecycle call from another thread waits while the last transition publishes its settled status (chapters 02 §2.4 and 03 §4.1, ADR-0469, #2850).
+
+In Rust, a tree attach refuses a node that a container holds, and the node keeps its container (chapter 18 §10, ADR-0470, #2981).

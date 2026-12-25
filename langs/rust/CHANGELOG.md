@@ -232,6 +232,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Changed
 
+- **Breaking:** a tree attach refuses a node that a container holds, and the node keeps its container. `HierarchicalVm::add_child` and `reparent_child` return `VmxError::InconsistentParent`, a children factory that returns such a node fails with `VmxError::InvalidArgument`, and `attach_many` rejects it with `AttachmentFailed`. Before, the attach returned `Ok` and the node could no longer be selected in its container (ADR-0470, #2981).
+
 - Internal: `runtime.rs` is split into per-area modules (errors, lifecycle, messages, services, tree, membership, child walks, component core), the crate root re-exports each public item by name instead of a glob, the `FormVm` engine types moved to `forms/engine.rs`, the notification view-models to `notification_vms.rs` and `Localizer` to `localization.rs`. Public paths are unchanged (#1950).
 
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). Rust already re-raises the deferred publication's panic after the transaction window closes; no source change.

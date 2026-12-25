@@ -440,7 +440,8 @@ disposing the container, does not detach it from its tree parent
 opt-in `TreeSelection` helper on a tree node, its **root** (ADR-0164). The
 helper adds no `HierarchicalVM` member and implements no capability on the
 nodes. Rust refuses the add of a node that has a tree parent with
-`InconsistentParent` (ADR-0401).
+`InconsistentParent`, and a tree attach of a node that a container holds
+(ADR-0401, ADR-0470).
 
 ```
 TreeSelection<TVM>:                     # constructed on a root node

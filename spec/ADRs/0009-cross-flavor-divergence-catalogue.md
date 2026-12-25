@@ -807,11 +807,16 @@ Rust give their containers none.
   `HierarchicalVM` node that has a tree parent. The composite becomes the
   node's only owner, the node can be its `Current`, and the tree link stays
   non-owning (chapter 18 §10, `HIER-052`).
-- **Rust**: `CompositeVm::add` refuses a node that has a tree parent with
+- **Rust**: a node has a tree parent or a container, never both.
+  `CompositeVm::add` refuses a node that has a tree parent with
   `Err(VmxError::InconsistentParent)`, and the node keeps its tree parent. The
   parent transfer (`begin_parent_transfer` in `langs/rust/src/tree.rs`) refuses
-  a child that has a parent id and no container handle. The Rust tests of
-  `HIER-052` and `UTIL-005` assert the refusal.
+  a child that has a parent id and no container handle. In the other order,
+  `add_child` and `reparent_child` refuse a node that a container holds with
+  `Err(VmxError::InconsistentParent)`, a children factory that returns it fails
+  with `VmxError::InvalidArgument`, and `attach_many` rejects it with
+  `AttachmentFailed`. The node keeps its container (ADR-0470). The Rust tests of
+  `HIER-052` and `UTIL-005` assert the refusals.
 - **Reason**: the owner chose to record the difference rather than change the
   Rust parent transfer first (ADR-0401, #1960). A later Rust issue can remove
   it.

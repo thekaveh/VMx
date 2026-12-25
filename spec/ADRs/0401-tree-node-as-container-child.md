@@ -1,6 +1,6 @@
 # ADR 0401 — A tree node can also be a container child
 
-- **Status:** Accepted
+- **Status:** Accepted (§2.3 extended by ADR-0470)
 - **Date:** 2026-12-17
 - **Spec version:** 3.30.0 (chapter 18 §10, chapter 13 §2; `HIER-052`, `UTIL-005`)
 - **Clarifies:** [ADR-0164](0164-tree-selection-helper.md) §1. Related:
