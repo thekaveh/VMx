@@ -46,6 +46,8 @@ def test_LIFE_025_member_registration_refuses_an_owned_view_model() -> None:
         leaf.register(shared)
     with pytest.raises(RuntimeError, match="cycle"):
         child.register(container)
+    with pytest.raises(RuntimeError, match="cycle"):
+        shared.register(other)
 
     leaf.dispose()
     assert child.status is ConstructionStatus.CONSTRUCTED

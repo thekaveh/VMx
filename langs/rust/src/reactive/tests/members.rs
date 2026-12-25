@@ -1072,6 +1072,19 @@ fn a_dropped_owner_is_freed_while_its_members_live() {
     CompositeVm::new("composite").add(member).unwrap();
 }
 
+#[test]
+fn an_owner_dropped_with_its_member_leaves_no_owner_entry() {
+    // No later lookup can remove the entry of a member that is gone too.
+    let owner = ComponentVm::new("owner");
+    let member = ComponentVm::new("member");
+    let member_id = member.id();
+    owner.own_member(&member).unwrap();
+    assert!(has_member_owner(member_id));
+    drop(member);
+    drop(owner);
+    assert!(!has_member_owner(member_id));
+}
+
 // ── Activation (R4.1 step 2, R4.2 c, d) ──────────────────────────────────────
 
 /// Registers on `vm` a computed whose baseline logs `<name>`.

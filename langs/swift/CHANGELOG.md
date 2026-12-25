@@ -512,6 +512,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Fixed
 
+- Two owners on two threads no longer both register one member. `ownMember(_:)` checks the member's owner and records the new owner as one step, and traps when another view-model registered the member first (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
+
 - A container now waits for a forwarding-decorator child whose wrapped view-model runs its hooks in the background. Before, the container failed with `ChildTransitionError` (#2992).
 
 - A fixed aggregate slot refuses a view-model that another view-model registered with `ownMember(_:)`, with `ContainerOwnershipError.inconsistentParent`, before it changes any slot. A refused population, and a refused `CompositeVMOf` attach, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).

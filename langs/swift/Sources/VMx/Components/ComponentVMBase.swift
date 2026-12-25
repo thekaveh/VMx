@@ -102,6 +102,18 @@ open class ComponentVMBase {
         parentLinkLock.withLock { memberOwnerStorage = owner }
     }
 
+    /// Makes `owner` the member owner when this view-model has none, and
+    /// returns the owner that it already had. The check and the write are one
+    /// step, so two owners on two threads never both register one member
+    /// (ADR-0403). The caller releases the returned reference after the lock.
+    func _claimMemberOwner(_ owner: ComponentVMBase) -> ComponentVMBase? {
+        parentLinkLock.withLock {
+            let current = memberOwnerStorage
+            if current == nil { memberOwnerStorage = owner }
+            return current
+        }
+    }
+
     /// Makes `parent` both the selection parent and the ownership parent, as
     /// one step under the link lock.
     func _linkParent(_ parent: ParentVM & OwnershipParentVM) {
@@ -1827,9 +1839,13 @@ open class ComponentVMBase {
         let registeredBy = identity._memberOwner
         if registeredBy === owner { return nil }
         if member._transferOwnershipParent != nil || registeredBy != nil {
-            return "ownMember: '\(member.name)' already has an owner"
+            return Self.ownedMemberRefusal(member)
         }
         return nil
+    }
+
+    private static func ownedMemberRefusal(_ member: ComponentVMBase) -> String {
+        "ownMember: '\(member.name)' already has an owner"
     }
 
     /// Registers `member` for depth-first disposal and returns it
@@ -1879,11 +1895,16 @@ open class ComponentVMBase {
         }
         lifecycleLock.lock()
         let disposeNow = baseDisposeStarted || disposalRequested || _status == .disposed
-        if !disposeNow && member._ownershipIdentity._memberOwner !== self {
-            ownedMembers.append(member)
-            member._ownershipIdentity._setMemberOwner(self)
+        var registeredBy: ComponentVMBase?
+        if !disposeNow {
+            registeredBy = member._ownershipIdentity._claimMemberOwner(self)
+            if registeredBy == nil { ownedMembers.append(member) }
         }
         lifecycleLock.unlock()
+        if let registeredBy, registeredBy !== self {
+            // Another thread registered the member after the refusal check.
+            preconditionFailure(Self.ownedMemberRefusal(member))
+        }
         if disposeNow {
             member.dispose()
         }
@@ -2024,15 +2045,12 @@ open class ComponentVMBase {
             if baseDisposeStarted || disposalRequested || _status == .disposed {
                 return .disposeNow
             }
-            let registeredBy = identity._memberOwner
+            let registeredBy = identity._claimMemberOwner(self)
             if registeredBy != nil, registeredBy !== self { return .ownedElsewhere }
             guard lifecycleMemberIDs.insert(ObjectIdentifier(identity)).inserted else {
                 return .repeated
             }
-            if registeredBy == nil {
-                ownedMembers.append(member)
-                identity._setMemberOwner(self)
-            }
+            if registeredBy == nil { ownedMembers.append(member) }
             let walkOver = _status == .constructing && memberWalkGeneration == transitionGeneration
             return .registered(constructNow: _status == .constructed || walkOver)
         }
