@@ -1546,21 +1546,18 @@ pub(crate) mod admission_hold {
     }
 }
 
-// Unit-test instrumentation only: counts the times a load's waiting thread
-// blocks before the load settles, and reports each block to an optional
-// observer before the thread waits.
+// Unit-test instrumentation only: reports each block of a load's waiting
+// thread to an optional observer, before the thread waits.
 #[cfg(test)]
 mod load_waits {
-    use std::cell::{Cell, RefCell};
+    use std::cell::RefCell;
     use std::sync::mpsc::Sender;
 
     thread_local! {
-        static WAITS: Cell<usize> = const { Cell::new(0) };
         static OBSERVER: RefCell<Option<Sender<()>>> = const { RefCell::new(None) };
     }
 
     pub(super) fn record() {
-        WAITS.with(|waits| waits.set(waits.get() + 1));
         OBSERVER.with(|observer| {
             if let Some(observer) = observer.borrow().as_ref() {
                 let _ = observer.send(());
@@ -1568,11 +1565,9 @@ mod load_waits {
         });
     }
 
-    pub(super) fn counted<R>(observer: Option<Sender<()>>, work: impl FnOnce() -> R) -> (R, usize) {
-        OBSERVER.with(|slot| *slot.borrow_mut() = observer);
-        let before = WAITS.with(Cell::get);
-        let result = work();
-        (result, WAITS.with(Cell::get) - before)
+    pub(super) fn observed<R>(observer: Sender<()>, work: impl FnOnce() -> R) -> R {
+        OBSERVER.with(|slot| *slot.borrow_mut() = Some(observer));
+        work()
     }
 }
 
@@ -1583,38 +1578,43 @@ mod tests {
     use crate::{AsyncResourceStatus, AsyncResourceVm, CancellationToken};
     use std::sync::{mpsc, Mutex};
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     const BOUND: Duration = Duration::from_secs(5);
-    // How long a parked waiter is given to block again before its report is
-    // released. It bounds only the no-polling probe, never the block count.
+    // A waiter that blocks again within this period, for all of BOUND, polls.
     const QUIET_PERIOD: Duration = Duration::from_millis(250);
-    // Further blocks, each within QUIET_PERIOD of the one before, that mark a
-    // polling waiter. A waiter parked on its loader blocks again only after a
-    // spurious wakeup, which some runners produce more than once.
-    const POLLING_BLOCKS: usize = 5;
 
     // Runs one load on a helper thread, so a waiter that never wakes fails
-    // the bound instead of hanging the test, and returns how often it blocked.
-    // `observer` receives one message per block, before the block.
-    fn waits_for_one_load(
-        resource: &AsyncResourceVm<i32>,
-        intent: StartIntent,
-        observer: Option<mpsc::Sender<()>>,
-    ) -> usize {
+    // the bound instead of hanging the test. `blocked` receives one message per
+    // block, before the block. The bound covers the two of `waiter_parks`.
+    fn load_reporting_blocks(resource: &AsyncResourceVm<i32>, blocked: mpsc::Sender<()>) {
         let inner = resource.inner.clone();
         let (reported, report) = mpsc::channel();
         thread::spawn(move || {
-            let (result, waits) = load_waits::counted(observer, || {
-                run_intent(inner, intent, CancellationToken::new())
+            let result = load_waits::observed(blocked, || {
+                run_intent(inner, StartIntent::Load, CancellationToken::new())
             });
-            let _ = reported.send((result, waits));
+            let _ = reported.send(result);
         });
-        let (result, waits) = report
-            .recv_timeout(BOUND)
-            .expect("the waiting load returned");
-        result.expect("the load returned Ok");
-        waits
+        report
+            .recv_timeout(3 * BOUND)
+            .expect("the waiting load returned")
+            .expect("the load returned Ok");
+    }
+
+    // Returns whether the waiter parks: after its first block, it makes no block
+    // for one whole QUIET_PERIOD. The number of blocks before that proves
+    // nothing, because a condition variable may wake spuriously any number of
+    // times. A polling waiter blocks on every poll, so it is never quiet.
+    fn waiter_parks(blocks: &mpsc::Receiver<()>) -> bool {
+        blocks.recv_timeout(BOUND).expect("the waiter blocked");
+        let first_block = Instant::now();
+        while first_block.elapsed() < BOUND {
+            if let Err(silence) = blocks.recv_timeout(QUIET_PERIOD) {
+                return silence == mpsc::RecvTimeoutError::Timeout;
+            }
+        }
+        false
     }
 
     #[test]
@@ -1625,31 +1625,21 @@ mod tests {
             let _ = released.lock().unwrap().recv();
             Ok(1)
         });
-        let (blocked, parked) = mpsc::channel();
+        let (blocked, blocks) = mpsc::channel();
         let reporter = thread::spawn(move || {
             // The loader reports only after the waiter's first block, not
             // after a wall-clock delay, so the report never precedes the block.
-            parked.recv_timeout(BOUND).expect("the waiter blocked");
-            // Probe for blocks after the first. A waiter parked on its loader
-            // makes none, or a few after spurious wakeups, so a probe times out.
-            // A polling waiter blocks on every poll and fills every probe, so
-            // the report then reaches it after more than POLLING_BLOCKS blocks,
-            // which the bound below rejects.
-            for _ in 0..POLLING_BLOCKS {
-                if parked.recv_timeout(QUIET_PERIOD).is_err() {
-                    break;
-                }
-            }
+            let parks = waiter_parks(&blocks);
             release.send(()).unwrap();
+            parks
         });
 
-        let waits = waits_for_one_load(&resource, StartIntent::Load, Some(blocked));
-        reporter.join().unwrap();
+        load_reporting_blocks(&resource, blocked);
 
         assert_eq!(resource.value(), Some(1));
         assert!(
-            waits <= POLLING_BLOCKS,
-            "the waiter blocked {waits} times before its loader reported (at most {POLLING_BLOCKS} tolerated)"
+            reporter.join().unwrap(),
+            "the waiter polls: it was never quiet for {QUIET_PERIOD:?}"
         );
     }
 
@@ -1661,43 +1651,27 @@ mod tests {
             let _ = released.lock().unwrap().recv();
             Ok(1)
         });
-        let (blocked, parked) = mpsc::channel();
+        let (blocked, blocks) = mpsc::channel();
         let canceller = {
             let resource = resource.clone();
             thread::spawn(move || {
                 // The cancellation is ordered after the waiter's first block,
                 // not after a wall-clock delay, so it never lands before the
                 // waiter has blocked on this load.
-                parked.recv_timeout(BOUND).expect("the waiter blocked");
-                // Probe for blocks after the first, before cancelling. A waiter
-                // parked on its loader makes none, or a few after spurious
-                // wakeups, so a probe times out. A polling waiter blocks on every
-                // poll and fills every probe.
-                let mut further = 0usize;
-                while further < POLLING_BLOCKS && parked.recv_timeout(QUIET_PERIOD).is_ok() {
-                    further += 1;
-                }
+                let parks = waiter_parks(&blocks);
                 resource.cancel();
-                further
+                parks
             })
         };
 
-        let waits = waits_for_one_load(&resource, StartIntent::Load, Some(blocked));
-        let further = canceller.join().unwrap();
+        load_reporting_blocks(&resource, blocked);
+        let parks = canceller.join().unwrap();
         release.send(()).unwrap();
 
         assert_eq!(resource.resource_status(), AsyncResourceStatus::Idle);
-        // Fewer than POLLING_BLOCKS further blocks are tolerated, as in the
-        // sibling test, because a condition variable may wake spuriously inside
-        // the probe. POLLING_BLOCKS further blocks mean the waiter polls.
         assert!(
-            further < POLLING_BLOCKS,
-            "the waiter blocked {further} more times within {QUIET_PERIOD:?} of its first block (a polling waiter reaches {POLLING_BLOCKS})"
-        );
-        // The first block and the tolerated spurious wakeups.
-        assert!(
-            waits <= POLLING_BLOCKS,
-            "the waiter blocked {waits} times before its cancellation (at most {POLLING_BLOCKS} tolerated)"
+            parks,
+            "the waiter polls: it was never quiet for {QUIET_PERIOD:?}"
         );
     }
 
