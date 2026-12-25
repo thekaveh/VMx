@@ -277,6 +277,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Changed
 
+- `AttachMany` walks a snapshot of the materialized subtree. A key selector that materializes children during the walk no longer extends the walk (ADR-0337).
+
 - `ComponentVMBase.Type` is virtual and returns `ViewModelType.Component`; a subclass no longer needs to override it (spec/01 §1.3, ADR-0465, #1654). It was abstract, and every existing override still compiles and wins. `HIER-053` and `ARES-022` conformance tests: a `HierarchicalVM` node and an `AsyncResourceVM` report `Component`.
 
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). C# already discards the `Reset` failure on that path, its stream-fed route; no source change.

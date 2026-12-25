@@ -304,6 +304,12 @@ export abstract class HierarchicalVM<
    * constructs no node and publishes no message (spec/18 §4.1).
    */
   materializedSubtree(): TVM[] {
+    return this.#materializedSubtree();
+  }
+
+  // Private, so a subclass override of the public read does not change the walk
+  // that attachMany indexes with (ADR-0337).
+  #materializedSubtree(): TVM[] {
     const nodes: TVM[] = [];
     const stack: TVM[] = [this.#self];
     while (stack.length > 0) {
@@ -561,7 +567,7 @@ export abstract class HierarchicalVM<
   #indexExisting<TKey>(state: BatchAttachState<TVM, TKey>): boolean {
     const { root, options, parked, incoming, existing, rejections } = state;
     try {
-      for (const node of root.materializedSubtree()) {
+      for (const node of root.#materializedSubtree()) {
         const key = options.keyOf(node);
         this.#validateBatchKey(key);
         if (!existing.has(key)) existing.set(key, node);
@@ -668,7 +674,7 @@ export abstract class HierarchicalVM<
       const claimed = new Set<TKey>([key]);
       let subtreeRejection: BatchAttachRejectionReason | null = null;
       let subtreeError: unknown = undefined;
-      for (const descendant of item.materializedSubtree().slice(1)) {
+      for (const descendant of item.#materializedSubtree().slice(1)) {
         let descendantKey: TKey;
         try {
           descendantKey = options.keyOf(descendant);
