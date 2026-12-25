@@ -173,7 +173,7 @@ jobs:
       - name: Set up Python
         run: uv python install 3.12
       - name: Sync Python dependencies
-        run: uv --project langs/python sync --locked --all-extras
+        run: uv --project langs/python sync --locked --all-groups
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
