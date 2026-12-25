@@ -463,6 +463,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 - Two owners on two threads no longer both register one member. `OwnMember` checks the member's owner and records the registration as one step, under a lock that all owners share (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
 
+- A value that reaches a `DerivedProperty` while another thread disposes it is dropped, as in Swift and Rust. Before, the call that made the source emit could throw `ObjectDisposedException`, and the later subscribers of that source missed the value (#3151).
+
 - `ChangeSet.Pending` reaches every subscriber when one throws, and a failing subscriber stays attached. The mark or `Dispose` call rethrows the first failure after every subscriber ran, as `SelectionSet` already did. Before, the first failure stopped the later subscribers, detached the failing one, and left a host's flush unscheduled (spec/03 §3.6, ADR-0398, `COL-098`, #2783).
 
 - A fixed aggregate slot refuses a view-model that another view-model registered with `OwnMember`, with the `InvalidOperationException` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
