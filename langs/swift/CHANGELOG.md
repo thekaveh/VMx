@@ -493,7 +493,7 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 - Internal: the 13 view-model builders share one internal core for the name, hint, hub and dispatcher settings and their checks, and `ReadonlyComponentVMOfBuilder` reuses the writable builder's state. No public member changes (#1931).
 
-- Internal: the test-only seams compile only in debug builds (`#if DEBUG`), so a release build stores no seam state and takes no lock to read one (#1934).
+- Internal: the test-only seams named `...ForTesting` compile only in debug builds (`#if DEBUG`), so a release build stores none of them and takes no lock to read one (#1934).
 
 - Internal: `ComponentVMBase.swift` is split into the base class, container
   ownership, the child walk, `ViewModelType` and `VMxConcurrentSubject`, and the

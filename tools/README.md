@@ -111,6 +111,7 @@ Cross-cutting scripts that operate across `spec/` and `langs/`.
 - `check-swift-package-sync.py` — Verifies that the root and nested SwiftPM manifests stay equivalent.
 - `check-swift-subscript-chains.py` — Rejects `]?.` (optional chaining on a subscript result), also split over two lines, in the repository's Swift files; Swift 6.4 at `-Onone` can return a non-nil member for a missing dictionary key there (#1462).
 - `check-swift-forwarding-overrides.py` — Fails when a Swift base view-model member has no override in a forwarding decorator and no reviewed allowlist entry (#1933).
+- `check-swift-debug-seams.py` — Fails when a Swift member named `...ForTesting` is declared or used outside `#if DEBUG` in `langs/swift/Sources/VMx` (#1934).
 - `check-typescript-api.py` — Compares the built `@thekaveh/vmx` declarations, with chunk hashes and comments removed, with `langs/typescript/api/vmx.api.txt`; `--update` rewrites the baseline.
 - `check-typescript-package.py` — Verifies the exact allowlisted contents of the TypeScript npm package.
 - `check-typescript-schema-sync.py` — Asserts that TypeScript's tracked conformance schema copies match the spec.
