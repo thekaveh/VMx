@@ -1,11 +1,13 @@
 import Combine
 //
-// Expand/collapse conformance tests — EXP-001..008
+// Expand/collapse conformance tests — EXP-001..010
 // (spec/14-capabilities.md §2.2, spec/13-tree-utilities.md, spec/05 §8).
 //
 // EXP-001..004 exercise the existing `ExpandableState` composition helper;
 // EXP-005 exercises `walkExpanded`, which prunes at collapsed Expandable nodes;
 // EXP-006..008 exercise the helper's expansion commands (ADR-0159).
+// EXP-009 checks that a change subscriber does not stop the command triggers;
+// EXP-010 checks setExpanded(_:).
 //
 // Ports langs/typescript/tests/conformance/expandCollapse.test.ts.
 //
@@ -258,11 +260,17 @@ class ExpandCollapseTests: XCTestCase {
         XCTAssertEqual(values, [true])
         XCTAssertEqual(signals, 1)
 
+        state.setExpanded(false)
+        state.setExpanded(false)  // already collapsed: no emission, no command change
+        XCTAssertFalse(state.isExpanded)
+        XCTAssertEqual(values, [true, false])
+        XCTAssertEqual(signals, 2)
+
         state.dispose()
         let signalsAtDispose = signals
-        state.setExpanded(false)
-        XCTAssertTrue(state.isExpanded)
-        XCTAssertEqual(values, [true])
+        state.setExpanded(true)
+        XCTAssertFalse(state.isExpanded)
+        XCTAssertEqual(values, [true, false])
         XCTAssertEqual(signals, signalsAtDispose)
     }
 }
