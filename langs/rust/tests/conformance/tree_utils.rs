@@ -583,6 +583,27 @@ fn a_view_model_contributes_children_through_its_tree_children_hook() {
     assert_eq!(names.of(&walk(&d).unwrap()), vec!["D"]);
 }
 
+/// UTIL-005 — walk yields a node once per path (two tree-children paths)
+#[test]
+fn walk_yields_a_node_once_per_tree_children_path() {
+    let mut names = Names::default();
+    let n = names.panel("n", Vec::new());
+    let a = names.panel("a", vec![n.clone()]);
+    let b = names.panel("b", vec![n.clone()]);
+    let app = names.panel("app", vec![a, b]);
+
+    assert_eq!(
+        names.of(&walk(&app).unwrap()),
+        vec!["app", "a", "n", "b", "n"]
+    );
+    assert_eq!(
+        names.of(&walk_expanded(&app).unwrap()),
+        vec!["app", "a", "n", "b", "n"]
+    );
+    let found = find(&app, |node| node.id() == n.id()).unwrap().unwrap();
+    assert!(found.downcast::<Panel>() == Some(n.clone()));
+}
+
 /// Appends `node` and the pre-order closure of the child accessor below it.
 fn children_closure(node: TreeNodeRef, out: &mut Vec<TreeNodeRef>) {
     out.push(node.clone());
