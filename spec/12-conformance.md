@@ -2,10 +2,10 @@
 
 This document enumerates every stable conformance test identifier in the form
 `XXX-NNN`. Each of the five language flavors MUST implement every library ID
-in its conformance suite before it can be marked stable. [`README.md`](README.md)
-names the suite directory of each flavor. The `THEME-00x` IDs are
-application-level scenarios implemented by the four UI-backed flagship
-examples.
+in its conformance suite before it counts as catalog-complete (ADR-0463).
+[`README.md`](README.md) names the suite directory of each flavor. The
+`THEME-00x` IDs are application-level scenarios implemented by the four
+UI-backed flagship examples.
 
 CI runs two checks on the library IDs. `tools/check-conformance-coverage.py`
 finds a test marker for each ID in each flavor's test sources.
