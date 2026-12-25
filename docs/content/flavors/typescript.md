@@ -8,9 +8,12 @@
 - Reactive primitive: `rxjs`
 - Runtime floor: Node 20.5.0; CI runs the built package on that exact version and
   the tests on Node 22, 24, and 26
+- Browser and bundler floor: the published JavaScript uses ES2022 class syntax
+  (static blocks, private methods). A bundler must parse it. A browser that loads
+  it without a transpile step needs Chrome 94, Firefox 93 or Safari 16.4, or later
 - Package name: `@thekaveh/vmx`
 - Bundles: dual ESM + CJS, with `notifications`, `conformance`, `testing`, and
-  `devtools` subpaths
+  `devtools` subpaths, and the spec fixtures as JSON under `fixtures/*`
 - Bundle size (gzip, `rxjs` excluded; upper bounds that `npm run check:size`
   enforces): root 43,500; notifications 2,300; conformance 5,100; testing 8,300;
   devtools 3,500 bytes

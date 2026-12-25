@@ -50,7 +50,7 @@ export function libraryNames(vm: object): ReadonlySet<string> {
   let names = namesByPrototype.get(start);
   if (names === undefined) {
     let proto: object | null = start;
-    while (proto !== null && !Object.prototype.hasOwnProperty.call(proto, LIBRARY_CLASS)) {
+    while (proto !== null && !Object.hasOwn(proto, LIBRARY_CLASS)) {
       proto = Object.getPrototypeOf(proto) as object | null;
     }
     const found = new Set<string>(proto === null ? [] : ABSTRACT_NAMES);
