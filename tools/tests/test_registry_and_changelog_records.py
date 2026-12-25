@@ -533,3 +533,52 @@ def test_back_link_check_requires_the_verb_of_the_field(tmp_path: Path) -> None:
     gaps = set(back_link_gaps(adr_dir))
     assert ("0001", "0002", "Status") in gaps
     assert ("0001", "0002", "registry cell") in gaps
+
+
+_RELEASE_HEADING_RE = re.compile(r"^## \[(?!Unreleased\])")
+
+
+def _non_bullet_entries(text: str) -> list[tuple[int, str]]:
+    """Return the entry lines of the first release section that are not bullets.
+
+    Under a ``###`` heading, a line is blank, starts a bullet (``- ``), continues
+    one (indented), or is a table row or a quote line.
+    """
+    findings: list[tuple[int, str]] = []
+    in_release = in_group = False
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.startswith("## "):
+            if in_release:
+                break
+            in_release = bool(_RELEASE_HEADING_RE.match(line))
+            in_group = False
+        elif in_release and line.startswith("### "):
+            in_group = True
+        elif in_release and in_group and line and not line.startswith(("- ", " ", "\t", "|", ">")):
+            findings.append((number, line[:60]))
+    return findings
+
+
+def test_first_release_section_entries_are_bullets() -> None:
+    findings = [
+        f"{path.relative_to(ROOT)}:{number}: {start}"
+        for path in CHANGELOGS
+        for number, start in _non_bullet_entries(path.read_text(encoding="utf-8"))
+    ]
+    assert findings == []
+
+
+def test_entry_form_check_accepts_bullets_and_continuation_lines() -> None:
+    text = (
+        "## [Unreleased]\n\n## [1.1.0]\n\nIntro text.\n\n"
+        "### Fixed\n\n- One entry\n  on two lines.\n"
+    )
+    assert _non_bullet_entries(text) == []
+
+
+def test_entry_form_check_reports_a_paragraph_entry() -> None:
+    text = (
+        "## [Unreleased]\n\n## [1.1.0]\n\n### Fixed\n\nAn entry with no bullet.\n\n"
+        "## [1.0.0]\n\n### Fixed\n\nOld text.\n"
+    )
+    assert _non_bullet_entries(text) == [(7, "An entry with no bullet.")]

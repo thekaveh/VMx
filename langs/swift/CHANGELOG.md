@@ -24,13 +24,13 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 - `TokenPagedComposition.restore(_:nextToken:)` installs saved items and their token without a fetch, and `reset()` returns to the never-loaded state. Both supersede a load or refresh in flight and publish the steps of a replacing refresh, and neither changes a disposed pager. With `cleanupItem`, the pager owns the restored items (spec/21 §6.2, ADR-0454, `COL-099`..`COL-101`, #1624).
 
-Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
+- Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
 
-Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
+- Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
 
-Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
+- Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
 
-Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
+- Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
 
 - `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current`, and `walk` yields a node once per path (ADR-0401, #1960).
 
@@ -38,7 +38,7 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - `UTIL-006` conformance test: `walk`, `find` and `walkExpanded` read the children of a view-model that is not a container from `TreeChildrenProviding`, its tree-children hook, and a view-model without one is a leaf (ADR-0402, #1612).
 
-Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
+- Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
 
 - `ComponentVMBase.backgroundErrors` reports a failed background construct or destruct hook (ADR-0409, spec/11 §2, #2593). With `background: true`, the VM rolls back on the foreground as before, then sends the hook error on this publisher, once; before, the error was discarded. The publisher is hot and finishes on disposal, so a failure whose rollback runs after `dispose()` is not sent. A container does not forward a child's error. `ForwardingComponentVM` and `ForwardingCompositeVM` return the wrapped VM's publisher. The member is new, so a subclass that declares a member of that name must rename it.
 
@@ -514,9 +514,9 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - A container now waits for a forwarding-decorator child whose wrapped view-model runs its hooks in the background. Before, the container failed with `ChildTransitionError` (#2992).
 
-A fixed aggregate slot refuses a view-model that another view-model registered with `ownMember(_:)`, with `ContainerOwnershipError.inconsistentParent`, before it changes any slot. A refused population, and a refused `CompositeVMOf` attach, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
+- A fixed aggregate slot refuses a view-model that another view-model registered with `ownMember(_:)`, with `ContainerOwnershipError.inconsistentParent`, before it changes any slot. A refused population, and a refused `CompositeVMOf` attach, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
 
-`ownMember(_:)` traps on a view-model that has a composite, group or aggregate parent, or that another view-model registered, and on an owner above the registering view-model (ADR-0009); a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal. The internal `ownMemberRefusal(_:)` reports each refusal for tests (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
+- `ownMember(_:)` traps on a view-model that has a composite, group or aggregate parent, or that another view-model registered, and on an owner above the registering view-model (ADR-0009); a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal. The internal `ownMemberRefusal(_:)` reports each refusal for tests (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).
 
