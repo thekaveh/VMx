@@ -312,7 +312,7 @@ class PagedComposition(Pageable, Generic[TVM]):
     def on_property_changed(self) -> rx.Observable[str]:
         """Observable that emits property names when they change.
 
-        The backing Subject is sealed behind ``as_observable`` so external
+        The backing Subject is sealed behind ``completes_after_dispose`` so external
         subscribers can only subscribe — never ``on_next``/``dispose`` the
         internal stream.
         """

@@ -195,7 +195,8 @@ The channel names are `MessageHub.messages`, `DerivedProperty.value_changed`,
 `AsyncRelayCommand.can_execute_changed`, `AsyncRelayCommand.execution_start`,
 `AsyncRelayCommand.when_idle`, `AsyncResourceVM.loading`, `FormVM.approve_admission`,
 `DelayedTask.action`, `NotificationVM.decay_tick`, `NotificationVM.auto_dismiss`,
-`ChoiceState.current_changed` and `ExpandableState.is_expanded_changed` (ADR-0279).
+`ModalVM.dismissed`, `ChoiceState.current_changed` and
+`ExpandableState.is_expanded_changed` (ADR-0279, ADR-0319).
 `CompositeVM.collection_changed` and `GroupVM.collection_changed` record a deferred
 batch `Reset` that failed after the operation that ended its membership transaction
 failed (ADR-0408).

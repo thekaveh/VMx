@@ -214,7 +214,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
     def on_collection_changed(self) -> rx.Observable[CollectionChangedEvent]:
         """Observable that emits :class:`CollectionChangedEvent` on structural changes.
 
-        The backing Subject is sealed behind ``as_observable`` so external
+        The backing Subject is sealed behind ``completes_after_dispose`` so external
         callers can only subscribe — never ``on_next``/``dispose`` the internal
         stream. The public type is ``Observable`` (was ``Subject``).
         """

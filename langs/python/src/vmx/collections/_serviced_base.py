@@ -49,7 +49,7 @@ class _ServicedCollectionBase(MutableSequence[T], Generic[T]):
     def on_collection_changed(self) -> rx.Observable[CollectionChangedMessage[T]]:
         """Hot observable of :class:`CollectionChangedMessage` events.
 
-        The backing Subject is sealed behind ``as_observable`` so external
+        The backing Subject is sealed behind ``completes_after_dispose`` so external
         subscribers can only subscribe — never ``on_next``/``dispose`` the
         internal stream.
         """
