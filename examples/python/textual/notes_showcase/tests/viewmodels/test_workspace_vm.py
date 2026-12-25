@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import gc
 from collections.abc import Callable
 
 import pytest
@@ -107,7 +108,7 @@ async def test_failed_selection_bind_is_observed_and_retryable() -> None:
         ws.dispose()
 
 
-async def test_reselecting_the_bound_notebook_after_a_failed_load_reloads_it() -> None:
+async def test_reselecting_the_previous_notebook_after_a_failed_load_reloads_it() -> None:
     repo = InMemoryNoteRepository(
         build_seed(),
         load_all_delay=0.0,
@@ -129,15 +130,49 @@ async def test_reselecting_the_bound_notebook_after_a_failed_load_reloads_it() -
         repo.fail_next(RuntimeError("transient load failure"))
         ws.notebooks_root.current = notebooks["nb-work"]
         await _until(lambda: ws.notes_view.notes_load_status is AsyncResourceStatus.ERROR)
-        assert ws.notes_view.bound_notebook_id == "nb-personal"
+        await _until(lambda: ws.notes_view.bound_notebook_id is None)
 
-        # The bound notes are not the failed request's, so reselecting the
-        # bound notebook loads it again. That clears the error.
+        # Reselecting the notebook that was bound before the failure loads it
+        # again. That clears the error.
         ws.notebooks_root.current = notebooks["nb-personal"]
         await _until(lambda: ws.notes_view.notes_load_status is AsyncResourceStatus.READY)
         assert ws.notes_view.notes_status_text == ""
         assert ws.notes_view.inner.count == 2
     finally:
+        ws.dispose()
+
+
+class _BrokenNotesRepository(InMemoryNoteRepository):
+    """Returns a list with no note model for one notebook, so its populate raises."""
+
+    def __init__(self) -> None:
+        super().__init__(build_seed(), load_all_delay=0.0, load_notes_delay=0.0)
+
+    async def load_notes(self, notebook_id: str) -> list[NoteModel]:
+        if notebook_id == "nb-personal":
+            return [None]  # type: ignore[list-item]
+        return await super().load_notes(notebook_id)
+
+
+async def test_a_selection_bind_that_raises_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    ws = WorkspaceVM.builder().repository(_BrokenNotesRepository()).build()
+    await ws.construct_async()
+    loop = asyncio.get_running_loop()
+    unhandled: list[dict[str, object]] = []
+    previous_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: unhandled.append(context))
+    try:
+        ws.notebooks_root.current = next(
+            notebook for notebook in ws.notebooks_root.roots if notebook.model.id == "nb-personal"
+        )
+        await _until(lambda: "notes bind failed" in caplog.messages)
+        # A task that is collected with an unread exception reports it to the loop.
+        gc.collect()
+
+        assert [record.exc_info is not None for record in caplog.records] == [True]
+        assert unhandled == []
+    finally:
+        loop.set_exception_handler(previous_handler)
         ws.dispose()
 
 

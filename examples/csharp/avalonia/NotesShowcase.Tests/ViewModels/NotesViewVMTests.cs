@@ -846,7 +846,7 @@ public sealed class NotesViewVMTests
     }
 
     [Fact]
-    public async Task A_failed_load_ends_in_error_and_leaves_the_items_and_selection_unchanged()
+    public async Task A_failed_first_load_ends_in_error_with_no_items_and_no_bound_notebook()
     {
         var vm = BuildVM(new UnavailableNotesRepository());
         vm.Construct();
@@ -857,6 +857,27 @@ public sealed class NotesViewVMTests
         Assert.Equal("Could not load notes.", vm.NotesStatusText);
         Assert.Null(vm.BoundNotebookId);
         Assert.Empty(vm.FilteredItems);
+        vm.Dispose();
+    }
+
+    [Fact]
+    public async Task A_failed_load_clears_the_items_and_the_bound_notebook()
+    {
+        var vm = BuildVM(new UnavailableNotesRepository("nb-work"));
+        vm.Construct();
+        await vm.BindToAsync("nb-reviews");
+        Assert.NotEmpty(vm.FilteredItems);
+
+        await vm.BindToAsync("nb-work");
+
+        Assert.Equal(AsyncResourceStatus.Error, vm.NotesLoadStatus);
+        Assert.Null(vm.BoundNotebookId);
+        Assert.Empty(vm.FilteredItems);
+
+        await vm.BindToAsync("nb-reviews");
+
+        Assert.Equal("nb-reviews", vm.BoundNotebookId);
+        Assert.NotEmpty(vm.FilteredItems);
         vm.Dispose();
     }
 
@@ -975,8 +996,9 @@ public sealed class NotesViewVMTests
             => _inner.ExportAsync(notebooks, notes, path, ct);
     }
 
-    // Every note load fails after the loader yields, as an unreachable repository does.
-    private sealed class UnavailableNotesRepository : INoteRepository
+    // A note load fails after the loader yields, as an unreachable repository does:
+    // every load, or only the loads of failingNotebookId.
+    private sealed class UnavailableNotesRepository(string? failingNotebookId = null) : INoteRepository
     {
         private readonly InMemoryNoteRepository _inner =
             new(SeedData.Build(), loadNotesDelay: TimeSpan.Zero);
@@ -984,7 +1006,9 @@ public sealed class NotesViewVMTests
         public async Task<IReadOnlyList<NoteModel>> LoadNotesAsync(string notebookId, CancellationToken ct = default)
         {
             await Task.Yield();
-            throw new IOException("the notes repository is unreachable");
+            if (failingNotebookId is null || notebookId == failingNotebookId)
+                throw new IOException("the notes repository is unreachable");
+            return await _inner.LoadNotesAsync(notebookId, ct);
         }
 
         public Task<(IReadOnlyList<NotebookModel> Notebooks, IReadOnlyList<NoteModel> Notes)> LoadAllAsync(CancellationToken ct = default)

@@ -263,13 +263,13 @@ public sealed class NotesViewVM
     /// <summary>
     /// Requests the notes of <paramref name="notebookId"/> and returns once the
     /// outcome is applied. The latest request wins. A loaded notebook replaces the
-    /// items and becomes <see cref="BoundNotebookId"/>; a failed load leaves both
-    /// unchanged and sets <see cref="NotesLoadStatus"/> to
+    /// items and becomes <see cref="BoundNotebookId"/>; a failed load clears both
+    /// and sets <see cref="NotesLoadStatus"/> to
     /// <see cref="AsyncResourceStatus.Error"/> (the call does not throw).
     /// </summary>
     public async Task BindToAsync(string notebookId, CancellationToken ct = default)
     {
-        var generation = ++_bindGeneration;
+        var generation = Interlocked.Increment(ref _bindGeneration);
         _requestedNotebookId = notebookId;
         await _notesLoad.RefreshAsync(ct).ConfigureAwait(false);
         await CommitLoadedNotesAsync(generation).ConfigureAwait(false);
@@ -297,14 +297,24 @@ public sealed class NotesViewVM
         return committed.Task;
     }
 
-    // Only the newest request may commit (spec/23 §6). The state is read at commit
-    // time, so a load that completes after a newer request started, or that a
-    // cancelled request left in place, is not applied to the items.
+    // With a foreground scheduler that is not serial (the immediate scheduler of
+    // the tests), the commits of two binds can run at once on two threads. The
+    // second ReplaceItems then fails with
+    // "A container membership transaction is already in progress."
+    // So only the newest bind commits (spec/23 §6). The state is read at commit time.
     private void CommitLoadedNotes(int generation)
     {
         if (_ownDisposed || Status != VMx.Lifecycle.ConstructionStatus.Constructed) return;
-        if (generation != _bindGeneration) return;
+        if (generation != Volatile.Read(ref _bindGeneration)) return;
         var snapshot = _notesLoad.State;
+        if (snapshot.Status == AsyncResourceStatus.Error)
+        {
+            if (BoundNotebookId is null && _inner.Count == 0) return;
+            ReplaceItems(Array.Empty<NoteModel>());
+            BoundNotebookId = null;
+            _appliedNotes = null;
+            return;
+        }
         if (snapshot.Status != AsyncResourceStatus.Ready || snapshot.Value is not { } loaded) return;
         if (!string.Equals(loaded.NotebookId, _requestedNotebookId, StringComparison.Ordinal)) return;
         // The same accepted value again (a request that completes after its notebook

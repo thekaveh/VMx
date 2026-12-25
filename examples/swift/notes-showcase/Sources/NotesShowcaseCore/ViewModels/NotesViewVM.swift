@@ -339,8 +339,8 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
 
     /// Binds the notes list to `notebookId`. The notes load (spec ch. 23) starts
     /// a load that supersedes any earlier one, and the notes are installed only
-    /// if they are for the latest request. A failed load leaves the previous
-    /// notes in place and sets `notesLoadStatus` to `.error`.
+    /// if they are for the latest request. A failed load clears the notes and
+    /// `boundNotebookId`, and sets `notesLoadStatus` to `.error`.
     ///
     /// It returns only after `replaceItems` has finished. Binds that overlap need
     /// a dispatcher with one foreground thread, as an app has.
@@ -352,9 +352,15 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
         }
         await _notesLoad.refresh()
         await runOnForeground { [weak self] in
-            guard let self,
-                self.status == .constructed,
-                case .ready(let loaded) = self._notesLoad.state,
+            guard let self, self.status == .constructed else { return }
+            if case .error = self._notesLoad.state {
+                guard self.boundNotebookId != nil || self._inner.count > 0 else { return }
+                self.replaceItems([])
+                self.boundNotebookId = nil
+                self._appliedLoadSequence = 0
+                return
+            }
+            guard case .ready(let loaded) = self._notesLoad.state,
                 loaded.notebookId == self._requestedNotebookId,
                 loaded.loadSequence != self._appliedLoadSequence
             else { return }

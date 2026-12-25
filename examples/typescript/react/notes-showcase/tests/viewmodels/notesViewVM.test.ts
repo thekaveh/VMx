@@ -243,6 +243,22 @@ describe("NotesViewVM", () => {
     expect(vm.inner.length).toBe(7);
   });
 
+  it("clears the list and the bound notebook when a later load fails", async () => {
+    const { vm, repo } = makeVM();
+    await vm.bindToAsync("nb-reviews");
+    expect(vm.inner.length).toBe(7);
+
+    repo.failNext(new Error("transient load failure"));
+    await vm.bindToAsync("nb-personal");
+    expect(vm.notesLoadStatus).toBe(AsyncResourceStatus.Error);
+    expect(vm.boundNotebookId).toBeNull();
+    expect(vm.inner.length).toBe(0);
+
+    await vm.bindToAsync("nb-reviews");
+    expect(vm.boundNotebookId).toBe("nb-reviews");
+    expect(vm.inner.length).toBe(7);
+  });
+
   it("commits only the latest selection when an earlier load finishes last", async () => {
     const { vm, repo } = makeVM();
     const releases = holdNoteLoads(repo);
