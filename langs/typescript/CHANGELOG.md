@@ -307,6 +307,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - `AsyncRelayCommand.whenIdle()` waits until the run in flight has settled: its body has ended, `isExecuting` is false and the completion `canExecuteChanged` was sent. It replaces a poll of `isExecuting` before a restart or a disposal: call `cancel()`, await `whenIdle()`, then `dispose()`. The promise never rejects, and it is already resolved on an idle or disposed idle command. The member is on the class only, not on `IAsyncCommand` (spec 04 §10.7, ADR-0468, `CMD-029`, `CMD-030`, #1617).
 
+- `NOTIF-025` conformance test: a `NotificationVM` decay tick raises `RemainingTime`, then `Opacity`, and no tick interval raises no tick change (ADR-0316, #1859).
+
 ### Changed
 
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).

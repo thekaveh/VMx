@@ -1314,6 +1314,7 @@ was published. Its earlier changes are recorded inside the `VMx` sections of
 `langs/csharp/CHANGELOG.md`, from 2.0.0 on.
 
 - Added: `NotificationVM.WithoutExpiry(notification, hub, scheduler)`, a factory for a notification that never auto-dismisses and keeps full opacity (spec/16 §6, #1640).
+- Added: `NOTIF-025` conformance test: a `NotificationVM` decay tick raises `RemainingTime`, then `Opacity`, and no tick interval raises no tick change (ADR-0316, #1859).
 - Changed: `PackageProjectUrl` names the documentation site,
   `https://thekaveh.github.io/VMx/`, instead of the repository, and the
   package README links its guide pages on the site (#1870).

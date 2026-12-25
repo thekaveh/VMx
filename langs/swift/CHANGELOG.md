@@ -352,6 +352,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `AsyncRelayCommand.whenIdle()` waits until the run in flight has settled: its body has ended, `isExecuting` is false and the completion `canExecuteChanged` was sent. It replaces a poll of `isExecuting` before a restart or a disposal: call `cancel()`, await `whenIdle()`, then `dispose()`. It never throws and returns at once on an idle or disposed idle command. A cancelled waiting task keeps waiting, as for `Task.value`. The member is on the class only, not on `AsyncCommand` (spec/04 §10.7, ADR-0468, `CMD-029`, `CMD-030`, #1617).
 
+- `NOTIF-025` conformance test: a `NotificationVM` decay tick raises `RemainingTime`, then `Opacity`, and no tick interval raises no tick change (ADR-0316, #1859).
+
 ### Changed
 
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). Swift subscribers cannot fail, and the tests check that the failed add delivers the `Reset` once; no source change.
