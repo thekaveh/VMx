@@ -4095,6 +4095,17 @@ subscribers cannot fail, so Swift attaches an ordinary first subscriber
 **When** the helper is disposed and `SetExpanded(true)` is called
 **Then** `IsExpanded` stays `false` and the subscriber observes no new value
 
+### EXP-011 — ExpandableState delivers a nested change after the first one
+
+**Given** a collapsed `ExpandableState` and two subscribers to `IsExpandedChanged`
+**When** `Expand()` is called, and the subscriber that receives `true` first calls
+`Collapse()` during that delivery
+**Then** `IsExpanded` is `false` as soon as the nested call returns, and no
+subscriber has received `false` by then
+**And** each subscriber received `true` and then `false`, and `IsExpanded` is `false`
+
+> Spec: `05-component-vm.md` §8, ADR-0474.
+
 ______________________________________________________________________
 
 ## 23. Localization (`LOC-NNN`) — spec v2.0

@@ -22,6 +22,14 @@ public sealed class ExpandableState : IExpandable, ICollapsible, IExpansionToggl
     private bool _isExpanded;
     private bool _disposed;
 
+    // The changes that wait for delivery, in order. A change that a subscriber makes
+    // while it receives a value waits here, so every subscriber receives the changes in
+    // order (spec/05 §8). _gate also orders a change from another thread. It is never
+    // held while a value is delivered.
+    private readonly object _gate = new();
+    private readonly Queue<bool> _pending = new();
+    private bool _delivering;
+
     // Built on first read (ADR-0159), so a helper whose commands are never read
     // holds no trigger subscriptions and disposal creates none.
     private RelayCommand? _expandCommand;
@@ -63,6 +71,8 @@ public sealed class ExpandableState : IExpandable, ICollapsible, IExpansionToggl
 
     /// <summary>
     /// Emits the new value every time <see cref="IsExpanded"/> changes. A
+    /// change that a subscriber makes while it receives a value is delivered
+    /// after that value has reached every subscriber (ADR-0474). A
     /// subscriber that throws stays attached, and its failure is discarded
     /// (spec/03 §3.6, ADR-0191).
     /// </summary>
@@ -104,13 +114,42 @@ public sealed class ExpandableState : IExpandable, ICollapsible, IExpansionToggl
 
     private void SetExpansion(string operation, bool expanded)
         => ReactiveGraph.LibraryOperation(operation, LibraryOperationKind.Publication, (Self: this, Expanded: expanded),
-            static s =>
+            static s => s.Self.SetExpansionCore(s.Expanded));
+
+    private void SetExpansionCore(bool expanded)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _isExpanded == expanded) return;
+            _isExpanded = expanded;
+            _pending.Enqueue(expanded);
+        }
+        if (ReactiveGraph.NativeTracking) NativeNodes.Commit(this, nameof(IsExpanded));
+        DeliverPending();
+    }
+
+    // Delivers the waiting changes in order, unless another call already does.
+    private void DeliverPending()
+    {
+        while (true)
+        {
+            bool next;
+            lock (_gate)
             {
-                if (s.Self._disposed || s.Self._isExpanded == s.Expanded) return;
-                s.Self._isExpanded = s.Expanded;
-                if (ReactiveGraph.NativeTracking) NativeNodes.Commit(s.Self, nameof(IsExpanded));
-                s.Self._changes.OnNext(s.Expanded);
-            });
+                if (_delivering || _pending.Count == 0) return;
+                _delivering = true;
+                next = _pending.Dequeue();
+            }
+            try
+            {
+                _changes.OnNext(next);
+            }
+            finally
+            {
+                lock (_gate) _delivering = false;
+            }
+        }
+    }
 
     /// <inheritdoc/>
     public bool CanToggleExpansion() => true;
@@ -143,8 +182,12 @@ public sealed class ExpandableState : IExpandable, ICollapsible, IExpansionToggl
 
     private void DisposeCore()
     {
-        if (_disposed) return;
-        _disposed = true;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _pending.Clear();
+        }
         if (ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
         // A throwing observer must not skip a later step. Run every step, then
         // rethrow the first failure (#768).

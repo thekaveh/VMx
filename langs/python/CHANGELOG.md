@@ -430,6 +430,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - Two owners on two threads no longer both register one member, and a concurrent repeat by one owner no longer registers it twice or raises a false owned-member error. `_own_member` checks the member's owner and records the registration as one step, under a lock that all owners share (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
 
+- A change that an `ExpandableState.is_expanded_changed` subscriber makes while it receives a value is delivered after that value has reached every subscriber. Before, a later subscriber received the new value first and the old value last. `is_expanded` still changes at once (spec 05 §8, ADR-0474, `EXP-011`, #3150).
+
 - A value that reaches a `DerivedProperty` while another thread disposes it is dropped, as in Swift and Rust. Before, the call that made the source emit could raise reactivex's `DisposedException`, and the later subscribers of that source missed the value (#3151).
 
 - A lifecycle call from another thread waits while the VM still publishes the settled status of its last transition, and the state after that transition decides it. Before, a thread that saw `Constructed` could get `StatusTransitionError` from its next `destruct()` or `reconstruct()`, because the in-flight guard clears only after the delivery. A call on the delivering thread, and a call whose wait would close a wait-for cycle, are still refused at once (spec 02 §2.4, #2850).

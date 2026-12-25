@@ -7,7 +7,9 @@ ADR-0159 (expansion commands).
 from __future__ import annotations
 
 import logging
+from collections import deque
 from collections.abc import Callable
+from threading import RLock
 
 from reactivex import Observable
 
@@ -38,6 +40,13 @@ class ExpandableState(IExpandable, ICollapsible, IExpansionTogglable):
         self._is_expanded = initially_expanded
         self._changes: FanOutSubject[bool] = FanOutSubject()
         self._disposed = False
+        # The changes that wait for delivery, in order. A change that a subscriber
+        # makes while it receives a value waits here, so every subscriber receives
+        # the changes in order (spec/05 §8). The lock also orders a change from
+        # another thread. It is never held while a value is delivered.
+        self._lock = RLock()
+        self._pending: deque[bool] = deque()
+        self._delivering = False
         # Built on first read (ADR-0159), so a helper whose commands are never
         # read holds no trigger subscriptions and disposal creates none.
         self._expand_command: RelayCommand | None = None
@@ -56,6 +65,11 @@ class ExpandableState(IExpandable, ICollapsible, IExpansionTogglable):
 
     @property
     def is_expanded_changed(self) -> Observable[bool]:
+        """Hot stream of the new :attr:`is_expanded`, one value per change.
+
+        A change that a subscriber makes while it receives a value is delivered
+        after that value has reached every subscriber (ADR-0474).
+        """
         return isolated(
             completes_after_dispose(self._changes), _logger, "ExpandableState.is_expanded_changed"
         )
@@ -101,18 +115,7 @@ class ExpandableState(IExpandable, ICollapsible, IExpansionTogglable):
         return not self._is_expanded
 
     def expand(self) -> None:
-        if _native.active:
-            _native.refuse("expand()")
-        if self._disposed:
-            return
-        if self._is_expanded:
-            return
-        self._is_expanded = True
-        if _native.active:
-            with _native.publication(self, "is_expanded"):
-                self._changes.on_next(True)
-            return
-        self._changes.on_next(True)
+        self.__set_expansion("expand()", True)
 
     def can_collapse(self) -> bool:
         if _native.active:
@@ -120,18 +123,7 @@ class ExpandableState(IExpandable, ICollapsible, IExpansionTogglable):
         return self._is_expanded
 
     def collapse(self) -> None:
-        if _native.active:
-            _native.refuse("collapse()")
-        if self._disposed:
-            return
-        if not self._is_expanded:
-            return
-        self._is_expanded = False
-        if _native.active:
-            with _native.publication(self, "is_expanded"):
-                self._changes.on_next(False)
-            return
-        self._changes.on_next(False)
+        self.__set_expansion("collapse()", False)
 
     def can_toggle_expansion(self) -> bool:
         return True
@@ -165,9 +157,11 @@ class ExpandableState(IExpandable, ICollapsible, IExpansionTogglable):
         self.__dispose()
 
     def __dispose(self) -> None:
-        if self._disposed:
-            return
-        self._disposed = True
+        with self._lock:
+            if self._disposed:
+                return
+            self._disposed = True
+            self._pending.clear()
         if _native.active:
             _native.release_object(self)
         # A raising observer must not skip a later step (#768).
@@ -181,6 +175,34 @@ class ExpandableState(IExpandable, ICollapsible, IExpansionTogglable):
             self._changes.on_completed,
             self._changes.dispose,
         )
+
+    def __set_expansion(self, operation: str, expanded: bool) -> None:
+        if _native.active:
+            _native.refuse(operation)
+        with self._lock:
+            if self._disposed or self._is_expanded == expanded:
+                return
+            self._is_expanded = expanded
+            self._pending.append(expanded)
+        if _native.active:
+            with _native.publication(self, "is_expanded"):
+                self.__deliver_pending()
+            return
+        self.__deliver_pending()
+
+    def __deliver_pending(self) -> None:
+        """Deliver the waiting changes in order, unless another call already does."""
+        while True:
+            with self._lock:
+                if self._delivering or not self._pending:
+                    return
+                self._delivering = True
+                expanded = self._pending.popleft()
+            try:
+                self._changes.on_next(expanded)
+            finally:
+                with self._lock:
+                    self._delivering = False
 
     def _build_command(
         self, predicate: Callable[[], bool], task: Callable[[], None]

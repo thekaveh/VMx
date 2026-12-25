@@ -1,4 +1,4 @@
-// Conformance tests: EXP-001..010 — expand / collapse.
+// Conformance tests: EXP-001..011 — expand / collapse.
 // See spec/05-component-vm.md, spec/13-tree-utilities.md, ADR-0015, ADR-0159.
 
 import type { Observable } from "rxjs";
@@ -271,6 +271,35 @@ describe("ExpandableState.dispose", () => {
   });
 });
 
+describe("ExpandableState.dispose during a delivery", () => {
+  it("drops the waiting change and completes the stream once", () => {
+    const state = new ExpandableState();
+    const first: boolean[] = [];
+    const second: boolean[] = [];
+    const completions: string[] = [];
+    state.isExpandedChanged.subscribe({
+      next: (expanded) => {
+        first.push(expanded);
+        state.collapse();
+        state.dispose();
+      },
+      complete: () => completions.push("first"),
+    });
+    state.isExpandedChanged.subscribe({
+      next: (expanded) => second.push(expanded),
+      complete: () => completions.push("second"),
+    });
+
+    state.expand();
+    state.dispose();
+
+    expect(first).toEqual([true]);
+    expect(second).not.toContain(false);
+    expect(completions).toEqual(["first", "second"]);
+    expect(state.isExpanded).toBe(false);
+  });
+});
+
 describe("EXP-009", () => {
   it("a failing change subscriber does not stop the expansion command triggers", async () => {
     const state = new ExpandableState();
@@ -325,5 +354,29 @@ describe("EXP-010", () => {
     // Then IsExpanded stays false and the subscriber observes no new value.
     expect(state.isExpanded).toBe(false);
     expect(observed).toEqual([true, false]);
+  });
+});
+
+describe("EXP-011", () => {
+  it("delivers a change that a subscriber makes after the first value", () => {
+    const state = new ExpandableState();
+    const first: boolean[] = [];
+    const second: boolean[] = [];
+    const inside: { isExpanded: boolean; delivered: boolean }[] = [];
+    state.isExpandedChanged.subscribe((expanded) => {
+      first.push(expanded);
+      if (!expanded) return;
+      state.collapse();
+      // The state changes at once; only the delivery waits.
+      inside.push({ isExpanded: state.isExpanded, delivered: [...first, ...second].includes(false) });
+    });
+    state.isExpandedChanged.subscribe((expanded) => second.push(expanded));
+
+    state.expand();
+
+    expect(first).toEqual([true, false]);
+    expect(second).toEqual([true, false]);
+    expect(inside).toEqual([{ isExpanded: false, delivered: false }]);
+    expect(state.isExpanded).toBe(false);
   });
 });
