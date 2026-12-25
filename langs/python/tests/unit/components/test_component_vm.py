@@ -16,6 +16,7 @@ from collections.abc import Callable
 
 import pytest
 
+from tests.schedulers import QueueScheduler
 from vmx.components.builders import ComponentVMBuilder, ComponentVMOfBuilder
 from vmx.components.component_vm import ComponentVM, ComponentVMOf
 from vmx.components.protocols import ViewModelType
@@ -523,23 +524,10 @@ def test_builder_vm_type_overrides_reported_type() -> None:
 
 def test_dispose_during_inflight_background_construct_does_not_resurrect() -> None:
     """spec/02 invariant 3: Disposed is terminal even against scheduled work."""
-    from typing import Any as _Any
-
     from reactivex.scheduler import ImmediateScheduler
 
-    class _DeferredScheduler:
-        def __init__(self) -> None:
-            self.actions: list[_Any] = []
-
-        def schedule(self, action: _Any, state: _Any = None) -> None:
-            self.actions.append(action)
-
-        def run_all(self) -> None:
-            for action in self.actions:
-                action(self, None)
-
-    bg = _DeferredScheduler()
-    dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
+    bg = QueueScheduler()
+    dispatcher = RxDispatcher(ImmediateScheduler(), bg)
     hub: MessageHub = MessageHub()
     hook_calls: list[None] = []
     vm = (

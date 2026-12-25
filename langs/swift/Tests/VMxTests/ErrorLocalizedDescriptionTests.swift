@@ -96,7 +96,8 @@ final class ErrorLocalizedDescriptionTests: XCTestCase {
         )
     }
 
-    /// #2327 — each case of the seven remaining error types has a message.
+    /// #2327 — one error of each of six remaining types has its exact message.
+    /// The next two tests check the other cases and `TreeSelectionError`.
     func testRemainingErrorTypesHaveLocalizedMessages() {
         let expected: [(Error, String)] = [
             (

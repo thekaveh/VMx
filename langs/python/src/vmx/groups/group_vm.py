@@ -172,7 +172,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         self._children: list[VM] = []
         # The identity index of _children (#2503): each member, keyed by the id
         # of its ownership identity. Every write to _children updates it under
-        # the membership gate (_index_add, _index_remove, _index_clear).
+        # the membership gate (index_add, index_remove, index_clear in _container_helpers).
         self._member_index: dict[int, VM] = {}
         self._children_factory: Callable[[], Iterable[VM]] | None = resolved_children
         self._populated: bool = False
