@@ -43,11 +43,16 @@ function traced<T>(
 
 describe("traced loader recipe", () => {
   function tracer() {
-    const spans: { name: string; outcome?: Outcome }[] = [];
+    const spans: { name: string; ends: number; outcome?: Outcome }[] = [];
     const startSpan: StartSpan = (name) => {
-      const span: { name: string; outcome?: Outcome } = { name };
+      const span: { name: string; ends: number; outcome?: Outcome } = { name, ends: 0 };
       spans.push(span);
-      return { end: (outcome) => { span.outcome = outcome; } };
+      return {
+        end: (outcome) => {
+          span.ends += 1;
+          span.outcome = outcome;
+        },
+      };
     };
     return { spans, startSpan };
   }
@@ -88,6 +93,20 @@ describe("traced loader recipe", () => {
       "metrics.refresh:ok", // the refresh span starts first and contains the load
       "metrics.load:ok",
     ]);
+    expect(spans.every((s) => s.ends === 1)).toBe(true);
     resource.dispose();
+  });
+
+  it("classifies a rejection by its name when the signal did not abort", async () => {
+    const { spans, startSpan } = tracer();
+    const { signal } = new AbortController();
+    const cancelled = Object.assign(new Error("shared request cancelled"), { name: "AbortError" });
+    const timedOut = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+
+    await expect(traced("a", startSpan, () => Promise.reject(cancelled))(signal)).rejects.toBe(cancelled);
+    await expect(traced("b", startSpan, () => Promise.reject(timedOut))(signal)).rejects.toBe(timedOut);
+
+    expect(spans.map((s) => `${s.name}:${s.outcome}`)).toEqual(["a:cancelled", "b:error"]);
+    expect(spans.every((s) => s.ends === 1)).toBe(true);
   });
 });

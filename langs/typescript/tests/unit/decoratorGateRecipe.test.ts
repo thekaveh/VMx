@@ -1,3 +1,6 @@
+// A recipe shown in docs/content/primitives/command-families.md.
+// `make docs-check` keeps the page equal to the docs-snippet region.
+// No conformance ID (a recipe; ADR-0356, #372).
 import { describe, expect, it } from "vitest";
 import { merge, Subject } from "rxjs";
 import { RelayCommand, type ICommand } from "../../src/index.js";
@@ -13,11 +16,13 @@ describe("gate a borrowed command on a host input (ADR-0356)", () => {
       .task(() => { saves++; })
       .triggers(innerTrigger)
       .build();
+    // docs-snippet:start decorator-gate
     const gated = RelayCommand.builder()
       .predicate(() => host.isOnline && save.canExecute())
       .task(() => save.execute())
       .triggers(merge(save.canExecuteChanged, onlineChanged))
       .build();
+    // docs-snippet:end decorator-gate
     let raises = 0;
     let innerRaises = 0;
     const sub = gated.canExecuteChanged.subscribe(() => raises++);

@@ -145,5 +145,6 @@ describe("optimistic-change recipe", () => {
     calls[0]!.reject(new Error("offline"));
     await settle();
     expect(after).toEqual([]);
+    expect(row.starred).toBe(true);
   });
 });
