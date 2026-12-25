@@ -574,8 +574,7 @@ impl ExpandableState {
         }
         let command = builder.build();
         if disposed {
-            // The getter may run inside an evaluation frame (R5.7).
-            command.dispose_now();
+            command.dispose();
         }
         *slot = Some(command.clone());
         command

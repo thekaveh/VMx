@@ -228,8 +228,7 @@ public final class ExpandableState: Expandable, Collapsible, ExpansionTogglable 
             )
         }
         let command = builder.build()
-        // The getter may run inside a computed, where `dispose()` traps (R5.7).
-        if isDisposed { command.disposeNow() }
+        if isDisposed { command.dispose() }
         return command
     }
 }

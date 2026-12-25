@@ -320,9 +320,25 @@ pub(crate) fn publish_raise<R>(natives: &Natives, send: impl FnOnce() -> R) -> R
     natives.publish(&[CAN_EXECUTE], send)
 }
 
-/// A command execution, `cancel` or `dispose` (R5.7, R16.7): inside an
-/// evaluation frame, which it marks failed, it returns the write error and
-/// `body` does not run; otherwise `body` runs untracked.
+/// The final notification of a disposed command (R10.9), sent as
+/// [`publish_raise`] sends one. The disposal is not refused inside an
+/// evaluation frame (R5.7), so there the commit of the raise node waits until
+/// the outermost evaluation returns. The node is then dropped with its edges
+/// kept: a commit that settles later still reaches its readers.
+pub(crate) fn publish_final_raise(natives: &Natives, send: impl FnOnce()) {
+    natives.publish(&[CAN_EXECUTE], send);
+    natives.forget(&[CAN_EXECUTE]);
+}
+
+/// The disposal of a command (R5.7): it runs untracked and takes effect in
+/// every frame, also inside the command's own predicate.
+pub(crate) fn disposal<R>(body: impl FnOnce() -> R) -> R {
+    library_operation(OperationKind::Call, body)
+}
+
+/// A command execution or `cancel` (R5.7, R16.7): inside an evaluation frame,
+/// which it marks failed, it returns the write error and `body` does not run;
+/// otherwise `body` runs untracked.
 pub(crate) fn execution<R>(operation: &str, body: impl FnOnce() -> R) -> Result<R, VmxError> {
     refuse_in_frame(operation).map_err(vmx_error)?;
     Ok(library_operation(OperationKind::Call, body))
@@ -348,7 +364,7 @@ pub(crate) trait OwnedCommand: Clone + Send + 'static {
     fn tracking(&self) -> &CommandTracking;
     /// The raise that a settle queues for the command (R10.3).
     fn raiser(&self) -> Callback;
-    /// The disposal that a library operation makes, which is not refused.
+    /// The command's `dispose()`.
     fn dispose_owned(&self);
 }
 

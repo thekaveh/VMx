@@ -35,9 +35,9 @@ import Combine
 // - Registered reactive state (phase 4, behind the internal switch): the
 //   decorator has no predicate and no frame of its own; a canExecute() or
 //   blockedReason() call inside a frame records its raise node (R10.7,
-//   R10.8). execute() and dispose() trap inside an evaluation frame,
-//   executeAsync() throws ReactiveError.write there, and all three run
-//   untracked (R5.7).
+//   R10.8). execute() traps inside an evaluation frame, executeAsync()
+//   throws ReactiveError.write there, and both and dispose() run untracked
+//   (R5.7).
 //
 // Note: Command.execute() is non-throwing in the Swift protocol surface, so a
 // synchronous inner has no failure to surface and a "throwing inner" in the TS
@@ -170,7 +170,7 @@ public final class ConfirmationDecoratorCommand: Command, ReasonedCommand {
     /// is neither cancelled nor disposed, and an inner operation already
     /// running keeps running to completion.
     public func dispose() {
-        ReactiveLibrary.trapping("dispose()", .call) {
+        ReactiveLibrary.run(.call) {
             guard disposal.markDisposed() else { return }
             changes.close()
             errorsSubject.send(completion: .finished)

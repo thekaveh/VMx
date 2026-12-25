@@ -435,10 +435,7 @@ open class ComponentVMBase {
         let builtAfterDisposal = triggersDisposed
         self[keyPath: slot] = command
         lifecycleLock.unlock()
-        if builtAfterDisposal {
-            // The getter may run inside a computed, where `dispose()` traps (R5.7).
-            command.disposeNow()
-        }
+        if builtAfterDisposal { command.dispose() }
         return command
     }
 

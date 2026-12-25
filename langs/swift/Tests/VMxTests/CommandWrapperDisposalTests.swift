@@ -15,7 +15,7 @@ import XCTest
 
 @testable import VMx
 
-final class CommandWrapperDisposalTests: XCTestCase {
+class CommandWrapperDisposalTests: XCTestCase {
 
     // MARK: - Helpers
 

@@ -204,16 +204,15 @@ impl ComponentCommands {
     }
 
     /// Disposes the set. A getter that builds the set after its view-model's
-    /// disposal calls it, perhaps inside an evaluation frame, so the
-    /// commands' disposal is not refused there (R5.7).
+    /// disposal calls it, perhaps inside an evaluation frame (R5.7).
     pub(crate) fn dispose(&self) {
         self.status_subscription.dispose();
         self.selection_subscription.dispose();
-        self.select.dispose_now();
-        self.deselect.dispose_now();
-        self.select_next.dispose_now();
-        self.select_previous.dispose_now();
-        self.reconstruct.dispose_now();
+        self.select.dispose();
+        self.deselect.dispose();
+        self.select_next.dispose();
+        self.select_previous.dispose();
+        self.reconstruct.dispose();
     }
 }
 

@@ -34,9 +34,9 @@ import Combine
 //   commit when an execution is in flight.
 // - Tracked predicates (phase 4, behind the internal switch, CommandTracking.swift): the predicate
 //   and the reason function run in the command's frame in `canExecute()` and at admission
-//   (R10.2); `isExecuting` stays out of the dependency set. `execute()`, `cancel()` and
-//   `dispose()` trap inside an evaluation frame, `executeAsync()` throws `ReactiveError.write`
-//   there, and all of them run untracked (R5.7).
+//   (R10.2); `isExecuting` stays out of the dependency set. `execute()` and `cancel()` trap
+//   inside an evaluation frame, `executeAsync()` throws `ReactiveError.write` there, and all of
+//   them and `dispose()` run untracked (R5.7).
 //
 import Foundation
 
@@ -426,10 +426,10 @@ public final class AsyncRelayCommand: AsyncCommand, ReasonedCommand {
     /// command is inert, and completes Combine subjects. The native node `isExecuting` is
     /// dropped here, or, during an execution, after the completion commits it (R15.1).
     public func dispose() {
-        ReactiveLibrary.trapping("dispose()", .call) { disposeNow() }
+        ReactiveLibrary.run(.call) { disposeOnce() }
     }
 
-    private func disposeNow() {
+    private func disposeOnce() {
         let result = stateQueue.sync { () -> (disposes: Bool, cancel: (() -> Void)?, idle: Bool) in
             guard !disposed else { return (false, nil, false) }
             disposed = true
