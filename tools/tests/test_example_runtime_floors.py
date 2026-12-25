@@ -3,6 +3,7 @@
 The Python examples declare `requires-python = ">=3.10"` and the TypeScript examples
 declare `"node": "^20.19.0 || ^22.13.0 || >=24.0.0"`, while their main jobs install
 Python 3.12 and Node 24. The `example-floor` jobs run each example on each floor.
+The Node 20.19.0 job runs no test, because vitest 5 does not support Node 20 (#3005).
 """
 
 from __future__ import annotations

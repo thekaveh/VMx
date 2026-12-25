@@ -84,6 +84,25 @@ def test_typescript_ci_verifies_floor_lts_and_current_node_lines() -> None:
     assert 'require("../dist/index.cjs")' in floor_probe
 
 
+def test_typescript_ci_runs_no_vitest_step_on_node_20() -> None:
+    # #3005: vitest 5 does not support Node 20. A step that runs the tests, or reads
+    # their report, is skipped on the Node 20 entry of each matrix.
+    workflow = _workflow("typescript.yml")
+    for name, version, count in (
+        ("build", "20", 3),
+        ("react", "20", 1),
+        ("example-floor", "20.19.0", 2),
+    ):
+        steps = [
+            step
+            for step in workflow_job(workflow, name).split("\n      - ")
+            if "npm test" in step or "conformance-results.xml" in step
+        ]
+        assert len(steps) == count, name
+        for step in steps:
+            assert f"matrix.node-version != '{version}'" in step, step
+
+
 def test_conformance_runs_on_every_push_including_typescript_release_changes() -> None:
     workflow = _workflow("conformance.yml")
 

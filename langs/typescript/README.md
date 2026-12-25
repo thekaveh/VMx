@@ -7,7 +7,7 @@ JavaScript, spec-compatible with the C#, Python, Swift, and Rust flavors.
 
 **v3.31.0 source** — implements spec 3.30.0 end-to-end. Every library
 conformance ID passes. Published runtime requires Node ≥ 20.5.0 and rxjs ^7.8;
-repository tests require Node 20.19+, 22.13+, or 24+ for jsdom 29. Dual ESM + CJS
+repository tests require Node 22.13+, 24 or 26+ (vitest 5 and jsdom 29). Dual ESM + CJS
 bundles; TypeScript declarations are bundled — no `@types/vmx` needed.
 Opt-in subpaths provide `@thekaveh/vmx/notifications` and the
 test-framework-neutral `@thekaveh/vmx/conformance` adapter runner. The
