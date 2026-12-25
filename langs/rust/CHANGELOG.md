@@ -100,6 +100,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
 
+- `DPROP-014` conformance test: a Rust `DerivedProperty` always has a value; `from_one` computes it at construction (ADR-0272, #1767).
+
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
 
 - `HIER-053` and `ARES-022` conformance tests: a `HierarchicalVm` node and an `AsyncResourceVm` report `ViewModelType::Component` (ADR-0465, #1654). No source change: Rust already reported it.

@@ -106,6 +106,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - `FORM-009` conformance test for the awaited approve of a clean strict form (ADR-0291, #1803).
 
+- `DPROP-014` conformance test: a `DerivedProperty` read before every source has emitted raises the no-value error, and the first value is silent (ADR-0272, #1767).
+
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
 
 - `HIER-053` and `ARES-022` conformance tests: a `HierarchicalVM` node and an `AsyncResourceVM` report `ViewModelType.COMPONENT` (ADR-0465, #1654). No source change: Python already reported it.

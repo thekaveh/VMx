@@ -101,6 +101,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
   build declares `IsAotCompatible`; both `FormVM<TM>` constructors and `Build()`
   carry `RequiresUnreferencedCode` and `RequiresDynamicCode`.
 
+- `DPROP-014` conformance test: a `DerivedProperty` read before every source has emitted raises the no-value error, and the first value is silent (ADR-0272, #1767).
+
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
 
 - `ARES-021` conformance test: a `Reset()` whose cleanup callback starts a load publishes one `State` change, the load's own (ADR-0410, #2747).
