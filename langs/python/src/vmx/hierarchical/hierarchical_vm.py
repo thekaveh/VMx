@@ -186,6 +186,24 @@ class _ReadOnlyList(Sequence[_T]):
         return f"{type(self).__name__}({self._backing!r})"
 
 
+def _materialized_subtree(start: TVM) -> list[TVM]:
+    """Walk *start* and its materialized descendants in pre-order.
+
+    ``attach_many`` calls this function, not the public
+    ``materialized_subtree()``, so a subclass override of the public read does
+    not change batch attachment (ADR-0337).
+    """
+    result: list[TVM] = []
+    stack: list[TVM] = [start]
+    while stack:
+        node = stack.pop()
+        result.append(node)
+        cached = node._children_list
+        if cached is not None:
+            stack.extend(reversed(cached))
+    return result
+
+
 class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
     """Abstract recursive tree ViewModel.
 
@@ -366,15 +384,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         publishes no message. Each call returns a new list, so a later structural
         change does not alter a list returned before.
         """
-        result: list[TVM] = []
-        stack: list[TVM] = [self]  # type: ignore[list-item]
-        while stack:
-            node = stack.pop()
-            result.append(node)
-            cached = node._children_list
-            if cached is not None:
-                stack.extend(reversed(cached))
-        return result
+        return _materialized_subtree(self)  # type: ignore[arg-type]
 
     # ── Path ─────────────────────────────────────────────────────────────────
 
@@ -655,7 +665,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         root, key_of, parked = state.root, state.key_of, state.parked
         incoming, rejections, existing = state.incoming, state.rejections, state.existing
         try:
-            for node in root.materialized_subtree():
+            for node in _materialized_subtree(root):
                 key = key_of(node)
                 self._validate_batch_key(key)
                 existing.setdefault(key, node)
@@ -765,7 +775,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
             claimed: set[Hashable] = {key}
             subtree_rejection: BatchAttachRejectionReason | None = None
             subtree_detail: str | None = None
-            for descendant in islice(item.materialized_subtree(), 1, None):
+            for descendant in islice(_materialized_subtree(item), 1, None):
                 try:
                     descendant_key = key_of(descendant)
                     self._validate_batch_key(descendant_key)

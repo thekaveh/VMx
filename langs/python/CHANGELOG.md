@@ -286,6 +286,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Changed
 
+- `attach_many` walks a snapshot of the materialized subtree. A key selector that materializes children during the walk no longer extends the walk (ADR-0337).
+
 - **BREAKING:** the tree walks read `components()` only from VMx aggregates; define `__iter__` to list a view-model's children (ADR-0402, #1612). Before, `walk`, `walk_expanded` and `find` also read a `components()` method from any view-model without `__iter__`; such a view-model that is not an aggregate is now a leaf (spec/13 §2).
 
 - **BREAKING:** `HierarchicalVMBuilder.build()` requires `vm_factory`, as C#, TypeScript and Swift do (ADR-0404, #1592). Before, it fell back to `HierarchicalVM` and returned that object typed as the builder's node type, so a subclass builder without a factory returned the wrong class. Migration: add `.vm_factory(HierarchicalVM)` for plain nodes.
