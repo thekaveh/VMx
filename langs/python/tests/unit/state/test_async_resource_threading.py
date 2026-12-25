@@ -172,7 +172,7 @@ async def test_same_loop_repeated_cancel_signals_loader_once():
     started = asyncio.Event()
     release = asyncio.Event()
     cancellations = 0
-    cleaned = []
+    cleaned: list[int] = []
 
     async def loader():
         nonlocal cancellations
@@ -248,7 +248,7 @@ def test_true_completion_invalidation_race_claims_returned_value(action, monkeyp
     at_check = threading.Event()
     release_check = threading.Event()
     disposal_entered = threading.Event()
-    cleaned = []
+    cleaned: list[int] = []
     vm = resource(lambda: asyncio.sleep(0, result=11), cleaned.append)
     original_current = vm._is_operation_current
     original_dispose = vm._on_dispose if action == "dispose" else vm.cancel
@@ -300,7 +300,7 @@ def test_stopped_open_loop_queues_resource_and_linked_command(action):
     loop.set_debug(True)
     recorder = NativeCalls(loop)
     started = asyncio.Event()
-    cleaned = []
+    cleaned: list[int] = []
 
     async def loader():
         started.set()
@@ -346,7 +346,7 @@ def test_terminal_result_consumed_once_across_deferred_registration(close):
     loop = asyncio.new_event_loop()
     loop.set_debug(True)
     recorder = NativeCalls(loop)
-    cleaned = []
+    cleaned: list[int] = []
     started = asyncio.Event()
     release = loop.create_future()
 
@@ -385,7 +385,7 @@ def test_terminal_result_consumed_once_across_deferred_registration(close):
             # The host deliberately destroyed the loop with a suspended waiter.
             # Close its coroutine for fixture hygiene; this is not runtime progress.
             waiter.get_coro().close()
-            waiter._log_destroy_pending = False
+            waiter._log_destroy_pending = False  # type: ignore[attr-defined]
         else:
             loop.run_until_complete(asyncio.wait_for(waiter, HANG_GUARD))
             recorder.restore()
@@ -422,7 +422,7 @@ def test_closed_pending_loop_preserves_invalidation_without_native_mutation():
     finally:
         for task in (operation.task, inner, waiter):
             task.get_coro().close()
-            task._log_destroy_pending = False
+            task._log_destroy_pending = False  # type: ignore[union-attr]
 
 
 @pytest.mark.parametrize("closed", [False, True], ids=["unrelated_error", "close_during_enqueue"])
@@ -454,7 +454,7 @@ async def test_task_factory_can_wait_for_foreign_disposal_without_resource_gate(
     loop = asyncio.get_running_loop()
     original = loop.get_task_factory()
     threads = []
-    calls = []
+    calls: list[int] = []
     vm = resource(lambda: asyncio.sleep(0, result=1), calls.append)
     blocked = []
 
@@ -486,7 +486,7 @@ async def test_task_factory_can_wait_for_foreign_disposal_without_resource_gate(
 @pytest.mark.asyncio
 async def test_cancel_rolls_back_before_observer_new_intent_without_cancelling_it():
     started = asyncio.Event()
-    newer = []
+    newer: list[asyncio.Task[object]] = []
     calls = 0
     command_cancel_states = []
     vm = None
@@ -562,7 +562,7 @@ async def test_disposal_preserves_unrelated_enqueue_error_and_releases_accepted_
     import vmx.state.async_resource_vm as resources
 
     started = asyncio.Event()
-    cleaned = []
+    cleaned: list[int] = []
     calls = 0
 
     async def loader():
