@@ -202,7 +202,7 @@ The channel names are `MessageHub.messages`, `DerivedProperty.value_changed`,
 `ExpandableState.is_expanded_changed` (ADR-0279, ADR-0319).
 `CompositeVM.collection_changed` and `GroupVM.collection_changed` record a deferred
 batch `Reset` that failed after the operation that ended its membership transaction
-failed (ADR-0408).
+failed (ADR-0408). The private reactive layer uses `ReactiveGraph`.
 
 A filter on the `vmx` logger does not see records that a child logger, such as
 `vmx.services.message_hub`, emits. Attach the filter to a handler instead, because a
