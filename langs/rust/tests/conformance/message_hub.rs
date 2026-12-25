@@ -998,8 +998,13 @@ fn concurrent_producer_waits_for_batch_and_delivers_on_own_thread() {
 #[test]
 fn development_drain_diagnostic_names_message_type() {
     let hub = MessageHub::new();
+    let delivered = Arc::new(AtomicUsize::new(0));
+    let counter = delivered.clone();
     let reentrant_hub = hub.clone();
-    let _subscription = hub.subscribe(move |message| reentrant_hub.send(message.clone()));
+    let _subscription = hub.subscribe(move |message| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        reentrant_hub.send(message.clone());
+    });
 
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         hub.send(make_msg("cycle"));
@@ -1012,6 +1017,7 @@ fn development_drain_diagnostic_names_message_type() {
         .unwrap_or_default();
 
     assert!(text.contains("CustomMessage"), "diagnostic was: {text}");
+    assert_eq!(delivered.load(Ordering::SeqCst), 10_000);
 }
 
 /// HUB-015 — a hub built with development diagnostics off delivers a long

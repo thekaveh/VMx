@@ -95,12 +95,17 @@ final class MessageHubTests: XCTestCase {
     func testHub014DevelopmentDrainDiagnosticNamesMessageType() {
         #if DEBUG
             var diagnostic: MessageHubOverflowError?
+            var delivered = 0
             let hub = MessageHub { diagnostic = $0 }
-            let cancellable = hub.messages.sink { message in hub.send(message) }
+            let cancellable = hub.messages.sink { message in
+                delivered += 1
+                hub.send(message)
+            }
 
             hub.send(msg("cycle"))
 
             XCTAssertEqual(diagnostic?.limit, 10_000)
+            XCTAssertEqual(delivered, 10_000)
             XCTAssertTrue(diagnostic?.messageTypes.contains("PropertyChangedMessage") == true)
             cancellable.cancel()
         #endif

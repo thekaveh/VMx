@@ -285,13 +285,18 @@ public class HubConformanceTests
     {
 #if DEBUG
         using var hub = new MessageHub();
-        using var subscription = hub.Messages.OfType<Stub>()
-            .Subscribe(message => hub.Send(new Stub(message.Tag)));
+        var delivered = 0;
+        using var subscription = hub.Messages.OfType<Stub>().Subscribe(message =>
+        {
+            delivered++;
+            hub.Send(new Stub(message.Tag));
+        });
 
         Action act = () => hub.Send(new Stub("cycle"));
 
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*possible publish cycle involving: Stub*");
+        delivered.Should().Be(10_000);
 #endif
     }
 
