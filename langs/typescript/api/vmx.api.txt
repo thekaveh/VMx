@@ -2370,6 +2370,7 @@ declare class RecordingMessageHub implements ITransactionalMessageHub {
     #private;
     constructor(options?: MessageHubOptions);
     get messages(): Observable<IMessage>;
+    messagesFrom(sender: object): Observable<IMessage>;
     get records(): readonly IMessage[];
     send(message: IMessage): void;
     batch(transaction: () => void): void;
