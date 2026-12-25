@@ -494,6 +494,20 @@ describe("observeHub", () => {
     firstHub.dispose();
     secondHub.dispose();
   });
+
+  it("names a property-changed message from a second package copy by its shape", () => {
+    const hub = new MessageHub();
+    const events: DevtoolsEvent[] = [];
+    const connection = observeHub(hub, (event) => events.push(event));
+
+    hub.send({ sender: {}, senderName: "AppVM", propertyName: "route" } as IMessage);
+
+    expect(events).toHaveLength(1);
+    expect(events[0]?.action.messageType).toBe("PropertyChangedMessage");
+    expect(events[0]?.action.type).toBe("PropertyChangedMessage/AppVM/route");
+    connection.dispose();
+    hub.dispose();
+  });
 });
 
 describe("observeHub tree-structure messages (#1079)", () => {
