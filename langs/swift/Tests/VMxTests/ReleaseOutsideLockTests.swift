@@ -38,7 +38,7 @@ final class ReleaseOutsideLockTests: XCTestCase {
         _ body: @escaping @Sendable () throws -> Void
     ) {
         let done = expectation(description: description)
-        let failure = LockedBox<Error?>(nil)
+        let failure = SharedValue<Error?>(nil)
         Thread.detachNewThread {
             do { try body() } catch { failure.value = error }
             done.fulfill()
@@ -52,7 +52,7 @@ final class ReleaseOutsideLockTests: XCTestCase {
     func testHubDrainReleasesMessagesOutsideGate() {
         runOffMain("nested drain") {
             let hub = MessageHub()
-            let received = LockedBox(0)
+            let received = SharedValue(0)
             var once = true
             let subscription = hub.messages.sink { message in
                 received.value += 1
@@ -84,7 +84,7 @@ final class ReleaseOutsideLockTests: XCTestCase {
     func testSubjectCancelReleasesSubscriberOutsideLock() {
         runOffMain("subject cancel") {
             let vm = ComponentVMBase(name: "vm", hub: MessageHub(), dispatcher: DefaultDispatcher())
-            let box = LockedBox<Subscription?>(nil)
+            let box = SharedValue<Subscription?>(nil)
             vm.propertyChanged.subscribe(ReentrantSubscriber(vm: vm, box: box))
             box.value?.cancel()
             box.value = nil
@@ -96,7 +96,7 @@ final class ReleaseOutsideLockTests: XCTestCase {
     /// prior items after the state queue, so an item's deinit can read it.
     func testTokenRefreshReleasesReplacedItemsOutsideStateQueue() {
         runOffMain("refresh items") {
-            let calls = LockedBox(0)
+            let calls = SharedValue(0)
             let owner = WeakBox<TokenPagedComposition<ReadingItem, Int>>()
             let comp = TokenPagedComposition<ReadingItem, Int>(fetchNext: { _ in
                 calls.value += 1
@@ -129,7 +129,7 @@ final class ReleaseOutsideLockTests: XCTestCase {
 
     private static func await(_ operation: @escaping @Sendable () async throws -> Void) throws {
         let done = DispatchSemaphore(value: 0)
-        let failure = LockedBox<Error?>(nil)
+        let failure = SharedValue<Error?>(nil)
         Task {
             do { try await operation() } catch { failure.value = error }
             done.signal()
@@ -142,8 +142,8 @@ final class ReleaseOutsideLockTests: XCTestCase {
         typealias Input = String
         typealias Failure = Never
         let vm: ComponentVMBase
-        let box: LockedBox<Subscription?>
-        init(vm: ComponentVMBase, box: LockedBox<Subscription?>) {
+        let box: SharedValue<Subscription?>
+        init(vm: ComponentVMBase, box: SharedValue<Subscription?>) {
             self.vm = vm
             self.box = box
         }
@@ -175,16 +175,6 @@ private final class WeakBox<Value: AnyObject>: @unchecked Sendable {
     private let lock = NSLock()
     private weak var stored: Value?
     var value: Value? {
-        get { lock.withLock { stored } }
-        set { lock.withLock { stored = newValue } }
-    }
-}
-
-private final class LockedBox<Value>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: Value
-    init(_ value: Value) { stored = value }
-    var value: Value {
         get { lock.withLock { stored } }
         set { lock.withLock { stored = newValue } }
     }

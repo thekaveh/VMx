@@ -1436,11 +1436,6 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         ) && self.selection.can_select(item)
     }
 
-    /// Registers this add's start record for `item` in the current construct
-    /// walk's scope, under the membership gate that attaches it, when the add
-    /// will auto-start the child: auto-construct-on-add is on and the
-    /// container is Constructing (spec/06 §5.1). Otherwise drops any record
-    /// for `item` from that scope.
     /// The membership state that an attach works on.
     fn attach_site(&self) -> AttachSite<'_, T, D> {
         AttachSite {

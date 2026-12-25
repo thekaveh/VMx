@@ -16,6 +16,7 @@ use vmx::{
 };
 
 use super::bounded_wait::within_timeout;
+use super::support::join_bounded;
 
 type Leaf = ComponentVm<&'static str, ManualDispatcher>;
 type Root = CompositeVm<Leaf, ManualDispatcher>;
@@ -113,18 +114,6 @@ fn hold_add_transaction(
     let worker = std::thread::spawn(move || worker_root.add(worker_child));
     entered.wait("the worker's add reaches the child's construct hook");
     (entered, release, worker)
-}
-
-fn join_within_guard<R>(worker: std::thread::JoinHandle<R>, what: &str) -> R {
-    let deadline = Instant::now() + GUARD;
-    while !worker.is_finished() {
-        assert!(
-            Instant::now() < deadline,
-            "{what} did not finish within the hang guard"
-        );
-        std::thread::yield_now();
-    }
-    worker.join().unwrap()
 }
 
 // ---------------------------------------------------------------------------
@@ -362,7 +351,7 @@ fn walk_under_foreign_transaction(dispose_from_callback: bool) {
         started.elapsed() < GUARD / 2,
         "the walk's assignment waited for the foreign transaction"
     );
-    assert_eq!(join_within_guard(worker, "the worker's add"), Ok(()));
+    assert_eq!(join_bounded(worker, GUARD, "the worker's add"), Ok(()));
 
     assert_eq!(
         *owner_saw.lock().unwrap(),
@@ -444,7 +433,7 @@ fn transfer_commit_keeps_a_selection_made_after_the_detach() {
     // `root`'s detach of `x` is uncommitted on the worker thread.
     assert_eq!(root.set_current(Some(first.clone())), Ok(()));
     release.set();
-    assert_eq!(join_within_guard(worker, "the transfer"), Ok(()));
+    assert_eq!(join_bounded(worker, GUARD, "the transfer"), Ok(()));
 
     assert_eq!(root.current(), Some(first.clone()));
     assert!(first.is_current());
@@ -483,7 +472,7 @@ fn selection_commits_while_another_thread_holds_an_add() {
         )
     });
     release.set();
-    assert_eq!(join_within_guard(worker, "the add"), Ok(()));
+    assert_eq!(join_bounded(worker, GUARD, "the add"), Ok(()));
 
     assert_eq!(
         outcome,
@@ -623,7 +612,7 @@ fn deferred_disposal_refuses_non_null_selection_but_not_a_clear() {
     });
     release.set();
     assert_eq!(
-        join_within_guard(worker, "the add"),
+        join_bounded(worker, GUARD, "the add"),
         Err(VmxError::Disposed)
     );
 
@@ -680,7 +669,7 @@ fn foreign_disposal_during_a_selection_publication_is_deferred() {
     );
     assert_eq!(root.status(), ConstructionStatus::Constructed);
     release.set();
-    assert_eq!(join_within_guard(selection, "the selection"), Ok(()));
+    assert_eq!(join_bounded(selection, GUARD, "the selection"), Ok(()));
 
     assert_eq!(*seen.lock().unwrap(), vec![ConstructionStatus::Constructed]);
     assert_eq!(root.status(), ConstructionStatus::Disposed);
@@ -714,7 +703,7 @@ fn async_selection_validates_at_call_time_and_at_delivery() {
     dispatcher.drain_foreground();
     assert_eq!(root.current(), Some(a.clone()));
     release.set();
-    assert_eq!(join_within_guard(worker, "the add"), Ok(()));
+    assert_eq!(join_bounded(worker, GUARD, "the add"), Ok(()));
 
     // A delivery that is no longer valid drops silently.
     assert_eq!(root.set_current(Some(b.clone())), Ok(()));
@@ -847,7 +836,7 @@ fn destruct_clear_runs_while_disposal_is_deferred_by_a_foreign_transfer() {
         (result, destructor.current())
     });
     release.set();
-    let _ = join_within_guard(worker, "the transfer");
+    let _ = join_bounded(worker, GUARD, "the transfer");
 
     assert_eq!(destructed.1, None);
     assert!(!first.is_current());
@@ -1115,7 +1104,7 @@ fn clear_keeps_the_flag_of_a_child_another_thread_selected_meanwhile() {
         adopter.set_current(Some(adopted)).unwrap();
     });
     release.set();
-    join_within_guard(worker, "clear()").unwrap();
+    join_bounded(worker, GUARD, "clear()").unwrap();
 
     assert!(a.is_empty());
     assert_eq!(b.current(), Some(x.clone()));

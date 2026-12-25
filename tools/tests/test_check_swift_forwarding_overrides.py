@@ -40,7 +40,7 @@ def _fixture(
     """Write the five forwarding and base classes, with the given members and overrides."""
     sources = root / SOURCES
     _write(
-        sources / "Lifecycle/ComponentVMBase.swift",
+        sources / "Components/ComponentVMBase.swift",
         "open class ComponentVMBase {\n    open func probe() {}\n" + base_members + "}\n",
     )
     _write(

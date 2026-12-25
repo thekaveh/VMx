@@ -387,6 +387,41 @@ final class MessageHubTests: XCTestCase {
         leftSubscription.cancel()
         rightSubscription.cancel()
     }
+
+    /// A keyed subscriber receives each message once while other threads
+    /// attach and release the hub's router (spec/03 §3.7 rule 1, #2785).
+    func testKeyedSubscriberReceivesEachMessageOnceWhileTheRouterReattaches() {
+        let hub = MessageHub()
+        let a = NSObject()
+        let b = NSObject()
+        let stop = RouterChurnState()
+        let group = DispatchGroup()
+        for _ in 0..<3 {
+            group.enter()
+            DispatchQueue.global().async {
+                while !stop.isStopped {
+                    hub.messages(from: a).sink { _ in }.cancel()
+                }
+                group.leave()
+            }
+        }
+        let deadline = Date().addingTimeInterval(4)
+        var duplicates = 0
+        while Date() < deadline {
+            let count = RouterChurnState()
+            let subscription = hub.messages(from: b).sink { _ in count.increment() }
+            hub.send(PropertyChangedMessage(sender: b, senderName: "b", propertyName: "p"))
+            subscription.cancel()
+            if count.value != 1 {
+                duplicates += 1
+                break
+            }
+        }
+        stop.stop()
+        XCTAssertEqual(
+            group.wait(timeout: .now() + 10), .success, "the churn threads stop within the cap")
+        XCTAssertEqual(duplicates, 0, "a keyed subscriber received one message other than once")
+    }
 }
 
 private final class LockedInt {
@@ -1237,41 +1272,6 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
             completedBeforeBExit.value, [], "h completed before B's outer borrowed scope exited")
         XCTAssertEqual(completedOn.value, [b.value], "h did not complete once, at B's outer exit")
         XCTAssertEqual(h.borrowedScopeDepthForTesting, 0)
-    }
-
-    /// A keyed subscriber receives each message once while other threads
-    /// attach and release the hub's router (spec/03 §3.7 rule 1, #2785).
-    func testKeyedSubscriberReceivesEachMessageOnceWhileTheRouterReattaches() {
-        let hub = MessageHub()
-        let a = NSObject()
-        let b = NSObject()
-        let stop = RouterChurnState()
-        let group = DispatchGroup()
-        for _ in 0..<3 {
-            group.enter()
-            DispatchQueue.global().async {
-                while !stop.isStopped {
-                    hub.messages(from: a).sink { _ in }.cancel()
-                }
-                group.leave()
-            }
-        }
-        let deadline = Date().addingTimeInterval(4)
-        var duplicates = 0
-        while Date() < deadline {
-            let count = RouterChurnState()
-            let subscription = hub.messages(from: b).sink { _ in count.increment() }
-            hub.send(PropertyChangedMessage(sender: b, senderName: "b", propertyName: "p"))
-            subscription.cancel()
-            if count.value != 1 {
-                duplicates += 1
-                break
-            }
-        }
-        stop.stop()
-        XCTAssertEqual(
-            group.wait(timeout: .now() + 10), .success, "the churn threads stop within the cap")
-        XCTAssertEqual(duplicates, 0, "a keyed subscriber received one message other than once")
     }
 }
 

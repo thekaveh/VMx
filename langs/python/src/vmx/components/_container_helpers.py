@@ -430,7 +430,7 @@ def start_unless_constructing(child: VM) -> None:
 def finish_add_start(record: _StartRecord | None) -> None:
     """Mark an add's start attempt done, after the add ended its transaction.
 
-    Call it after ``_end_membership_transaction``, on success and on
+    Call it after ``end_membership_transaction``, on success and on
     failure (ADR-0218). A walk that waits on the attempt resumes only then,
     so the container publishes Constructed outside this add's transaction.
     After a failure, the undo counts as a removal (ADR-0186): the walk reads
