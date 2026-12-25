@@ -79,6 +79,7 @@ ALLOWLIST: dict[str, str] = {
     "_finish_terminal_publication": _MACHINERY,
     # Added to the base after #1933 was filed. Each is called only by base
     # methods (_run_transition, reconstruct) on self.
+    "_admit_transition": _MACHINERY,
     "_admit_transition_locked": _MACHINERY,
     "_publish_transient": _MACHINERY,
     "_run_transition": _MACHINERY,

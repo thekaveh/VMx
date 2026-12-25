@@ -110,6 +110,7 @@ class _Scenario:
         self.y_draining = Event()
         self.y_release = Event()
         self.y_done = Event()
+        self.x_thread: Thread | None = None
         self.x_ident = 0
         self.y_ident = 0
         self.model_after_y_call: Model | None = None
@@ -201,6 +202,12 @@ class _Scenario:
             form.deny_command.execute()
         elif self.call == "dispose":
             form.dispose()
+            if self.sink == "errors_changed" and self.order == "y_wait_first":
+                # X still sends its other notifications after its update scope
+                # closes. A dispose in that window leaves the teardown to X
+                # (spec/20 §5.5), so wait for X's update to return.
+                assert self.x_thread is not None
+                join_thread(self.x_thread)
         else:
             asyncio.run(form.approve_async())
         self.model_after_y_call = form.model
@@ -221,7 +228,7 @@ class _Scenario:
         self.y_ident = y.ident
         assert wait_event(self.y_draining)
 
-        x = Thread(target=self._run_x, daemon=True)
+        x = self.x_thread = Thread(target=self._run_x, daemon=True)
         x.start()
         assert x.ident is not None
         self.x_ident = x.ident
