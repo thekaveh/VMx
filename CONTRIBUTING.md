@@ -308,6 +308,19 @@ npm run build
 python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-react.api.txt
 ```
 
+The Vue adapter (`packages/vue`) builds the same way, after the core:
+
+```bash
+cd packages/vue
+npm ci
+npm run typecheck
+npm run lint
+npm test
+npm run build
+python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-vue.api.txt
+python3 ../../tools/check-vue-package.py
+```
+
 ### 2.8 Public API baselines
 
 Each flavor's CI compares the public API of its packages with a recorded
@@ -328,6 +341,7 @@ revision and fail on a break.
 | Python | `langs/python/api/vmx.api.txt` | `tools/check-python-api.py` on Python 3.12 | In `langs/python`: `uv run --python 3.12 python ../../tools/check-python-api.py --update` |
 | TypeScript | `langs/typescript/api/vmx.api.txt` | `tools/check-typescript-api.py` after `npm run build` | In `langs/typescript`: `npm run build && python3 ../../tools/check-typescript-api.py --update` |
 | React adapter | `packages/react/api/vmx-react.api.txt` | `tools/check-typescript-api.py` after `npm run build`, in the `react` job of `typescript.yml` (React 19 on Node 26) | In `packages/react`: `npm run build && python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-react.api.txt --update` |
+| Vue adapter | `packages/vue/api/vmx-vue.api.txt` | `tools/check-typescript-api.py` after `npm run build`, in the `vue` job of `typescript.yml` (Node 26) | In `packages/vue`: `npm run build && python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-vue.api.txt --update` |
 | Rust | `langs/rust/api/baseline-revision` | `cargo semver-checks` 0.51.0 on Rust 1.99.1; in a pull request into `develop`, `tools/check-rust-api-baseline.py` first checks that the baseline revision declares the same `Cargo.toml` version as the pull request's base | Bump the `Cargo.toml` version as SemVer requires; the tool then accepts the break. Keep the baseline revision in that pull request. When the version is already bumped and not yet released, see the paragraph below the table. |
 | Swift | `langs/swift/api/baseline-revision` and `langs/swift/api/breakage-allowlist.txt` | `swift package diagnose-api-breaking-changes` on the root package's `VMx` product | Add each reported `API breakage: ...` line to the allowlist. A break that the allowlist does not suppress follows the paragraph below the table. |
 
@@ -349,7 +363,8 @@ Two cases need it:
 Commit the updated baseline in the same PR as the API change, so that the
 review shows it. A removed or changed public member is a breaking change: it
 needs a major version bump, or a minor bump while the version is 0.x (as for
-`vmx-rs` and `@thekaveh/vmx-react`). An added member needs a minor bump (SemVer).
+`vmx-rs`, `@thekaveh/vmx-react` and `@thekaveh/vmx-vue`). An added member needs a
+minor bump (SemVer).
 
 `cargo semver-checks` accepts any break once the `Cargo.toml` version has
 moved past the version at the Rust baseline revision. The first pull request
@@ -366,6 +381,7 @@ The local commands match CI:
 (cd langs/python && uv run --python 3.12 python ../../tools/check-python-api.py)
 (cd langs/typescript && npm run build && python3 ../../tools/check-typescript-api.py)
 (cd packages/react && npm run build && python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-react.api.txt)
+(cd packages/vue && npm run build && python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-vue.api.txt)
 cargo install cargo-semver-checks --version 0.51.0 --locked
 python3 tools/check-rust-api-baseline.py --base-rev origin/develop
 cargo semver-checks check-release --manifest-path langs/rust/Cargo.toml \
@@ -471,10 +487,10 @@ A change to behavior takes these steps. The pull request template has a matching
    ADR-0006 and the normative concepts aligned; new flavor differences require explicit spec
    or ADR support. Hub `PropertyChangedMessage` names follow the flavor idiom (`"IsValid"` /
    `"is_valid"` / `"isValid"`); the collections `"Count"` channel is a spec-literal exception.
-5. Update the public-API baseline of every flavor or the React adapter whose public surface
+5. Update the public-API baseline of every flavor or npm adapter whose public surface
    changes, in the same pull request (§2.8). The C#, Python and TypeScript checks, and the
-   React adapter check (`packages/react/api/vmx-react.api.txt`), fail on any API difference
-   that the baseline does not record.
+   adapter checks (`packages/react/api/vmx-react.api.txt`, `packages/vue/api/vmx-vue.api.txt`),
+   fail on any API difference that the baseline does not record.
 6. If the change touches `spec/fixtures/`, run `npm run sync-fixtures` in `langs/typescript`,
    and verify that Python, Rust, C# and Swift still load the file where applicable. Their
    tracked copies and embed paths are listed in §3.4, and each keeps the exact filename.
@@ -792,6 +808,7 @@ with it:
 | `swift` | `VMx` | `langs/swift/Sources/VMx/Version.swift` | SwiftPM (the `vX.Y.Z` tag) |
 | `rust` | `vmx-rs` | `langs/rust/Cargo.toml` | crates.io |
 | `react` | `@thekaveh/vmx-react` | `packages/react/package.json` | npm |
+| `vue` | `@thekaveh/vmx-vue` | `packages/vue/package.json` | npm |
 
 To change a version, edit its one source, run `make docs-check PYTHON=python3`
 (§5.1), and fix each page it names. Change a published version only after the

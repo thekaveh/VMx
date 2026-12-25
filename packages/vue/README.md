@@ -6,8 +6,9 @@ created the view-model owns it.
 
 ## 1. Install
 
-The package is not on npm yet. After its first release, install it with its
-peers:
+The package is not on npm yet. Before its first release, install packed tarballs
+as the [installation guide](https://thekaveh.github.io/VMx/installation/#23-typescript)
+shows. After it, install the package with its peers:
 
 ```bash
 npm install @thekaveh/vmx @thekaveh/vmx-vue vue rxjs

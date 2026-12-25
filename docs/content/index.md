@@ -34,9 +34,9 @@
 ## 1.1. Availability
 
 Python, TypeScript, and the React adapter install from PyPI and npm. Swift
-resolves through SwiftPM from the repository's Git tags. C# and Rust are
-complete in source but not yet published, so a project uses them from a VMx
-checkout until their first registry release.
+resolves through SwiftPM from the repository's Git tags. C#, Rust, and the Vue
+adapter are complete in source but not yet published, so a project uses them from
+a VMx checkout until their first registry release.
 
 | Flavor        | Public package                     | Source line |
 | ------------- | ---------------------------------- | ----------- |
@@ -44,6 +44,7 @@ checkout until their first registry release.
 | Swift         | `VMx` 3.24.0 through SwiftPM       | 4.0.0       |
 | TypeScript    | `@thekaveh/vmx` 3.30.0 on npm      | 3.31.0      |
 | React adapter | `@thekaveh/vmx-react` 0.1.1 on npm | 0.2.0       |
+| Vue adapter   | Not yet published to npm           | 0.1.0       |
 | C#            | Not yet published to NuGet         | 3.30.0      |
 | Rust          | Not yet published to crates.io     | 0.37.0      |
 

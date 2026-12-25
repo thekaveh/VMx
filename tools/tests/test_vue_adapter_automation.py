@@ -58,3 +58,12 @@ def test_the_adapter_has_its_three_peers_and_no_runtime_dependency() -> None:
     }
     assert "dependencies" not in manifest
     assert manifest["engines"]["node"] == ">=20.5.0"
+
+
+def test_the_compatibility_matrix_names_the_peer_ranges() -> None:
+    manifest = json.loads((ROOT / "packages/vue/package.json").read_text(encoding="utf-8"))
+    matrix = (ROOT / "compatibility-matrix.md").read_text(encoding="utf-8")
+    section = matrix.split("## 5. Vue adapter compatibility\n", 1)[1]
+    peers = manifest["peerDependencies"]
+    ranges = " | ".join(peers[name] for name in ("@thekaveh/vmx", "vue", "rxjs"))
+    assert f"| {manifest['version']} | {ranges} | " in section

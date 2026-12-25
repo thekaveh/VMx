@@ -28,7 +28,7 @@ Each recipe summarizes the same adapter problem:
 ### 9.1.2.3. TypeScript
 
 - [React](react.md)
-- [Vue 3](vue.md)
+- [Vue 3](vue.md), with the `@thekaveh/vmx-vue` package
 - [Svelte](svelte.md)
 - [SolidJS](solid.md)
 - [XState workflows](xstate.md)

@@ -12,7 +12,7 @@ are unsupported; upgrade before requesting a backport.
 | Python (`vmx` on PyPI) | Latest stable PyPI release |
 | Swift (`VMx` through SwiftPM) | Latest stable GitHub release |
 | TypeScript (`@thekaveh/vmx`) and React adapter (`@thekaveh/vmx-react`) on npm | Latest stable npm release |
-| C# (`VMx`) and Rust (`vmx-rs`) | Current `main` until the first public registry release; latest stable release thereafter |
+| C# (`VMx`), Rust (`vmx-rs`) and Vue adapter (`@thekaveh/vmx-vue`) | Current `main` until the first public registry release; latest stable release thereafter |
 
 The compatibility matrix describes implementation compatibility, not a promise
 to maintain every historical package line.
