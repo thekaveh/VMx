@@ -24,6 +24,7 @@ from __future__ import annotations
 import datetime
 import sys
 import threading
+import time
 import traceback
 import types
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -35,10 +36,14 @@ import reactivex.disposable as rx_disposable
 from reactivex.scheduler import ImmediateScheduler
 
 from tests.liveness import HANG_GUARD, future_result, join_thread, wait_event
+from tests.schedulers import QueueScheduler
+from vmx._wait_for_graph import WAITS
 from vmx.components import base as component_base
-from vmx.components.builders import ComponentVMOfBuilder
+from vmx.components.builders import ComponentVMBuilder, ComponentVMOfBuilder
 from vmx.components.component_vm import ComponentVM
+from vmx.composites.builders import CompositeVMBuilder
 from vmx.composites.composite_vm import CompositeVM
+from vmx.lifecycle.exceptions import StatusTransitionError
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.messages.construction_status_changed import ConstructionStatusChangedMessage
 from vmx.services.dispatcher import RxDispatcher
@@ -879,3 +884,166 @@ def test_dispose_inside_the_drain_that_its_waiter_waits_for_takes_the_cycle_esca
     assert b_disposed_threads == ["Q"]
     assert vms["a"].status is ConstructionStatus.DISPOSED
     assert vms["b"].status is ConstructionStatus.DISPOSED
+
+
+# ---------------------------------------------------------------------------
+# A transition ends at its settled commit, before the publication (spec/02 §2.4)
+# ---------------------------------------------------------------------------
+
+
+def _vm_that_settles(kind: str, hub: MessageHub, background: QueueScheduler) -> Any:
+    """A VM whose transitions settle inline, on the background, or after a child."""
+    dispatcher = RxDispatcher(ImmediateScheduler(), background)
+    if kind != "deferred":
+        return (
+            ComponentVMBuilder()
+            .name("vm")
+            .services(hub, dispatcher)
+            .background(kind == "background")
+            .build()
+        )
+    child = ComponentVMBuilder().name("child").services(hub, dispatcher).background(True).build()
+    return (
+        CompositeVMBuilder[ComponentVM]()
+        .name("vm")
+        .services(hub, dispatcher)
+        .children(lambda: [child])
+        .build()
+    )
+
+
+@pytest.mark.parametrize("kind", ["inline", "background", "deferred"])
+@pytest.mark.parametrize("operation", ["destruct", "reconstruct"])
+def test_a_constructed_observer_can_start_the_next_transition(kind: str, operation: str) -> None:
+    hub: MessageHub = MessageHub()
+    background = QueueScheduler()
+    vm = _vm_that_settles(kind, hub, background)
+    statuses: list[str] = []
+    errors: list[BaseException] = []
+
+    def observe(message: object) -> None:
+        if not isinstance(message, ConstructionStatusChangedMessage) or message.sender is not vm:
+            return
+        statuses.append(message.status.name)
+        if statuses == ["CONSTRUCTING", "CONSTRUCTED"]:
+            try:
+                getattr(vm, operation)()
+            except BaseException as error:
+                errors.append(error)
+
+    hub.messages.subscribe(observe)
+    vm.construct()
+    background.run_all()
+
+    assert errors == []
+    expected = ["CONSTRUCTING", "CONSTRUCTED", "DESTRUCTING", "DESTRUCTED"]
+    if operation == "reconstruct":
+        expected += ["CONSTRUCTING", "CONSTRUCTED"]
+    assert statuses == expected
+
+
+@pytest.mark.parametrize("kind", ["inline", "background"])
+def test_a_rollback_observer_can_retry_the_construct(kind: str) -> None:
+    hub: MessageHub = MessageHub()
+    background = QueueScheduler(collect_errors=True)
+    vm = _vm_that_settles(kind, hub, background)
+    hook_runs: list[None] = []
+    errors: list[BaseException] = []
+
+    def fail_once() -> None:
+        hook_runs.append(None)
+        if len(hook_runs) == 1:
+            raise ValueError("first construct")
+
+    vm._on_construct_cb = fail_once
+
+    def observe(message: object) -> None:
+        if (
+            isinstance(message, ConstructionStatusChangedMessage)
+            and message.status is ConstructionStatus.DESTRUCTED
+        ):
+            try:
+                vm.construct()
+            except BaseException as error:
+                errors.append(error)
+
+    hub.messages.subscribe(observe)
+    if kind == "inline":
+        with pytest.raises(ValueError, match="first construct"):
+            vm.construct()
+    else:
+        vm.construct()
+        background.run_all()
+
+    assert errors == []
+    assert len(hook_runs) == 2
+    assert vm.status is ConstructionStatus.CONSTRUCTED
+
+
+def test_an_ended_transition_leaves_the_guard_of_the_next_one_set() -> None:
+    """A reconstruct from another thread starts during the delivery of Constructed.
+
+    The first construct then returns while that reconstruct still runs. The
+    reconstruct keeps its in-flight guard, so a construct from its Destructed
+    phase is refused (LIFE-008).
+    """
+    hub: MessageHub = MessageHub()
+    construct_returned = threading.Event()
+    statuses: list[str] = []
+    reconstruct_errors: list[BaseException] = []
+    nested_errors: list[BaseException] = []
+    workers: list[threading.Thread] = []
+
+    def reconstruct() -> None:
+        try:
+            vm.reconstruct()
+        except BaseException as error:
+            reconstruct_errors.append(error)
+
+    def on_destruct() -> None:
+        assert wait_event(construct_returned)
+
+    vm = (
+        ComponentVMBuilder()
+        .name("vm")
+        .services(hub, NULL_DISPATCHER)
+        .on_destruct(on_destruct)
+        .build()
+    )
+
+    def observe(message: object) -> None:
+        if not isinstance(message, ConstructionStatusChangedMessage):
+            return
+        statuses.append(message.status.name)
+        if message.status is ConstructionStatus.CONSTRUCTED and not workers:
+            worker = threading.Thread(target=reconstruct, daemon=True)
+            workers.append(worker)
+            worker.start()
+            # The admitted call waits for this delivery. A refused call ends the thread.
+            deadline = time.monotonic() + HANG_GUARD
+            while worker.is_alive() and time.monotonic() < deadline:
+                if WAITS.is_waiting_for_testing(worker.ident or 0):
+                    break
+                time.sleep(0.001)
+        elif message.status is ConstructionStatus.DESTRUCTED:
+            try:
+                vm.construct()
+            except StatusTransitionError as error:
+                nested_errors.append(error)
+
+    hub.messages.subscribe(observe)
+    vm.construct()
+    construct_returned.set()
+    join_thread(workers[0])
+
+    assert not workers[0].is_alive()
+    assert reconstruct_errors == []
+    assert len(nested_errors) == 1
+    assert statuses == [
+        "CONSTRUCTING",
+        "CONSTRUCTED",
+        "DESTRUCTING",
+        "DESTRUCTED",
+        "CONSTRUCTING",
+        "CONSTRUCTED",
+    ]

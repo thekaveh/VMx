@@ -15,6 +15,7 @@ import pytest
 
 from tests.liveness import HANG_GUARD, join_thread, wait_event
 from tests.wait_graph_seams import wait_until_waiting
+from vmx._refusals import transaction_in_progress
 from vmx._wait_for_graph import WAITS
 from vmx.components._ownership import _hold_ownership_identity, _release_ownership_identity
 from vmx.components.builders import ComponentVMBuilder
@@ -183,7 +184,17 @@ def test_a_contested_ownership_wait_without_a_cycle_still_waits(kind: str) -> No
     second_done = threading.Event()
 
     def contend() -> None:
-        _add(g2, c)
+        try:
+            _add(g2, c)
+        except RuntimeError as error:
+            # The first add releases c's lock at its commit, before g1's
+            # membership transaction ends. A detach that meets the open
+            # transaction is refused at once (spec/06 §4.2, ADR-0187), so add
+            # again after the first add returned.
+            if not release_hook.is_set() or str(error) != str(transaction_in_progress()):
+                raise
+            first.join()
+            _add(g2, c)
         second_done.set()
 
     second = _Worker(contend)

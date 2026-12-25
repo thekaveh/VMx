@@ -420,6 +420,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 ### Fixed
 
+- A lifecycle call that follows a settled status message is no longer refused while that message is still being delivered. `destruct()` or `reconstruct()` after `Constructed`, and `construct()` after `Destructed`, raised `StatusTransitionError` from an observer, or from another thread that waited for the message, because the in-flight guard was cleared only after the delivery. The guard now clears with the status commit (spec 02 §2.4, #2850).
+
 A fixed aggregate slot refuses a view-model that another view-model registered with `_own_member`, with the `ValueError` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
 
 `_own_member` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, with `ValueError`, and an owner above the registering view-model with `RuntimeError`; a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).

@@ -58,6 +58,7 @@ ALLOWLIST: dict[str, str] = {
     "_select_previous": _MACHINERY,
     "_refuse_during_inline_cascade_locked": _MACHINERY,
     "_clear_in_flight": _MACHINERY,
+    "_complete_lifecycle_waiters": _MACHINERY,
     "_fail_in_flight": _MACHINERY,
     "_construct_commit_for_running_hook": _MACHINERY,
     "_mark_constructed_before_publication": _MACHINERY,
