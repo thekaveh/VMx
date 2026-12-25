@@ -1573,6 +1573,32 @@ public sealed class AsyncResourceVMConformanceTests
         vm.Dispose();
     }
 
+    [Fact, Trait("Conformance", "ARES-021")]
+    public async Task ARES_021_Reset_Whose_Cleanup_Disposes_Publishes_Nothing_Further()
+    {
+        using var hub = new MessageHub();
+        var stateChanges = 0;
+        int? changesAtCleanupEnd = null;
+        AsyncResourceVM<int> vm = null!;
+        vm = Create(hub, _ => Task.FromResult(1), cleanup: _ =>
+        {
+            vm.Dispose();
+            changesAtCleanupEnd = stateChanges;
+        });
+        await vm.LoadAsync();
+        vm.State.Status.Should().Be(AsyncResourceStatus.Ready);
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(vm.State)) stateChanges++;
+        };
+
+        vm.Reset();
+
+        changesAtCleanupEnd.Should().NotBeNull("the cleanup ran");
+        stateChanges.Should().Be(changesAtCleanupEnd);
+        vm.Status.Should().Be(ConstructionStatus.Disposed);
+    }
+
     [Fact, Trait("Conformance", "ARES-018")]
     public async Task ARES_018_Seeded_VM_Starts_Ready_Without_Loading()
     {

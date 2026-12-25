@@ -1477,8 +1477,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
                     XCTFail("\(label): unexpected original \(rollback.originalError)")
                     continue
                 }
-                // The original failure is the container's private disposal
-                // admission error, not the compensation failure.
+                // The original failure is the container's disposal-refusal marker
+                // (ContainerDisposalAdmissionError), not the compensation failure.
                 XCTAssertTrue(original is ContainerDisposalAdmissionError, label)
                 XCTAssertEqual(
                     rollback.compensationError as? OwnershipTestError, .destructFailed, label

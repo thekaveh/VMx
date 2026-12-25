@@ -103,6 +103,7 @@ examples/csharp/avalonia/NotesShowcase/
 | 17  | `TokenPagedComposition`                                  | `ViewModels/GlobalSearchVM.cs` + repository token-paged `SearchNotesAsync`                                                                                                                                                                                                |
 | 18  | `DiscriminatorVM`                                        | `ViewModels/NoteFormVM.cs` edit/preview editor mode                                                                                                                                                                                                                       |
 | 19  | Tag autocomplete                                         | `ViewModels/NoteFormVM.cs` composes `SearchableState<string>` over workspace tags                                                                                                                                                                                         |
+| 20  | Notes load (`AsyncResourceVM`)                           | `ViewModels/NotesViewVM.cs` (`_notesLoad`, `NotesLoadStatus`, `NotesStatusText`); `Views/NotesListView.axaml` status line                                                                                                                                                 |
 
 ## 4. Keyboard shortcuts
 

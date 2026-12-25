@@ -275,6 +275,33 @@ def test_construct_while_the_commit_is_unpublished_raises_like_an_in_flight_cons
 
 
 @pytest.mark.parametrize("kind", ["composite", "group"])
+@pytest.mark.parametrize("operation", ["construct", "destruct", "reconstruct"])
+def test_another_threads_call_while_the_commit_is_unpublished_is_refused_at_once(
+    kind: str, operation: str
+) -> None:
+    harness = _create(kind)
+    errors: list[BaseException] = []
+
+    def call() -> None:
+        try:
+            getattr(harness.root, operation)()
+        except BaseException as error:
+            errors.append(error)
+
+    def call_from_another_thread() -> None:
+        thread = threading.Thread(target=call, daemon=True)
+        thread.start()
+        join_thread(thread)
+        assert not thread.is_alive(), "the call waits for the publication"
+
+    _in_commit_window(harness, call_from_another_thread)
+
+    assert [type(error).__name__ for error in errors] == ["StatusTransitionError"]
+    assert harness.root.status is S.CONSTRUCTED
+    assert harness.statuses.count("root:CONSTRUCTED") == 1
+
+
+@pytest.mark.parametrize("kind", ["composite", "group"])
 def test_lifecycle_predicates_are_false_while_the_commit_is_unpublished(kind: str) -> None:
     harness = _create(kind)
     seen: list[bool] = []

@@ -80,7 +80,7 @@ class ObservableList(Generic[T]):
         self._prop_changed_subject: Subject[str] = FanOutSubject()
 
     # ── Observable properties ─────────────────────────────────────────────────
-    # Each Subject is sealed behind ``as_observable`` so external subscribers
+    # Each Subject is sealed behind ``completes_after_dispose`` so external subscribers
     # can only subscribe — never ``on_next``/``dispose`` the internal stream and
     # corrupt other subscribers (VMX-013).
 
@@ -309,8 +309,8 @@ class ObservableList(Generic[T]):
     def dispose(self) -> None:
         """Complete and dispose every backing Subject. Idempotent (spec/01-concepts.md §4).
 
-        After disposal the list no longer emits; subscribing to the (now
-        completed) streams behaves like any disposed reactivex Subject.
+        After disposal the list no longer emits. A subscription made after
+        disposal receives completion only (ADR-0310).
         """
         if _native.active:
             _native.mutate("dispose()", self.__dispose)

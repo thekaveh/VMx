@@ -281,11 +281,8 @@ the full shutdown sequence appears at the end of section 3.4.9.
 
 Register each long-lived command or subscription with `this.own(...)` where the
 view-model creates it. `dispose()` then releases each one once, after `onDispose`, in
-reverse registration order:
-
-```ts
-this.editorModeSub = this.own(editorMode.subscribe(/* ... */));
-```
+reverse registration order. For example, a subclass constructor writes
+`this.closeCommand = this.own(RelayCommand.builder().task(() => undefined).build());`.
 
 The helper is described in [Owning Long-Lived Resources](../primitives/viewmodel-families/component-family.md#6236-owning-long-lived-resources).
 

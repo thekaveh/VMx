@@ -1,4 +1,4 @@
-// Conformance tests: CMDD-001..013, CMDD-018 and CMDD-020 — command decorators.
+// Conformance tests: CMDD-001..013, CMDD-018, CMDD-020 and CMDD-023 — command decorators.
 // See spec/04-commands.md §Decorators, ADR-0012, and ADR-0195.
 
 import { Subject } from "rxjs";
@@ -362,6 +362,9 @@ describe("CMDD-023", () => {
         })
         .build(),
       {
+        preExecute: () => {
+          log.push("pre");
+        },
         postExecute: () => {
           log.push("post");
           throw postError;
@@ -370,7 +373,7 @@ describe("CMDD-023", () => {
     );
 
     expect(() => decorator.execute()).toThrow(innerError);
-    expect(log).toEqual(["post"]);
+    expect(log).toEqual(["pre", "post"]);
   });
 
   it("the post-action's failure propagates when the inner command succeeds", () => {

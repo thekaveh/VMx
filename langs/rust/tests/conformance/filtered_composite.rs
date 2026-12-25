@@ -653,6 +653,33 @@ fn comp_061_refresh_reruns_predicate_after_an_external_flag_changes() {
     );
 }
 
+/// COMP-061 — refresh on a disposed view changes nothing and sends nothing
+#[test]
+fn comp_061_refresh_on_a_disposed_view_changes_nothing_and_sends_nothing() {
+    let threshold = Arc::new(Mutex::new(1));
+    let reader = Arc::clone(&threshold);
+    let filtered = FilteredCompositeVm::with_cursor_policy(
+        source_with(&[1, 2, 3]),
+        move |vm: &ComponentVm<i32>| vm.model() >= *reader.lock().unwrap(),
+        FilteredCursorPolicy::SnapToFirst,
+    );
+    let (seen, _, _subscription) = record_changes(&filtered);
+    filtered.dispose();
+    let visible = visible_models(&filtered);
+    let sent = seen.lock().unwrap().len();
+
+    *threshold.lock().unwrap() = 3;
+    filtered.refresh();
+
+    assert_eq!(visible_models(&filtered), visible);
+    assert_eq!(
+        filtered.current().map(|vm| vm.model()),
+        Some(1),
+        "refresh does not move a current item that the predicate would hide"
+    );
+    assert_eq!(seen.lock().unwrap().len(), sent);
+}
+
 /// COMP-062 — A visible move with no current item starts at the first item
 #[test]
 #[allow(deprecated)]
@@ -732,6 +759,13 @@ fn comp_063_first_and_last_visible_moves_select_the_ends() {
     assert_eq!(even.current().map(|vm| vm.model()), Some(4));
     even.move_first_visible();
     assert_eq!(even.current().map(|vm| vm.model()), Some(2));
+
+    let ordered = FilteredCompositeVm::new(source_with(&[3, 1, 2]), |_| true);
+    ordered.set_order(|left, right| left.model().cmp(&right.model()));
+    ordered.move_first_visible();
+    assert_eq!(ordered.current().map(|vm| vm.model()), Some(1));
+    ordered.move_last_visible();
+    assert_eq!(ordered.current().map(|vm| vm.model()), Some(3));
 }
 
 /// COMP-064 — Wrap at the ends

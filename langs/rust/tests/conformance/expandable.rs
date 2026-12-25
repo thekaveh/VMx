@@ -396,12 +396,19 @@ fn exp_010_set_expanded_sets_from_a_bool() {
     assert_eq!(hub.messages().len(), 1);
     assert_eq!(signals.messages().len(), 1);
 
+    state.set_expanded(false);
+    state.set_expanded(false);
+    assert!(!state.is_expanded());
+    assert_eq!(*changes.lock().unwrap(), [true, false]);
+    assert_eq!(hub.messages().len(), 2);
+    assert_eq!(signals.messages().len(), 2);
+
     state.dispose();
     let signals_at_dispose = signals.messages().len();
     let hub_at_dispose = hub.messages().len();
-    state.set_expanded(false);
-    assert!(state.is_expanded());
-    assert_eq!(*changes.lock().unwrap(), vec![true]);
+    state.set_expanded(true);
+    assert!(!state.is_expanded());
+    assert_eq!(*changes.lock().unwrap(), [true, false]);
     assert_eq!(hub.messages().len(), hub_at_dispose);
     assert_eq!(signals.messages().len(), signals_at_dispose);
 }

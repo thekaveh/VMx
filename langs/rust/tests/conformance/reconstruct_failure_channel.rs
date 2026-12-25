@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use vmx::{
-    ComponentVm, CompositeVm, ConstructionStatus, MessageHub, NullDispatcher, RelayCommand,
-    ValueSubscription, VmxError,
+    ComponentVm, CompositeVm, ConstructionStatus, HierarchicalVm, MessageHub, NullDispatcher,
+    RelayCommand, ValueSubscription, VmxError,
 };
 
 type Leaf = ComponentVm<i32>;
@@ -33,6 +33,20 @@ fn leaf_failing_on_second_construct(name: &str) -> Leaf {
         }
     });
     leaf
+}
+
+/// A hierarchical node whose `onConstruct` hook fails on its second call only.
+fn node_failing_on_second_construct(name: &str) -> HierarchicalVm<i32> {
+    let node = HierarchicalVm::new(name, 1);
+    let calls = AtomicUsize::new(0);
+    node.on_construct(move || {
+        if calls.fetch_add(1, Ordering::SeqCst) == 1 {
+            Err(hook_error())
+        } else {
+            Ok(())
+        }
+    });
+    node
 }
 
 /// Records what `command`'s error stream reports. The caller keeps the
@@ -94,4 +108,35 @@ fn successful_reconstruct_reports_nothing_on_the_error_stream() {
 
     assert!(errors.lock().unwrap().is_empty());
     assert_eq!(leaf.status(), ConstructionStatus::Constructed);
+}
+
+/// CVM-012 — a hierarchical node whose construct hook fails during its built-in
+/// reconstruct reports the failure once on the command's error stream and ends
+/// `Destructed`.
+#[test]
+fn failed_hierarchical_reconstruct_reports_once_and_ends_destructed() {
+    let node = node_failing_on_second_construct("node");
+    node.construct().unwrap();
+    let command = node.reconstruct_command();
+    let (errors, _subscription) = record_errors(&command);
+
+    command.execute();
+
+    assert_eq!(*errors.lock().unwrap(), [hook_error()]);
+    assert_eq!(node.status(), ConstructionStatus::Destructed);
+}
+
+/// CVM-012 — a successful built-in reconstruct of a hierarchical node reports
+/// nothing on the command's error stream.
+#[test]
+fn successful_hierarchical_reconstruct_reports_nothing() {
+    let node = HierarchicalVm::new("node", 1);
+    node.construct().unwrap();
+    let command = node.reconstruct_command();
+    let (errors, _subscription) = record_errors(&command);
+
+    command.execute();
+
+    assert!(errors.lock().unwrap().is_empty());
+    assert_eq!(node.status(), ConstructionStatus::Constructed);
 }

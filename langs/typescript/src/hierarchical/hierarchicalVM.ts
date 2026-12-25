@@ -390,7 +390,7 @@ export abstract class HierarchicalVM<
     const index = list.indexOf(child);
     if (index < 0) return; // not a child — no-op
     list.splice(index, 1);
-    child.#setHierarchicalParent(null, false);
+    child.#setHierarchicalParent(null);
     // R15.2: every changed node commits before the first send.
     nativeTracking?.commit(this, CHILDREN);
     nativeTracking?.commit(child, PARENT);
@@ -458,13 +458,13 @@ export abstract class HierarchicalVM<
     if (oldList !== null && oldIndex >= 0) oldList.splice(oldIndex, 1);
     try {
       list.push(child);
-      child.#setHierarchicalParent(this.#self, false);
+      child.#setHierarchicalParent(this.#self);
     } catch (error) {
       const inserted = list.indexOf(child);
       if (inserted >= 0) list.splice(inserted, 1);
       if (oldList !== null && oldIndex >= 0) oldList.splice(oldIndex, 0, child);
       if (child.#hierarchicalParent !== oldParent) {
-        child.#setHierarchicalParent(oldParent, false);
+        child.#setHierarchicalParent(oldParent);
       }
       throw error;
     }
@@ -1066,17 +1066,16 @@ export abstract class HierarchicalVM<
   }
 
   /**
-   * Links this node to parent and restamps its subtree. When notify is true it
-   * also publishes the Parent message; a structural call passes false and calls
-   * #notifyParentChanged after its own TreeStructureChangedMessage (ADR-0284).
+   * Links this node to parent and restamps its subtree. It publishes nothing: a
+   * structural call calls #notifyParentChanged after its own
+   * TreeStructureChangedMessage (ADR-0284).
    */
-  #setHierarchicalParent(parent: TVM | null, notify = true): void {
+  #setHierarchicalParent(parent: TVM | null): void {
     if (this.#hierarchicalParent === parent) return;
     this.#hierarchicalParent = parent;
     this.#root = parent === null ? this.#self : parent.#root;
     this.#pathCache = null; // Invalidate path cache.
     this.#invalidatePathCacheDescendants();
-    if (notify) this.#notifyParentChanged();
   }
 
   /** Publishes the Parent PropertyChangedMessage for this node on its hub. */

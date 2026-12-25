@@ -1527,6 +1527,38 @@ class AsyncResourceVMConformanceTests: XCTestCase {
         withExtendedLifetime(subscription) {}
     }
 
+    /// ARES-021 — a reset whose cleanup callback disposes the resource publishes no
+    /// state change after the callback returns (ADR-0410).
+    func testAres021ResetWhoseCleanupDisposesPublishesNothingFurther() async {
+        let hub = MessageHub()
+        let owner = WeakAsyncResourceBox<Int>()
+        let stateChanges = LockedCount()
+        var changesAtCleanupEnd: Int?
+        let vm = makeAsyncResourceVM(
+            loader: { 1 },
+            cleanup: { (_: Int) in
+                owner.value?.dispose()
+                changesAtCleanupEnd = stateChanges.value
+            },
+            hub: hub
+        )
+        owner.value = vm
+        await vm.load()
+        XCTAssertEqual(vm.state.status, .ready)
+        // The disposal completes propertyChanged, so only the hub can show a later change.
+        let subscription = hub.messages
+            .compactMap { $0 as? PropertyChangedMessage }
+            .filter { $0.propertyName == "state" }
+            .sink { _ in stateChanges.increment() }
+
+        vm.reset()
+
+        XCTAssertNotNil(changesAtCleanupEnd)
+        XCTAssertEqual(stateChanges.value, changesAtCleanupEnd)
+        XCTAssertEqual(vm.status, .disposed)
+        withExtendedLifetime(subscription) {}
+    }
+
     /// ARES-018 — a seeded VM starts in Ready without loading.
     func testAres018SeededVMStartsReadyWithoutLoading() async {
         let hub = MessageHub()

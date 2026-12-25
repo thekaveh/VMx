@@ -1,4 +1,4 @@
-"""Conformance tests: EXP-001..008 — expand / collapse.
+"""Conformance tests: EXP-001..010 — expand / collapse.
 
 Per spec/05-component-vm.md, spec/13-tree-utilities.md, ADR-0015, ADR-0159.
 """

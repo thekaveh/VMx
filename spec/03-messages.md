@@ -427,6 +427,7 @@ column instead of blocking.
 | A hub `Send`, `Batch`, or `Dispose` waits for the hub's batch, drain, or borrowed scope | The batch owner, the drainer, or a borrower  | `Send` enqueues for the active drain, `Batch` enters a borrowed scope, and `Dispose` records terminal intent for the owner (§4, ADR-0119)                                                                        |
 | A hub drainer with queued messages waits for a borrowed scope                           | A borrower                                   | The drainer releases the drain to the borrowed scope's exit (§4.2)                                                                                                                                               |
 | A foreign lifecycle call waits for one lifecycle delivery                               | The thread that drains the VM's publications | The call enqueues and returns to that drainer (chapter 02 §2.4, ADR-0117)                                                                                                                                        |
+| A Python lifecycle call waits for a transition that publishes its settled status        | The thread that committed the status         | The call raises `StatusTransitionError` (chapter 02 §2.4, ADR-0469)                                                                                                                                              |
 | A foreign `dispose()` waits for an admitted hook (its hook lease)                       | The thread that runs the hook                | Terminal cleanup is deferred to the hook's completion (chapter 02 §2.4, ADR-0126)                                                                                                                                |
 | A cross-thread container disposal waits for a membership transaction                    | The transaction owner                        | Deferred terminal intent that the owner finishes (chapter 06 §4.2, ADR-0153)                                                                                                                                     |
 | A structural operation waits for a child's ownership gate or lock                       | The thread whose transaction holds it        | The operation fails before mutation: `InvalidOperationException` in C#, `RuntimeError` in Python, and the container's attachment failure in Swift. Rust claims ownership without waiting, so it has no such wait |
@@ -449,7 +450,8 @@ column instead of blocking.
 1. **Edges per resource instance.** An edge names the waiting thread, the
    resource instance it waits for, and the thread that owns that resource. The
    resource instance is one hub, one notification-hub snapshot delivery, one
-   lifecycle delivery, one hook lease, one
+   lifecycle delivery, one Python transition that publishes its settled status,
+   one hook lease, one
    container's membership transaction, one ownership gate or lock object, one
    form's publication scope, one Rust dictionary's delivery, one Rust stream
    value or terminal delivery, one Rust recompute gate, one Rust serviced
@@ -468,7 +470,8 @@ column instead of blocking.
 1. **Release before wake.** The thread that ends a wait removes the edges, and
    the ownership records, that name it as the owner of that resource before it
    wakes the waiters. This applies when a thread finishes a hook, delivers a
-   publication, ends a membership transaction, releases an ownership gate,
+   publication, ends a Python transition, ends a membership transaction,
+   releases an ownership gate,
    ends a batch, releases a drain, delivers a notification-hub snapshot, closes
    its outermost form publication
    scope, ends a Rust dictionary delivery, delivers a Rust stream value or

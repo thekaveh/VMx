@@ -25,6 +25,7 @@ pub(super) fn eventually(bound: Duration, condition: impl Fn() -> bool) -> bool 
 
 /// Polls `predicate` every millisecond and fails the test when it does not
 /// hold within `bound`.
+#[track_caller]
 pub(super) fn wait_until(bound: Duration, mut predicate: impl FnMut() -> bool) {
     let deadline = Instant::now() + bound;
     while !predicate() {
@@ -38,18 +39,21 @@ pub(super) fn wait_until(bound: Duration, mut predicate: impl FnMut() -> bool) {
 
 /// Joins `handle`, failing instead of hanging when it does not return by
 /// `deadline`. A worker panic fails the test with the worker's message.
+#[track_caller]
 pub(super) fn join_by<T>(handle: JoinHandle<T>, deadline: Instant, what: &str) -> T {
     while !handle.is_finished() {
         assert!(Instant::now() < deadline, "{what} did not return: deadlock");
         thread::sleep(Duration::from_millis(1));
     }
-    handle
-        .join()
-        .unwrap_or_else(|payload| panic!("{what} panicked: {}", panic_message(payload.as_ref())))
+    match handle.join() {
+        Ok(value) => value,
+        Err(payload) => panic!("{what} panicked: {}", panic_message(payload.as_ref())),
+    }
 }
 
 /// Joins `handle`, failing instead of hanging when it does not return within
 /// `bound`.
+#[track_caller]
 pub(super) fn join_bounded<T>(handle: JoinHandle<T>, bound: Duration, what: &str) -> T {
     join_by(handle, Instant::now() + bound, what)
 }

@@ -9,6 +9,7 @@ import {
   CompositeVM,
   CompositeVMOf,
   ConstructionStatus,
+  type ComponentVMBase,
 } from "../../src/index.js";
 import { makeDispatcher, makeHub } from "../support/helpers.js";
 
@@ -35,6 +36,24 @@ describe("COMP-058", () => {
     expect(borrowed.status).toBe(ConstructionStatus.Constructed);
     expect(borrowed._parent?.owner).toBe(owner);
     expect(owner.snapshot()).toEqual([borrowed]);
+    expect(composite.snapshot()).toEqual([]);
+  });
+
+  it("a parent cycle found inside the transaction disposes the fresh candidate", () => {
+    const hub = makeHub();
+    const dispatcher = makeDispatcher();
+    const fresh = ComponentVM.builder().name("fresh").services(hub, dispatcher).build();
+    const composite: CompositeVMOf<string, ComponentVMBase> = new CompositeVMOf({
+      name: "projection",
+      childrenModels: () => ["fresh", "self"],
+      childModelToChildViewModel: (model) => (model === "self" ? composite : fresh),
+      hub,
+      dispatcher,
+    });
+
+    expect(() => composite.construct()).toThrow(/parent cycle/);
+
+    expect(fresh.status).toBe(ConstructionStatus.Disposed);
     expect(composite.snapshot()).toEqual([]);
   });
 

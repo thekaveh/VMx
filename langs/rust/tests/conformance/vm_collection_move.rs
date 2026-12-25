@@ -245,20 +245,28 @@ fn container_collection_messages_carry_the_container_name() {
     assert_eq!(names, vec!["notes", "actions"]);
 }
 
-/// COMP-057 — a disposed container rejects removal, clear, and selection.
+/// COMP-057 — a disposed container rejects each membership change and a
+/// selection, keeps its members and their order, and sends no message.
 #[test]
 fn disposed_containers_reject_removal_clear_and_selection() {
-    let composite = vmx::CompositeVm::<Child>::new("composite");
-    let group = vmx::GroupVm::<Child>::new("group");
+    let hub = MessageHub::new();
+    let composite =
+        vmx::CompositeVm::<Child>::with_services("composite", hub.clone(), NullDispatcher::new());
+    let group = vmx::GroupVm::<Child>::with_services("group", hub.clone(), NullDispatcher::new());
     let (a, b) = (child("a"), child("b"));
     let (x, y) = (child("x"), child("y"));
     composite.add(a.clone()).unwrap();
     composite.add(b.clone()).unwrap();
     group.add(x.clone()).unwrap();
     group.add(y.clone()).unwrap();
+    composite.set_current(Some(a.clone())).unwrap();
     composite.dispose().unwrap();
     group.dispose().unwrap();
+    let recorder = hub.record(64);
+    let (c, z) = (child("c"), child("z"));
 
+    assert!(matches!(composite.add(c.clone()), Err(VmxError::Disposed)));
+    assert!(matches!(group.add(z.clone()), Err(VmxError::Disposed)));
     assert!(matches!(composite.remove(&a), Err(VmxError::Disposed)));
     assert!(matches!(composite.remove_at(0), Err(VmxError::Disposed)));
     assert!(matches!(
@@ -266,13 +274,15 @@ fn disposed_containers_reject_removal_clear_and_selection() {
         Err(VmxError::Disposed)
     ));
     assert!(matches!(composite.clear(), Err(VmxError::Disposed)));
+    assert!(matches!(composite.move_item(0, 1), Err(VmxError::Disposed)));
     assert!(matches!(group.remove(&x), Err(VmxError::Disposed)));
     assert!(matches!(group.remove_at(0), Err(VmxError::Disposed)));
     assert!(matches!(group.clear(), Err(VmxError::Disposed)));
-    assert!(matches!(composite.add(child("c")), Err(VmxError::Disposed)));
-    assert!(matches!(group.add(child("z")), Err(VmxError::Disposed)));
+    assert!(matches!(group.move_item(0, 1), Err(VmxError::Disposed)));
 
     assert_eq!(composite.items(), vec![a, b]);
-    assert!(composite.current().is_none());
     assert_eq!(group.items(), vec![x, y]);
+    assert!(c.parent_id().is_none());
+    assert!(z.parent_id().is_none());
+    assert!(recorder.messages().is_empty());
 }

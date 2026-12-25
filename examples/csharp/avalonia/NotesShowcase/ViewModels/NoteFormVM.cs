@@ -44,7 +44,6 @@ public sealed class NoteFormVM : ComponentVMBase, IReconstructable
     private IDisposable? _approvedSub;
     private IReadOnlyList<string> _tagCatalog = Array.Empty<string>();
     private IReadOnlyList<string> _tagSuggestions = Array.Empty<string>();
-    private int _admissions; // inner approvals admitted; see ApproveFormAsync
     // Approvals still awaiting settlement, per inner form, and the forms a
     // rebind retired while one of their approvals was pending. FormVM
     // suppresses settlement once disposed, so disposing a retired form
@@ -358,24 +357,14 @@ public sealed class NoteFormVM : ComponentVMBase, IReconstructable
     }
 
     /// <summary>
-    /// Runs one inner approval and returns the saved note only when it saved.
-    /// <see cref="FormVM{TM}"/> admits one approval at a time (spec/20 §5.3):
-    /// a call made while a save is pending is refused and returns without
-    /// persisting or publishing <c>OnApproved</c>. A call saved when the form
-    /// admitted it (admission runs <see cref="PersistAsync"/> before
-    /// <c>ApproveAsync</c> returns) and then published its approval. Both
-    /// checks are needed: the pending save publishes on the thread its
-    /// repository write completes on, which can be while a refused call runs.
+    /// Runs one inner approval and returns the saved note only when this call saved.
     /// </summary>
-    private async Task<NoteModel?> ApproveFormAsync(FormVM<NoteModel> form)
+    private static async Task<NoteModel?> ApproveFormAsync(FormVM<NoteModel> form)
     {
         NoteModel? approved = null;
         using var subscription = form.OnApproved.Subscribe(m => approved = m);
-        var admissions = Volatile.Read(ref _admissions);
-        var approving = form.ApproveAsync();
-        var admitted = Volatile.Read(ref _admissions) != admissions;
-        await approving.ConfigureAwait(false);
-        return admitted ? approved : null;
+        var saved = await form.TryApproveAsync().ConfigureAwait(false);
+        return saved ? approved : null;
     }
 
     /// <summary>
@@ -427,8 +416,6 @@ public sealed class NoteFormVM : ComponentVMBase, IReconstructable
 
     private async Task PersistAsync(FormVM<NoteModel> form, NoteModel note)
     {
-        // The form calls its persister only for an admitted approval.
-        Interlocked.Increment(ref _admissions);
         var save = BeginSave(form, note.Id);
         try
         {

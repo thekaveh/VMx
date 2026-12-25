@@ -144,7 +144,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         self._children: list[VM] = []
         # The identity index of _children (#2503): each member, keyed by the id
         # of its ownership identity. Every write to _children updates it under
-        # the membership gate (_index_add, _index_remove, _index_clear).
+        # the membership gate (index_add, index_remove, index_clear in _container_helpers).
         self._member_index: dict[int, VM] = {}
         self._current: VM | None = None
         self._collection_changed_subject: Subject[CollectionChangedEvent] = FanOutSubject()
@@ -322,7 +322,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
     def on_collection_changed(self) -> rx.Observable[CollectionChangedEvent]:
         """Observable that emits a CollectionChangedEvent on every mutation.
 
-        The backing Subject is sealed behind ``as_observable`` so external
+        The backing Subject is sealed behind ``completes_after_dispose`` so external
         callers can only subscribe — never ``on_next``/``dispose`` the internal
         stream.
         """

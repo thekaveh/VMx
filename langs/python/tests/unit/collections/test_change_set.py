@@ -1,8 +1,10 @@
-"""ChangeSet is safe to mark from several threads (spec/21 §10.4, ADR-0309)."""
+"""ChangeSet marks from several threads (spec/21 §10.4, ADR-0309) and disposal (ADR-0398)."""
 
 from __future__ import annotations
 
 import threading
+
+import pytest
 
 from vmx.collections.change_set import ChangeSet
 
@@ -33,3 +35,20 @@ def test_four_threads_marking_distinct_keys_are_all_taken_in_one_take() -> None:
     assert diff.changed == ()
     assert diff.removed == ()
     assert len(emissions) == 1
+
+
+def test_dispose_completes_every_subscriber_then_raises_the_first_failure() -> None:
+    sut: ChangeSet[int] = ChangeSet()
+    completed: list[None] = []
+
+    def fail() -> None:
+        raise RuntimeError("A")
+
+    sut.pending.subscribe(on_completed=fail)
+    sut.pending.subscribe(on_completed=lambda: completed.append(None))
+
+    with pytest.raises(RuntimeError, match="A"):
+        sut.dispose()
+
+    assert len(completed) == 1
+    sut.dispose()

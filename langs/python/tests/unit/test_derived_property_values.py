@@ -202,27 +202,30 @@ def test_a_subscriber_that_left_is_not_kept() -> None:
 
 def test_a_subscription_that_races_a_source_on_another_thread_misses_nothing() -> None:
     source, dp = _property()
-    last = 400
     source.on_next(0)
     records: list[list[int | str]] = []
+    subscribed = threading.Event()
+    last = 0
 
     def emit() -> None:
-        for value in range(1, last + 1):
-            source.on_next(value)
+        nonlocal last
+        while not subscribed.is_set():
+            last += 1
+            source.on_next(last)
 
     interval = sys.getswitchinterval()
     sys.setswitchinterval(1e-6)
+    thread = threading.Thread(target=emit)
     try:
-        thread = threading.Thread(target=emit)
         thread.start()
-        while thread.is_alive() and len(records) < last:
+        for _ in range(100):
             records.append(_record(dp.values))
-        thread.join(HANG_GUARD)
     finally:
+        subscribed.set()
         sys.setswitchinterval(interval)
+    thread.join(HANG_GUARD)
 
     assert not thread.is_alive()
-    assert records
     for seen in records:
         first = seen[0]
         assert isinstance(first, int)

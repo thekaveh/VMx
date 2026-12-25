@@ -22,19 +22,19 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 - `TokenPagedComposition::restore(items, next_token)` installs saved items and their token without a call to the loader, and `reset()` returns to the never-loaded state. Both supersede a load or refresh in flight and publish the steps of a replacing refresh, and neither changes a disposed pager. With `with_cleanup_item`, the pager owns the restored items (spec/21 §6.2, ADR-0454, `COL-099`..`COL-101`, #1624). A call that cannot wait for another thread's commit, because the wait would close a wait-for cycle, commits at once and is not discarded.
 
-Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
+- Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
 
-Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
+- Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
 
-Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
+- Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
 
-Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
+- Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
 
 - `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current` in the other flavors, and `walk` yields a node once per path. Rust keeps its refusal: `CompositeVm::add` of a node that has a tree parent returns `Err(VmxError::InconsistentParent)`, and the node keeps its tree parent (ADR-0401, ADR-0009 §2.46, #1960).
 
 - `UTIL-006` conformance test: `walk`, `find` and `walk_expanded` read the children of a view-model that is not a container from its `TreeNode::try_children_nodes`, its tree-children hook, and a view-model without one is a leaf (spec/13 §2, ADR-0402, #1612).
 
-Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
+- Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
 
 - `CVM-017` tests the existing model equality.
 
@@ -99,6 +99,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 - `EXP-009` conformance test: a failing change subscriber does not stop the expansion command triggers (ADR-0275).
 
 - `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
+
+- `DPROP-014` conformance test: a Rust `DerivedProperty` always has a value; `from_one` computes it at construction (ADR-0272, #1767).
 
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
 
@@ -226,6 +228,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `AsyncRelayCommand::when_idle()` returns an `AsyncValue<()>` that resolves when the execution in flight has settled: its action has ended, `is_executing()` is false and the completion `can_execute_changed` message was sent. It replaces a poll of `is_executing()` before a restart or a disposal: call `cancel()`, wait for `when_idle()`, then `dispose()`. The handle carries no failure and no panic of the action, and it is already resolved on an idle or disposed idle command. Each call returns a handle of its own (spec/04 §10.7, ADR-0468, `CMD-029`, `CMD-030`, #1617).
 
+- `NOTIF-025` conformance test: a `NotificationVm` decay tick raises `RemainingTime`, then `Opacity`, and no tick interval raises no tick change (ADR-0316, #1859).
+
 ### Changed
 
 - Internal: `runtime.rs` is split into per-area modules (errors, lifecycle, messages, services, tree, membership, child walks, component core), the crate root re-exports each public item by name instead of a glob, the `FormVm` engine types moved to `forms/engine.rs`, the notification view-models to `notification_vms.rs` and `Localizer` to `localization.rs`. Public paths are unchanged (#1950).
@@ -242,7 +246,7 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - (breaking) Token pager loaders return `VmxResult<(Vec<T>, Option<Token>)>`; `refresh()`, `load_next()` and `load_more()` return `VmxResult<()>` (#1894). A failed fetch changes nothing and reaches the caller: `execute()` sends it to `error_stream()` once, `execute_async()` joins it, and `refresh()`, `load_next()` and `load_more()` return it. A loader panic resumes on the caller of `refresh()` and `load_next()` (ADR-0321, `COL-094`). The constructors `with_loader`, `with_loader_and_hub` and `with_auto_construct_loader` take the new loader type.
 
-- `FormVm::errors_changed()` and `FormVm::approve_errors()` are deprecated since 0.37.0. The first carries no map and the second only the error text. Both still send. Use `error_map_changes()` and `approve_error_stream()` (ADR-0315, #1858). A deny's `FormReverted` now names the form's component name, as its model message does; it named every form `"FormVm"` before. A `FormVmBuilder` form is still named `FormVm`.
+- A deny's `FormReverted` now names the form's component name, as its model message does; it named every form `"FormVm"` before. A `FormVmBuilder` form is still named `FormVm`.
 
 - The Cargo `homepage` names the documentation site,
   `https://thekaveh.github.io/VMx/`, instead of the repository, and the crate
@@ -337,6 +341,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 - `FilteredCursorPolicy::PreserveIfVisible` is deprecated: it behaves exactly like `Clear`, so use `Clear`. `COMP-033` now covers all three policies (ADR-0443, #1764).
 
+- `FormVm::errors_changed()` and `FormVm::approve_errors()` are deprecated since 0.37.0. The first carries no map and the second only the error text. Both still send. Use `error_map_changes()` and `approve_error_stream()` (ADR-0315, #1858).
+
 ### Removed
 
 - `NotificationVm::advance_by_ms` and `ConfirmationVm::advance_by_ms`. Advance
@@ -344,9 +350,9 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 
 ### Fixed
 
-A fixed aggregate slot refuses a view model that another view model registered with `own_member`, with `VmxError::InconsistentParent`, before it changes any slot. A refused population, a panicking slot factory, and a refused or panicking `ModeledCompositeVm` projection no longer dispose such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
+- A fixed aggregate slot refuses a view model that another view model registered with `own_member`, with `VmxError::InconsistentParent`, before it changes any slot. A refused population, a panicking slot factory, and a refused or panicking `ModeledCompositeVm` projection no longer dispose such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
 
-`own_member` returns `VmxError::InconsistentParent` for a view model that has a composite, group or aggregate parent, or that another view model registered, and `VmxError::OwnershipCycle` for an owner above the registering view model, so an ancestor member no longer forms a strong reference cycle; a refused call registers nothing. Each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
+- `own_member` returns `VmxError::InconsistentParent` for a view model that has a composite, group or aggregate parent, or that another view model registered, and `VmxError::OwnershipCycle` for an owner above the registering view model, so an ancestor member no longer forms a strong reference cycle; a refused call registers nothing. Each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 
 - The shared child-transition helper joins a child construct that another
   thread started after the walk read the status, as it joins a raced destruct.

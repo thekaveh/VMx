@@ -342,6 +342,53 @@ fn refused_projection_disposes_the_unowned_candidates() {
     assert!(projection.items().is_empty());
 }
 
+/// COMP-058 — a modeled projection refused inside the membership transaction,
+/// because another transaction holds one candidate, disposes the fresh
+/// candidate, keeps the held one, and leaves the composite with no children.
+#[test]
+fn reservation_refused_projection_disposes_only_the_fresh_candidate() {
+    let (entered_send, entered) = mpsc::channel();
+    let (release, release_receive) = mpsc::channel();
+    let shared = BlockingNode {
+        inner: vmx::ComponentVm::new("shared"),
+        block_once: Arc::new(AtomicBool::new(true)),
+        entered: entered_send,
+        release: Arc::new(Mutex::new(release_receive)),
+    };
+    let fresh = BlockingNode {
+        inner: vmx::ComponentVm::new("fresh"),
+        block_once: Arc::new(AtomicBool::new(false)),
+        ..shared.clone()
+    };
+    let holder_child = shared.clone();
+    let holder = std::thread::spawn(move || vmx::AggregateVm1::try_new("holder", holder_child));
+    entered.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    let (fresh_for_mapper, shared_for_mapper) = (fresh.clone(), shared.clone());
+    let projection = vmx::ModeledCompositeVm::<&'static str, BlockingNode, NullDispatcher>::new(
+        "projection",
+        MessageHub::new(),
+        NullDispatcher::new(),
+        || vec!["fresh", "shared"],
+        move |model| {
+            if model == "shared" {
+                shared_for_mapper.clone()
+            } else {
+                fresh_for_mapper.clone()
+            }
+        },
+    );
+    let result = projection.construct();
+    release.send(()).unwrap();
+    let holder = holder.join().unwrap().unwrap();
+
+    assert_eq!(result, Err(VmxError::OwnershipTransactionInProgress));
+    assert_eq!(fresh.status(), ConstructionStatus::Disposed);
+    assert_ne!(shared.status(), ConstructionStatus::Disposed);
+    assert_eq!(shared.parent_id(), Some(holder.id()));
+    assert!(projection.items().is_empty());
+}
+
 /// COMP-058 — a projected child whose construct hook fails after the
 /// population starts rolls the population back and disposes nothing, so a
 /// later construct attaches both children.

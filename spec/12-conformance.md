@@ -3568,6 +3568,8 @@ still the one named when the prompt opened.
 **Then** `Current` is `a`, from any current item
 **When** `MoveToLastVisible()` is called
 **Then** `Current` is `c`, from any current item
+**And** on a view whose comparer orders `Visible` differently from the source,
+first and last select the first and last items of `Visible`
 
 > Spec: `06-composite-vm.md` §9, ADR-0333.
 
@@ -6852,10 +6854,10 @@ until the test releases it, and then succeeds, with `resetOnApproved` configured
 ### FORM-050 — A reset from the post-persist commit is queued
 
 **Given** a `FormVM<TM>` with model `a`, a persister that succeeds, and
-`resetOnApproved` that calls `Reset(c)` and returns `c`
+`resetOnApproved` that calls `Reset(c)` and returns `r`
 **And** an `OnApproved` observer that reads `Model` and `Snapshot`
 **When** an approval of `a` succeeds
-**Then** the observer reads `Model == c` and `Snapshot == c`
+**Then** the observer reads `Model == r` and `Snapshot == r`
 **And** after `OnApproved` returns, `Model == c` and `Snapshot == c`
 
 **Given** a `FormVM<TM>` with model `a`, a persister that succeeds, and an
@@ -7630,6 +7632,8 @@ that load's change
 **When** `Reset` is called
 **Then** the counter holds exactly one `State` change since the call
 **And** `State` is `Loading`
+**And** when the cleanup callback disposes the resource instead, the reset
+publishes no `State` change after the callback returns
 
 ### ARES-022 — An async resource reports the Component view-model type
 

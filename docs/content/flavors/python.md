@@ -174,7 +174,10 @@ Swift ship `ManualDispatcher` in the main library (ADR-0351).
 The flagship and inspector are the fastest way to see the hub, lifecycle, and
 tree helpers under a real host.
 
-None of these sample applications calls Python `AsyncResourceVM`. The tracked
+The Textual flagship loads each notebook's notes through a Python
+`AsyncResourceVM`, in
+`examples/python/textual/notes_showcase/src/notes_showcase/viewmodels/notes_view_vm.py`.
+The NiceGUI page reuses that view-model. The tracked
 [`langs/python/tests/unit/state/test_async_resource_threading.py`](../../../langs/python/tests/unit/state/test_async_resource_threading.py)
 is the runnable coverage for caller-thread cancellation and disposal.
 
@@ -195,7 +198,8 @@ The channel names are `MessageHub.messages`, `DerivedProperty.value_changed`,
 `AsyncRelayCommand.can_execute_changed`, `AsyncRelayCommand.execution_start`,
 `AsyncRelayCommand.when_idle`, `AsyncResourceVM.loading`, `FormVM.approve_admission`,
 `DelayedTask.action`, `NotificationVM.decay_tick`, `NotificationVM.auto_dismiss`,
-`ChoiceState.current_changed` and `ExpandableState.is_expanded_changed` (ADR-0279).
+`ModalVM.dismissed`, `ChoiceState.current_changed` and
+`ExpandableState.is_expanded_changed` (ADR-0279, ADR-0319).
 `CompositeVM.collection_changed` and `GroupVM.collection_changed` record a deferred
 batch `Reset` that failed after the operation that ended its membership transaction
 failed (ADR-0408).

@@ -535,17 +535,18 @@ public class CommandDecoratorsConformanceTests
     public void CMDD_023_Inner_Failure_Wins_When_Post_Also_Fails()
     {
         var errorA = new InvalidOperationException("A");
-        var posts = 0;
+        var log = new List<string>();
         var decorator = new DecoratorCommand(
             RelayCommand.Builder().Task(() => throw errorA).Build(),
+            preExecute: () => log.Add("pre"),
             postExecute: () =>
             {
-                posts++;
+                log.Add("post");
                 throw new InvalidOperationException("B");
             });
 
         Assert.Same(errorA, Assert.Throws<InvalidOperationException>(() => decorator.Execute(null)));
-        posts.Should().Be(1);
+        log.Should().Equal("pre", "post");
     }
 
     /// <summary>CMDD-023: the post-action's failure propagates when the inner

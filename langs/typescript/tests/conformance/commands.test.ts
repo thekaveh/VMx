@@ -821,13 +821,11 @@ describe("CMD-021", () => {
         expect(b).toBe(3);
 
         // Command disposal is call-fed in C# and Python (spec/03 §3.6, ADR-0278);
-        // TypeScript returns normally. A sync command's final notification
-        // reaches A, which fails once more. The async command sends none until #1849.
+        // TypeScript returns normally. Every kind sends one disposal notification
+        // (CMD-025). It reaches A, which fails once more.
         expect(() => cmd.dispose()).not.toThrow();
-        if (name !== "AsyncRelayCommand") {
-          expect(a).toBe(4);
-          expect(b).toBe(4);
-        }
+        expect(a).toBe(4);
+        expect(b).toBe(4);
       });
 
       // rxjs reports each of A's failures once.

@@ -14,6 +14,7 @@ import {
   isTreeStructureChanged,
   MessageHub,
   PropertyChangedMessage,
+  propertyValueChangedMessagesFor,
   RxDispatcher,
   ServicedObservableCollection,
   subscribeValue,
@@ -25,7 +26,7 @@ import {
   isPropertyChanged as isPropertyChangedFromMessages,
   isTreeStructureChanged as isTreeStructureChangedFromMessages,
 } from "../../../src/messages/index.js";
-import { PropertyChangeRecorder } from "../../../src/testing/index.js";
+import { CollectionChangeRecorder, PropertyChangeRecorder } from "../../../src/testing/index.js";
 
 type IsAny<T> = 0 extends 1 & T ? true : false;
 
@@ -575,6 +576,41 @@ describe("second package copy", () => {
     expect(values).toEqual(["b"]);
     expect(recorder.records).toHaveLength(1);
     expect(recorder.records[0]).toBe(foreign);
+
+    whenSub.unsubscribe();
+    valueSub.unsubscribe();
+    recorder.dispose();
+  });
+
+  it("reaches the other helpers through a hub", () => {
+    const hub = new MessageHub();
+    const vm = ComponentVMOf.create<{ title: string }>({
+      name: "s",
+      hub,
+      dispatcher: RxDispatcher.immediate(),
+      model: { title: "a" },
+    });
+    const seen: unknown[] = [];
+    const values: unknown[] = [];
+    const whenSub = whenPropertyChanged(hub, vm, ["model", "isValid"]).subscribe((message) => {
+      seen.push(message);
+    });
+    const valueSub = propertyValueChangedMessagesFor(hub, vm, "model").subscribe((value) => {
+      values.push(value);
+    });
+    const recorder = new CollectionChangeRecorder(hub, { sender: vm });
+
+    const foreignModel = new ForeignPropertyChangedMessage(vm, "s", "model");
+    const foreignAdd = new ForeignCollectionChangedMessage(vm, "s", "add", ["a"], [], 0, -1, 0);
+    hub.send(foreignModel);
+    hub.send(foreignAdd);
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toBe(foreignModel);
+    expect(values).toHaveLength(1);
+    expect(values[0]).toBe(vm.model);
+    expect(recorder.records).toHaveLength(1);
+    expect(recorder.records[0]).toBe(foreignAdd);
 
     whenSub.unsubscribe();
     valueSub.unsubscribe();

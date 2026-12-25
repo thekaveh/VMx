@@ -55,6 +55,27 @@ public class COMP_058_RefusedProjectionCleanup_Tests
 
     [Fact]
     [Trait("Conformance", "COMP-058")]
+    public void Parent_Cycle_Refusal_Disposes_The_Fresh_Candidate()
+    {
+        // The cycle is found inside the membership transaction, before any child hook.
+        var fresh = Leaf("fresh");
+        var children = new Dictionary<string, IComponentVM> { ["fresh"] = fresh };
+        var projection = CompositeVMOfM<string, IComponentVM>.Builder()
+            .Name("projection").Services(Hub, Dispatcher)
+            .ChildrenModels(() => ["fresh", "self"])
+            .ChildModelToChildViewModel(model => children[model])
+            .Build();
+        children["self"] = projection;
+
+        projection.Invoking(p => p.Construct())
+            .Should().Throw<InvalidOperationException>().WithMessage("*parent cycle*");
+
+        fresh.Status.Should().Be(ConstructionStatus.Disposed);
+        projection.Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Conformance", "COMP-058")]
     public void Failed_Projected_Child_Construct_Disposes_Nothing_And_Stays_Retryable()
     {
         var fail = true;

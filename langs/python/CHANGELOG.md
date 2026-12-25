@@ -26,21 +26,21 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - `vmx.submit_background(coroutine)` (also in `vmx.services`) schedules a coroutine on the VMx shared background loop, the daemon thread `vmx-asyncio-runner`, and returns a `concurrent.futures.Future` (ADR-0429, #574). The loop's lifetime does not change.
 
-Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
+- Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
 
-Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
+- Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
 
-Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
+- Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
 
-Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
+- Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
 
 - `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current`, and `walk` yields a node once per path (ADR-0401, #1960).
 
 - `UTIL-006` conformance test: `walk`, `find` and `walk_expanded` read the children of a view-model that is not a container from its `__iter__`, its tree-children hook, and a view-model without one is a leaf (spec/13 §2, ADR-0402, #1612).
 
-Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
+- Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
 
-Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592).
+- Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592).
 
 - `vmx.testing`: `ManualDispatcher`, `create_test_services()`, and property and collection change recorders (ADR-0351, #367).
 
@@ -105,6 +105,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 - `CMD-024` conformance test: a raising predicate makes `CanExecute` return `false` (ADR-0293).
 
 - `FORM-009` conformance test for the awaited approve of a clean strict form (ADR-0291, #1803).
+
+- `DPROP-014` conformance test: a `DerivedProperty` read before every source has emitted raises the no-value error, and the first value is silent (ADR-0272, #1767).
 
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
 
@@ -280,6 +282,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - `AsyncRelayCommand.when_idle()` waits until the run in flight has settled: its body has ended, `is_executing` is False and the completion `can_execute_changed` was sent. It replaces a poll of `is_executing` before a restart or a disposal: call `cancel()`, await `when_idle()`, then `dispose()`. It never raises a failure of the run, returns at once on an idle or disposed idle command, and can be awaited on any event loop (spec/04 §10.7, ADR-0468, `CMD-029`, `CMD-030`, #1617).
 
+- `NOTIF-025` conformance test: a `NotificationVM` decay tick raises `RemainingTime`, then `Opacity`, and no tick interval raises no tick change (ADR-0316, #1859).
+
 ### Changed
 
 - **BREAKING:** the tree walks read `components()` only from VMx aggregates; define `__iter__` to list a view-model's children (ADR-0402, #1612). Before, `walk`, `walk_expanded` and `find` also read a `components()` method from any view-model without `__iter__`; such a view-model that is not an aggregate is now a leaf (spec/13 §2).
@@ -420,15 +424,17 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 ### Fixed
 
-A fixed aggregate slot refuses a view-model that another view-model registered with `_own_member`, with the `ValueError` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
+- A lifecycle call from another thread waits while the VM still publishes the settled status of its last transition, and the state after that transition decides it. Before, a thread that saw `Constructed` could get `StatusTransitionError` from its next `destruct()` or `reconstruct()`, because the in-flight guard clears only after the delivery. A call on the delivering thread, and a call whose wait would close a wait-for cycle, are still refused at once (spec 02 §2.4, #2850).
 
-`_own_member` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, with `ValueError`, and an owner above the registering view-model with `RuntimeError`; a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
+- A fixed aggregate slot refuses a view-model that another view-model registered with `_own_member`, with the `ValueError` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
 
-`DerivedProperty` keeps its last value and stays subscribed when its transform or source fails; the failure is reported on the stream-fed route (spec 15 §4.2, ADR-0358, #374). No version bump: no public API changes.
+- `_own_member` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, with `ValueError`, and an owner above the registering view-model with `RuntimeError`; a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
+
+- `DerivedProperty` keeps its last value and stays subscribed when its transform or source fails; the failure is reported on the stream-fed route (spec 15 §4.2, ADR-0358, #374).
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).
 
-- A null projected child fails with the null-child error.
+- A null projected child fails with the null-child error. A null child from a plain `CompositeVM` children factory now fails with the same error, `ValueError`, before anything attaches. Plain factories still dispose nothing.
 
 - A confirmed modeled-CRUD Update or Delete runs only on the item current when the prompt opened; a selection change while the prompt is open skips the action (ADR-0283, `COMP-056`, #1906).
 

@@ -28,10 +28,6 @@ public final class NoteFormVM: ComponentVMBase {
     private var _form: FormVM<NoteModel>?
     private var _tagDraft: String = ""
     private var _approvedCancellable: AnyCancellable?
-    /// Inner approvals admitted so far; see `approveForm(_:)`. Guarded by
-    /// `_admissionLock`: the persister runs on the saving task's thread.
-    private var _admissions = 0
-    private let _admissionLock = NSLock()
     /// Approvals still awaiting settlement, per inner form, and the forms a
     /// rebind retired while one of their approvals was pending. `FormVM`
     /// suppresses settlement once disposed, so disposing a retired form
@@ -330,8 +326,6 @@ public final class NoteFormVM: ComponentVMBase {
             initial: note,
             persister: { [weak self] n in
                 guard let self else { return }
-                // The form calls its persister only for an admitted approval.
-                self._admissionLock.withLock { self._admissions += 1 }
                 let save = self.beginSave(in: slot, of: n.id)
                 do {
                     try await self._repo.saveNote(n)
@@ -516,23 +510,14 @@ public final class NoteFormVM: ComponentVMBase {
 
     // ── Private helpers ────────────────────────────────────────────────────
 
-    /// Runs one inner approval and returns the saved note only when it saved.
-    ///
-    /// `FormVM` admits one approval at a time (spec/20-form-vm.md §5.3): a call
-    /// made while a save is pending is refused and returns without persisting
-    /// or emitting `onApproved`. A call saved when the form admitted it (only
-    /// an admitted approval runs the persister, which counts it) and then
-    /// published its approval. Both checks are needed: the pending save
-    /// publishes on the thread its repository write resumes on, which can be
-    /// while a refused call runs.
+    /// Runs one inner approval and returns the saved note only when this call saved.
     private func approveForm(_ form: FormVM<NoteModel>) async throws -> NoteModel? {
-        let lock = _admissionLock
+        let lock = NSLock()
         var approved: NoteModel?
         let approvals = form.onApproved.sink { model in lock.withLock { approved = model } }
         defer { approvals.cancel() }
-        let admissions = lock.withLock { _admissions }
-        try await form.approveAsync()
-        return lock.withLock { _admissions != admissions ? approved : nil }
+        let saved = try await form.tryApproveAsync()
+        return lock.withLock { saved ? approved : nil }
     }
 
     /// Detaches the current inner form on a rebind. It is disposed now unless

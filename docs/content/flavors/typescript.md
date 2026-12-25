@@ -120,8 +120,10 @@ Use these predicates for mixed raw message arrays and streams. When the hub,
 sender, and property are already known, `whenPropertyChanged` is the shorter
 message-returning helper; it also takes an array of property names for one
 sender (ADR-0160), while `propertyValueChangedMessagesFor` emits the
-property's current value. With a typed sender, both helpers offer the
-sender's property names in the editor; any other string still compiles.
+property's current value. With a typed sender, `whenPropertyChanged` and
+`isPropertyChanged` offer the sender's property names in the editor, and any
+other string still compiles (ADR-0344). `propertyValueChangedMessagesFor`
+accepts only the sender's own property names.
 
 Each predicate also matches a message from a second copy of the package: it
 classifies by class, then by shape (ADR-0163 for trees; for the other three, the
@@ -129,7 +131,7 @@ message's own fields must be exactly those of the class, ADR-0342).
 `subscribeValue`, `whenPropertyChanged`, `propertyValueChangedMessagesFor` and the
 testing recorders use the predicates, so they accept such a message too.
 
-These predicates are TypeScript-only; see ADR-0094 and ADR-0163.
+These predicates are TypeScript-only; see ADR-0094, ADR-0163, ADR-0342 and ADR-0344.
 
 ## 7.4.6. Consumer Conformance Adapter
 

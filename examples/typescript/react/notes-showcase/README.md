@@ -111,6 +111,7 @@ examples/typescript/react/notes-showcase/
 | 17  | `TokenPagedComposition`                                  | `viewmodels/globalSearchVM.ts` + repository token-paged `searchNotes`                                                                                                                                                                                           |
 | 18  | `DiscriminatorVM`                                        | `viewmodels/noteFormVM.ts` edit/preview editor mode                                                                                                                                                                                                             |
 | 19  | Tag autocomplete                                         | `viewmodels/noteFormVM.ts` composes `SearchableState<string>` over workspace tags                                                                                                                                                                               |
+| 20  | Notes load (`AsyncResourceVM`)                           | `viewmodels/notesViewVM.ts` (`#notesLoad`, `notesLoadStatus`, `notesStatusText`); `views/components/NotesList.tsx` status line                                                                                                                                  |
 
 The React `IDialogService` adapter serializes concurrent requests in FIFO order
 as allowed by DIA-006. Resolving or safely cancelling the active request settles

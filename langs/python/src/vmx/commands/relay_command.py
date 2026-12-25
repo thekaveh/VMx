@@ -238,7 +238,7 @@ class RelayCommand:
     def can_execute_changed(self) -> rx.Observable[None]:
         """Observable that emits ``None`` on each trigger emission.
 
-        The backing Subject is sealed behind ``as_observable`` so callers can
+        The backing Subject is sealed behind ``completes_after_dispose`` so callers can
         only subscribe — never ``on_next``/``dispose`` the internal stream.
         """
         return completes_after_dispose(self._core.can_execute_changed_subject)
@@ -370,7 +370,7 @@ class RelayCommandOf(Generic[T]):
     def can_execute_changed(self) -> rx.Observable[None]:
         """Observable that emits ``None`` on each trigger emission.
 
-        The backing Subject is sealed behind ``as_observable`` so callers can
+        The backing Subject is sealed behind ``completes_after_dispose`` so callers can
         only subscribe — never ``on_next``/``dispose`` the internal stream.
         """
         return completes_after_dispose(self._core.can_execute_changed_subject)

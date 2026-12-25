@@ -97,8 +97,8 @@ public sealed class DecoratorCommand : ICommand, IReasonedCommand, IDisposable
     }
 
     /// <summary>
-    /// Makes the decorator inert, unsubscribes from the inner command's
-    /// <c>CanExecuteChanged</c>, and raises this decorator's
+    /// Makes the decorator inert, detaches from the inner command's
+    /// <c>CanExecuteChanged</c> if attached, and raises this decorator's
     /// <see cref="CanExecuteChanged"/> once (spec §8.4, ADR-0134). Idempotent.
     /// The inner command stays owned by its creator, and its own handlers
     /// receive nothing. Every handler runs; the first failure is rethrown.

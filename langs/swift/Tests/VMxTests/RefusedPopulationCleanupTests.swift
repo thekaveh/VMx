@@ -134,6 +134,31 @@ final class RefusedPopulationCleanupTests: XCTestCase {
         XCTAssertEqual(composite.count, 0)
     }
 
+    /// COMP-058 — a `CompositeVMOf` projection refused by a parent cycle, inside
+    /// the membership transaction and before any child hook, disposes the fresh
+    /// candidate and leaves the composite with no children.
+    func testComp058ParentCycleRefusalDisposesTheFreshCandidate() throws {
+        let fresh = leaf("fresh")
+        var children: [String: ComponentVMBase] = ["fresh": fresh]
+        let composite = try CompositeVMOf<String, ComponentVMBase>.builder()
+            .name("projection").withNullServices()
+            .childrenModels { ["fresh", "self"] }
+            .childModelToChildViewModel { model in children[model]! }
+            .build()
+        children["self"] = composite
+
+        XCTAssertThrowsError(try composite.construct()) { error in
+            guard case .cycle? = error as? ContainerOwnershipError else {
+                return XCTFail("expected cycle, got \(error)")
+            }
+        }
+
+        XCTAssertEqual(fresh.status, .disposed)
+        XCTAssertEqual(composite.count, 0)
+        // Break the reference cycle through the mapper.
+        children.removeAll()
+    }
+
     /// COMP-058 — a `CompositeVMOf` population whose second child hook fails
     /// after the first hook starts rolls back, disposes nothing, and stays
     /// retryable: a second `construct()` attaches and constructs both children.

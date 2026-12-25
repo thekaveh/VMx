@@ -497,7 +497,7 @@ class AsyncRelayCommand:
     def can_execute_changed(self) -> rx.Observable[None]:
         """Observable that emits ``None`` on each trigger and in-flight state flip.
 
-        The backing Subject is sealed behind ``as_observable`` so callers can only
+        The backing Subject is sealed behind ``completes_after_dispose`` so callers can only
         subscribe — never ``on_next``/``dispose`` the internal stream.
         """
         return completes_after_dispose(self._can_execute_changed_subject)

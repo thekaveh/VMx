@@ -16,21 +16,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `TokenPagedComposition.restore(items, nextToken)` installs saved items and their token without a fetch, and `reset()` returns to the never-loaded state. Both supersede a load or refresh in flight and publish the steps of a replacing refresh, and neither changes a disposed pager. With `cleanupItem`, the pager owns the restored items (spec/21 §6.2, ADR-0454, `COL-099`..`COL-101`, #1624).
 
-Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
+- Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
 
-Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
+- Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
 
-Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
+- Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
 
-Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
+- Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
 
 - `HIER-052` and `UTIL-005` conformance tests: a tree node can also be a composite's child and `Current`, and `walk` yields a node once per path (ADR-0401, #1960).
 
 - `UTIL-006` conformance test: `walk`, `find` and `walkExpanded` read the children of a view-model that is not a container from its `[Symbol.iterator]`, its tree-children hook, and a view-model without one is a leaf (spec/13 §2, ADR-0402, #1612).
 
-Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
+- Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
 
-Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592).
+- Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592).
 
 - `npm run check:size` and per-entry gzip size budgets (`size-budgets.json`), checked in CI (#1720).
 
@@ -65,6 +65,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 - `SelectionSet<TKey>` holds a keyed multi-selection beside `Current` (spec 21 §11, ADR-0324, `COL-095`..`COL-097`, #1643). `add`, `remove` and `toggle` act on one key, and `contains` tests one. `addRange` selects each key given, `replace` makes the given keys the whole selection in their order (a repeated key counts once), `retain(keep)` keeps the keys for which `keep` returns true, and `clear()` deselects all. `items` is in selection order, with a newly selected key last. `changed` is a hot stream that emits the new `items` once per effective operation, and nothing when the set is unchanged. A change made during delivery reaches every subscriber after the value in progress. `dispose()` empties the set without emitting, completes `changed`, and makes later operations do nothing. The helper never changes `Current` or `IsCurrent`, and it is exported from the root and from the collections module.
 
 - `IMessageHub.messagesFrom?(sender)` is an optional member. `MessageHub` implements the sender-keyed route, and `NullMessageHub` returns `EMPTY` (spec 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`, #1635). `whenPropertyChanged`, `propertyValueChangedMessagesFor` and `subscribeValue` use it when the hub has it, and filter `messages` otherwise. A custom hub without the member is unaffected. The content and order of `messages` do not change. Within one delivery, the helpers now run after every `messages` subscriber, not in subscription order beside them (spec 03 §3.7 rule 3).
+
+- `RecordingMessageHub.messagesFrom(sender)` forwards to the wrapped hub's sender-keyed route, so the sender-scoped helpers use the route in tests too (spec 03 §3.7, #2774).
 
 - `COL-094` conformance tests cover a failed token-page fetch: a failed load or refresh fails through its command, leaves `items`, `currentToken` and `hasMore` unchanged, and publishes nothing (spec 21 §6.2, #1894).
 
@@ -103,6 +105,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 - `EXP-009` conformance test: a failing change subscriber does not stop the expansion command triggers (ADR-0275).
 
 - `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
+
+- `DPROP-014` conformance test: a `DerivedProperty` read before every source has emitted raises the no-value error, and the first value is silent (ADR-0272, #1767).
 
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
 
@@ -303,6 +307,8 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 - `AsyncRelayCommand.whenIdle()` waits until the run in flight has settled: its body has ended, `isExecuting` is false and the completion `canExecuteChanged` was sent. It replaces a poll of `isExecuting` before a restart or a disposal: call `cancel()`, await `whenIdle()`, then `dispose()`. The promise never rejects, and it is already resolved on an idle or disposed idle command. The member is on the class only, not on `IAsyncCommand` (spec 04 §10.7, ADR-0468, `CMD-029`, `CMD-030`, #1617).
 
+- `NOTIF-025` conformance test: a `NotificationVM` decay tick raises `RemainingTime`, then `Opacity`, and no tick interval raises no tick change (ADR-0316, #1859).
+
 ### Changed
 
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
@@ -464,15 +470,17 @@ Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fai
 
 ### Fixed
 
-A fixed aggregate slot refuses a view-model that another view-model registered with `ownMember`, with the `Error` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
+- An `AsyncRelayCommand` run goes on when a subclass's `raiseCanExecuteChanged` throws at its start. The error goes to rxjs `config.onUnhandledError`. Before, the task did not run, `isExecuting` stayed true and `whenIdle()` never resolved (spec/03 §3.6, ADR-0276, #3155).
 
-`ownMember` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, and an owner above the registering view-model, with an `Error`; a refused call registers nothing. Each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
+- A fixed aggregate slot refuses a view-model that another view-model registered with `ownMember`, with the `Error` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
 
-`DerivedProperty` keeps its last value and stays subscribed when its transform or source fails; the failure is reported on the stream-fed route (spec 15 §4.2, ADR-0358, #374). No version bump: no public API changes.
+- `ownMember` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, and an owner above the registering view-model, with an `Error`; a refused call registers nothing. Each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
+
+- `DerivedProperty` keeps its last value and stays subscribed when its transform or source fails; the failure is reported on the stream-fed route (spec 15 §4.2, ADR-0358, #374).
 
 - The README states the `Observable<unknown>` return of `propertyValueChangedMessagesFor`.
 
-- A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`). A null projected child fails with the null-child error.
+- A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`). A null projected child fails with the null-child error. A null child from a plain `CompositeVM` children factory now fails with the same error, `Error("child must not be null")`, before anything attaches. Plain factories still dispose nothing.
 
 - A confirmed modeled-CRUD Update or Delete runs only on the item current when the prompt opened; a selection change while the prompt is open skips the action (ADR-0283, `COMP-056`, #1906).
 

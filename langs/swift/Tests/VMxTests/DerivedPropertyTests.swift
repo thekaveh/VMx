@@ -154,7 +154,11 @@ final class DerivedPropertyTests: XCTestCase {
         var observed: [Int] = []
         let cancel = dp.valueChanged.sink { observed.append($0) }
         s1.send(1)
-        XCTAssertThrowsError(try dp.value)
+        XCTAssertThrowsError(try dp.value) { error in
+            guard case .noValueYet? = error as? DerivedPropertyError else {
+                return XCTFail("unexpected error: \(error)")
+            }
+        }
         s2.send(2)
         XCTAssertEqual(try dp.value, 3)
         XCTAssertEqual(observed, [])
@@ -210,6 +214,21 @@ final class DerivedPropertyTests: XCTestCase {
         XCTAssertTrue(observed[0].isNaN)
         XCTAssertTrue(observed[1].isNaN)
         XCTAssertEqual(observed[2], 0.0)
+        cancel.cancel()
+        dp.dispose()
+    }
+
+    /// DPROP-017 — a value-equal new instance is not republished.
+    func testDprop017ValueEqualInstanceIsNotRepublished() throws {
+        struct Point: Equatable { let x: Int }
+        let source = PassthroughSubject<Point, Never>()
+        let dp = DerivedProperty<Point>.from(source.eraseToAnyPublisher()) { $0 }
+        var observed: [Point] = []
+        let cancel = dp.valueChanged.sink { observed.append($0) }
+        source.send(Point(x: 1))
+        source.send(Point(x: 1))
+        XCTAssertEqual(observed, [])
+        XCTAssertEqual(try dp.value, Point(x: 1))
         cancel.cancel()
         dp.dispose()
     }

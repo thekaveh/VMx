@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import threading
 
+import pytest
+
 from vmx import AsyncRelayCommand
 
 
@@ -45,11 +47,20 @@ def test_execute_inside_a_running_loop_runs_on_that_loop() -> None:
     assert ran_on == [threading.current_thread().name]
 
 
-def test_host_stepped_loop_runs_awaited_work_on_the_host_thread() -> None:
+def test_host_stepped_loop_runs_awaited_work_on_the_host_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     ran_on: list[str] = []
     done = threading.Event()
     save_command = _recording_command(ran_on, done)
-    threads_before = threading.active_count()
+    started: list[str] = []
+    original_start = threading.Thread.start
+
+    def recording_start(self: threading.Thread) -> None:
+        started.append(self.name)
+        original_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", recording_start)
 
     # docs-snippet:start host-stepped-loop
     loop = asyncio.new_event_loop()  # created, stepped and closed by the host
@@ -70,7 +81,7 @@ def test_host_stepped_loop_runs_awaited_work_on_the_host_thread() -> None:
         assert task.done()
         assert task.exception() is None
         assert ran_on == [threading.current_thread().name]
-        assert threading.active_count() == threads_before
+        assert started == []
     finally:
         loop.close()
 

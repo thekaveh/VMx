@@ -322,7 +322,7 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         if (index < 0) return;
 
         _children.RemoveAt(index);
-        child.SetHierarchicalParent(null, notify: false);
+        child.SetHierarchicalParent(null);
         // R15.2: every changed node commits before the first send.
         if (ReactiveGraph.NativeTracking) CommitNative(nameof(Children));
 
@@ -381,14 +381,14 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         try
         {
             _children.Add(child);
-            child.SetHierarchicalParent((TVM)this, notify: false);
+            child.SetHierarchicalParent((TVM)this);
         }
         catch
         {
             _children.RemoveAll(candidate => ReferenceEquals(candidate, child));
             if (oldIndex >= 0) oldParent!._children!.Insert(oldIndex, child);
             if (!ReferenceEquals(child._hierarchicalParent, oldParent))
-                child.SetHierarchicalParent(oldParent, notify: false);
+                child.SetHierarchicalParent(oldParent);
             throw;
         }
 
@@ -1039,7 +1039,10 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         return chain.AsReadOnly();
     }
 
-    private void SetHierarchicalParent(TVM? parent, bool notify = true)
+    // Links this node to parent and restamps its subtree. It publishes nothing: a
+    // structural call sends the HierarchicalParent change after its
+    // TreeStructureChangedMessage (ADR-0284).
+    private void SetHierarchicalParent(TVM? parent)
     {
         if (ReferenceEquals(_hierarchicalParent, parent)) return;
 
@@ -1050,8 +1053,6 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         // The path cache of this node and of every materialized descendant is cleared
         // in the same traversal (ADR-0247 §2.1).
         RestampSubtree(parent is null ? (TVM)this : parent._treeRoot);
-
-        if (notify) NotifyHierarchicalParentChanged();
     }
 
     // Publishes this node's Parent property change on its own hub. A structural call

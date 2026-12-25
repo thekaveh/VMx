@@ -4,7 +4,7 @@
  * Async Work" subsection of docs/content/primitives/command-families.md.
  */
 import { describe, expect, it } from "vitest";
-import { AsyncRelayCommand, ModalVM, NullDialogService } from "../../src/index.js";
+import { AsyncRelayCommand, ModalVM } from "../../src/index.js";
 
 function setup() {
   const answers: ((ok: boolean) => void)[] = [];
@@ -82,7 +82,6 @@ describe("confirm inside an async command (ADR-0361)", () => {
   });
 
   it("closes a modal prompt when the command is cancelled", async () => {
-    const dialogs = NullDialogService.INSTANCE;
     const opened: ModalVM<boolean>[] = [];
     const host = {
       present: (modal: ModalVM<boolean>): Promise<boolean> => {
@@ -115,7 +114,12 @@ describe("confirm inside an async command (ADR-0361)", () => {
     await run;
     expect(opened[0]?.isDismissed).toBe(true);
     expect(deletes).toBe(0);
-    // The shared dialog service is never disposed by the command.
-    await expect(dialogs.confirm("still usable")).resolves.toBe(false);
+    // The host stays usable: the command closed only its own modal.
+    const again = deleteNote.executeAsync();
+    expect(opened).toHaveLength(2);
+    expect(opened[1]?.isDismissed).toBe(false);
+    opened[1]?.dismiss(true);
+    await again;
+    expect(deletes).toBe(1);
   });
 });

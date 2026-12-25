@@ -113,6 +113,36 @@ describe("AsyncRelayCommand.whenIdle", () => {
     expect(unhandled).toHaveLength(2);
   });
 
+  it("resolves although a subclass fails in the start notification, and the run goes on", async () => {
+    class Failing extends AsyncRelayCommand {
+      override raiseCanExecuteChanged(): void {
+        super.raiseCanExecuteChanged();
+        if (this.isExecuting) throw new Error("raise failed");
+      }
+    }
+    let runs = 0;
+    const command = new Failing(() => Promise.resolve(void (runs += 1)), null, [], false);
+    const unhandled = await withUnhandledErrors(async () => {
+      const run = command.executeAsync();
+      const waited = command.whenIdle();
+      await run;
+      expect(await stateOf(waited)).toBe("resolved");
+    });
+    // The start is stream-fed: its failure goes to rxjs, not to the caller (spec 03 §3.6, ADR-0276).
+    expect(unhandled).toEqual([new Error("raise failed")]);
+    expect([runs, command.isExecuting, command.canExecute()]).toEqual([1, false, true]);
+  });
+
+  it("a direct raise that a subclass fails still throws to its caller", () => {
+    class Failing extends AsyncRelayCommand {
+      override raiseCanExecuteChanged(): void {
+        throw new Error("raise failed");
+      }
+    }
+    const command = new Failing(() => Promise.resolve(), null, [], false);
+    expect(() => command.raiseCanExecuteChanged()).toThrow("raise failed");
+  });
+
   it("resolves although a subclass fails in the completion notification", async () => {
     class Failing extends AsyncRelayCommand {
       override raiseCanExecuteChanged(): void {

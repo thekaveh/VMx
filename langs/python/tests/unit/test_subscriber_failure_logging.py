@@ -22,8 +22,9 @@ from tests.conformance.test_form_031_to_034_approval_admission import GatedPersi
 from tests.conformance.test_hub import _fresh_hub, _make_msg
 from tests.liveness import HANG_GUARD
 from vmx import AsyncResourceStatus, DelayedTask
-from vmx.capabilities import SearchableState
+from vmx.capabilities import ExpandableState, SearchableState
 from vmx.commands import AsyncRelayCommand, RelayCommand
+from vmx.dialogs import ModalVM
 from vmx.forms import FormVM
 from vmx.notifications import Notification, NotificationHub, NotificationType, NotificationVM
 from vmx.properties import from_one
@@ -240,6 +241,25 @@ async def test_notification_auto_dismiss_failure_logs_channel(
         scheduler.advance_by(10)
     _assert_logged(caplog, "NotificationVM.auto_dismiss")
     assert sut.is_resolved
+
+
+def test_modal_dismissed_failure_logs_channel(caplog: pytest.LogCaptureFixture) -> None:
+    modal: ModalVM[int] = ModalVM(0)
+    modal.dismissed.subscribe(_raise_runtime)
+    with caplog.at_level(logging.ERROR):
+        modal.dismiss(1)
+    _assert_logged(caplog, "ModalVM.dismissed")
+
+
+def test_expandable_state_changed_failure_logs_channel(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    state = ExpandableState()
+    state.is_expanded_changed.subscribe(_raise_runtime)
+    with caplog.at_level(logging.ERROR):
+        state.expand()
+    _assert_logged(caplog, "ExpandableState.is_expanded_changed")
+    state.dispose()
 
 
 def test_recipe_filter_redacts_the_message_and_keeps_the_channel() -> None:
