@@ -1,16 +1,7 @@
-import {
-  getCurrentInstance,
-  getCurrentScope,
-  onBeforeMount,
-  onScopeDispose,
-  shallowRef,
-  toRaw,
-  triggerRef,
-  type ShallowRef,
-} from "vue";
-import type { Subscription } from "rxjs";
+import { shallowRef, toRaw, triggerRef, type ShallowRef } from "vue";
 import type { IMessageHub } from "@thekaveh/vmx";
 
+import { bindToHostLifetime } from "./internal/hostLifetime.js";
 import { messageSenders } from "./internal/messageSenders.js";
 
 /** A VMx view-model: any object that exposes the hub it publishes on. */
@@ -27,22 +18,16 @@ export function useVmProperty<TVm extends object & HubBackedValue, K extends key
   vm: TVm,
   property: K,
 ): Readonly<ShallowRef<TVm[K]>> {
-  const scope = getCurrentScope();
-  if (!scope) {
-    throw new TypeError("useVmProperty must be called inside setup() or an effect scope");
-  }
   // A VM held in ref(), reactive() or data() arrives as a proxy. VMx reads
   // #private fields, and hub messages carry the raw object, so bind the raw one.
   const raw = toRaw(vm);
   const senders = messageSenders(raw);
   let current = raw[property];
   const value = shallowRef(current) as ShallowRef<TVm[K]>;
-  let subscription: Subscription | undefined;
-  const start = (): void => {
-    if (!scope.active) return;
+  bindToHostLifetime("useVmProperty", () => {
     current = raw[property];
     value.value = current;
-    subscription = raw.hub.messages.subscribe({
+    const subscription = raw.hub.messages.subscribe({
       next: (message) => {
         // Compare the sender and the name, not the message class, so a
         // second installed copy of @thekaveh/vmx still matches.
@@ -58,12 +43,7 @@ export function useVmProperty<TVm extends object & HubBackedValue, K extends key
         }
       },
     });
-  };
-  // Subscribe just before the first render. A server render never runs mount
-  // hooks, so server-side rendering subscribes nothing.
-  const instance = getCurrentInstance();
-  if (instance && !instance.isMounted) onBeforeMount(start);
-  else start();
-  onScopeDispose(() => subscription?.unsubscribe());
+    return () => subscription.unsubscribe();
+  });
   return value;
 }
