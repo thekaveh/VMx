@@ -1342,7 +1342,9 @@ Reference code: `prototype/src/interop.ts` (`publication`, announcement nodes),
 - **R16.3 Reports.** Each change into error state, and each change to a
   different error, is reported once on the stream-fed route by the settle that
   finds it. A throw on a direct read outside a settle goes to the reader and is
-  not reported. A throwing baseline leaves an error node, with no report and no
+  not reported. A read inside a change scope is a direct read, so the settle at
+  the scope's exit announces an error that this read found and does not report
+  it. A throwing baseline leaves an error node, with no report and no
   announcement.
 - **R16.4 Predicates.** A throwing predicate makes `canExecute()` false and
   keeps the reads it made (spec 04 §2, R10.4).
