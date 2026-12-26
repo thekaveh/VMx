@@ -6,8 +6,8 @@
 - Install and package status: see [Installation](../installation.md) and
   [Availability](../index.md#11-availability).
 - Reactive primitive: `rxjs`
-- Runtime floor: Node 20.5.0;
-  CI tests that exact floor plus Node 20, 22, 24, and 26
+- Runtime floor: Node 20.5.0; CI runs the built package on that exact version and
+  the tests on Node 22, 24, and 26
 - Package name: `@thekaveh/vmx`
 - Bundles: dual ESM + CJS, with `notifications`, `conformance`, `testing`, and
   `devtools` subpaths

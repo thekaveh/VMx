@@ -71,7 +71,8 @@ jobs:
       matrix:
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
         # Cover the latest patch on the retained Node 20 line and every current
-        # supported even-numbered line. The exact 20.5.0 floor has a separate
+        # supported even-numbered line. The tests run on Node 22 and later, because
+        # vitest 5 does not support Node 20. The exact 20.5.0 floor has a separate
         # built-artifact probe because repository dev tools require Node 20.19+.
         node-version: ["20", "22", "24", "26"]
     steps:
@@ -129,13 +130,14 @@ jobs:
         run: npm run check:size
 
       - name: Test
+        if: matrix.node-version != '20'
         # On the matrix combination that uploads coverage, run with --coverage
         # so coverage-final.json is generated for codecov. Coverage runs on
         # Node 26 (the highest pinned node in the matrix).
         run: ${{ (matrix.os == 'ubuntu-latest' && matrix.node-version == '26') && 'npm run coverage' || 'npm test' }} -- --reporter=default --reporter=junit --outputFile.junit=conformance-results.xml
 
       - name: Check executed conformance evidence
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && matrix.node-version != '20'
         # Every library ID needs a passing executed case in Vitest's own report,
         # not just a marker in the sources (tools/check-conformance-coverage.py).
         shell: bash
@@ -146,7 +148,7 @@ jobs:
           --configuration "${{ matrix.os }} node${{ matrix.node-version }}"
 
       - name: Publish conformance evidence
-        if: ${{ runner.os != 'Windows' && !cancelled() }}
+        if: ${{ runner.os != 'Windows' && matrix.node-version != '20' && !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: conformance-evidence-typescript-${{ matrix.os }}-node${{ matrix.node-version }}
@@ -248,6 +250,8 @@ jobs:
         working-directory: packages/react
         run: python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-react.api.txt
       - name: Test
+        # vitest 5 does not support Node 20.
+        if: matrix.node-version != '20'
         run: npm test --prefix packages/react
       - name: Verify package and fresh consumer
         # The consumer smoke installs a separate, fresh consumer project in a
@@ -482,15 +486,23 @@ jobs:
       - name: notes-showcase
         run: |
           node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm ci --prefix examples/typescript/react/notes-showcase
-          npm test --prefix examples/typescript/react/notes-showcase --ignore-scripts
           npm run typecheck --prefix examples/typescript/react/notes-showcase --ignore-scripts
           npm run build --prefix examples/typescript/react/notes-showcase --ignore-scripts
+
+      - name: notes-showcase tests
+        # vitest 5 does not support Node 20.
+        if: matrix.node-version != '20.19.0'
+        run: npm test --prefix examples/typescript/react/notes-showcase --ignore-scripts
 
       - name: integration recipes
         run: |
           node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm ci --prefix examples/typescript/integration-recipes
-          npm test --prefix examples/typescript/integration-recipes --ignore-scripts
           npm run typecheck --prefix examples/typescript/integration-recipes --ignore-scripts
+
+      - name: integration recipes tests
+        # vitest 5 does not support Node 20.
+        if: matrix.node-version != '20.19.0'
+        run: npm test --prefix examples/typescript/integration-recipes --ignore-scripts
 
   required:
     timeout-minutes: 5
