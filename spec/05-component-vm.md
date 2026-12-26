@@ -111,7 +111,7 @@ has changed. One helper call then:
 The helper invokes the hub send before emitting locally. For an ordinary
 top-level send, the hub observer therefore runs before the local observer. A
 hub transaction or re-entrant hub drain intentionally queues delivery (chapter
-03 §§7.2 and 7.3), so in those contexts a local observer can run before the
+03 §3.3), so in those contexts a local observer can run before the
 queued hub observer even though the hub message was enqueued first. Both
 observers read the already-accepted state. The property name uses the flavor's
 public member idiom: PascalCase in C#; snake_case in Python and Rust; camelCase
@@ -122,9 +122,12 @@ admitted before disposal completes both emissions, including when a hub
 observer disposes the VM re-entrantly; external observers do not run while the
 helper holds the VM lifecycle lock.
 
-The established local-only raise primitive remains available for lifecycle and
-computed properties that intentionally do not publish a hub
-`PropertyChangedMessage`. Subclass-authored settable properties SHOULD use the
+The established local-only raise primitive (`RaisePropertyChanged(propertyName)`
+in C#, `_raise_property_changed(property_name)` in Python, and
+`_raisePropertyChanged(propertyName)` in TypeScript and Swift) remains available
+for lifecycle and computed properties that intentionally do not publish a hub
+`PropertyChangedMessage`. Rust has no local-only primitive (chapter 09 §1,
+ADR-0223). Subclass-authored settable properties SHOULD use the
 dual-channel helper so a binding notification cannot be omitted accidentally.
 A call of the local-only primitive that begins after VM disposal is also a
 no-op (ADR-0223). The library's own terminal `Status` and `IsConstructed`
@@ -229,7 +232,7 @@ The setter for `Model`:
 
 ### 3.1 `ModeledHint`
 
-`ModeledHint` is a derived string computed from `Model` via a `model_hinter`
+`ModeledHint` is a derived string computed from `Model` via a `ModeledHinter`
 function provided at build time:
 
 ```
@@ -383,6 +386,7 @@ sibling.
 ```
 can_select() returns true iff:
   - Parent is not null
+  - Parent supports child selection (a CompositeVM parent does; a GroupVM parent does not)
   - Parent.Current != this
   - Status == Constructed
 
@@ -396,24 +400,22 @@ can_deselect() returns true iff:
 clear this VM as `Current`. Both run the checks of `select_component(this)`
 and `deselect_component(this)` (chapter 06 §3.1, §4.3). If the parent refuses,
 the call changes nothing and raises nothing, in every flavor (ADR-0188).
-`can_select()` and `can_deselect()` check only `Parent`, `Parent.Current` and
-`Status`, so they do not predict every refusal. `parent.can_select_component(this)`
+`can_select()` and `can_deselect()` check only the conditions above, so they do
+not predict every refusal. `parent.can_select_component(this)`
 tells a caller in advance whether the parent refuses `select()`. The selection
 contract is defined in `06-composite-vm.md`.
 
 `Parent.Current` denotes the container's `Current` slot, which only a `CompositeVM`
-owns. A `GroupVM` has no selection slot; its `Current` is conceptually always empty,
-so `Parent.Current != this` holds for every group child. (All five active flavors add a
-"parent supports child selection" guard to `can_select` — `Parent.SupportsChildSelection` /
-`supports_child_selection`, which a `GroupVM` reports as `false` and a `CompositeVM`
-as `true` — so a group child's `can_select` is `false` in every flavor. That uniform
-guard is precisely why chapter 07 §1's requirement — a group child's inherited
-`can_select` MUST return `false` while the parent is the group — holds everywhere.
-Rust's base component and Swift's `ForwardingComponentVM` also apply the guard
-to `can_deselect`. Other components do not need it there: a group has no
-current child, so `Parent.Current == this` is false and a
-group child's `can_deselect` is `false` in every flavor. The guard is unaffected by
-the `Parent` declaration here.)
+owns. A `GroupVM` has no selection slot, so `Parent.Current != this` holds for
+every group child. The parent-supports-selection guard reads
+`Parent.SupportsChildSelection` / `supports_child_selection`, which a `GroupVM`
+reports as `false` and a `CompositeVM` as `true`, so a group child's
+`can_select` is `false` in every flavor, as chapter 07 §1 requires. Rust's base
+component and Swift's `ForwardingComponentVM` also apply the guard to
+`can_deselect`. Other components do not need it there: a group has no current
+child, so `Parent.Current == this` is false and a group child's `can_deselect`
+is `false` in every flavor. The guard is unaffected by the `Parent` declaration
+in §6.1.
 
 ### 6.1 The `Parent` back-reference
 

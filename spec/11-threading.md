@@ -32,7 +32,7 @@ Each flavor ships an idiomatic default dispatcher whose channels are:
 > **TypeScript:** `RxDispatcher.default()` uses `asyncScheduler` (a genuine
 > macrotask) for background. An earlier `asapScheduler` (Promise microtask) was
 > replaced because it drains before the next macrotask and can starve the event
-> loop, contradicting the "background" intent (VMX-087).
+> loop, contradicting the "background" intent.
 
 > **Swift:** Swift's `Dispatcher` protocol is closure-based
 > (`scheduleForeground` / `scheduleBackground` over `DispatchQueue`, **not** Combine
@@ -70,7 +70,7 @@ VMs MUST dispatch the following emissions via `IDispatcher.Foreground`:
   construct/destruct — i.e. the `Constructed` / `Destructed` emission, and the
   `02-lifecycle.md §2.5` transactional-rollback emission — which the reference
   implementations marshal onto `IDispatcher.Foreground` rather than publish on the
-  background (pool) thread (VMX-025; see §4).
+  background (pool) thread (ADR-0047; see §4).
 
 Implementations MAY achieve this either by:
 
@@ -84,7 +84,7 @@ These two options are **not** observationally equivalent: under (b) a subscriber
 that does not apply `ObserveOn` has no thread guarantee. The normative rule is
 therefore: a subscriber is guaranteed foreground delivery only when the
 implementation marshals via (a) **or** the subscriber opts in via `ObserveOn`;
-absent both, no thread guarantee is made (VMX-048). The reference implementations
+absent both, no thread guarantee is made (ADR-0047). The reference implementations
 marshal background lifecycle completions via (a) (§4), so those terminal-status
 emissions reach subscribers on the foreground thread regardless of `ObserveOn`.
 
@@ -159,7 +159,7 @@ The background form proceeds in three steps:
    immediately.
 1. The `OnConstruct` / `OnDestruct` hook runs on `IDispatcher.Background`.
 1. The **terminal** transition (`Constructed` / `Destructed`) is marshalled onto
-   `IDispatcher.Foreground` (§3, VMX-025) — subscribers observe the completion on
+   `IDispatcher.Foreground` (§3, ADR-0047) — subscribers observe the completion on
    the foreground thread, not the pool thread.
 
 Three normative guarantees apply to the background completion:
@@ -169,7 +169,7 @@ Three normative guarantees apply to the background completion:
   or in flight, the completion observes the terminal `Disposed` state under the
   guard and aborts — it does not run the hook (when disposed before the hook),
   does not resurrect the VM, and does not publish a post-dispose status message
-  (VMX-001 / VMX-004; invariant 6).
+  (ADR-0047; invariant 6).
 - **Concurrent re-invocation.** A second `construct()` / `destruct()` /
   `reconstruct()` entered while a background transition is in flight is rejected
   by the in-flight guard and the per-VM primitive (`LIFE-008`; `02-lifecycle.md §2.4`).

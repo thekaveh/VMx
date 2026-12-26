@@ -1460,3 +1460,5 @@ v3.30.0 also gives every flavor one rule for a lifecycle call while a settled st
 v3.30.0 also states the full dispose order in chapter 02 §7, places the dispose hook after the `Disposed` publication in §2.2, and names the exceptions to the §2.1 predicate rule and to invariant 4 (ADR-0488, #1754). No conformance ID is added.
 
 v3.30.0 also makes chapter 01 §1.2 describe the `Current` contract and point to chapter 06 §3 for its rules, and names the read-only leaf and the modeled composite in the naming table of chapter 01 §1.5 (ADR-0489, #1757). No conformance ID is added.
+
+v3.30.0 also corrects chapters 02 to 06, 10 and 11: two section references, three examples that named members that no flavor ships, and three statements that omitted facts. The chapters now cite the ADR of a decision instead of a `VMX-NNN` ID (ADR-0490, #1758). No conformance ID is added.

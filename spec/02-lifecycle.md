@@ -87,8 +87,7 @@ surface covers the three lifecycle operations (`construct` / `destruct` /
 cannot be `throws` — the `CompositeVM.current` slot and the
 `ReadonlyComponentVMOf.model` read-only setter — retain a `preconditionFailure`
 trap for misuse, and expose a catchable companion where a recoverable path
-exists (`CompositeVM.setCurrent(_:)` / `canSetCurrent(_:)`, VMX-026). See
-ADR-0053.
+exists (`CompositeVM.setCurrent(_:)` / `canSetCurrent(_:)`, ADR-0053).
 
 ### 2.2 Subclass lifecycle hooks (`OnConstruct` / `OnDestruct` / `OnDispose`)
 
@@ -161,8 +160,8 @@ Implementations MUST serialize this admission behind a per-VM synchronization
 primitive: a per-VM lock/monitor and FIFO publication queue in C#, Python, Swift,
 and Rust (Rust's `ComponentCore` is mutex-backed); and the single-threaded event
 loop in TypeScript. This guarantees
-that a transition completing on the background scheduler (§4 background
-construct/destruct, `11-threading.md §4`) cannot interleave with `dispose()`:
+that a transition completing on the background scheduler (chapter 11 §4,
+background construct and destruct) cannot interleave with `dispose()`:
 the completion observes `Disposed`, or an inline dispose cascade in progress
 (§7.2), under the guard and aborts instead of resurrecting the VM or reserving
 a post-terminal publication (invariant 6).
@@ -308,7 +307,7 @@ These hold for every VM at every point in its lifetime:
 
    A `select()` or `deselect()` call on the VM itself after `Disposed` is a
    silent no-op. It does not raise and emits no `PropertyChangedMessage`,
-   unlike the lifecycle operations, which raise (VMX-006). The composite's
+   unlike the lifecycle operations, which raise (ADR-0047). The composite's
    `Current` setter is a different path: it raises the non-member error for a
    `Disposed` child (chapter 06 §4.3 rule 2).
 
@@ -410,7 +409,7 @@ respect to other lifecycle operations on the same VM.
   background children in those containers can run concurrently (ADR-0299). The parent
   observes its children's `ConstructionStatusChangedMessage` emissions to know
   when to finalize its own state. Because the default order is unspecified,
-  subscribers MUST NOT rely on a particular child visitation order (VMX-046).
+  subscribers MUST NOT rely on a particular child visitation order (ADR-0047).
 - A `GroupVM` or `CompositeVM` built with the `Reverse` destruct order
   (chapter 06 §5, chapter 07 §2, ADR-0161) MUST destruct and dispose its
   children in reverse child order, last child first. This covers the destruct
