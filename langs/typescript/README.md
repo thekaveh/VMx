@@ -42,18 +42,18 @@ consumer and VMx share one rxjs instance. VMx exposes rxjs types, such as
 `Observable<T>`, in its public API. Install rxjs beside `@thekaveh/vmx`. This
 also satisfies pnpm strict isolation and prevents a second rxjs copy.
 
-### Bundle size
+### 2.1 Bundle size
 
-Gzip size (level 9) of each entry point, measured for 3.31.0 with `npm run check:size`,
-with `rxjs` excluded:
+Gzip size (level 9) of each entry point, with `rxjs` excluded, is at most the budget
+below. `npm run check:size` enforces the budgets of `size-budgets.json` in CI.
 
-| Entry                          | Gzip bytes |
-| ------------------------------ | ---------: |
-| `@thekaveh/vmx`                |     35,990 |
-| `@thekaveh/vmx/notifications`  |      2,000 |
-| `@thekaveh/vmx/conformance`    |      4,788 |
-| `@thekaveh/vmx/testing`        |      7,844 |
-| `@thekaveh/vmx/devtools`       |      3,301 |
+| Entry                          | Gzip budget (bytes) |
+| ------------------------------ | ------------------: |
+| `@thekaveh/vmx`                |              43,500 |
+| `@thekaveh/vmx/notifications`  |               2,300 |
+| `@thekaveh/vmx/conformance`    |               5,100 |
+| `@thekaveh/vmx/testing`        |               8,300 |
+| `@thekaveh/vmx/devtools`       |               3,500 |
 
 ## 3. Quick start
 

@@ -1,6 +1,7 @@
 """Contract tests for reproducible Python conformance and release jobs."""
 
 import re
+import subprocess
 from pathlib import Path
 
 from .workflow_jobs import run_commands, workflow_job
@@ -28,6 +29,37 @@ def test_python_release_jobs_use_the_tracked_lockfile() -> None:
     assert "langs/python/uv.lock" in python_jobs
     assert "uv sync --locked --all-groups" in "\n".join(run_commands(python_jobs))
     assert "uv.lock is gitignored" not in python_jobs
+
+
+def test_no_current_file_selects_python_extras() -> None:
+    """The Python project has dependency groups and no extras (#1869)."""
+    listed = subprocess.run(
+        [
+            "git",
+            "ls-files",
+            ".github/workflows",
+            "tools",
+            "CONTRIBUTING.md",
+            "AGENTS.md",
+            "docs/content",
+            "langs/python/README.md",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    ).stdout.splitlines()
+    # Built from two parts, so this file never matches its own pattern.
+    extras = re.compile("--all-" + "extras|--extra[ =]")
+    offenders = [
+        name
+        for name in listed
+        if not name.startswith("tools/tests/")
+        and extras.search((REPO_ROOT / name).read_text(encoding="utf-8", errors="ignore"))
+    ]
+
+    assert offenders == []
 
 
 def test_python_build_backend_is_exactly_pinned() -> None:

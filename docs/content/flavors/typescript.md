@@ -11,8 +11,9 @@
 - Package name: `@thekaveh/vmx`
 - Bundles: dual ESM + CJS, with `notifications`, `conformance`, `testing`, and
   `devtools` subpaths
-- Bundle size (gzip, `rxjs` excluded, 3.31.0 from `npm run check:size`): root 35,990;
-  notifications 2,000; conformance 4,788; testing 7,844; devtools 3,301 bytes
+- Bundle size (gzip, `rxjs` excluded; upper bounds that `npm run check:size`
+  enforces): root 43,500; notifications 2,300; conformance 5,100; testing 8,300;
+  devtools 3,500 bytes
 - Naming idiom: camelCase
 
 ## 7.4.2. What To Reach For
