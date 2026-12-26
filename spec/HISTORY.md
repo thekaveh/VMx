@@ -1482,3 +1482,5 @@ v3.30.0 also states that the modal calls of `DiscriminatorVM` emit the new key o
 v3.30.0 also makes a duplicate `Post` of a pending notification a normative join of the first waiter, as every flavor already did (chapter 16 §2.1, ADR-0499, #1775, `NOTIF-028`). Chapter 16 also names Rust `pending_changed()` in §2, requires `make_confirm` in §4, and draws the §6.1 decay from time 0.
 
 v3.30.0 also corrects chapter 18: §3 says that only an eager node constructs its children, §5 defers a time-to-live refresh without the old reason, §7 names the properties that publish `PropertyChangedMessage`, and §10.2 cites chapter 03 §3.3. `HIER-010` names the C# hub name `"HierarchicalParent"` (ADR-0500, #1777). No conformance ID is added.
+
+v3.30.0 also corrects `NULL-003`, which called `ILocalizer` a sub-package contract. `ILocalizer` and `IDialogService` are core contracts, covered by `LOC-002` and `DIA-005`. Chapter 17 lists the members that a localizer implements and the core package, per flavor (ADR-0501, #1778). No conformance ID is added.
