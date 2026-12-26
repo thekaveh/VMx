@@ -19,7 +19,7 @@ Minimum runtimes:
 
 - C#: .NET 8, or any runtime that supports .NET Standard 2.0
 - Python: 3.10
-- TypeScript and the React adapter: Node.js 20.5.0, with RxJS 7.8
+- TypeScript, the React adapter and the Vue adapter: Node.js 20.5.0, with RxJS 7.8
 - Swift: iOS 16, macOS 13, tvOS 16, or watchOS 9
 - Rust: 1.88, edition 2021
 
@@ -124,6 +124,17 @@ npm install /tmp/vmx-packs/thekaveh-vmx-[0-9]*.tgz \
   /tmp/vmx-packs/thekaveh-vmx-react-[0-9]*.tgz \
   react rxjs use-sync-external-store
 npm ls react   # expect one React version
+```
+
+The Vue 3 adapter, `@thekaveh/vmx-vue`, is not published to npm. Build and pack
+`packages/vue` the same way. Install `/tmp/vmx-packs/thekaveh-vmx-vue-[0-9]*.tgz`
+with `vue rxjs` in place of the React tarball and packages, then check that
+`npm ls vue` shows one Vue version.
+
+After its first npm release, install the adapter from the registry instead:
+
+```bash
+npm install @thekaveh/vmx @thekaveh/vmx-vue vue rxjs
 ```
 
 ## 2.4. Swift

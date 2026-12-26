@@ -134,13 +134,14 @@ def test_entry_pages_keep_package_availability_in_its_own_section(relative_path:
     markdown = (ROOT / relative_path).read_text(encoding="utf-8")
     rows = _availability_rows(markdown, AVAILABILITY_PAGES[relative_path])
 
-    assert set(rows) == {"Python", "Swift", "C#", "TypeScript", "React adapter", "Rust"}
+    unpublished = {"Vue adapter", "C#", "Rust"}
+    assert set(rows) == {*PUBLISHED_PACKAGES, *unpublished}
     for flavor, (package, registry) in PUBLISHED_PACKAGES.items():
         published = _published_version(rows[flavor])
         assert published is not None, flavor
         assert published[0] == package, flavor
         assert registry in rows[flavor], flavor
-    for flavor in ("C#", "Rust"):
+    for flavor in unpublished:
         assert "Not yet published" in rows[flavor], flavor
 
 

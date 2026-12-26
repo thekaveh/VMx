@@ -200,3 +200,13 @@ tags, so that collision cannot recur. The DI version is not rewound.
 The package names become registry links only after their first NuGet
 publication. These source versions do not claim that the packages are
 published.
+
+## 5. Vue adapter compatibility
+
+| Adapter | VMx TypeScript | Vue | RxJS | Registry status |
+| --- | --- | --- | --- | --- |
+| 0.1.0 | ^3.30.0 | ^3.5.0 | ^7.8.0 | source version, not yet published |
+
+`@thekaveh/vmx-vue` uses independent SemVer and `vue-v*` release tags
+([ADR-0428](spec/ADRs/0428-vue-adapter-package.md)). A core release requires an
+adapter release only when the supported API or peer range changes.

@@ -97,6 +97,7 @@ PACKAGE_README_SOURCES = (
     Path("langs/python/README.md"),
     Path("langs/typescript/README.md"),
     Path("packages/react/README.md"),
+    Path("packages/vue/README.md"),
     Path("langs/rust/README.md"),
     Path("langs/csharp/packaging/VMx/README.md"),
     Path("langs/csharp/packaging/VMx.Notifications/README.md"),
@@ -120,6 +121,7 @@ VERSION_SOURCES = {
     "swift": ("langs/swift/Sources/VMx/Version.swift", r'static let current = "([^"]+)"'),
     "rust": ("langs/rust/Cargo.toml", r'^version = "([^"]+)"'),
     "react": ("packages/react/package.json", r'^  "version": "([^"]+)"'),
+    "vue": ("packages/vue/package.json", r'^  "version": "([^"]+)"'),
 }
 PUBLISHED_VERSIONS = "docs/versions.yaml"
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+(?:[-+.]?[0-9A-Za-z])*")
@@ -268,8 +270,17 @@ VERSION_COPIES = (
         r"PyPI's latest Python release is (\S+)\. ",
         ("published.python",),
     ),
-    # The newest row of the React adapter table is the source version.
-    ("compatibility-matrix.md", r"Registry status \|[ |-]+(\S+) \|", ("source.react",)),
+    # The newest row of each adapter table is the source version.
+    (
+        "compatibility-matrix.md",
+        r"\| React \| RxJS \| Registry status \|[ |-]+(\S+) \|",
+        ("source.react",),
+    ),
+    (
+        "compatibility-matrix.md",
+        r"\| Vue \| RxJS \| Registry status \|[ |-]+(\S+) \|",
+        ("source.vue",),
+    ),
     (
         "compatibility-matrix.md",
         r"\| `VMx\.Extensions\.DependencyInjection` \| (\S+) \|",
@@ -296,6 +307,7 @@ AVAILABILITY_ROWS = {
     "Swift": "swift",
     "TypeScript": "typescript",
     "React adapter": "react",
+    "Vue adapter": "vue",
     "C#": "csharp",
     "Rust": "rust",
 }

@@ -146,5 +146,28 @@ re-create the component with a `:key` that identifies the VM, such as
 ## 9.9.4. Fuller Example
 
 There is no Vue Notes-Showcase. The runnable reference is
-`examples/typescript/integration-recipes`. For a packaged adapter, see the
-React recipe ([react.md](react.md)).
+`examples/typescript/integration-recipes`. The packaged adapter is described
+in [§9.9.5](#995-packaged-adapter).
+
+## 9.9.5. Packaged Adapter
+
+`@thekaveh/vmx-vue` packages the composable above with three more
+([ADR-0428](../../../spec/ADRs/0428-vue-adapter-package.md)). The package renames
+it to `useVmProperty`. The package is not on npm yet. Before its first release,
+install packed tarballs as the [installation guide](../installation.md#23-typescript)
+shows. The [compatibility matrix](../../../compatibility-matrix.md#5-vue-adapter-compatibility)
+records the npm status of each version.
+
+| Composable                        | Returns                                      | Updates on                                                                            |
+| --------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `useVmProperty(vm, name)`         | `Readonly<ShallowRef<value>>`                | a `PropertyChangedMessage` for `name` sent by `vm` or a VM in its `wrappedBase` chain |
+| `useVm(vm)`                       | `Readonly<ShallowRef<vm>>`                   | any hub message from the same senders                                                 |
+| `useVm(vm, selector, equality?)`  | `Readonly<ShallowRef<selected>>`             | the same messages, when `equality` (default `Object.is`) reports a change             |
+| `useCommand(command, parameter?)` | `{ canExecute, execute }`                    | `canExecuteChanged`, and the end of that stream                                       |
+| `useObservableList(list)`         | `Readonly<ShallowRef<readonly T[]>>`, frozen | an add, remove, replace or reset                                                      |
+
+Each composable follows the three rules of §9.9.2. `useVmProperty` and `useVm`
+read the VM's own `hub`, so they take no hub argument. The inputs are fixed:
+re-create the component with a `:key` to bind another VM, command or list. No
+composable constructs or disposes a VM, command or list; the code that created
+it owns it.

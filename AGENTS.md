@@ -33,7 +33,7 @@ keys consumed by tools, tests, and review checklists.
 
 ## 3. Build / test / lint commands
 
-`CONTRIBUTING.md` §2 is the source for each flavor's commands. It also covers the React adapter (§2.7), cross-cutting checks (§2.6), and public-API baselines (§2.8). CI runs the same commands. These notes add the setup details that the commands depend on:
+`CONTRIBUTING.md` §2 is the source for each flavor's commands. It also covers the React and Vue adapters (§2.7), cross-cutting checks (§2.6), and public-API baselines (§2.8). CI runs the same commands. These notes add the setup details that the commands depend on:
 
 - **Python environment.** Each new worktree has its own `langs/python/.venv`. In `langs/python`, set `UV_PYTHON` and run `uv sync --locked --all-groups` once before the first test (§2.2). Run `uv run python -m pytest`, never a bare `pytest`: before the sync, a bare `pytest` can run an outside `pytest` from `PATH` that imports `vmx` from another checkout.
 - **One conformance ID.** `uv run python -m pytest -k LIFE_005` (Python), `dotnet test VMx.sln -c Release --filter "Conformance=LIFE-005"` (C#), `npx vitest run -t "LIFE-005"` (TypeScript), `swift test --filter Life005` in `langs/swift` (Swift).
