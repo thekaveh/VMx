@@ -41,7 +41,7 @@ from tests.unit.reactive.library_support import (
 )
 from tests.unit.reactive.native_support import Mirror, messages, probe
 from tests.unit.reactive.support import RecordingFrame
-from tests.unit.reactive.vm_support import services
+from tests.unit.reactive.vm_support import Source, services
 from vmx._reactive.graph import change, run_frame
 from vmx.capabilities.choice_state import ChoiceState
 from vmx.capabilities.expandable_state import ExpandableState
@@ -953,6 +953,22 @@ def test_observable_list_a_batch_keeps_reads_fresh_and_settles_once_at_its_close
         assert reader.value == [4]
         assert log == []
     assert log == ["reset:[4]", "value"]
+
+
+def test_observable_list_a_write_inside_a_batch_is_announced_at_once() -> None:
+    """R6.7, R15.2: a write of user code is its own write, with the commits before it."""
+    items: ObservableList[int] = ObservableList()
+    hub = MessageHub()
+    source = Source(hub)
+    probe(hub, lambda: len(items))
+    log = messages(hub, "source", "probe")
+    with items.batch_update():
+        source.set(n=2)
+        assert log == ["source.n"]
+        items.append(1)
+        source.set(n=3)
+        assert log == ["source.n", "source.n", "probe.value"]
+    assert log == ["source.n", "source.n", "probe.value"]
 
 
 def test_observable_list_a_batch_that_restores_the_contents_announces_nothing() -> None:

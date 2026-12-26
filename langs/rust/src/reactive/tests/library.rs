@@ -410,6 +410,34 @@ fn a_list_change_re_evaluates_a_computed_over_the_list_and_its_read_only_view() 
 }
 
 #[test]
+fn a_write_inside_a_list_batch_is_announced_before_it_returns() {
+    // R6.7, R15.2: a write of user code is its own write, with the commits
+    // before it.
+    let _serial = serial();
+    let hub = MessageHub::new();
+    let list = ObservableList::<i32>::new(0);
+    let watch = Watch::new(&hub, with!(list => move || list.len()));
+    let other = on_hub("other", &hub);
+    let size = other.reactive().observable("size", 1).unwrap();
+    let names = Arc::new(Names::of(&hub));
+    let seen = Log::<Vec<String>>::default();
+    list.batch_update(with!(list, size, seen, names => move || {
+        size.set(2).unwrap();
+        seen.push(names.take());
+        list.push(1);
+        size.set(3).unwrap();
+        seen.push(names.take());
+    }));
+    let expected: [Vec<String>; 2] = [
+        vec!["other.size".into()],
+        vec!["other.size".into(), "w.c".into()],
+    ];
+    assert_eq!(seen.take(), expected);
+    assert!(names.take().is_empty());
+    assert_eq!(watch.c.get(), 1);
+}
+
+#[test]
 fn a_view_that_a_hub_batch_reaches_inside_a_list_batch_keeps_what_it_read() {
     // R7.2, R9.4: the view reads the title only when the hub delivers its
     // announcement. A value that is back at its settled value when the

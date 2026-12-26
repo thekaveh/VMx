@@ -224,11 +224,12 @@ public final class ObservableList<T> {
     ///     `propertyChanged("Count")` fires after `reset`.
     ///
     /// The batch is one library mutation: the commits of its mutations
-    /// settle once, after its reset (R15.2). Inside an evaluation frame it
-    /// traps (R5.7).
+    /// settle once, after its reset (R15.2). A write that `body` makes is
+    /// announced before the write returns (R6.7). Inside an evaluation frame
+    /// the batch traps (R5.7).
     @discardableResult
     public func withBatch<Result>(_ body: () throws -> Result) rethrows -> Result {
-        try ReactiveLibrary.trapping("withBatch(_:)", .publication) { try batch(body) }
+        try ReactiveLibrary.trapping("withBatch(_:)", .mutation) { try batch(body) }
     }
 
     // MARK: - Private helpers
@@ -253,10 +254,12 @@ public final class ObservableList<T> {
             if batchDepth == 0 && mutatedInBatch {
                 let finalCount = items.count
                 mutatedInBatch = false
-                resetSubject.send(())
-                collectionChangedSubject.send(.reset())
-                if finalCount != countAtBatchStart {
-                    propertyChangedSubject.send("Count")
+                ReactiveLibrary.run(.publication) {
+                    resetSubject.send(())
+                    collectionChangedSubject.send(.reset())
+                    if finalCount != countAtBatchStart {
+                        propertyChangedSubject.send("Count")
+                    }
                 }
             }
         }
