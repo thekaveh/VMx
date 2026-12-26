@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use super::diagnostics::{reset_reports, set_report_sink};
 use super::keyed::{disable_pause, FollowKeyOptions, KeyedResourceOptions, StartLog};
-use super::tests::support::{serial, Log};
+use super::tests::support::{serial, take_library_gate, Log};
 use super::{activate, set_development_diagnostics, take_reports, ReactiveError, State};
 use crate::async_resource_vm::StartIntent::{Load, Reload};
 use crate::async_resource_vm::{admission_hold, DriverStart};
@@ -1953,13 +1953,17 @@ fn race_a_start_that_a_disable_cancelled_does_not_hide_the_next_starts_entry() {
 }
 
 /// Hides `owner` on a helper thread, whose disable stops between its marks
-/// and the resource's cancel; runs `meanwhile`, then lets the disable end.
+/// and the resource's cancel; runs `meanwhile`, then lets the disable end. The
+/// helper thread holds the drain gate at the pause, so `meanwhile` runs as
+/// after a refused wait for it (R18.2): its library operations do not wait.
 fn disable_with_a_pause(owner: &Owner, meanwhile: impl FnOnce()) {
     let pause = disable_pause::install();
     let hidden = owner.hidden.clone();
     let hide = thread::spawn(move || hidden.set(true).unwrap());
     assert!(pause.reached(BOUND), "the disable reached the pause");
+    take_library_gate(false);
     meanwhile();
+    take_library_gate(true);
     drop(pause);
     wait_until("the hide returned", || hide.is_finished());
     hide.join().unwrap();

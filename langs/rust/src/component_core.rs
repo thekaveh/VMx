@@ -182,6 +182,9 @@ struct ComponentCoreInner<D: Dispatcher> {
     /// construct or destruct is admitted after it, and no status other than
     /// `Disposed` commits (LIFE-015, LIFE-021, spec/02 §7.2).
     hook_admission_closed: bool,
+    /// Set for a disposal that the drain of the reactive graph runs: a hook
+    /// on another thread ends it, as after a refused wait for the hook.
+    hook_ends_disposal: bool,
     /// A container's child cascade that waits for a hook admitted on another
     /// thread; the thread that finishes the disposal runs it (LIFE-015).
     disposal_cascade: Option<DisposalCascade>,
@@ -338,6 +341,7 @@ impl<D: Dispatcher> ComponentCore<D> {
                 hook_waiters: 0,
                 deferred_core_disposal: false,
                 hook_admission_closed: false,
+                hook_ends_disposal: false,
                 disposal_cascade: None,
                 selected: false,
                 expanded: false,
@@ -631,6 +635,10 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// A settled status ends its transition when the publication returned
     /// (spec/02 §2.4). The guard clears before those reactive steps, so a
     /// reaction that starts again can start the next transition.
+    ///
+    /// The flush, the assignment and the publication are one hold of the
+    /// reactive drain gate. After a refused wait for it the status is assigned
+    /// now, and its messages go behind the queued announcements (R18.8).
     fn send_status<R, F>(&self, hub: &MessageHub, prepare: F) -> R
     where
         F: FnOnce() -> (R, Option<Message>),
@@ -639,8 +647,12 @@ impl<D: Dispatcher> ComponentCore<D> {
         if !native_tracking_enabled() {
             return self.send_status_now(hub, prepare, false, &end).0;
         }
-        crate::reactive::flush(self);
+        let deferred = crate::reactive::defers_send(self);
         let (result, transition) = library_operation(OperationKind::Publication, || {
+            if deferred {
+                return self.defer_status(hub, prepare, &end);
+            }
+            crate::reactive::flush(self);
             self.send_status_now(hub, prepare, true, &end)
         });
         end.clear_guard();
@@ -668,24 +680,9 @@ impl<D: Dispatcher> ComponentCore<D> {
         let mut published = false;
         let mut transition = None;
         let result = hub.send_prepared(|| {
-            let before = commit.then(|| self.peek_status());
-            let (result, message) = prepare();
+            let (result, message, change) = self.assign_status(prepare, commit, end);
             published = message.is_some();
-            if let Some(Message::ConstructionStatusChanged(changed)) = &message {
-                end.committed(changed.status);
-            }
-            if let (Some(before), Some(Message::ConstructionStatusChanged(changed))) =
-                (before, &message)
-            {
-                // A container's commit step committed the change already.
-                crate::reactive::commit_native(self, status_nodes(before, changed.status));
-                // R13.2 step 2: the publication itself runs no effect.
-                if changed.status == ConstructionStatus::Destructing {
-                    crate::reactive::pause_reactions(self);
-                }
-                let generation = lock(&self.inner).transition_generation;
-                transition = Some((before, changed.status, generation));
-            }
+            transition = change;
             (result, message)
         });
         if published {
@@ -693,6 +690,63 @@ impl<D: Dispatcher> ComponentCore<D> {
             self.status_trigger().notify("status");
         }
         (result, transition)
+    }
+
+    /// Runs `prepare`, which assigns a status, and with `commit` commits its
+    /// nodes and returns the change.
+    fn assign_status<R, F>(
+        &self,
+        prepare: F,
+        commit: bool,
+        end: &EndTransition<'_, D>,
+    ) -> (R, Option<Message>, Option<StatusChange>)
+    where
+        F: FnOnce() -> (R, Option<Message>),
+    {
+        let before = commit.then(|| self.peek_status());
+        let (result, message) = prepare();
+        let Some(Message::ConstructionStatusChanged(changed)) = &message else {
+            return (result, message, None);
+        };
+        end.committed(changed.status);
+        let change = before.map(|before| {
+            // A container's commit step committed the change already.
+            crate::reactive::commit_native(self, status_nodes(before, changed.status));
+            // R13.2 step 2: the publication itself runs no effect.
+            if changed.status == ConstructionStatus::Destructing {
+                crate::reactive::pause_reactions(self);
+            }
+            let generation = lock(&self.inner).transition_generation;
+            (before, changed.status, generation)
+        });
+        (result, message, change)
+    }
+
+    /// [`Self::send_status_now`] on a thread whose wait for the reactive drain
+    /// gate was refused while announcements of this view-model are queued.
+    fn defer_status<R, F>(
+        &self,
+        hub: &MessageHub,
+        prepare: F,
+        end: &EndTransition<'_, D>,
+    ) -> (R, Option<StatusChange>)
+    where
+        F: FnOnce() -> (R, Option<Message>),
+    {
+        let (result, message, change) = self.assign_status(prepare, true, end);
+        if let Some(message) = message {
+            let (core, hub) = (self.clone(), hub.clone());
+            crate::reactive::send_in_order(self, move || {
+                // A settle requested before can have queued more.
+                crate::reactive::flush(&core);
+                library_operation(OperationKind::Publication, || {
+                    hub.send(message);
+                    core.raise_status_properties();
+                    core.status_trigger().notify("status");
+                });
+            });
+        }
+        (result, change)
     }
 
     fn raise_status_properties(&self) {
@@ -1404,7 +1458,7 @@ impl<D: Dispatcher> ComponentCore<D> {
             let current = thread::current().id();
             let mut inner = lock(&self.inner);
             while let Some(owner) = inner.active_hook_owner {
-                if owner == current {
+                if owner == current || inner.hook_ends_disposal {
                     inner.deferred_core_disposal = true;
                     return Ok(());
                 }
@@ -3446,9 +3500,11 @@ impl<D: Dispatcher> ComponentCore<D> {
     ///
     /// The first call then tears the reactions that started down, last in
     /// first out, while the children and members that they used are still
-    /// alive (R13.3 step 2). With no hook admitted on another thread, hook
-    /// admission is closed while they are torn down, so a lifecycle call from
-    /// a cleanup fails as during the inline cascade (spec/02 §7.2).
+    /// alive (R13.3 step 2). Hook admission is closed while they are torn
+    /// down, so a lifecycle call from a cleanup fails as during the inline
+    /// cascade (spec/02 §7.2). It stays closed when a hook runs on another
+    /// thread: a hook that returns meanwhile then publishes no status, and
+    /// Disposed is the next one (R13.4).
     pub(crate) fn start_reactive_disposal(&self) {
         let first = {
             let mut inner = lock(&self.inner);
@@ -3459,20 +3515,24 @@ impl<D: Dispatcher> ComponentCore<D> {
         if !first || !native_tracking_enabled() {
             return;
         }
-        let closed_here = crate::reactive::has_started_reactions(self) && {
+        let reopens = {
+            let tears_down = crate::reactive::has_started_reactions(self);
             let mut inner = lock(&self.inner);
             let current = thread::current().id();
-            let close = !inner.hook_admission_closed
-                && inner.status != ConstructionStatus::Disposed
-                && inner.active_hook_owner.is_none_or(|owner| owner == current);
+            let foreign = inner
+                .active_hook_owner
+                .is_some_and(|owner| owner != current);
+            let close = (tears_down || foreign)
+                && !inner.hook_admission_closed
+                && inner.status != ConstructionStatus::Disposed;
             inner.hook_admission_closed |= close;
-            close
+            close && !foreign
         };
         crate::reactive::tear_down_reactions(self);
         // Only the teardown runs with admission closed: the disposal closes it
         // where spec/02 §7.2 says, also a container disposal that a
         // membership transaction defers.
-        if closed_here {
+        if reopens {
             let mut inner = lock(&self.inner);
             if inner.status != ConstructionStatus::Disposed {
                 inner.hook_admission_closed = false;
@@ -3562,6 +3622,21 @@ impl<D: Dispatcher> ComponentCore<D> {
     }
 
     fn finish_dispose(&self) -> VmxResult<()> {
+        if crate::reactive::defers_send(self) {
+            // R13.4: Disposed goes behind the queued announcements, and the
+            // disposal goes on after it, on the thread that delivers them.
+            // That thread does not wait for a hook of another one.
+            let core = self.clone();
+            crate::reactive::send_in_order(self, move || {
+                lock(&core.inner).hook_ends_disposal = true;
+                let _reported_nowhere = core.finish_dispose_now();
+            });
+            return Ok(());
+        }
+        self.finish_dispose_now()
+    }
+
+    fn finish_dispose_now(&self) -> VmxResult<()> {
         let result = catch_unwind(AssertUnwindSafe(|| {
             self.transition(LifecycleOperation::Dispose)
         }));
@@ -3788,6 +3863,11 @@ impl<D: Dispatcher> ComponentCore<D> {
         if !native_tracking_enabled() {
             return self.notify_now(property_name);
         }
+        let core = self.clone();
+        crate::reactive::send_in_order(self, move || core.notify_tracked(layer, property_name));
+    }
+
+    fn notify_tracked(&self, layer: usize, property_name: Cow<'static, str>) {
         // The graph's own announcement is neither a direct send nor a
         // publication of user code, so it flushes and reports nothing.
         let by_graph = crate::reactive::take_graph_emission(self.identity(), &property_name);

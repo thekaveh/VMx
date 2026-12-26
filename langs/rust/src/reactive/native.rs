@@ -23,7 +23,7 @@
 //! node locks, one after another, and runs no user code, so it may run under a
 //! library lock (the hub lock of a status publication, a container's gate).
 //! A flush, a settle and a drain run only at the edges of an operation, with
-//! no VMx lock held.
+//! no VMx lock held, on the thread that holds the drain gate (R18.8).
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -32,9 +32,9 @@ use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe, RefUnwindSafe, U
 use std::sync::{Arc, Mutex, Weak};
 
 use super::{
-    diagnostics, drain, flush_producer, graph, lock, mark_observers, native_tracking_enabled,
-    note_commit, open_epoch, refuse_in_frame, report_stream_fed, settle, touch, vmx_error,
-    with_local, Failure, Node, NodeOwner, ReactiveError, RecordKind, Untracked, Value, Version,
+    commit_node, diagnostics, drain, flush_producer, gate, graph, lock, native_tracking_enabled,
+    refuse_in_frame, report_stream_fed, settle, vmx_error, with_local, Failure, Gate, Node,
+    NodeOwner, ReactiveError, RecordKind, Request, Untracked, Version,
 };
 use crate::component_core::{ComponentCore, WeakComponentCore};
 use crate::{Dispatcher, VmxError, VmxResult};
@@ -60,16 +60,42 @@ struct Library {
 }
 
 thread_local! {
-    static LIBRARY: RefCell<Library> = const {
-        RefCell::new(Library {
-            operations: 0,
-            holds: 0,
-            pending: false,
-            deferred_drain: false,
-            deferred: Vec::new(),
-            graph_emission: None,
-        })
+    static LIBRARY: RefCell<Library> = const { RefCell::new(Library::NEW) };
+}
+
+impl Library {
+    const NEW: Self = Self {
+        operations: 0,
+        holds: 0,
+        pending: false,
+        deferred_drain: false,
+        deferred: Vec::new(),
+        graph_emission: None,
     };
+}
+
+/// The library operations of this thread, taken while it delivers what other
+/// threads left to it (`gate`).
+pub(super) struct Operations(Library);
+
+pub(super) fn clear_operations() -> Operations {
+    Operations(with_library(|library| {
+        std::mem::replace(library, Library::NEW)
+    }))
+}
+
+pub(super) fn restore_operations(operations: Operations) {
+    let cleared = with_library(|library| std::mem::replace(library, operations.0));
+    drop(cleared);
+}
+
+/// Whether a library operation of this thread takes the drain gate, so that it
+/// waits while another thread holds it (R18.8). In the unit tests, where
+/// native tracking is on for every test, only a thread that a reactive test
+/// marked does: the other tests run at the same time in the same process, and
+/// several block inside an observer. #2168 removes the mark with the switch.
+fn library_gate() -> bool {
+    native_tracking_enabled() && with_local(|local| local.gated)
 }
 
 fn with_library<R>(f: impl FnOnce(&mut Library) -> R) -> R {
@@ -115,14 +141,28 @@ pub(crate) enum OperationKind {
 /// returns, also when `body` panics, and then the panic resumes. An overflow
 /// of that drain goes to the stream-fed route (R16.10). With the switch off it
 /// runs `body` directly.
+///
+/// A mutation and a publication hold the drain gate as a write does, so they
+/// wait while another thread has it (R18.8). After a refused wait the
+/// operation leaves its settle to the holder (R18.2).
 pub(crate) fn library_operation<R>(kind: OperationKind, body: impl FnOnce() -> R) -> R {
-    if !native_tracking_enabled() {
+    library_operation_with(kind, native_tracking_enabled(), body)
+}
+
+/// [`library_operation`] with the switch `tracking`.
+pub(super) fn library_operation_with<R>(
+    kind: OperationKind,
+    tracking: bool,
+    body: impl FnOnce() -> R,
+) -> R {
+    if !tracking {
         return body();
     }
     let untracked = Untracked::enter();
     if kind == OperationKind::Call {
         return body();
     }
+    let gate = library_gate().then(Gate::enter);
     let holding = kind == OperationKind::Publication;
     with_library(|library| {
         library.operations += 1;
@@ -139,6 +179,7 @@ pub(crate) fn library_operation<R>(kind: OperationKind, body: impl FnOnce() -> R
         (library.operations == 0, library.holds == 0)
     });
     let finished = finish_operation(outermost, released);
+    drop(gate);
     drop(untracked);
     match result {
         Ok(value) => {
@@ -161,11 +202,20 @@ fn finish_operation(outermost: bool, released: bool) -> Result<(), ReactiveError
         return Ok(());
     }
     let settles = outermost && with_library(|library| std::mem::take(&mut library.pending));
+    let drains =
+        released && (settles | with_library(|library| std::mem::take(&mut library.deferred_drain)));
+    if !settles && !drains {
+        return Ok(());
+    }
+    let gate = Gate::enter();
+    if !gate.is_held() {
+        // The commits settle on the holder, once the refused call ended.
+        with_local(|local| local.ungated_commits = true);
+        return Ok(());
+    }
     if settles {
         settle();
     }
-    let drains =
-        released && (settles | with_library(|library| std::mem::take(&mut library.deferred_drain)));
     if drains {
         drain()
     } else {
@@ -330,18 +380,8 @@ fn commit_nodes(nodes: Vec<Arc<Node>>) {
 /// One commit of version nodes: each one changes, so its dependents are
 /// marked (R6.3).
 fn mark(nodes: &[Arc<Node>]) {
-    open_epoch();
     for node in nodes {
-        note_commit(node);
-        touch(node);
-        let previous = {
-            let mut data = lock(&node.data);
-            data.version += 1;
-            let value: Value = Arc::new(data.version);
-            data.value.replace(value)
-        };
-        drop(previous);
-        mark_observers(node);
+        commit_node(node, None, None);
     }
 }
 
@@ -356,7 +396,7 @@ pub(super) fn commit_deferred() {
     if nodes.is_empty() {
         return;
     }
-    if graph().settling {
+    if gate::is_held() && graph().settling {
         mark(&nodes);
         return;
     }
@@ -372,8 +412,67 @@ pub(crate) fn flush<D: Dispatcher>(core: &ComponentCore<D>) {
         return;
     }
     if let Some(owner) = owner_of(core) {
-        flush_producer(&owner);
+        flush_owner(&owner);
     }
+}
+
+/// Delivers the queued announcements of `owner` on the thread that holds the
+/// gate. After a refused wait they stay queued, and the send goes behind them
+/// ([`send_in_order`]).
+fn flush_owner(owner: &Arc<NodeOwner>) {
+    if !graph().queued_announcements.contains_key(&owner.key()) {
+        return;
+    }
+    let gate = Gate::enter();
+    if gate.is_held() {
+        flush_producer(owner);
+    }
+}
+
+/// Runs `send`, a send of the view-model of `core` outside the graph, after
+/// its queued announcements (R9.8, R18.8). A thread that does not hold the
+/// gate waits for it as a write does. After a refused wait the send goes
+/// behind the queued announcements, and this returns before it is made; with
+/// none queued it is made at once. `send` makes the flush of its own path.
+pub(crate) fn send_in_order<D: Dispatcher>(
+    core: &ComponentCore<D>,
+    send: impl FnOnce() + Send + 'static,
+) {
+    if !library_gate() {
+        return send();
+    }
+    let Some(owner) = owner_of(core) else {
+        return send();
+    };
+    let gate = Gate::enter();
+    if gate.is_held() {
+        return send();
+    }
+    let key = owner.key();
+    // The owner lives until the send is made, so its key names no other one.
+    let request = Request::work(move || {
+        send();
+        drop(owner);
+        graph().end_send(key);
+    });
+    let queued = graph().enqueue_send(key, &request);
+    if !queued {
+        request.run();
+    }
+}
+
+/// Whether [`send_in_order`] queues a send of the view-model of `core` by this
+/// thread now: the wait for the gate is refused, and something comes before
+/// the send (R18.8).
+pub(crate) fn defers_send<D: Dispatcher>(core: &ComponentCore<D>) -> bool {
+    if !library_gate() {
+        return false;
+    }
+    let Some(owner) = owner_of(core) else {
+        return false;
+    };
+    let gate = Gate::enter();
+    !gate.is_held() && graph().precedes_send(owner.key())
 }
 
 /// Before the helper of the view-model of `core` sends `name` by a call that
@@ -385,7 +484,7 @@ pub(crate) fn before_helper_call<D: Dispatcher>(core: &ComponentCore<D>, name: &
     }
     if let Some(state) = core.with_reactive(|reactive| reactive.state.clone()) {
         diagnostics::note_helper_call(&state, name);
-        flush_producer(&state.owner);
+        flush_owner(&state.owner);
     }
 }
 
@@ -400,7 +499,11 @@ pub(crate) fn has_queued_announcements<D: Dispatcher>(core: &ComponentCore<D>) -
 /// A library publication of the view-model of `core` (R9.8, R15.2), in this
 /// order: the producer flush; the commit of the native nodes `names`; the
 /// delivery with the drain held; the settle and the drain when the outermost
-/// operation returns. Call it holding no VMx lock.
+/// operation returns. Call it holding no VMx lock. After a refused wait for
+/// the gate (R18.8) the commit and the delivery are made at once: `deliver`
+/// borrows from its caller, so it cannot go behind the queued announcements.
+/// The helper sends that it makes do, and a caller whose message is a send of
+/// its own passes the publication to [`send_in_order`].
 pub(crate) fn publication<D: Dispatcher, R>(
     core: &ComponentCore<D>,
     names: &[&'static str],
@@ -409,6 +512,7 @@ pub(crate) fn publication<D: Dispatcher, R>(
     if !native_tracking_enabled() {
         return deliver();
     }
+    let _gate = library_gate().then(Gate::enter);
     flush(core);
     library_operation(OperationKind::Publication, || {
         commit_native(core, names);
@@ -682,7 +786,7 @@ pub(crate) fn flush_sender(id: usize) {
     }
     let owner = lock(&OWNERS).get(&id).and_then(Weak::upgrade);
     if let Some(owner) = owner {
-        flush_producer(&owner);
+        flush_owner(&owner);
     }
 }
 
