@@ -1,8 +1,8 @@
 mkdocs>=1.6,<2
-mkdocs-material>=9.8.2,<10
-markdown-it-py==4.2.0
+mkdocs-material>=9.8.3,<10
+markdown-it-py==4.4.0
 pip-audit==2.10.1
-pymdown-extensions>=13.1.2,<14
-pyyaml>=6.0.4,<7
+pymdown-extensions>=14.0.1,<15
+pyyaml>=6.0.5,<7
 pytest>=9.2.0,<10
-ruff>=0.17.6,<1
+ruff>=0.17.8,<1
