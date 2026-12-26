@@ -17,8 +17,8 @@ import Combine
 // - Registered reactive state (phase 4, behind the internal switch): the
 //   composite has no predicate and no frame of its own; a canExecute() or
 //   blockedReason() call inside a frame records its raise node (R10.7,
-//   R10.8). execute() and dispose() trap inside an evaluation frame and run
-//   untracked (R5.7).
+//   R10.8). execute() and dispose() run untracked, and execute() traps
+//   inside an evaluation frame (R5.7).
 //
 import Foundation
 
@@ -78,7 +78,7 @@ public final class CompositeCommand: Command, ReasonedCommand {
     /// the inner subscriptions, notifies once, and completes
     /// `canExecuteChanged`; the inner commands stay owned by their creator.
     public func dispose() {
-        ReactiveLibrary.trapping("dispose()", .call) {
+        ReactiveLibrary.run(.call) {
             _ = disposal.markDisposed()
             changes.close()
         }

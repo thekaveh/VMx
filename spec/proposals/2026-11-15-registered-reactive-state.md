@@ -409,7 +409,10 @@ Reference code: `prototype/src/vmState.ts` (`activateState`,
   calls, and every reactive helper except `change()`. Inside an evaluation
   frame a library operation throws `ReactiveWriteError` before it changes
   anything (R16.7). Getters and queries (`canExecute`, `canSelect`, `count`,
-  item access, snapshots) stay transparent.
+  item access, snapshots) stay transparent. The disposal of a command is not
+  refused: it runs untracked and takes effect in every frame, also in the
+  command's own predicate, which then reads false (spec 04 §8.4, `CMDD-013`,
+  ADR-0479).
 - **R5.8 Deliveries run untracked.** A delivery runs untracked: a hub send, a
   VM-local emission, a status publication, a `CanExecuteChanged` raise and
   every drain entry. An observer never records into the frame of the code that
@@ -716,7 +719,9 @@ are not ordered against their queued announcements (its README, §1.5).
 - **R10.9 Release.** A helper command is disposed with the VM's `own()`
   resources (R13.3 step 8). A command's dependency set is released when the
   command is disposed and at its owner's graph release. A disposed command
-  raises nothing more.
+  raises nothing more. Its final notification commits the raise node, so a
+  frame that read `canExecute()` reads it again. Inside an evaluation frame
+  that commit waits until the outermost evaluation returns.
 - **R10.10 Library commands** *(new in this proposal; §6 question 17)*. Every
   command that a VMx library class or helper builds keeps the triggers and the
   raises that its chapter specifies, and tracks no predicate (ADR-0235 §2.2
@@ -1332,7 +1337,8 @@ Reference code: `prototype/src/interop.ts` (`publication`, announcement nodes),
   applies: a computed enters error state, and a predicate reads as false. A
   library publication inside an evaluation frame (a getter that calls the
   helper) still delivers its messages but commits no native node; the
-  `ReactiveWriteError` goes to the stream-fed route.
+  `ReactiveWriteError` goes to the stream-fed route. The disposal of a command
+  is no such case (R5.7, R10.9).
   - Rust *(new in this proposal)*. Several calls return plain values
     (`signal`, `memo`, `effect`, `reaction`, `while_constructed`,
     `relay_command`, `follow_key`), and a closure can ignore an `Err`. So a

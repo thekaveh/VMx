@@ -22,7 +22,8 @@ import Combine
 //   extra predicate runs in the decorator's frame, and a change of a node it
 //   read raises the decorator once; the inner command's evaluation is
 //   untracked, because its raises are forwarded (R10.8). execute() and
-//   dispose() trap inside an evaluation frame and run untracked (R5.7).
+//   dispose() run untracked, and execute() traps inside an evaluation frame
+//   (R5.7).
 //
 import Foundation
 
@@ -99,7 +100,7 @@ public final class DecoratorCommand: Command, ReasonedCommand {
     /// the inner subscription, notifies once, and completes
     /// `canExecuteChanged`; the inner command stays owned by its creator.
     public func dispose() {
-        ReactiveLibrary.trapping("dispose()", .call) {
+        ReactiveLibrary.run(.call) {
             _ = disposal.markDisposed()
             changes.close()
         }

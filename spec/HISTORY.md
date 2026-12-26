@@ -1438,3 +1438,5 @@ v3.30.0 also states that the failed fetch of a token-pager run that a later load
 v3.30.0 also makes a Rust filtered view keep its previous comparer when a comparer panics in `set_order`, as C#, Python and TypeScript do (chapter 06 §9, ADR-0477, #3149, `COMP-059`). Six catalog entries now mark the clauses that a flavor cannot test.
 
 v3.30.0 also gives the typed property stream a threading rule: a subscription delivers one value at a time and no older value after a newer one, and its last value equals the property when no notification is in progress (chapter 05 §2.4 rule 8, ADR-0478, #3025). No conformance ID is added.
+
+v3.30.0 also records that a command can be disposed inside an evaluation frame of registered reactive state, also from its own predicate, as chapter 04 §8.4 says (ADR-0479, #3098). No conformance ID is added.

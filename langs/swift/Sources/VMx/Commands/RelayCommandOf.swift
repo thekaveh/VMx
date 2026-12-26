@@ -19,7 +19,8 @@ import Combine
 // The state and its disposal rules live in `RelayCore`, which `RelayCommand` shares.
 // - Registered reactive state (phase 4, behind the internal switch): the predicate is tracked, and
 //   the dependency set is the union of the reads of every evaluation since the last raise (R10.2).
-//   `execute(_:)` and `dispose()` trap inside an evaluation frame and run untracked (R5.7).
+//   `execute(_:)` and `dispose()` run untracked, and `execute(_:)` traps inside an evaluation
+//   frame (R5.7).
 //
 import Foundation
 
@@ -86,13 +87,7 @@ public final class RelayCommandOf<T> {
 
     /// Idempotent. Subsequent calls are a no-op.
     public func dispose() {
-        ReactiveLibrary.trapping("dispose()", .call) { disposeNow() }
-    }
-
-    /// The disposal, which a library getter calls on a command that it built after its owner's
-    /// disposal: the getter may run inside a computed, and the new command has no listener.
-    func disposeNow() {
-        _ = core.dispose()
+        ReactiveLibrary.run(.call) { _ = core.dispose() }
     }
 
     /// The number of nodes in the dependency set (R10.2), for tests.

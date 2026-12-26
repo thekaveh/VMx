@@ -85,8 +85,8 @@ mod reactions;
 pub(crate) mod tests;
 
 pub(crate) use commands::{
-    execution, forwarded, publish_raise, record_raise, CommandTracking, OwnedCommand,
-    PredicateTracking, CAN_EXECUTE,
+    disposal, execution, forwarded, publish_final_raise, publish_raise, record_raise,
+    CommandTracking, OwnedCommand, PredicateTracking, CAN_EXECUTE,
 };
 pub(crate) use diagnostics::{is_probing, keep_probed, probed};
 pub(crate) use native::{
