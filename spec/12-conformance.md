@@ -7153,15 +7153,17 @@ required to provide coverage. Verbatim from the proposal §6.
 preset's `accentColor`
 **And** `currentTheme.value.name == "dark"`
 
-### THEME-002 — `setThemeCommand.execute("unknown-preset")` raises `BuilderValidationError` (or flavor-idiomatic exception) without publishing a message
+### THEME-002 — `setThemeCommand.execute("unknown-preset")` raises a flavor-idiomatic argument error without publishing a message
 
 **Given** a `ThemeVM` configured with only the three named presets and a hub
 subscriber filtered on `ThemeChangedMessage`
 **When** `setThemeCommand.execute("unknown-preset")` is called
-**Then** a `BuilderValidationError` / `BuilderValidationException` /
-`ValueError` (flavor-idiomatic) is raised
+**Then** a flavor-idiomatic argument error is raised
 **And** the subscriber observes zero `ThemeChangedMessage` emissions
 **And** `currentTheme.value` is unchanged from its pre-call value
+
+In Swift, `setThemeCommand` discards the rejection (ADR-0201 §2.5). The Swift
+test calls `applyPreset(_:)`, which throws `ThemeError.unknownPreset`.
 
 ### THEME-003 — `toggleHighContrast` toggles `currentTheme.value.highContrast` without changing accent or scale
 
@@ -7187,15 +7189,15 @@ hub subscriber filtered on `ThemeChangedMessage`
 **When** `setFontScale.execute(1.25)` is called
 **Then** `currentTheme.value.fontScaleFactor == 1.25` (in-range, unclamped)
 
-### THEME-005 — `followSystemCommand.execute()` sets `followSystem=true` and re-reads the host's current theme; calling `setThemeCommand.execute("dark")` afterward sets `followSystem=false` automatically
+### THEME-005 — `followSystemCommand.execute()` sets `followsSystem=true` and re-reads the host's current theme; calling `setThemeCommand.execute("dark")` afterward sets `followsSystem=false` automatically
 
-**Given** a `ThemeVM` whose `currentTheme.value.followSystem == false`
+**Given** a `ThemeVM` whose `currentTheme.value.followsSystem == false`
 **When** `followSystemCommand.execute()` is called
-**Then** `currentTheme.value.followSystem == true`
+**Then** `currentTheme.value.followsSystem == true`
 **And** `currentTheme.value.name` equals the host-derived system theme name
 (e.g., `"dark"` when the host reports a dark color scheme)
 **When** `setThemeCommand.execute("dark")` is called afterward
-**Then** `currentTheme.value.followSystem == false`
+**Then** `currentTheme.value.followsSystem == false`
 **And** `currentTheme.value.name == "dark"`
 
 ## 30. Cross-cutting disposal (`DISP-NNN`) — spec v3.4
