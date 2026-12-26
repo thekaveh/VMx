@@ -2478,6 +2478,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     /// </summary>
     protected void NotifyPropertyChanged(string propertyName)
     {
+        ReactiveDiagnostics.NoteSend(this, propertyName);
         if (ReactiveGraph.TracksSends) NotifyTracked(this, propertyName, commit: true);
         else DeliverNotification(propertyName);
     }
@@ -2635,6 +2636,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     /// <summary>Runs <see cref="NotifyPropertyChanged"/> for <paramref name="decorator"/>, a forwarding decorator of this VM (#1352).</summary>
     internal void NotifyPropertyChangedForAlias(IComponentVM decorator, string propertyName)
     {
+        ReactiveDiagnostics.NoteSend(decorator, propertyName);
         if (ReactiveGraph.TracksSends) NotifyTracked(decorator, propertyName, commit: true);
         else DeliverNotification(propertyName);
     }
@@ -2653,6 +2655,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
             if (_status == ConstructionStatus.Disposed) return;
         }
 
+        ReactiveDiagnostics.NoteSend(source, propertyName);
         if (!ReactiveGraph.TracksSends)
         {
             RaiseLocalPropertyChanged(propertyName);

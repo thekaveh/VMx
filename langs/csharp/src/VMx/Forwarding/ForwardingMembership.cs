@@ -210,6 +210,8 @@ internal sealed class DecoratorReactiveHost(IComponentVM decorator, ComponentVMB
 
     public void Announce(string name) => identity.AnnounceForAlias(decorator, name);
 
+    public bool Publishes(string name) => Registry?.Find(name) is not null || Identity.Publishes(name);
+
     /// <summary>The announcement node that follows <paramref name="name"/> of the decorator, or null (R15.3).</summary>
     internal VersionNode? AnnouncementOf(string name) => AnnouncementNodes.Find(identity, decorator, name);
 

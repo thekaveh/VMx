@@ -34,6 +34,7 @@ internal static class ReactiveRegistration
         };
         if (host.EnsureRegistry().Add(host, name, node, invalidation: null))
         {
+            ReactiveDiagnostics.NoteLateState(host, name);
             var invalidations = host.Registry!.Invalidations();
             try
             {
@@ -128,6 +129,7 @@ internal static class ReactiveRegistration
                 ?? throw UsageError(host, names[i], "is not a registered computed");
         }
         ReactiveGraph.Bump(nodes);
+        ReactiveDiagnostics.NoteWrite(host);
     }
 
     /// <summary>The usage error for <paramref name="name"/> (R3.3, §4.7): <c>Class(name): 'x' &lt;reason&gt;</c>.</summary>
@@ -138,11 +140,14 @@ internal static class ReactiveRegistration
     internal static string LabelOf(object target, string name) => $"{ClassNameOf(target)}({name})";
 
     /// <summary>The class name of <paramref name="target"/>, without a generic arity.</summary>
-    internal static string ClassNameOf(object target)
+    internal static string ClassNameOf(object target) => ClassNameOf(target.GetType());
+
+    /// <summary>The name of <paramref name="type"/>, without a generic arity.</summary>
+    internal static string ClassNameOf(Type type)
     {
-        var type = target.GetType().Name;
-        var arity = type.IndexOf('`');
-        return arity < 0 ? type : type.Substring(0, arity);
+        var name = type.Name;
+        var arity = name.IndexOf('`');
+        return arity < 0 ? name : name.Substring(0, arity);
     }
 
     /// <summary>

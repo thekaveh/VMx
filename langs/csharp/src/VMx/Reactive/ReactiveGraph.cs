@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.ExceptionServices;
+using System.Reactive.Concurrency;
 using VMx.Components;
 using VMx.Internal;
 
@@ -123,6 +124,59 @@ internal static partial class ReactiveGraph
     internal static bool DevelopmentDiagnosticsFor(INodeOwner? owner)
         => DevelopmentDiagnostics ?? owner?.DevelopmentDiagnostics ?? DebugDefault;
 
+    /// <summary>
+    /// Receives each development report (R19.12). A handler that throws is ignored,
+    /// and the others still receive the report. Without a handler the report goes to
+    /// <see cref="System.Diagnostics.Debug"/>. A test that subscribes unsubscribes.
+    /// </summary>
+    internal static event Action<string>? Report;
+
+    /// <summary>Allows each report again: it is made once per kind, class and name (R19.12).</summary>
+    internal static void ResetReports() => ReactiveDiagnostics.ResetReports();
+
+    /// <summary>The scheduler of the later tasks of the diagnostics (R19.12). A test that sets it resets it to <c>DefaultScheduler.Instance</c>.</summary>
+    internal static IScheduler DiagnosticsScheduler
+    {
+        get => ReactiveDiagnostics.Scheduler;
+        set => ReactiveDiagnostics.Scheduler = value;
+    }
+
+    /// <summary>
+    /// The nodes that the last evaluation of the registered computed
+    /// <paramref name="name"/> of <paramref name="vm"/> read, in read order, without
+    /// its invalidation node (R19.4). Empty for any other name and before the
+    /// activation. It evaluates nothing, and it works with the diagnostics off.
+    /// </summary>
+    internal static IReadOnlyList<ExplainEntry> Explain(IComponentVM vm, string name)
+    {
+        ThrowHelper.ThrowIfNull(vm, nameof(vm));
+        return ReactiveActivation.HostOf(vm)?.Registry?.Find(name)?.Node is DerivedNode node
+            ? node.Sources.Where(static source => source.Kind != ReactiveNodeKind.Invalidation)
+                .Select(static source => new ExplainEntry(source.Owner?.Target ?? source, source.Name)).ToArray()
+            : [];
+    }
+
+    /// <summary>Delivers a development report to each handler, untracked.</summary>
+    internal static void DeliverReport(string message)
+    {
+        if (Report is not { } handlers)
+        {
+            System.Diagnostics.Debug.WriteLine(message);
+            return;
+        }
+        foreach (var handler in handlers.GetInvocationList().Cast<Action<string>>())
+        {
+            try
+            {
+                Untracked(message, handler);
+            }
+            catch (Exception)
+            {
+                // A failing sink is ignored.
+            }
+        }
+    }
+
     /// <summary>One process-wide creation-order counter for nodes, commands and reactions (R3.5).</summary>
     internal static long NextIndex() => Interlocked.Increment(ref s_indexCounter);
 
@@ -160,6 +214,29 @@ internal static partial class ReactiveGraph
     /// <summary>Runs <paramref name="body"/> in the frame of <paramref name="consumer"/> (R5.2).</summary>
     internal static TResult RunFrame<TResult>(IReactiveConsumer consumer, bool evaluation, Func<TResult> body)
         => RunFrame(consumer, evaluation, body, static run => run());
+
+    /// <summary>
+    /// Runs <paramref name="read"/> in a probe frame (R19.1, R19.2): an evaluation
+    /// frame that keeps no read. Returns the nodes that it read, also when it failed.
+    /// </summary>
+    internal static ReactiveNode[] Probe<TResult>(Func<TResult> read, out (bool Succeeded, TResult Value) outcome)
+    {
+        var frame = new ProbeFrame();
+        try
+        {
+            outcome = (true, RunFrame(frame, evaluation: true, read));
+        }
+        catch (Exception)
+        {
+            outcome = (false, default!);
+        }
+        var reads = frame.Sources.ToArray();
+        frame.Release();
+        return reads;
+    }
+
+    /// <summary>True for a read from outside the graph: no frame, no evaluation and no settle surrounds it (R19.1).</summary>
+    internal static bool IsConsumerRead => t_tracker is null && t_evaluationDepth == 0 && !t_inSettle;
 
     /// <summary>Runs <paramref name="read"/> without recording its reads in the running frame (R5.5). An evaluation frame stays one.</summary>
     internal static TResult Untracked<TResult>(Func<TResult> read) => Untracked(read, static run => run());
@@ -313,7 +390,7 @@ internal static partial class ReactiveGraph
     /// <see cref="ReactiveWriteException"/> there; and a throw counts as "not
     /// equal" and goes to the stream-fed route, once per call (R16.11).
     /// </summary>
-    internal static bool CompareValues<T>(IEqualityComparer<T> comparer, bool direct, T a, T b)
+    internal static bool CompareValues<T>(IEqualityComparer<T> comparer, bool direct, T a, T b, bool report = true)
     {
         if (direct) return comparer.Equals(a, b);
         var previous = t_tracker;
@@ -325,7 +402,7 @@ internal static partial class ReactiveGraph
         }
         catch (Exception error)
         {
-            DiscardStreamFed(error);
+            if (report) DiscardStreamFed(error);
             return false;
         }
         finally
@@ -1208,6 +1285,12 @@ internal static partial class ReactiveGraph
         internal List<ReactiveNode> Recorded { get; } = [];
         internal List<long> Versions { get; } = [];
         internal HashSet<ReactiveNode> Seen { get; } = new(ReferenceComparer.Instance);
+    }
+
+    /// <summary>The frame of <see cref="Probe"/>. It is released before anything can settle.</summary>
+    private sealed class ProbeFrame() : ReactiveFrame(ReactiveFrameKind.Reaction)
+    {
+        internal override QueueEntry? Affected() => null;
     }
 
     /// <summary>The nodes that one write, or one change scope, touches.</summary>

@@ -15,8 +15,7 @@ namespace VMx.Reactive;
 /// hierarchical subtree is bounded by the call stack (ADR-0247 D3). Step 1,
 /// the shadowing check, is TypeScript only (R3.12). Activation runs no user
 /// code other than the baselines, and a baseline failure is an error node, so
-/// no usage error of a member or a child is collected (R4.1 step 2). Step 5, the
-/// development probe, is #2158.
+/// no usage error of a member or a child is collected (R4.1 step 2).
 /// </remarks>
 internal static class ReactiveActivation
 {
@@ -61,6 +60,9 @@ internal static class ReactiveActivation
         if (DecoratorHost(child) is { } decorator) cascade.Add(decorator);
     }
 
+    /// <summary>The host of <paramref name="vm"/>: itself, or that of a forwarding decorator that registered (R3.8); otherwise null.</summary>
+    internal static IReactiveHost? HostOf(IComponentVM vm) => vm as IReactiveHost ?? DecoratorHost(vm);
+
     /// <summary>The host of a forwarding decorator that registered, or null (R3.8).</summary>
     private static IReactiveHost? DecoratorHost(IComponentVM vm) => (vm as IComponentVMInternals)?.DecoratorHost;
 
@@ -100,7 +102,10 @@ internal static class ReactiveActivation
             // report and no announcement (R16.3).
             foreach (var node in top.Computeds) ReactiveGraph.Baseline(node);
             // Step 4. A failing select is reported and does not stop the activation (R16.5).
-            top.Host?.StartAliveReactions();
+            if (top.Host is not { } activated) continue;
+            activated.StartAliveReactions();
+            // Step 5: the development probe runs on a later task.
+            ReactiveDiagnostics.NoteActivation(activated);
         }
     }
 

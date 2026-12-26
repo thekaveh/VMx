@@ -100,7 +100,7 @@ internal sealed class KeyedDriver<TKey, T> : Reaction
         if (_effective && !wasEffective) Enable();
         else if (!_effective && wasEffective) Disable();
         // Rule 2: the latest start wins. Rule 4: a key change while disabled is not remembered.
-        else if (_effective && _startedBefore && KeyDiffers()) StartLoad();
+        else if (_effective && _startedBefore && KeyDiffers()) StartLoad(byKey: true);
     }
 
     /// <summary>
@@ -139,10 +139,14 @@ internal sealed class KeyedDriver<TKey, T> : Reaction
     /// <summary>Rule 1, also at the driver's start.</summary>
     private void Enable()
     {
-        var loads = _startedBefore
-            ? _outdated || KeyDiffers() || (_options!.RetryOnEnable && StatusOf(_resource) == AsyncResourceStatus.Error)
-            : _options!.AutoLoad;
-        if (loads) StartLoad();
+        if (!_startedBefore)
+        {
+            if (_options!.AutoLoad) StartLoad(byKey: false);
+            return;
+        }
+        var retries = _options!.RetryOnEnable && StatusOf(_resource) == AsyncResourceStatus.Error;
+        var keyDiffers = KeyDiffers();
+        if (_outdated || retries || keyDiffers) StartLoad(byKey: !_outdated && !retries);
     }
 
     /// <summary>
@@ -159,9 +163,11 @@ internal sealed class KeyedDriver<TKey, T> : Reaction
         _resource.Cancel();
     }
 
-    /// <summary>Rule 5.</summary>
-    private void StartLoad()
+    /// <summary>Rule 5. A load that only a key difference starts is checked (R19.8).</summary>
+    private void StartLoad(bool byKey)
     {
+        if (byKey && _hasStartedKey)
+            ReactiveDiagnostics.NoteKeyDifference(Owner, _startedKey, _currentKey, defaultComparer: _options!.Comparer is null);
         _outdated = false;
         _resource.StartForDriver();
     }
