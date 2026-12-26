@@ -299,8 +299,10 @@ The option follows these rules in every flavor.
 1. The option is a function of two models returning a Boolean, called as
    `equals(current, candidate)`.
 1. The setter calls it after the disposal guard (§3 rule 1) and before any
-   assignment, once per admitted assignment. The call precedes the commit of
-   `Model` and `ModeledHint` (§3 rule 3, ADR-0282), so `CVM-013` still holds.
+   assignment, once per admitted assignment (in Rust, the model type's `eq` can
+   run again when a concurrent writer replaced the model first). The call
+   precedes the commit of `Model` and `ModeledHint` (§3 rule 3, ADR-0282), so
+   `CVM-013` still holds.
 1. When it returns true, the assignment is silent: the model, `ModeledHint`,
    notifications and `OnModelChanged` stay as they are.
 1. When it returns false, §3 rule 3 applies unchanged.

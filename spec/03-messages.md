@@ -254,6 +254,11 @@ Only these deliveries are *call-fed*:
 - a token-paging load, refresh, `Restore` or `Reset`, with all of its notification
   steps (chapter 21 §6.2).
 
+One exception: when the operation that ends a container's membership transaction
+fails, a failure of a batch `Reset` deferred behind that transaction is
+stream-fed. The operation's own failure is the one raised (chapter 06 §4.1,
+chapter 07 §5, ADR-0408).
+
 `ExpandableState` and `ChoiceState` disposal follow their own rules (chapter 05
 §8.1, chapter 14 §5.5).
 

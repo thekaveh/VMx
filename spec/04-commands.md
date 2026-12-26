@@ -60,9 +60,10 @@ subscription, also for a trigger built with operators. A trigger emission is
 stream-fed: its failure never reaches the trigger's publisher. A
 `RaiseCanExecuteChanged` call is call-fed: C# and Python rethrow the first
 failure after every handler has run. `CompositeCommand` and the command
-decorators forward the event under the same rule. Rust triggers are hubs, so
-the operator form does not apply to Rust. A failing observer of the start notification
-does not stop the run (chapter 03 §3.6, `CMD-023`).
+decorators forward the event under the same rule. Rust triggers are hubs or
+subscribe-only change streams (`impl Into<MessageStream>`, ADR-0399), so the
+operator form does not apply to Rust. A failing observer of the start
+notification does not stop the run (chapter 03 §3.6, `CMD-023`).
 
 ### 4.1 Recipe: trigger from a hub property change
 
@@ -85,10 +86,10 @@ whenPropertyChanged(hub, this, "isValid")
 hub.whenPropertyChanged(self, "isValid").map { _ in () }.eraseToAnyPublisher()
 ```
 
-Rust has no `whenPropertyChanged`, and a Rust trigger is a `MessageHub` (§4).
-Subscribe to the hub and forward each matching message to a trigger hub.
-`vm_id` is the sender id of the view-model. Keep the returned `Subscription`:
-dropping it ends the forwarding.
+Rust has no `whenPropertyChanged`, and a Rust trigger is a `MessageHub` or a
+`MessageStream` (§4, ADR-0399). Subscribe to the hub and forward each matching
+message to a trigger hub. `vm_id` is the sender id of the view-model. Keep the
+returned `Subscription`: dropping it ends the forwarding.
 
 ```rust
 let trigger = MessageHub::new();

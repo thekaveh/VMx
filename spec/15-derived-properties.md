@@ -65,7 +65,8 @@ property has no value (ADR-0272, `DPROP-014`):
 
 A Rust property always has a value. `DerivedProperty::new` and
 `with_write_back` take it as an argument, and the `from_*` constructors compute
-it from the current values of their `ValueStream` sources.
+it from the current values of their sources (each a `ValueStream` or a
+`ReadOnlyValueStream`, ADR-0399).
 
 An empty source list is an error. C# raises `ArgumentException`, Python
 `ValueError` and TypeScript `Error`. Swift `fromSources` traps, and
@@ -81,7 +82,8 @@ source from the message hub with the value helper of chapter 03 §7.1:
 source = PropertyValueChangedMessagesFor(hub, sourceVm, "ModelField")
 ```
 
-A Rust source is a `ValueStream`; chapter 03 §7.1 names the Rust alternatives.
+A Rust source is a `ValueStream` or a `ReadOnlyValueStream` (ADR-0399);
+chapter 03 §7.1 names the Rust alternatives.
 
 The spec does not prescribe how sources are created; it only requires that
 the transform receive each source's most recent value at the moment any
@@ -215,7 +217,8 @@ before the factory with the reactive library's distinct-until-changed and a comp
 `DistinctUntilChanged(comparer)`, Python `ops.distinct_until_changed(comparer=...)`,
 TypeScript `distinctUntilChanged(comparator)`, Swift `removeDuplicates(by:)`), and pass
 that stream to a one-source factory with an identity transform. The property never sees a
-value that the comparer drops.
+value that the comparer drops. In Rust, give the value type its own `PartialEq`. The
+comparer must be a stable equivalence relation.
 
 | Case                        | C#          | Python         | TypeScript          | Swift            | Rust             |
 | --------------------------- | ----------- | -------------- | ------------------- | ---------------- | ---------------- |
