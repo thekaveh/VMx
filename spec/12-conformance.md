@@ -3292,7 +3292,7 @@ clears children, one effective mutation at a time
 on `H` whose sender is `p`
 **And** each message's sender name equals `p`'s `Name` (ADR-0194)
 **And** each message carries the local event's action, positions, and (in typed
-flavors) items, with replacement keeping the flavor's local decomposition
+flavors) items; a replacement is a `Remove`, then an `Add` (chapter 06 §4)
 **And** the local event is delivered before its hub message, and both observe
 the committed membership
 **And** `Clear()` on an empty composite raises no local event and publishes nothing
@@ -3740,6 +3740,19 @@ raises the failure of the insert
 **Then** the call raises the disposed error, and no callback runs
 
 > Spec: `06-composite-vm.md` §4.5, ADR-0451.
+
+### COMP-070 — An index replacement is a Remove, then an Add, at the same index
+
+**Given** a composite `p` with children `[a, b]` and a group `g` with
+children `[x, y]` on hub `H`, with recorders on each local stream and on `H`
+**When** `a` at index 0 of `p` is replaced by `c`, and `x` at index 0 of `g`
+is replaced by `z`
+**Then** each container raises `Remove` of the old child at old index 0, then
+`Add` of the new child at new index 0, in every flavor
+**And** each local event is followed by its hub message sent by the
+container, with the same action, positions, and (in typed flavors) items
+
+> Spec: `06-composite-vm.md` §4, ADR-0496.
 
 ### SRCH-001 — source signal refreshes an unchanged search term
 

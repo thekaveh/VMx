@@ -349,6 +349,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 - `FileFilter::extensions` holds wildcard patterns such as `*.rs`, as in the
   other flavors. An empty list means no restriction (ADR-0444).
 
+- `CompositeVm::replace` and `GroupVm::replace` publish `Remove`, then `Add`, at the replaced index instead of one `Replace` (spec/06 §4, ADR-0496, #1770, `COMP-070`).
+
 ### Deprecated
 
 - `FilteredCursorPolicy::PreserveIfVisible` is deprecated: it behaves exactly like `Clear`, so use `Clear`. `COMP-033` now covers all three policies (ADR-0443, #1764).

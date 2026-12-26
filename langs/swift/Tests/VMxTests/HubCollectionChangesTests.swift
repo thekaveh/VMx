@@ -2,7 +2,7 @@
 // HubCollectionChangesTests.swift — containers publish their collection changes
 // on the message hub (spec/01 §1.4, spec/06 §4, spec/07, ADR-0142).
 //
-// Claimed IDs: COMP-042, COMP-043, COMP-044, COMP-045, GRP-012, GRP-013.
+// Claimed IDs: COMP-042, COMP-043, COMP-044, COMP-045, COMP-070, GRP-012, GRP-013.
 //
 // NOTE: `swift test` cannot run on a CommandLineTools-only host (no XCTest
 // module); this target is CI-verified only (`swift.yml` on macos-15).
@@ -203,6 +203,36 @@ final class HubCollectionChangesTests: XCTestCase {
 
         XCTAssertEqual(log.entries, [])
         XCTAssertTrue(recorder.messages.isEmpty)
+    }
+
+    /// COMP-070 — an index replacement in a composite and in a group raises
+    /// Remove of the old child, then Add of the new child, at the same index.
+    func testComp070IndexReplacementIsRemoveThenAddAtTheSameIndex() {
+        let hub = MessageHub()
+        let parent = composite(hub, "people")
+        let peers = group(hub, "team")
+        let (a, b, c) = (child(hub, "a"), child(hub, "b"), child(hub, "c"))
+        let (x, y, z) = (child(hub, "x"), child(hub, "y"), child(hub, "z"))
+        parent.add(a)
+        parent.add(b)
+        peers.add(x)
+        peers.add(y)
+        let parentLog = interleave(parent.collectionChanged, from: parent, on: hub)
+        let peersLog = interleave(peers.collectionChanged, from: peers, on: hub)
+        let recorder = record(hub)
+
+        parent.replace(at: 0, with: c)
+        peers.replace(at: 0, with: z)
+
+        assertHubFollowsEachLocalEvent(parentLog.entries, localEvents: 2)
+        assertHubFollowsEachLocalEvent(peersLog.entries, localEvents: 2)
+        let messages = recorder.messages
+        XCTAssertEqual(messages.map(\.action), [.remove, .add, .remove, .add])
+        XCTAssertEqual(messages.map(\.oldIndex), [0, -1, 0, -1])
+        XCTAssertEqual(messages.map(\.newIndex), [-1, 0, -1, 0])
+        guard messages.count == 4 else { return }
+        XCTAssertTrue(messages[0].oldItems.first === a)
+        XCTAssertTrue(messages[1].newItems.first === c)
     }
 
     // ── COMP-043 ─────────────────────────────────────────────────────────

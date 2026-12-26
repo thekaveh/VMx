@@ -58,15 +58,6 @@ fn remove(sender: usize, index: usize) -> Change {
     (sender, CollectionChangeAction::Remove, Some(index), None)
 }
 
-fn replace(sender: usize, index: usize) -> Change {
-    (
-        sender,
-        CollectionChangeAction::Replace,
-        Some(index),
-        Some(index),
-    )
-}
-
 fn moved(sender: usize, from: usize, to: usize) -> Change {
     (sender, CollectionChangeAction::Move, Some(from), Some(to))
 }
@@ -271,7 +262,7 @@ fn comp_042_each_local_composite_event_precedes_its_hub_message() {
     paired.step(|| parent.move_item(1, 1).unwrap(), &[]); // [a, b]
     paired.step(
         || assert_eq!(parent.replace(0, c.clone()).unwrap(), a),
-        &[replace(id, 0)],
+        &[remove(id, 0), add(id, 0)],
     ); // [c, b]
     paired.step(
         || assert_eq!(parent.remove_at(1).unwrap(), b),
@@ -284,7 +275,7 @@ fn comp_042_each_local_composite_event_precedes_its_hub_message() {
 
     parent.dispose().unwrap();
     paired.step(|| drop(parent.add(a.clone())), &[]);
-    assert_eq!(paired.log.lock().unwrap().len(), 16);
+    assert_eq!(paired.log.lock().unwrap().len(), 18);
 }
 
 /// COMP-042 — a modeled composite forwards the local stream of its composite
@@ -338,7 +329,7 @@ fn comp_042_each_composite_mutation_publishes_one_hub_message() {
     step(
         &delivered,
         || assert_eq!(parent.replace(0, c.clone()).unwrap(), a),
-        &[replace(id, 0)],
+        &[remove(id, 0), add(id, 0)],
     ); // [c, b]
     step(
         &delivered,
@@ -349,10 +340,10 @@ fn comp_042_each_composite_mutation_publishes_one_hub_message() {
     step(&delivered, || parent.add(d.clone()).unwrap(), &[add(id, 0)]); // [d]
     step(&delivered, || parent.clear().unwrap(), &[reset(id)]); // []
 
-    assert_eq!(delivered.changes().len(), 8);
+    assert_eq!(delivered.changes().len(), 9);
     assert_eq!(
         *names.lock().unwrap(),
-        vec!["people"; 8],
+        vec!["people"; 9],
         "each message carries the container's name (ADR-0194)"
     );
     assert!(parent.is_empty());
@@ -654,7 +645,7 @@ fn grp_012_each_group_mutation_publishes_one_hub_message() {
     step(
         &delivered,
         || assert_eq!(peers.replace(0, c.clone()).unwrap(), a),
-        &[replace(id, 0)],
+        &[remove(id, 0), add(id, 0)],
     ); // [c, b]
     step(
         &delivered,
@@ -665,10 +656,10 @@ fn grp_012_each_group_mutation_publishes_one_hub_message() {
     step(&delivered, || peers.add(d.clone()).unwrap(), &[add(id, 0)]); // [d]
     step(&delivered, || peers.clear().unwrap(), &[reset(id)]); // []
 
-    assert_eq!(delivered.changes().len(), 8);
+    assert_eq!(delivered.changes().len(), 9);
     assert_eq!(
         *names.lock().unwrap(),
-        vec!["team"; 8],
+        vec!["team"; 9],
         "each message carries the container's name (ADR-0194)"
     );
     assert!(peers.is_empty());
@@ -690,7 +681,7 @@ fn grp_012_each_local_group_event_precedes_its_hub_message() {
     paired.step(|| peers.move_item(1, 1).unwrap(), &[]); // [a, b]
     paired.step(
         || assert_eq!(peers.replace(0, c.clone()).unwrap(), a),
-        &[replace(id, 0)],
+        &[remove(id, 0), add(id, 0)],
     ); // [c, b]
     paired.step(
         || assert_eq!(peers.remove_at(0).unwrap(), c),
@@ -702,7 +693,7 @@ fn grp_012_each_local_group_event_precedes_its_hub_message() {
 
     peers.dispose().unwrap();
     paired.step(|| drop(peers.add(a.clone())), &[]);
-    assert_eq!(paired.log.lock().unwrap().len(), 16);
+    assert_eq!(paired.log.lock().unwrap().len(), 18);
 }
 
 /// GRP-012 — the group's hub message observes the committed membership
@@ -830,4 +821,29 @@ fn grp_013_local_reset_precedes_hub_reset() {
         .map(|(source, _)| *source)
         .collect();
     assert_eq!(resets, vec!["local", "hub"]);
+}
+
+/// COMP-070 — an index replacement in a composite and a group publishes Remove, then Add, at the same index
+#[test]
+fn comp_070_index_replacement_is_remove_then_add_at_the_same_index() {
+    let hub = MessageHub::new();
+    let parent = composite(&hub, "people");
+    let peers = group(&hub, "team");
+    let [a, b, c, x, y, z] = ["a", "b", "c", "x", "y", "z"].map(|name| child(&hub, name));
+    parent.add(a.clone()).unwrap();
+    parent.add(b).unwrap();
+    peers.add(x.clone()).unwrap();
+    peers.add(y).unwrap();
+    let (parent_id, peers_id) = (parent.id(), peers.id());
+    let parent_log = Paired::on(&parent.collection_changed(), &hub, parent_id);
+    let peers_log = Paired::on(&peers.collection_changed(), &hub, peers_id);
+
+    parent_log.step(
+        || assert_eq!(parent.replace(0, c.clone()).unwrap(), a),
+        &[remove(parent_id, 0), add(parent_id, 0)],
+    );
+    peers_log.step(
+        || assert_eq!(peers.replace(0, z.clone()).unwrap(), x),
+        &[remove(peers_id, 0), add(peers_id, 0)],
+    );
 }

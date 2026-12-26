@@ -422,7 +422,8 @@ fn replace_moves_the_new_child_in_and_frees_the_old_one() {
         vec![
             CollectionChangeAction::Add,
             CollectionChangeAction::Add,
-            CollectionChangeAction::Replace
+            CollectionChangeAction::Remove,
+            CollectionChangeAction::Add
         ]
     );
     assert_eq!(
