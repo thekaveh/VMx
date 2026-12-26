@@ -5529,8 +5529,9 @@ the updated sequence
 
 **Given** a node with a message hub subscriber recording `PropertyChangedMessage`
 **When** the node's `Parent` reference changes (e.g., it is reparented)
-**Then** a `PropertyChangedMessage` with `PropertyName == "Parent"` is published
-on the hub
+**Then** a `PropertyChangedMessage` is published on the hub whose `PropertyName`
+is `"HierarchicalParent"` in C# and `"parent"` in Python, TypeScript, Swift and
+Rust
 
 ### HIER-011 — `TreeStructureChangedMessage` on structural mutations
 
