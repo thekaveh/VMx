@@ -1123,6 +1123,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `attachMany` rejects a repeated incoming instance once when a key selector fails while the existing tree is indexed. Before, each copy of the instance got a `SelectorFailed` rejection; the classify phase already rejected it once (`HIER-029`, ADR-0281 rule 2, #2983).
 
+- `NotificationVM.opacity` stays within [0.0, 1.0], and `remainingMs` stays
+  within \[0, `lifespanMs`\] (ADR-0262, spec/16 §6, #1860). Before, a scheduler
+  clock that read before the start instant gave an `opacity` above 1.0.
+
 ### Documentation
 
 - The Vue recipe's `useVm` notifies watchers once per hub message. Before, a
