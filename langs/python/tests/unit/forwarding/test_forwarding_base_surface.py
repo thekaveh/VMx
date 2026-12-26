@@ -121,6 +121,8 @@ ALLOWLIST: dict[str, str] = {
     "_effect": _REACTIVE,
     "_reaction": _REACTIVE,
     "_while_constructed": _REACTIVE,
+    "_keyed_resource": _REACTIVE,
+    "_follow_key": _REACTIVE,
     "_reaction_scope_open": _REACTIVE,
     "_reactions_paused": _REACTIVE,
     "_reaction_teardown_active": _REACTIVE,
