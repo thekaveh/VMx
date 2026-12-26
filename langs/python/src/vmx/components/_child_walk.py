@@ -64,6 +64,7 @@ def transition_container_children(
     *,
     construct: bool,
     after: Callable[[], None] | None = None,
+    then: Iterable[ComponentVMProto] | None = None,
     joined: Iterable[object] = (),
     join: Callable[[object], Future[None] | None] | None = None,
     seal: Callable[[], ComponentVMProto | None] | None = None,
@@ -79,6 +80,9 @@ def transition_container_children(
     restarted once started. ``children`` is pulled lazily, one child at a
     time, and a ``joined`` list is read live, so a container can extend
     its walk while it runs.
+
+    ``then`` is a second list, walked after ``after``: the registered members
+    of a container with a commit step (R13.1 step 4).
 
     After the children and ``after`` (which runs once), a container's
     commit step ``seal`` returns a child added after the walk's last scan,
@@ -134,7 +138,7 @@ def transition_container_children(
         return True
 
     def advance() -> None:
-        nonlocal walked_all
+        nonlocal walked_all, iterator, after, then
         while not result.done():
             if stopped():
                 return
@@ -153,6 +157,10 @@ def transition_container_children(
                     except BaseException as error:
                         fail(error)
                         return
+                    if then is not None:
+                        iterator, after, then = iter(then), None, None
+                        walked_all = False
+                        continue
             if walked_all:
                 # ``after`` may have cancelled the walk; then it does not
                 # commit (#745).

@@ -448,6 +448,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - `_own_member` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, with `ValueError`, and an owner above the registering view-model with `RuntimeError`; a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 
+- A container and a hierarchy refuse a view-model that another view-model registered with `_own_member`. `add()`, `insert()`, item assignment and a children population of `CompositeVM` and `GroupVM`, and `add_child()`, `reparent_child()` and the children factory of `HierarchicalVM`, raise `ValueError`; `attach_many()` rejects the item with `ATTACHMENT_FAILED`. A refused call changes neither the container nor the view-model: it is not attached or disposed, and it keeps its owner. Before, it got a parent and an owner at once. The owner-cycle check of `_own_member` now also goes up through the parents of a hierarchy, so a node that registers one of its ancestors gets `RuntimeError` (ADR-0236 §2.1, #2144).
+
 - `DerivedProperty` keeps its last value and stays subscribed when its transform or source fails; the failure is reported on the stream-fed route (spec 15 §4.2, ADR-0358, #374).
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).

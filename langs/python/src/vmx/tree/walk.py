@@ -1,6 +1,7 @@
 """Depth-first walk / find over a VMx hierarchy, and the child rule they share.
 
 See spec/13-tree-utilities.md (UTIL-001..007).
+The walks visit the registered members of a view-model too (ADR-0236 §2.4).
 """
 
 from __future__ import annotations
@@ -81,14 +82,27 @@ def children_of(node: ComponentVMProto) -> Iterator[ComponentVMProto]:
     They are the children of a ``CompositeVM``, ``GroupVM`` or
     ``HierarchicalVM``, the non-``None`` slots of an ``AggregateVMN`` in slot
     order, or the view-models that another node's ``__iter__``, its
-    tree-children hook, yields. A leaf yields nothing. ``walk``,
-    ``walk_expanded`` and ``find`` read children only through this function
-    (spec/13 §2.1).
+    tree-children hook, yields. The registered members of ``node`` follow, in
+    registration order; one that the children yielded already is skipped. A
+    leaf without members yields nothing. ``walk``, ``walk_expanded`` and
+    ``find`` read children only through this function (spec/13 §2.1).
 
     The generator covers one level and reads ``node`` when it is first
     advanced. An error from that read propagates (spec/13 §6.1). Copy the
     result before a change to the children of ``node``.
     """
+    yielded: list[_ComponentVMBase] = []
+    for child in _tree_children(node):
+        yielded.append(child)
+        yield child
+    if isinstance(node, _ComponentVMBase) and (members := node._registered_members()):
+        seen = {id(child._ownership_identity) for child in yielded}
+        for member in members:
+            if id(member._ownership_identity) not in seen:
+                yield member
+
+
+def _tree_children(node: ComponentVMProto) -> Iterator[_ComponentVMBase]:
     if hasattr(node, "__iter__"):
         # Any error from iter(node), including a TypeError, propagates. For a
         # HierarchicalVM, iter() reads ``children`` and runs the factory, so a

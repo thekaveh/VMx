@@ -85,6 +85,20 @@ ALLOWLIST: dict[str, str] = {
     "_run_transition": _MACHINERY,
     "_run_transition_inline": _MACHINERY,
     "_schedule_background_transition": _MACHINERY,
+    "_run_reconstruct_destruct": _MACHINERY,
+    "_construct_hook": _MACHINERY,
+    "_construct_members": _MACHINERY,
+    "_has_members_to_construct": _MACHINERY,
+    "_destruct_hook": _MACHINERY,
+    "_take_next_stage": _MACHINERY,
+    "_run_next_stage": _MACHINERY,
+    "_log_late_hook_failure": _MACHINERY,
+    "_member_walk_done": _MACHINERY,
+    "_on_destruct_pending": _MACHINERY,
+    # A member belongs to the identity, which carries the flag (#2144).
+    "_lifecycle_member": _REACTIVE,
+    "_member": _REACTIVE,
+    "_registered_members": _REACTIVE,
     # Registered reactive state (#2124). The three fields are class defaults
     # that the decorator's own record and flag replace on first use.
     "_reactive_state": _REACTIVE,
