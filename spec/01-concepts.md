@@ -61,15 +61,11 @@ exact surface differs by VM family.
 
 ### 1.2 `Current` selection contract
 
-Each `CompositeVM<VM>` has an optional `Current` child. The contract:
-
-- At most one child is `Current` at any time.
-- Setting `Current = c` requires `c ∈ children` (otherwise the operation MUST raise).
-- Setting `Current = None` is legal at any time.
-- The `Current` setter MAY dispatch asynchronously if the builder enabled
-  `AsyncSelection(true)`.
-- Child VMs observe their selection state via their `IsCurrent` property (raised
-  through `PropertyChangedMessage`).
+Each `CompositeVM<VM>` has an optional `Current` child: at most one child is
+`Current` at a time. Chapter 06 §3 states the selection rules: which values
+the setter accepts, when it refuses a call, and how `AsyncSelection(true)`
+dispatches the work. Child VMs observe their selection state through their
+`IsCurrent` property, which publishes `PropertyChangedMessage("IsCurrent")`.
 
 `GroupVM<VM>` has no `Current`. Children are peers.
 
@@ -184,13 +180,15 @@ completeness does not claim member-for-member API identity. Identifier casing
 follows the per-language idiom of ADR-0006. The same logical type appears under
 the following names:
 
-| Concept            | C#                        | Python             | TypeScript                | Swift                   | Rust                    |
-| ------------------ | ------------------------- | ------------------ | ------------------------- | ----------------------- | ----------------------- |
-| Unmodeled VM       | `ComponentVM`             | `ComponentVM`      | `ComponentVM`             | `ComponentVM`           | `ComponentVm`           |
-| Modeled VM         | `ComponentVM<M>`          | `ComponentVMOf[M]` | `ComponentVMOf<M>`        | `ComponentVMOf<M>`      | `ComponentVm<M>`        |
-| Status property    | `Status`                  | `status`           | `status`                  | `status`                | `status()`              |
-| Builder entrypoint | `Builder()`               | `builder()`        | `builder()`               | `builder()`             | `builder()`             |
-| Null hub singleton | `NullMessageHub.Instance` | `NULL_MESSAGE_HUB` | `NullMessageHub.INSTANCE` | `NullMessageHub.shared` | `NullMessageHub::hub()` |
+| Concept            | C#                        | Python                     | TypeScript                 | Swift                      | Rust                        |
+| ------------------ | ------------------------- | -------------------------- | -------------------------- | -------------------------- | --------------------------- |
+| Unmodeled VM       | `ComponentVM`             | `ComponentVM`              | `ComponentVM`              | `ComponentVM`              | `ComponentVm`               |
+| Modeled VM         | `ComponentVM<M>`          | `ComponentVMOf[M]`         | `ComponentVMOf<M>`         | `ComponentVMOf<M>`         | `ComponentVm<M>`            |
+| Read-only leaf     | `ReadonlyComponentVM<M>`  | `ReadonlyComponentVMOf[M]` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVm<M>`    |
+| Modeled composite  | `CompositeVMOfM<M, VM>`   | `CompositeVMOf[M, VM]`     | `CompositeVMOf<M, VM>`     | `CompositeVMOf<M, VM>`     | `ModeledCompositeVm<M, VM>` |
+| Status property    | `Status`                  | `status`                   | `status`                   | `status`                   | `status()`                  |
+| Builder entrypoint | `Builder()`               | `builder()`                | `builder()`                | `builder()`                | `builder()`                 |
+| Null hub singleton | `NullMessageHub.Instance` | `NULL_MESSAGE_HUB`         | `NullMessageHub.INSTANCE`  | `NullMessageHub.shared`    | `NullMessageHub::hub()`     |
 
 C# uses PascalCase, Python and Rust methods use snake_case, TypeScript and
 Swift use camelCase. C# and Rust keep the same public type name for modeled and
@@ -200,9 +198,13 @@ cannot overload an unparameterised name.
 
 Throughout this spec, statements about `ComponentVM<M>` apply equally to
 `ComponentVMOf[M]`, `ComponentVMOf<M>`, and `ComponentVm<M>` unless explicitly
-called out. ADR-0009 catalogs the documented cross-flavor divergences, and
-[`langs/swift/README.md` §5](../langs/swift/README.md) summarizes the Swift
-conformance suite and its divergences.
+called out. In the same way, statements about `ReadonlyComponentVM<M>` apply to
+`ReadonlyComponentVMOf[M]`, `ReadonlyComponentVMOf<M>`, and
+`ReadonlyComponentVm<M>`. Statements about `CompositeVM<M, VM>` apply to
+`CompositeVMOfM<M, VM>`, `CompositeVMOf[M, VM]`, `CompositeVMOf<M, VM>`, and
+`ModeledCompositeVm<M, VM>`. ADR-0009 catalogs the documented cross-flavor
+divergences, and [`langs/swift/README.md` §5](../langs/swift/README.md)
+summarizes the Swift conformance suite and its divergences.
 
 ## 2. Dependency philosophy
 
