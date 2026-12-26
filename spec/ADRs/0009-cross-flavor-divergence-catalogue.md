@@ -897,6 +897,20 @@ both directions. C# cannot declare variance on a class.
   every stored property. A read of an `unowned` reference to a released object
   ends the process, and a diagnostic must not change behavior (#3102).
 
+### 2.53 `ObservableDictionary` local channels
+
+- **C#**: the events `ItemAdded`, `ItemRemoved`, `ItemReplaced` and `Reset`, and
+  the BCL `CollectionChanged`, raised after each of them.
+- **Python**: `on_item_added`, `on_item_removed`, `on_item_replaced` and
+  `on_reset`; no collection-changed stream.
+- **TypeScript and Swift**: `itemAdded`, `itemRemoved`, `itemReplaced` and
+  `reset`; no collection-changed stream.
+- **Rust** (`ObservableMultiDictionary`): `collection_changed()` only, a stream
+  of `CollectionChangedMessage` with no entry (§2.15, §2.32).
+- **Reason**: `CollectionChanged` is the .NET binding contract
+  (`INotifyCollectionChanged`). The other flavors bind to the granular streams,
+  and Rust uses the stream shape of its containers (ADR-0208, ADR-0503).
+
 ## 3. Rationale
 
 ADR-0006 already declares the principle; this ADR is its operational catalogue.

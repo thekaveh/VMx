@@ -4403,7 +4403,8 @@ negative finite integers retain zero clamping
 **When** an entry is inserted, then a different entry is removed, then an existing entry is
 replaced, then `Clear()` is called
 **Then** each mutation publishes exactly one `CollectionChangedMessage` to the hub after
-the local `CollectionChanged` event fires
+the dictionary's last local event (C# `CollectionChanged`; the granular or `Reset`
+event in Python, TypeScript and Swift; the `collection_changed()` message in Rust)
 **And** the `Action` field carries the correct value (`Add`, `Remove`, `Replace`,
 `Reset`) for each mutation
 **And** `Clear()` on an empty dictionary raises no local event and publishes no hub message

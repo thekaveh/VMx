@@ -260,7 +260,7 @@ A failing local subscriber does not undo the committed change and does not
 suppress its hub message. The collection still publishes exactly one
 `CollectionChangedMessage` for the change (ADR-0171). C# and Python then
 rethrow the first failure, and a local failure takes precedence over a later
-hub failure. In the dictionary (§4), a failing granular-event handler also does
+hub failure. In the C# dictionary (§4), a failing granular-event handler also does
 not skip the later local `CollectionChanged` event. TypeScript reports a local
 subscriber failure through rxjs, and the call returns normally. Rust catches a
 panicking local subscriber, and the call returns normally. Swift local
@@ -779,7 +779,11 @@ ObservableDictionary<TKey1, TKey2, TValue>:
     Keys1 : ReadOnlyObservableList<TKey1>    # distinct Key1 values, live read-only view
     Keys2 : ReadOnlyObservableList<TKey2>    # distinct Key2 values, live read-only view
 
-    CollectionChanged : event/Observable
+    ItemAdded    : event/Observable<(key1, key2, value)>
+    ItemRemoved  : event/Observable<(key1, key2, value)>
+    ItemReplaced : event/Observable<(key1, key2, newValue, oldValue)>
+    Reset        : event/Observable<unit>
+    CollectionChanged : event                # C# only (INotifyCollectionChanged)
 ```
 
 `Add` is a strict insert. For a key pair that is already present, it fails
@@ -791,6 +795,25 @@ Swift throws `ObservableDictionaryError.duplicateKey`, and Rust returns
 `Err(VmxError::InvalidArgument(_))` (ADR-0214). The indexer, `set`, and Rust
 `insert` replace the value of a present key pair instead and report no
 duplicate.
+
+Each effective mutation raises one local event (ADR-0503):
+
+| Mutation                                               | Event          | Payload                            | Rust action |
+| ------------------------------------------------------ | -------------- | ---------------------------------- | ----------- |
+| `Add`, or the upsert, on an absent pair                | `ItemAdded`    | `(key1, key2, value)`              | `Add`       |
+| The upsert on a present pair                           | `ItemReplaced` | `(key1, key2, newValue, oldValue)` | `Replace`   |
+| `Remove` of a present pair                             | `ItemRemoved`  | `(key1, key2, value)`              | `Remove`    |
+| `Clear()` on a dictionary with entries                 | `Reset`        | none                               | `Reset`     |
+| `Add` on a present pair, or `Remove` of an absent pair | none           | —                                  | none        |
+| `Clear()` on an empty dictionary                       | none           | —                                  | none        |
+
+The upsert is the C# indexer, Python `d[key1, key2] = value`, TypeScript and
+Swift `set`, and Rust `insert` (ADR-0009 §2.19). `Remove` is `delete` in
+TypeScript and Swift (ADR-0009 §2.17). Python names the events `on_item_added`,
+`on_item_removed`, `on_item_replaced` and `on_reset`. C# also raises
+`CollectionChanged` after each event. Rust `ObservableMultiDictionary` has no
+granular event: `collection_changed()` receives one `CollectionChangedMessage`
+with the action in the last column (§4.2, ADR-0208).
 
 ### 4.2 Distinct-key observable views
 
@@ -818,7 +841,7 @@ pair change the dictionary in this order (ADR-0177):
 1. The entries and `Count` change.
 1. Each key view that changes notifies its own subscribers. A view changes only
    when a distinct key first appears or last disappears.
-1. The dictionary raises its own events, then sends the hub message (§4.6).
+1. The dictionary raises its local events (§4.1), then sends the hub message (§4.6).
 
 The order of the `Keys1` and `Keys2` notifications is not specified. A handler
 on one key view reads the updated entries, the updated `Count`, and its own
@@ -873,9 +896,10 @@ insertion order must document the deviation in
 
 If a hub is provided at construction time (following the same pattern as
 `ServicedObservableCollection<T>` §2.2), mutations publish a
-`CollectionChangedMessage` to the hub after the local `CollectionChanged` event.
-A failing local handler does not suppress the hub message (§2.5). Null-hub
-fallback applies.
+`CollectionChangedMessage` to the hub after the dictionary's last local event:
+`CollectionChanged` in C#, the granular or `Reset` event in Python, TypeScript
+and Swift, and the `collection_changed()` message in Rust. A failing local
+handler does not suppress the hub message (§2.5). Null-hub fallback applies.
 
 A failing `Keys1` or `Keys2` subscriber skips no later step of the mutation
 (§2.5, ADR-0220). The dictionary still updates the other key view, raises its
