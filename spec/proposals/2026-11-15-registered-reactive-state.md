@@ -1522,15 +1522,17 @@ R9.6.
   - C#: the same runtime type; then `IDictionary` by key, other `IEnumerable`
     item by item, then public fields and properties by reflection; delegates
     by `Method` and `Target`.
-  - Swift: the same type; `==` for `Equatable` leaves, and `Mirror` children
-    otherwise.
+  - Swift: no structural pass. `Mirror` reads every stored property, and a
+    read of an `unowned` reference to a released object ends the process.
+    R19.1 compares by the node's equality only, and R19.8 has no Swift case
+    (ADR-0009 §2.52).
   - Rust: no structural pass, because Rust has no reflection. R19.1 compares
     by the node's equality only. R19.8 applies only to a custom `equals`, and
     its structural check is `PartialEq`.
 
   Under Rust's default equality, `PartialEq`, a key difference is already a
   structural difference, so the default-equality case of R19.8 has no Rust
-  case, and `RSTATE-044` skips it in Rust.
+  case. `RSTATE-044` skips that case in Rust and the whole report in Swift.
 
 - **R19.2 Unpublished getters.** On the task after activation, each public
   getter of the VM's own classes (up to the first VMx library class) that is
@@ -1565,7 +1567,8 @@ R9.6.
   key is structurally equal to `startedKey`, is reported once per class: under
   the default equality with the advice to pass a shallow equality, and under a
   custom equality with the advice to compare the nested values. The equality
-  still decides.
+  still decides. Swift makes no such report (R19.1); its documentation of
+  `keyedResource` tells authors to use a value-type key.
 
 - **R19.9 Late state.** A state registration after activation (R3.13) is
   reported once per class.
@@ -2114,7 +2117,7 @@ extension ComponentVMBase {
 
 - `Equatable` values use `==` as their equality; other values need `equals`.
   The keys of `keyedResource` and `followKey` are `Equatable` and compare with
-  `==`, so the custom-equality branch of R19.8 has no Swift case.
+  `==`.
 
 - Errors. `change`, `invalidate` and `member` throw `ReactiveError`. A misuse
   in a call that cannot throw traps: a write through a wrapper's setter or a
@@ -3414,7 +3417,7 @@ a task passes without an activation
 **When** a keyed driver reloads for a key that is structurally equal to its
 started key
 **Then** one report names the class (Rust: only under a custom `equals`, R19.1;
-Swift: only under the default equality, §4.5)
+Swift: no report, R19.1)
 **When** state is registered after activation
 **Then** one report names the class
 **When** TypeScript: an effect returns a promise

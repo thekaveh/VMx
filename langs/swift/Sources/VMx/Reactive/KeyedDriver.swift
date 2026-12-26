@@ -120,13 +120,10 @@ final class KeyedDriver<Value, Key: Equatable>: ReactiveReactionBody {
         isEffective = selection.enabled
         ReactiveTracking.untracked {
             if selection.enabled && !wasEffective {
-                enable(selection.key, reaction)
+                enable(selection.key)
             } else if selection.enabled {
                 // Rule 2: the latest start wins (spec 23 §6).
-                if startedBefore && selection.key != startedKey {
-                    noteReload(selection.key, of: reaction)
-                    startLoad()
-                }
+                if startedBefore && selection.key != startedKey { startLoad() }
             } else if wasEffective {
                 disable()
             }
@@ -155,23 +152,13 @@ final class KeyedDriver<Value, Key: Equatable>: ReactiveReactionBody {
     /// `autoLoad`; otherwise the driver loads when `outdated` is set, when
     /// the key differs from `startedKey`, or in Error unless `retryOnEnable`
     /// is false (R14.6).
-    private func enable(_ key: Key, _ reaction: ReactiveReaction) {
+    private func enable(_ key: Key) {
         guard startedBefore else {
             if options.autoLoad { startLoad() }
             return
         }
         let retry = options.retryOnEnable && resource.state.status == .error
-        let differs = !outdated && key != startedKey
-        if differs && !retry { noteReload(key, of: reaction) }
-        if outdated || differs || retry { startLoad() }
-    }
-
-    /// R19.8: only the difference between `key` and `startedKey` starts the
-    /// next load. In development two keys of equal structure are reported; the
-    /// load still runs.
-    private func noteReload(_ key: Key, of reaction: ReactiveReaction) {
-        guard let startedKey, let owner = reaction.host else { return }
-        ReactiveDiagnostics.noteReload(from: startedKey, to: key, owner: owner)
+        if outdated || key != startedKey || retry { startLoad() }
     }
 
     /// Rule 3: a load in flight is cancelled, and `outdated` is set. With

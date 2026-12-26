@@ -1,17 +1,17 @@
 //
 // ReactiveDiagnostics — the development diagnostics of registered reactive
 // state (phase 8, internal): the report sink with its "once" memory, the
-// later task on the diagnostics scheduler, the checks, `Reactive.explain` and
-// the structural equality.
+// later task on the diagnostics scheduler, the checks and `Reactive.explain`.
 //
 // Rules of spec/proposals/2026-11-15-registered-reactive-state.md §3.17: R19.1
 // (staleness), R19.3 (hand-written notification), R19.4 (`explain`), R19.6
 // (errors in predicates), R19.7 (writes to a view-model that is not
-// activated), R19.8 (equal keys), R19.11 to R19.13 (switch, sink, scheduler,
-// override). The drain reports its overflow through `deliver` (R9.6, §4.5,
-// ReactiveDrain.swift). R19.2, R19.9 and R19.10 have no Swift case: Swift has
-// no runtime list of getters, every wrapper binds before activation, and the
-// compiler refuses an asynchronous effect.
+// activated), R19.11 to R19.13 (switch, sink, scheduler, override). The drain
+// reports its overflow through `deliver` (R9.6, §4.5, ReactiveDrain.swift).
+// R19.2, R19.8, R19.9 and R19.10 have no Swift case: Swift has no runtime list
+// of getters, a comparison of two keys with `Mirror` traps at an `unowned`
+// reference to a released object, every wrapper binds before activation, and
+// the compiler refuses an asynchronous effect.
 //
 // A diagnostic changes no value and no announcement, as long as a computed's
 // function only reads: the staleness check calls it again, so its other
@@ -97,7 +97,6 @@ final class ReactiveDiagnostics: @unchecked Sendable {
             case handWrittenSend
             case predicate
             case inactiveWrite
-            case equalKey
         }
 
         let kind: Kind
@@ -376,25 +375,6 @@ final class ReactiveDiagnostics: @unchecked Sendable {
                 + "announced; construct, bind, own or contain it, or call activate()"
         }
     }
-
-    // ── R19.8 Equal keys ────────────────────────────────────────────────
-
-    /// A keyed driver of `owner` starts a load only because `key` differs from
-    /// `startedKey` by `==`. Two keys of equal structure are reported; keys
-    /// that the structural equality cannot decide are not.
-    static func noteReload<Key: Equatable>(
-        from startedKey: Key, to key: Key, owner: ComponentVMBase
-    ) {
-        let report = Report(.equalKey, type(of: owner))
-        guard Reactive.developmentDiagnostics(for: owner), !isReported(report),
-            ReactiveTracking.probe({ structurallyEqual(startedKey, key) }).0
-        else { return }
-        reportOnce(report, owner: owner) {
-            "\(type(of: owner)): a keyed resource reloaded with a key that is structurally equal "
-                + "to the key of its last load; use a value-type key, or a key whose == compares "
-                + "the nested values"
-        }
-    }
 }
 
 extension ComponentVMBase {
@@ -405,94 +385,5 @@ extension ComponentVMBase {
         return _reactiveLock.withLock {
             _reactiveFlags.isActivated ? [] : _reactiveStorage?.computeds ?? []
         }
-    }
-}
-
-// ── Structural equality (R19.8) ─────────────────────────────────────────
-
-/// True when `a` and `b` have the same structure: `Equatable` values that are
-/// equal, one and the same object, or values of one type whose `Mirror`
-/// children are equal in order, those of the superclasses included.
-///
-/// False also when the comparison cannot tell:
-/// - at two leaves (values with no children) of a type that is not
-///   `Equatable`, such as two closures;
-/// - at two dictionaries or sets that are not equal by `==`, whose children
-///   have no stable order;
-/// - at two view-models, whose stored properties their own locks guard;
-/// - 32 levels deep.
-///
-/// A pair of objects that was met before counts as equal, so a graph with back
-/// references terminates. An `unowned` property is read as any other one, so
-/// it traps once its object is released, as an `==` that reads it does.
-///
-/// It calls `==`, which may be user code: run it in a probe frame
-/// (`ReactiveTracking.probe`).
-func structurallyEqual(_ a: Any, _ b: Any) -> Bool {
-    var comparison = ReactiveStructuralComparison()
-    return comparison.equal(a, b, depth: 0)
-}
-
-private struct ReactiveStructuralComparison {
-    private struct Pair: Hashable {
-        let first: ObjectIdentifier
-        let second: ObjectIdentifier
-    }
-
-    private static let depthLimit = 32
-
-    private var pairs: Set<Pair> = []
-
-    mutating func equal(_ a: Any, _ b: Any, depth: Int) -> Bool {
-        let type = Swift.type(of: a)
-        guard type == Swift.type(of: b), depth < Self.depthLimit else { return false }
-        if let a = a as? any Equatable, Self.areEqual(a, b) { return true }
-        if type is AnyClass {
-            let (first, second) = (a as AnyObject, b as AnyObject)
-            if first === second { return true }
-            if first is ComponentVMBase { return false }
-            let pair = Pair(first: ObjectIdentifier(first), second: ObjectIdentifier(second))
-            if !pairs.insert(pair).inserted { return true }
-        }
-        let (first, second) = (Mirror(reflecting: a), Mirror(reflecting: b))
-        guard Self.isLeaf(first) else {
-            return equalChildren(first, second, depth: depth + 1)
-        }
-        return Self.isContainer(first) && first.children.isEmpty && second.children.isEmpty
-    }
-
-    /// The children by label and order, then those of the superclass.
-    private mutating func equalChildren(_ a: Mirror, _ b: Mirror, depth: Int) -> Bool {
-        guard a.children.count == b.children.count else { return false }
-        for (first, second) in zip(a.children, b.children) {
-            guard first.label == second.label, equal(first.value, second.value, depth: depth)
-            else { return false }
-        }
-        guard let a = a.superclassMirror, let b = b.superclassMirror else { return true }
-        return equalChildren(a, b, depth: depth)
-    }
-
-    /// True for a value with no children in any class of it, and for a
-    /// dictionary or a set.
-    private static func isLeaf(_ mirror: Mirror) -> Bool {
-        if mirror.displayStyle == .dictionary || mirror.displayStyle == .set { return true }
-        var level: Mirror? = mirror
-        while let current = level {
-            if !current.children.isEmpty { return false }
-            level = current.superclassMirror
-        }
-        return true
-    }
-
-    /// True for an optional and a collection: two empty ones are equal.
-    private static func isContainer(_ mirror: Mirror) -> Bool {
-        switch mirror.displayStyle {
-        case .optional, .collection, .dictionary, .set: return true
-        default: return false
-        }
-    }
-
-    private static func areEqual<T: Equatable>(_ a: T, _ b: Any) -> Bool {
-        (b as? T) == a
     }
 }
