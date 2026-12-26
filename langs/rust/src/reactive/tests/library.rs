@@ -155,6 +155,22 @@ fn a_computed_over_modal_depth_follows_every_modal_change_that_keeps_the_key() {
 }
 
 #[test]
+fn a_computed_over_modal_depth_follows_a_disposal_with_an_open_modal() {
+    // R15.1: the disposal empties the modal stack and commits `modal_depth`
+    // before it releases the nodes.
+    let _serial = serial();
+    let hub = MessageHub::new();
+    let mode = DiscriminatorVm::new(1);
+    let watch = Watch::new(&hub, with!(mode => move || mode.modal_depth()));
+    let names = Names::of(&hub);
+    mode.modal_open(2);
+    assert_once(&watch, &names, "modal_open");
+    mode.dispose();
+    assert_once(&watch, &names, "dispose");
+    assert_eq!((mode.modal_depth(), watch.c.get()), (0, 0));
+}
+
+#[test]
 fn a_form_change_re_evaluates_a_computed_over_each_of_its_getters_when_it_changes() {
     // R15.1, R15.2: `FormVm` `model` (its component's node), `is_dirty`,
     // `errors` (with `error_map` and `field_error`) and `is_valid`. One
