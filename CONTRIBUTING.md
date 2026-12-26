@@ -162,6 +162,8 @@ Bind the lookup first, with `if let value = dict[key] { ... }` or
 It fails on any `]?.`, also one split over two lines, in the root
 `Package.swift` and in the Swift files under `langs/swift`, `examples/swift`
 and `starters/swift-package`. The `swift` workflow also runs `python3 tools/check-swift-forwarding-overrides.py` (#1933).
+It also runs `python3 tools/check-swift-debug-seams.py`, which fails when a
+`...ForTesting` seam is outside `#if DEBUG` (#1934).
 
 ### 2.5 Rust
 

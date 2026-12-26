@@ -18,6 +18,7 @@ on:
       - "tools/check-swift-package-sync.py"
       - "tools/check-swift-subscript-chains.py"
       - "tools/check-swift-forwarding-overrides.py"
+      - "tools/check-swift-debug-seams.py"
       - "starters/swift-package/**"
       - "tools/swift-test-watchdog.py"
       - ".github/workflows/swift.yml"
@@ -80,6 +81,10 @@ jobs:
         # Each Swift base view-model member is overridden by the forwarding
         # decorators or listed in the reviewed ALLOWLIST (#1933).
         run: python3 tools/check-swift-forwarding-overrides.py
+      - name: Keep test seams out of release builds
+        # Each Swift member named ...ForTesting is declared and used inside
+        # #if DEBUG, so a release build stores none of them (#1934).
+        run: python3 tools/check-swift-debug-seams.py
       - name: Check Swift formatting
         # #1823: the swift-format of Xcode 16.0 (Swift 6.0) is the reference, so
         # a change of the image's default Xcode cannot change the result. On a
