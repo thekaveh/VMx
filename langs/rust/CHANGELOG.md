@@ -16,6 +16,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Added
 
+- Conformance test `NOTIF-028`: a duplicate post of a pending notification joins the first waiter (ADR-0499, #1775). No behavior change.
+
 - Conformance test `DISC-010`: the modal calls of the discriminator emit only key changes, the stream does not replay, and disposal completes it once (ADR-0498, #1774). No source change.
 
 - Conformance test `AGG-010`: a `construct()` after `destruct()` disposes the slot instances it replaces (lazy slots) (ADR-0493, #1766). No source change.

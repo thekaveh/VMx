@@ -1,8 +1,8 @@
 //
-// NotificationHubTests.swift — NOTIF-001..008 conformance.
+// NotificationHubTests.swift — NOTIF-001..008 and NOTIF-028 conformance.
 //
 // Claimed IDs: NOTIF-001, NOTIF-002, NOTIF-003, NOTIF-004, NOTIF-005,
-//              NOTIF-006, NOTIF-007, NOTIF-008.
+//              NOTIF-006, NOTIF-007, NOTIF-008, NOTIF-028.
 //
 // See spec/16-notifications.md §1-2, ADR-0013.
 //
@@ -163,6 +163,47 @@ final class NotificationHubTests: XCTestCase {
         XCTAssertTrue(cases.contains(.pending), "NOTIF-005: must include .pending")
         XCTAssertTrue(cases.contains(.approve), "NOTIF-005: must include .approve")
         XCTAssertTrue(cases.contains(.reject), "NOTIF-005: must include .reject")
+    }
+
+    // MARK: NOTIF-028
+
+    /// Polls `condition` until it holds or `hangGuard` elapses, without
+    /// blocking a Swift concurrency thread.
+    private func eventually(_ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(hangGuard)
+        while !condition() {
+            if Date() >= deadline { return false }
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        return true
+    }
+
+    /// NOTIF-028 — a duplicate post of a pending notification joins the first
+    /// waiter: one entry, no second snapshot, and one resolve settles both.
+    func testNotif028DuplicatePostJoinsTheFirstWaiter() async {
+        let hub = NotificationHub()
+        let n = Notif(type: .confirmation, message: "same")
+        let recorder = SnapshotRecorder()
+        let subscription = hub.pending.sink { recorder.append($0) }
+
+        let first = Task { await hub.post(n) }
+        let second = Task { await hub.post(n) }
+        // The snapshot of the first post is delivered after its waiter is stored.
+        let joined = await eventually {
+            hub._waiterCount(for: n) == 2 && recorder.snapshots.count >= 2
+        }
+        XCTAssertTrue(joined, "NOTIF-028: both posts must wait for one resolution")
+
+        XCTAssertEqual(
+            recorder.snapshots.map(\.count), [0, 1],
+            "NOTIF-028: the second post adds no entry and emits no snapshot")
+
+        hub.resolve(n, .reject)
+        let reactions = await [first.value, second.value]
+
+        XCTAssertEqual(reactions, [.reject, .reject])
+        XCTAssertEqual(recorder.snapshots.map(\.count), [0, 1, 0])
+        subscription.cancel()
     }
 
     // MARK: NOTIF-006

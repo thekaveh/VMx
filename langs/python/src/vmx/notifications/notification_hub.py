@@ -126,8 +126,8 @@ class NotificationHub:
                 future.set_result(NotificationReaction.PENDING)
                 return future
             # Re-posting the same still-pending notification returns the existing
-            # awaitable rather than orphaning the first waiter (spec/16 §
-            # double-post SHOULD, ADR-0020 §2.3; mirrors the C# hub).
+            # awaitable rather than orphaning the first waiter (spec/16 §2.1,
+            # NOTIF-028).
             existing = self._waiters.get(notification)
             if existing is not None:
                 return existing

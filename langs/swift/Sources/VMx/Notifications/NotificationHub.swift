@@ -124,7 +124,7 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
     private var pendingList: [Notification] = []
     // A LIST of continuations per notification: re-posting the same still-pending
     // instance attaches another awaiter rather than overwriting (and leaking) the
-    // first continuation (double-post SHOULD, ADR-0020 §2.3).
+    // first continuation (spec/16 §2.1, NOTIF-028).
     private var waiters: [ObjectIdentifier: [CheckedContinuation<NotificationReaction, Never>]] =
         [:]
     private var disposed = false
@@ -150,6 +150,13 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
     ) {
         self.beforeDeliveryDrain = beforeDeliveryDrain
         self.afterDeliveryEnqueued = afterDeliveryEnqueued
+    }
+
+    /// The number of awaiters attached to `n`. Used only by `@testable` tests.
+    func _waiterCount(for n: Notification) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return (waiters[ObjectIdentifier(n)] ?? []).count
     }
 
     public var pending: AnyPublisher<[Notification], Never> {

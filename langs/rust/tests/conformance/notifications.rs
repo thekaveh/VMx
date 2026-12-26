@@ -69,18 +69,21 @@ fn panicking_waiter_waker_does_not_escape_resolution() {
     assert_eq!(waiter.wait(), NotificationReaction::Approve);
 }
 
+/// NOTIF-028 — a duplicate post of a pending notification joins the first waiter
 #[test]
 fn reposting_same_notification_reuses_pending_completion() {
     let hub = NotificationHub::new();
+    let (_subscription, snapshots) = record_committed_snapshots(&hub);
     let notification = Notification::new(NotificationType::Notification, "info");
     let first = hub.post_notification(notification.clone());
     let second = hub.post_notification(notification.clone());
 
     assert_eq!(hub.pending().len(), 1);
-    hub.resolve(notification.id, NotificationReaction::Approve);
+    assert_eq!(snapshots.lock().unwrap().len(), 1);
+    hub.resolve(notification.id, NotificationReaction::Reject);
 
-    assert_eq!(first.wait(), NotificationReaction::Approve);
-    assert_eq!(second.wait(), NotificationReaction::Approve);
+    assert_eq!(first.wait(), NotificationReaction::Reject);
+    assert_eq!(second.wait(), NotificationReaction::Reject);
 }
 
 /// NOTIF-002 — Post adds the notification to Pending

@@ -886,3 +886,24 @@ describe("NOTIF-027", () => {
     hub.dispose();
   });
 });
+
+describe("NOTIF-028", () => {
+  it("a duplicate post of a pending notification joins the first waiter", async () => {
+    const hub = new NotificationHub();
+    const snapshots: (readonly Notification[])[] = [];
+    hub.pending.subscribe((s) => snapshots.push([...s]));
+    const n = new Notification(NotificationType.Confirmation, "same");
+
+    const first = hub.post(n);
+    const second = hub.post(n);
+
+    expect(snapshots, "NOTIF-028: the second post emits no Pending value").toEqual([[], [n]]);
+
+    hub.resolve(n, NotificationReaction.Reject);
+
+    await expect(first).resolves.toBe(NotificationReaction.Reject);
+    await expect(second).resolves.toBe(NotificationReaction.Reject);
+    expect(snapshots).toEqual([[], [n], []]);
+    hub.dispose();
+  });
+});
