@@ -90,8 +90,11 @@ internal abstract class ReactiveFrame : IReactiveConsumer
     /// <summary>Forgets the dependency set, also the reads of a run in progress (R12.4).</summary>
     private protected void Forget()
     {
-        Generation++;
-        ReactiveGraph.ReleaseConsumer(this);
+        lock (ReactiveGraph.Gate)
+        {
+            Generation++;
+            ReactiveGraph.ReleaseConsumer(this);
+        }
     }
 
     /// <summary>Forgets the dependency set and keeps none again (R10.9, R17.1).</summary>
@@ -121,11 +124,14 @@ internal abstract class ReactiveFrame : IReactiveConsumer
     /// <summary>True when a node that the frame read changed after the frame read it (R9.2).</summary>
     internal bool ChangedSinceRead()
     {
-        for (var i = 0; i < Sources.Count; i++)
+        lock (ReactiveGraph.Gate)
         {
-            if (Sources[i].Version != SourceVersions[i]) return true;
+            for (var i = 0; i < Sources.Count; i++)
+            {
+                if (Sources[i].Version != SourceVersions[i]) return true;
+            }
+            return false;
         }
-        return false;
     }
 }
 

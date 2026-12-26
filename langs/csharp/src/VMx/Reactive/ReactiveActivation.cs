@@ -73,7 +73,7 @@ internal static class ReactiveActivation
     internal static void ActivateLate(DerivedNode node)
     {
         node.EagerPublished = true;
-        ReactiveGraph.RunActivation(node, ReactiveGraph.Baseline);
+        ReactiveGraph.RunActivation<DerivedNode[]>([node], ReactiveGraph.Baselines);
     }
 
     /// <summary>
@@ -100,7 +100,7 @@ internal static class ReactiveActivation
             // frame. One that an earlier baseline brought up to date is not
             // evaluated again; a failing one leaves an error node with no
             // report and no announcement (R16.3).
-            foreach (var node in top.Computeds) ReactiveGraph.Baseline(node);
+            ReactiveGraph.Baselines(top.Computeds);
             // Step 4. A failing select is reported and does not stop the activation (R16.5).
             if (top.Host is not { } activated) continue;
             activated.StartAliveReactions();

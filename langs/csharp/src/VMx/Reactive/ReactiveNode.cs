@@ -173,17 +173,23 @@ internal sealed class SourceNode<T> : ReactiveNode
     internal T Read()
     {
         ReactiveGraph.ReadSource(this);
-        return _value;
+        return Peek();
     }
 
     /// <summary>An untracked read (R5.5).</summary>
-    internal T Peek() => _value;
+    internal T Peek()
+    {
+        lock (ReactiveGraph.Gate) return _value;
+    }
 
     /// <summary>One write of the node (R6.1); see <see cref="ReactiveGraph.Write{T}"/>.</summary>
     internal bool Write(T value) => ReactiveGraph.Write(this, value);
 
     /// <summary>True when <paramref name="value"/> equals the current value by the node's equality (R6.2, R6.10).</summary>
-    internal bool ValueEquals(T value) => ReactiveGraph.CompareValues(Comparer, _direct, _value, value);
+    internal bool ValueEquals(T value) => ReactiveGraph.CompareValues(Comparer, _direct, Peek(), value);
+
+    /// <summary>Keeps <paramref name="value"/>, the value before a commit made without the drain, as the settled one (R18.2).</summary>
+    internal void KeepSnapshot(T value) => _snapshot = value;
 
     /// <summary>Stores an accepted value (R6.3).</summary>
     internal void Store(T value) => _value = value;
@@ -192,7 +198,7 @@ internal sealed class SourceNode<T> : ReactiveNode
 
     internal override void ReleaseSnapshotValue() => _snapshot = default!;
 
-    internal override bool SnapshotValueEqualsValue() => ReactiveGraph.CompareValues(Comparer, _direct, _snapshot, _value);
+    internal override bool SnapshotValueEqualsValue() => ReactiveGraph.CompareValues(Comparer, _direct, _snapshot, Peek());
 }
 
 /// <summary>
@@ -230,8 +236,17 @@ internal abstract class DerivedNode : ReactiveNode, IReactiveConsumer
     /// <summary>True once the node has an outcome, a value or an error (R6.5, R16.2).</summary>
     internal bool Evaluated { get; set; }
 
-    /// <summary>True while the node's function runs: a read of the node then closes a cycle (R16.8).</summary>
-    internal bool Evaluating { get; set; }
+    private volatile int _evaluatingThread;
+
+    /// <summary>True while this thread runs the node's function: a read of the node then closes a cycle (R16.8).</summary>
+    internal bool Evaluating
+    {
+        get => _evaluatingThread == Environment.CurrentManagedThreadId;
+        set => _evaluatingThread = value ? Environment.CurrentManagedThreadId : 0;
+    }
+
+    /// <summary>The marks that threads without the drain made (R18.2).</summary>
+    internal int ForeignMarks { get; set; }
 
     /// <summary>The settle that last failed the node: a failed node is evaluated again at most once per settle (R3.9).</summary>
     internal long ErrorSettle { get; set; }
@@ -283,6 +298,9 @@ internal abstract class DerivedNode : ReactiveNode, IReactiveConsumer
 
     /// <summary>Calls the function directly, in the caller's frame, for the reads that it records (R3.10, R15.3).</summary>
     internal abstract void TrackDirectCall();
+
+    /// <summary>Reads the node for the dependency that it records (R15.3).</summary>
+    internal abstract void TrackRead();
 }
 
 /// <summary>A computed or a memo with its value (R3.2, R3.11).</summary>
@@ -327,9 +345,31 @@ internal sealed class DerivedNode<T> : DerivedNode
 
     private T Get(bool track)
     {
-        if (!ReactiveGraph.PrepareRead(this, track)) return CallDirectly(track);
-        ErrorInfo?.Throw();
-        return _value;
+        // Another thread holds the drain: this one stores nothing (R18.4). A disposed view-model's node changes no more.
+        if (!OwnerDisposing && !ReactiveGraph.TryEnterDrain()) return ReactiveGraph.ReadWithoutDrain(this, track);
+        var held = ReactiveGraph.HoldsDrain && !OwnerDisposing;
+        try
+        {
+            if (!ReactiveGraph.PrepareRead(this, track)) return CallDirectly(track);
+            ErrorInfo?.Throw();
+            return _value;
+        }
+        finally
+        {
+            if (held) ReactiveGraph.ExitDrain();
+        }
+    }
+
+    /// <summary>
+    /// For a read without the drain (R18.4), under <see cref="ReactiveGraph.Gate"/>:
+    /// true with the stored value when the node is clean, or released. Otherwise the
+    /// function to call and the previous value for it.
+    /// </summary>
+    internal bool TryGetClean(out T value, out Func<T?, T>? evaluate)
+    {
+        value = _value;
+        evaluate = _evaluate;
+        return evaluate is null || (Evaluated && Color == ReactiveColor.Clean && ErrorInfo is null);
     }
 
     /// <summary>
@@ -389,6 +429,8 @@ internal sealed class DerivedNode<T> : DerivedNode
     internal override void DropNext() => _next = default!;
 
     internal override void TrackDirectCall() => CallDirectly(track: true);
+
+    internal override void TrackRead() => Get(track: true);
 
     internal override bool ChangedUntracked()
     {

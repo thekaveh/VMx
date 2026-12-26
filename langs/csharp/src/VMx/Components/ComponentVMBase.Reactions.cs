@@ -368,7 +368,7 @@ public abstract partial class ComponentVMBase
             _reactions = null;
         }
         for (var index = reactions.Length - 1; index >= 0; index--) reactions[index].Release();
-        Volatile.Read(ref _reactiveRegistry)?.Release();
+        if (Volatile.Read(ref _reactiveRegistry) is { } registry) ReactiveGraph.WithDrain(registry.Release);
         if (ReactiveGraph.NativeTracking) NativeNodes.Release(this);
         AnnouncementNodes.Release(this);
     }

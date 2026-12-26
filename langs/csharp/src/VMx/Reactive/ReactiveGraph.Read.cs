@@ -95,7 +95,7 @@ internal static partial class ReactiveGraph
             tracker.Seen.Contains(node) || tracker.Seen.Contains(invalidation)) return;
         try
         {
-            if (node.EagerPublished) PrepareRead(node, track: true);
+            if (node.EagerPublished) node.TrackRead();
             else node.TrackDirectCall();
         }
         catch
