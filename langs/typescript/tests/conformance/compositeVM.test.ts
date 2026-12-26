@@ -253,6 +253,48 @@ describe("COMP-007", () => {
 });
 
 // ---------------------------------------------------------------------------
+// COMP-071
+// ---------------------------------------------------------------------------
+
+describe("COMP-071", () => {
+  it("a composite, modeled or not, calls its children factory once per committed population", () => {
+    const hub = makeHub();
+    let calls = 0;
+    let modelCalls = 0;
+    const composite = CompositeVM.builder<ComponentVM>()
+      .name("composite")
+      .services(hub, makeDispatcher())
+      .children(() => {
+        calls += 1;
+        return [makeChild(hub, "a")];
+      })
+      .build();
+    const modeled = CompositeVMOf.builder<string, ComponentVM>()
+      .name("modeled")
+      .services(hub, makeDispatcher())
+      .childrenModels(() => {
+        modelCalls += 1;
+        return ["a"];
+      })
+      .childModelToChildViewModel((name) => makeChild(hub, name))
+      .build();
+
+    for (const vm of [composite, modeled]) {
+      vm.construct();
+      const first = vm.at(0);
+      vm.destruct();
+      vm.construct();
+      vm.reconstruct();
+      expect(vm.count).toBe(1);
+      expect(vm.at(0)).toBe(first);
+    }
+
+    expect(calls).toBe(1);
+    expect(modelCalls).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // COMP-008
 // ---------------------------------------------------------------------------
 

@@ -9,6 +9,10 @@ plus selection" workflows belong here.
 Use the modeled composite when children are projected from models during
 construction instead of being provided directly.
 
+A composite calls its children factory, or `ChildrenModels` for the modeled
+composite, once: on the first construct that commits. A later construct or
+`reconstruct()` keeps the children (spec 06 §1, §6).
+
 Use `KeyedCompositeVM<TKey, VM>` when each key, such as a tab, a mode or a
 selected kind, has its own child that the first use creates. See
 [Opening One Child Per Key](#62634-opening-one-child-per-key).
@@ -74,7 +78,7 @@ Old-parent disposal requested by an attachment hook waits for commit or
 rollback. A committed transfer publishes old removal and new addition before a
 throwing/result-based flavor surfaces any deferred disposal failure. When
 attachment already failed, that earlier error remains primary after rollback
-and disposal complete. A lazy population that already committed stays
+and disposal complete. A lazy population, modeled or not, that already committed stays
 materialized rather than evaluating its factory again (ADR-0122).
 
 ## 6.2.6.3. Lifecycle And Messaging

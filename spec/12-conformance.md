@@ -3773,6 +3773,18 @@ container, with the same action, positions, and (in typed flavors) items
 
 > Spec: `06-composite-vm.md` §4, ADR-0496.
 
+### COMP-071 — A composite calls its children factory once per committed population
+
+**Given** a `CompositeVM<VM>` built with a `Children` factory, and a
+`CompositeVM<M, VM>` built with `ChildrenModels` and
+`ChildModelToChildViewModel`, each factory counting its calls
+**When** each composite is constructed, destructed, constructed and
+reconstructed
+**Then** each factory was called once
+**And** the children are the same instances as after the first construct
+
+> Spec: `06-composite-vm.md` §1 and §6, ADR-0505.
+
 ### SRCH-001 — source signal refreshes an unchanged search term
 
 **Given** a `SearchableState` over `["one"]` with an optional source-change
