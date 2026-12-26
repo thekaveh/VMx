@@ -1593,6 +1593,17 @@ propagates and `member` keeps its status
 
 > Exemptions: Swift structural.
 
+### AGG-010 — construct after destruct disposes the slot instances it replaces
+
+**Given** a constructed `AggregateVM2` whose factories return a fresh component
+on each call, and `old1 = agg.Component1`
+**When** `agg.destruct()` and then `agg.construct()` are called
+**Then** `old1.Status == Disposed`
+**And** `agg.Component1` is a different instance whose `Status == Constructed`
+**And** in Rust the slots come from the builder (lazy slots, ADR-0226)
+
+(Added in spec 3.30.0 per ADR-0493.)
+
 ______________________________________________________________________
 
 ## 11. Forwarding (`FWD-NNN`)

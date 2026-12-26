@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-07
-- **Spec version:** 3.30.0 (chapter 02 §6 and chapter 06 §5 text; no conformance ID changes)
+- **Spec version:** 3.30.0 (chapter 02 §6, chapter 06 §5 and chapter 08 §2 text; no conformance ID changes)
 - **Extends:** [ADR-0204](0204-rust-container-builders-and-members.md) Decision rule 1.
 - **Related:** [ADR-0161](0161-reverse-child-destruct-order.md), #2418, #2429.
 
@@ -22,10 +22,10 @@ so a failing later child rolls the population back (chapter 06 §4.2). A backgro
 
 ## 3. Consequences
 
-- The chapter 02 §6 sentences change; no code changes.
+- The chapter 02 §6, chapter 06 §5 and chapter 08 §2 sentences change; no code changes.
 - The Rust test `a_built_composite_starts_background_children_concurrently` pins the behaviour.
 - No conformance ID, because the order stays unspecified.
 
 ## 4. Rejected alternatives
 
-- Option B of the Decision section above: keep the sequential wording and change the Rust code to match it. This would undo the #2418 rollback behaviour.
+- Make both Rust `attach_population` loops wait for each background child, so Rust drives children sequentially. The membership transaction would stay open across the waits, which needs its own design, and Rust would again differ from the other four flavors.

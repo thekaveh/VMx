@@ -13,7 +13,7 @@ using Xunit;
 namespace VMx.Conformance.Tests;
 
 /// <summary>
-/// Conformance tests for AggregateVM covering AGG-001..006.
+/// Conformance tests for AggregateVM covering AGG-001..006 and AGG-010.
 /// See spec/08-aggregate-vm.md and spec/12-conformance.md.
 /// </summary>
 public class AggregateVMConformanceTests
@@ -98,6 +98,34 @@ public class AggregateVMConformanceTests
             "Component2 must be Constructed");
         agg.Status.Should().Be(ConstructionStatus.Constructed,
             "aggregate itself must be Constructed");
+    }
+
+    // ── AGG-010 — construct after destruct disposes the slot instances it replaces ──
+
+    /// <summary>
+    /// AGG-010: Given a constructed AggregateVM2 whose factories return a fresh
+    /// component on each call, when destruct() and then construct() are called:
+    /// - the old Component1 is Disposed
+    /// - the new Component1 is a different, Constructed instance
+    /// </summary>
+    [Fact, Trait("Conformance", "AGG-010")]
+    public void AGG_010_Construct_After_Destruct_Disposes_Replaced_Slots()
+    {
+        var (hub, dispatcher) = MakeServices();
+        var agg = AggregateVM2<ComponentVM<string>, ComponentVM<string>>.Builder()
+            .Name("agg").Services(hub, dispatcher)
+            .Component1(() => MakeLeaf(hub, dispatcher, "c1"))
+            .Component2(() => MakeLeaf(hub, dispatcher, "c2"))
+            .Build();
+        agg.Construct();
+        var old1 = agg.Component1;
+
+        agg.Destruct();
+        agg.Construct();
+
+        old1!.Status.Should().Be(ConstructionStatus.Disposed);
+        agg.Component1.Should().NotBeSameAs(old1);
+        agg.Component1!.Status.Should().Be(ConstructionStatus.Constructed);
     }
 
     // ── AGG-003 — Arity-5 all five components reach Constructed before parent ──

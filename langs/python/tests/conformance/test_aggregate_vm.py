@@ -1,4 +1,4 @@
-"""Conformance tests: AGG-001 through AGG-006.
+"""Conformance tests: AGG-001 through AGG-006 and AGG-010.
 
 Spec: spec/08-aggregate-vm.md, spec/12-conformance.md §AggregateVM.
 
@@ -8,6 +8,7 @@ AGG-003 — Arity-5 all five components reach Constructed before parent
 AGG-004 — ComponentN property change fires on construct
 AGG-005 — Arity-2 destruct waits for both children Destructed
 AGG-006 — Arity-6 all six components reach Constructed; destruction waits for all
+AGG-010 — construct after destruct disposes the slot instances it replaces
 """
 
 from __future__ import annotations
@@ -278,6 +279,41 @@ def test_AGG_002_arity2_both_reach_constructed() -> None:
     assert agg.component_1.status == ConstructionStatus.CONSTRUCTED
     assert agg.component_2.status == ConstructionStatus.CONSTRUCTED
     assert agg.status == ConstructionStatus.CONSTRUCTED
+
+
+# ---------------------------------------------------------------------------
+# AGG-010 — construct after destruct disposes the slot instances it replaces
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("AGG-010")
+def test_AGG_010_construct_after_destruct_disposes_replaced_slots() -> None:
+    """Given a constructed AggregateVM2 whose factories return a fresh component
+    When agg.destruct() and then agg.construct() are called
+    Then the old component_1 is Disposed
+    And agg.component_1 is a different, Constructed instance
+    """
+    hub = _hub()
+    dispatcher = _dispatcher()
+    agg = (
+        AggregateVM2Builder[ComponentVM, ComponentVM]()
+        .name("agg2")
+        .services(hub, dispatcher)
+        .component_1(lambda: _child(hub, dispatcher, "vm1"))
+        .component_2(lambda: _child(hub, dispatcher, "vm2"))
+        .build()
+    )
+    agg.construct()
+    old_1 = agg.component_1
+    assert old_1 is not None
+
+    agg.destruct()
+    agg.construct()
+
+    assert old_1.status == ConstructionStatus.DISPOSED
+    assert agg.component_1 is not None
+    assert agg.component_1 is not old_1
+    assert agg.component_1.status == ConstructionStatus.CONSTRUCTED
 
 
 # ---------------------------------------------------------------------------

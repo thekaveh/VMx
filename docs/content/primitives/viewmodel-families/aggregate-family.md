@@ -51,8 +51,11 @@ Construction and destruction cascade through the slot children:
 Rust background-child settling follows the shared container rule in
 [ViewModel Families](index.md#6213-lifecycle-and-messaging).
 
-Each successful slot population publishes a property-changed message for that
-slot (`Component1`, `component_1`, `component1`, and so on).
+Each population commits every slot together and then publishes one
+property-changed message per slot (`Component1`, `component_1`, `component1`,
+and so on). Every `construct()` replaces the slots from their factories, so a
+slot instance read before a `construct()` is disposed after it (Rust: lazy slots
+only).
 
 Reconstruction is transactional across every slot. VMx creates and validates
 all candidates before disposing old slots. It continues cleanup after a slot

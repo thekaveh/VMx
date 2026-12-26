@@ -361,6 +361,28 @@ fn arity2_constructs_heterogeneous_components() {
     assert_eq!(aggregate.status(), ConstructionStatus::Constructed);
 }
 
+/// AGG-010 — construct after destruct disposes the slot instances it replaces
+#[test]
+fn construct_after_destruct_disposes_replaced_lazy_slots() {
+    let aggregate = vmx::AggregateVm2::builder()
+        .name("aggregate")
+        .services(MessageHub::new(), NullDispatcher::new())
+        .component_1(|| text("one"))
+        .component_2(|| number("two", 2))
+        .build()
+        .unwrap();
+    aggregate.construct().unwrap();
+    let old_1 = aggregate.component_1().unwrap();
+
+    aggregate.destruct().unwrap();
+    aggregate.construct().unwrap();
+
+    let new_1 = aggregate.component_1().unwrap();
+    assert_eq!(old_1.status(), ConstructionStatus::Disposed);
+    assert_ne!(new_1, old_1);
+    assert_eq!(new_1.status(), ConstructionStatus::Constructed);
+}
+
 /// AGG-003 — Arity-5 all five components reach Constructed before parent
 #[test]
 fn arity5_constructs_all_components() {
