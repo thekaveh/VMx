@@ -14,11 +14,11 @@ npm install @thekaveh/vmx @thekaveh/vmx-react react rxjs use-sync-external-store
 Releases are published to
 [npm](https://www.npmjs.com/package/@thekaveh/vmx-react) from `react-v*` tags
 on `main`, with provenance. npm serves 0.1.1, which requires `@thekaveh/vmx`
-`^3.24.1`. This source tree is the unpublished 0.1.3 line. Some APIs in this
+`^3.24.1`. This source tree is the unpublished 0.2.0 line. Some APIs in this
 README, for example `useCommand(command, { onError })`, are not in 0.1.1. To
 use the source line, follow §1.1.
 
-Compatibility for 0.1.3 and later 0.1.x releases:
+Compatibility for 0.2.0 and later 0.2.x releases:
 
 | Dependency | Supported range |
 | --- | --- |
@@ -188,9 +188,9 @@ emits after mount.
 
 Do not call a hook conditionally. A hook may take `null`: `useVm`,
 `useObservableState` and `useFormVm` then return `null` without calling a
-selector or subscribing, and `useObservableList` returns an empty array. When
-an optional VM owns a subtree, mount a child component that owns one
-unconditional hook call:
+selector or subscribing, and `useObservableList` and `useVmCollection` return
+an empty array. When an optional VM owns a subtree, mount a child component
+that owns one unconditional hook call:
 
 <!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-optional-vm -->
 

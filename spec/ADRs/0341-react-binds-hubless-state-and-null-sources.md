@@ -1,6 +1,6 @@
 # ADR 0341 — The React adapter binds hub-less state and accepts null sources
 
-- **Status:** Accepted
+- **Status:** Accepted (§2 rule 2 extended by ADR-0472)
 - **Date:** 2026-12-14
 - **Spec version:** 3.30.0 (no normative change; `@thekaveh/vmx-react` only)
 - **Related:** [ADR-0193](0193-collection-views-positions-and-python-reverse.md),
