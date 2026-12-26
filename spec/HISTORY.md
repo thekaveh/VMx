@@ -1494,3 +1494,5 @@ v3.30.0 also corrects chapter 21 and the catalog: §2.5 gives the notification o
 v3.30.0 also states that a modeled composite calls `ChildrenModels` once per committed population, as the non-modeled composite calls its factory: a later construct or reconstruct keeps the children (chapter 06 §6, ADR-0505, #1896, `COMP-071`).
 
 v3.30.0 also corrects chapter 10: it names the types without a builder, the child mapper of the modeled composite, the VM factory of `HierarchicalVM`, `AsyncRelayCommand`, seven more defaults and the public constructors beside the builder. `BLD-002` and `BLD-006` name the Rust builder error (ADR-0506, #1588). No conformance ID is added.
+
+v3.30.0 also states the return values and shapes of chapter 21 without release words, drops two history clauses, the private dictionary storage names and the Rust locking steps, and says that no helper of the chapter implements `IFilterable<TItem>` (ADR-0507, #2572). No conformance ID is added.
