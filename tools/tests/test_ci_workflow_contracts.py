@@ -828,7 +828,8 @@ def test_github_glob_matches_the_way_github_path_filters_do() -> None:
 
 def test_python_free_threaded_job_is_advisory_and_asserts_the_gil() -> None:
     # #1867: the free-threaded job runs on 3.14t, asserts the GIL is off, and stays out
-    # of required.needs until the reconstruct race is fixed (#2850).
+    # of required.needs (#2850). #2976: its evidence and interleaving steps run after a
+    # pytest failure, but not when an earlier step fails.
     workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/python.yml").read_text(
         encoding="utf-8"
     )
@@ -839,6 +840,8 @@ def test_python_free_threaded_job_is_advisory_and_asserts_the_gil() -> None:
     assert "Py_GIL_DISABLED" in commands
     assert "check-conformance-execution.py" in commands
     assert "test_lifecycle_race.py" in commands
+    assert "id: pytest" in job
+    assert job.count("if: ${{ !cancelled() && steps.pytest.outcome != 'skipped' }}") == 2
     required = workflow_job(workflow, "required")
     assert "free-threaded" not in required
 
