@@ -1051,10 +1051,10 @@ fn a_check_finds_a_factory_invalid_as_a_read_does() {
 }
 
 #[test]
-fn a_check_reads_the_status_that_a_frame_reads_in_a_sealed_construct() {
-    // R19.1, R12.1, spec/06 §5.1: while a composite publishes its construct, a
-    // frame reads Constructing, and a plain read and an untracked one
-    // Constructed, also through a computed that is not activated (R3.10)
+fn a_check_during_the_member_walk_of_a_container_reads_what_a_frame_reads() {
+    // R19.1, R13.1 step 4, spec/06 §5.1: the commit step follows the member
+    // walk, so a frame, a plain read and an untracked one read Constructing,
+    // also through a computed that is not activated (R3.10)
     let bench = Bench::new();
     let rows: CompositeVm<ComponentVm> =
         CompositeVm::with_services("rows", bench.hub.clone(), NullDispatcher::new());
@@ -1092,7 +1092,7 @@ fn a_check_reads_the_status_that_a_frame_reads_in_a_sealed_construct() {
     rows.construct().unwrap();
     assert_eq!(
         seen.take(),
-        ["(Constructing, false, true) (Constructed, false, false) Constructed"]
+        ["(Constructing, false, true) (Constructing, true, true) Constructing"]
     );
     assert_eq!(bench.reports.take(), [""; 0]);
 }

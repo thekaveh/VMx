@@ -84,6 +84,95 @@ fn a_status_transition_re_evaluates_a_computed_over_status_and_is_constructed() 
     assert_eq!(watch.c.get(), "Disposed/false");
 }
 
+/// A composite `list` with one child, and the watch `w` over `read(&list)`.
+fn watched_list<T: NodeValue>(
+    hub: &MessageHub,
+    read: impl Fn(&CompositeVm<ComponentVm>) -> T + Send + Sync + 'static,
+) -> (CompositeVm<ComponentVm>, Watch<T>) {
+    let list = CompositeVm::with_services("list", hub.clone(), NullDispatcher::new());
+    list.add(on_hub("row", hub)).unwrap();
+    let watch = Watch::new(hub, with!(list => move || read(&list)));
+    (list, watch)
+}
+
+/// Logs each status message of `list`, each announcement of `w`, and `tag()`
+/// at each announcement of the name `tag` of `list`.
+fn log_of_list(
+    hub: &MessageHub,
+    log: &Log,
+    tag: impl Fn() -> String + Send + Sync + 'static,
+) -> crate::Subscription {
+    hub.subscribe(with!(log => move |message| match message {
+        Message::ConstructionStatusChanged(change) if &*change.sender_name == "list" => {
+            log.push(format!("{:?}", change.status));
+        }
+        Message::PropertyChanged(change) if &*change.sender_name == "w" => log.push("w.c"),
+        Message::PropertyChanged(change) if change.property_name == "tag" => log.push(tag()),
+        _ => {}
+    }))
+}
+
+#[test]
+fn a_computed_read_between_the_commit_step_and_the_publication_agrees_with_the_getter() {
+    // R15.2: the commit step of a container writes Constructed before it is
+    // published (spec/06 §5.1), and commits `status` and `is_constructed`. An
+    // announcement that a start queued inside a drain is flushed in between
+    // (R9.8).
+    let _serial = serial();
+    let hub = MessageHub::new();
+    let state =
+        |list: &CompositeVm<ComponentVm>| format!("{:?}/{}", list.status(), list.is_constructed());
+    let (list, watch) = watched_list(&hub, state);
+    let tag = list.reactive().observable("tag", 0).unwrap();
+    list.reactive()
+        .while_constructed(with!(tag => move || {
+            tag.set(1).unwrap();
+            None
+        }))
+        .detach();
+    let log = Log::new();
+    let computed = watch.c.clone();
+    let _order = log_of_list(
+        &hub,
+        &log,
+        with!(list => move || format!("tag {} {}", state(&list), computed.get())),
+    );
+    let trigger = on_hub("trigger", &hub);
+    let go = trigger.reactive().observable("go", false).unwrap();
+    let _construct = hub.subscribe(with!(list => move |message| {
+        if matches!(message, Message::PropertyChanged(change) if change.property_name == "go") {
+            list.construct().unwrap();
+        }
+    }));
+
+    go.set(true).unwrap();
+    assert_eq!(
+        log.take(),
+        [
+            "Constructing",
+            "tag Constructed/true Constructed/true",
+            "Constructed",
+            "w.c",
+            "w.c"
+        ]
+    );
+}
+
+#[test]
+fn a_computed_over_is_constructed_of_a_container_is_announced_once_per_construct() {
+    // R15.2: the publication settles what the commit step committed, so the
+    // announcement follows the status message
+    let _serial = serial();
+    let hub = MessageHub::new();
+    let (list, watch) = watched_list(&hub, CompositeVm::is_constructed);
+    let log = Log::new();
+    let _order = log_of_list(&hub, &log, String::new);
+    list.construct().unwrap();
+    assert_eq!(log.take(), ["Constructing", "Constructed", "w.c"]);
+    assert_eq!(watch.runs(), 1);
+    assert!(watch.c.get());
+}
+
 #[test]
 fn a_selection_re_evaluates_a_computed_over_is_current() {
     // R15.1, R15.2: every VM, `is_current`.

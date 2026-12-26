@@ -584,10 +584,7 @@ pub(super) fn run_in_probe<T>(kind: RecordKind, f: impl FnOnce() -> T) -> FrameR
     let (result, record) = if kind == RecordKind::Direct {
         run()
     } else {
-        untracked(|| {
-            with_local(|local| local.probe_reads = true);
-            run()
-        })
+        untracked(run)
     };
     FrameRun::new(result, record)
 }

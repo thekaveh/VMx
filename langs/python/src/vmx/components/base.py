@@ -1841,6 +1841,9 @@ class ComponentVMBase(ABC, _DisposalScope):
                 and not self._child_transition_abandoned
                 and not (lease is not None and lease.walk_abandoned)
             ):
+                if _native.active:
+                    # A computed that is read before the publication is fresh (R15.2).
+                    _native.commit_status(self, ConstructionStatus.CONSTRUCTED)
                 self._status = ConstructionStatus.CONSTRUCTED
                 self._construct_publication_pending = True
 

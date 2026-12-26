@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from tests.unit.reactive.native_support import Probe, messages, probe
+from tests.unit.reactive.native_support import Probe, Trigger, messages, on_trigger, probe
 from tests.unit.reactive.support import RecordingFrame
 from tests.unit.reactive.vm_support import Source, hub_names, services
 from vmx._reactive.activation import activate
@@ -82,7 +82,7 @@ def test_r15_2_status_a_computed_is_announced_once_after_each_transition_of_a_co
 
 
 def test_r15_2_status_a_container_commit_step_publishes_is_constructed_once() -> None:
-    """R15.2: a commit step assigns Constructed before it publishes; the change commits there."""
+    """R15.2: the commit step commits the change, and the publication settles and announces it."""
     hub = MessageHub()
     container = CompositeVM[ComponentVM](name="list", auto_construct_on_add=True, **services(hub))
     container.add(leaf(hub, "row"))
@@ -91,6 +91,40 @@ def test_r15_2_status_a_container_commit_step_publishes_is_constructed_once() ->
     container.construct()
     assert log == ["list:CONSTRUCTING", "list:CONSTRUCTED", "probe.value"]
     assert watcher.value is True
+
+
+def test_r15_2_status_a_computed_read_after_the_commit_step_agrees_with_the_getter() -> None:
+    """R15.2: in the construct hook after the walk, and in an announcement that is flushed later."""
+    hub = MessageHub()
+    seen: list[tuple[str, str, bool, bool, str]] = []
+
+    class Tagged(CompositeVM[ComponentVM]):
+        def record(self, where: str) -> None:
+            state = self.status.name, self.is_constructed
+            seen.append((where, *state, constructed.value, status.value))
+
+        def _on_construct(self) -> None:
+            super()._on_construct()  # the walk ran and committed Constructed, unpublished
+            self.record("hook")
+            tag(tag="constructing")
+
+    container = Tagged(name="list", auto_construct_on_add=True, **services(hub))
+    tag = container._observable(tag="")
+    container.add(leaf(hub, "row"))
+    constructed = probe(hub, lambda: container.is_constructed, "constructed")
+    status = probe(hub, lambda: container.status.name, "status")
+    container.property_changed.subscribe(
+        lambda name: container.record("flush") if name == "tag" else None
+    )
+    trigger = Trigger(hub)
+    on_trigger(hub, trigger, container.construct)
+    log = messages(hub, "list", "constructed")
+
+    trigger.set(go=True)
+
+    state = ("CONSTRUCTED", True, True, "CONSTRUCTED")
+    assert seen == [("hook", *state), ("flush", *state)]
+    assert log == ["list:CONSTRUCTING", "list.tag", "list:CONSTRUCTED", "constructed.value"]
 
 
 # ── Every VM: is_current ─────────────────────────────────────────────────────

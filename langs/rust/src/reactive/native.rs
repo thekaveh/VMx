@@ -271,22 +271,16 @@ fn owner_of<D: Dispatcher>(core: &ComponentCore<D>) -> Option<Arc<NodeOwner>> {
 }
 
 /// Records a read of the native node `name` of the view-model of `core` in
-/// the running frame (R15.1, R5.1), and returns whether a frame records
-/// reads. A read outside every frame costs no lookup; a read of a view-model
-/// that published Disposed records nothing (R5.6). A probe frame counts as a
-/// frame that records nothing: its read returns what the evaluation that it
-/// repeats read (R19.1).
-pub(crate) fn track_native<D: Dispatcher>(core: &ComponentCore<D>, name: &'static str) -> bool {
-    if !native_tracking_enabled() {
-        return false;
-    }
-    if !is_tracking() {
-        return with_local(|local| local.probe_reads);
+/// the running frame (R15.1, R5.1). A read outside every frame costs no
+/// lookup; a read of a view-model that published Disposed records nothing
+/// (R5.6).
+pub(crate) fn track_native<D: Dispatcher>(core: &ComponentCore<D>, name: &'static str) {
+    if !native_tracking_enabled() || !is_tracking() {
+        return;
     }
     if let Some(node) = native_node(core, name) {
         let _ = super::read_source(&node);
     }
-    true
 }
 
 /// Commits the native nodes `names` of the view-model of `core` that exist
@@ -294,6 +288,22 @@ pub(crate) fn track_native<D: Dispatcher>(core: &ComponentCore<D>, name: &'stati
 pub(crate) fn commit_native<D: Dispatcher>(core: &ComponentCore<D>, names: &[&'static str]) {
     if native_tracking_enabled() {
         commit_nodes(native_nodes(core, names));
+    }
+}
+
+/// Commits the native nodes `names` of the view-model of `core` that exist,
+/// where a container's commit step stores the status that a later publication
+/// of this thread announces (R15.2). It only marks dependents, so it may run
+/// under the container's gate; the next operation of this thread that ends
+/// outermost, the publication at the latest, settles them.
+pub(crate) fn commit_ahead<D: Dispatcher>(core: &ComponentCore<D>, names: &[&'static str]) {
+    if !native_tracking_enabled() {
+        return;
+    }
+    let nodes = native_nodes(core, names);
+    if !nodes.is_empty() {
+        mark(&nodes);
+        with_library(|library| library.pending = true);
     }
 }
 

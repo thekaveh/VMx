@@ -1,6 +1,6 @@
 # ADR 0237 — Construct-scoped reactions: `effect`, `reaction` and `whileConstructed`
 
-- **Status:** Accepted
+- **Status:** Accepted (clarified by ADR-0484)
 - **Date:** 2026-11-15
 - **Spec version:** 3.30.0 (decision record; chapter 24 and the chapter edits
   land with the implementations)

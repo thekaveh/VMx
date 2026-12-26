@@ -29,7 +29,7 @@ use super::{
     Role, Value, VmState,
 };
 use crate::component_core::ComponentCore;
-use crate::{ConstructionStatus, Dispatcher, VmxError};
+use crate::{ConstructionStatus, Dispatcher, VmxError, VmxResult};
 
 /// A cleanup or a resource release that a reaction keeps (§4.6).
 pub(crate) type Cleanup = Box<dyn FnOnce() + Send>;
@@ -58,12 +58,16 @@ impl<T> Default for ReactionOptions<T> {
     }
 }
 
-/// Why a reaction's start failed (R12.9, R12.12, R13.1 step 5).
+/// Why a reaction's start failed (R12.9, R12.12, R13.1 step 5), or the commit
+/// step of a container that follows the starts.
 pub(crate) enum StartFailure {
     /// A setup, an effect's first run or an immediate handler panicked.
     Panic(Payload),
     /// The drain after the start passed the development bound (R9.6).
     Overflow(ReactiveError),
+    /// A late child that the commit step joined did not reach Constructed
+    /// (spec/06 §5.1).
+    Walk(VmxError),
 }
 
 impl StartFailure {
@@ -74,6 +78,16 @@ impl StartFailure {
         match self {
             Self::Panic(_) => VmxError::Other("reaction start panicked".to_string()),
             Self::Overflow(error) => vmx_error(error),
+            Self::Walk(error) => error,
+        }
+    }
+
+    /// The result of a construct that has a caller, after its rollback: a
+    /// panic resumes, and any other failure is returned.
+    pub(crate) fn into_result(self) -> VmxResult<()> {
+        match self {
+            Self::Panic(payload) => resume_unwind(payload),
+            failure => Err(failure.into_error()),
         }
     }
 
@@ -84,6 +98,8 @@ impl StartFailure {
         report_stream_fed(match self {
             Self::Panic(payload) => Failure::Payload(payload),
             Self::Overflow(error) => Failure::Error(error),
+            // Only a construct runs a commit step, and it has a caller.
+            Self::Walk(_) => return,
         });
     }
 }
@@ -1022,12 +1038,21 @@ pub(crate) fn start_constructed_reactions<D: Dispatcher>(
     state.reactions.paused.store(false, Ordering::SeqCst);
     for reaction in state.idle_constructed() {
         if let Err(failure) = reaction.start() {
-            core.with_reactive(|reactive| reactive.close_reaction_scope());
-            state.stop_constructed();
+            stop_constructed_reactions(core);
             return Err(failure);
         }
     }
     Ok(())
+}
+
+/// A construct rolls back after its starts began (R13.1 step 5): the reaction
+/// scope closes, and the started reactions stop, last in first out. With none
+/// started it only closes the scope.
+pub(crate) fn stop_constructed_reactions<D: Dispatcher>(core: &ComponentCore<D>) {
+    core.with_reactive(|reactive| reactive.close_reaction_scope());
+    if let Some(state) = with_reactions(core) {
+        state.stop_constructed();
+    }
 }
 
 /// R13.2 step 2: before Destructing is delivered, the constructed-kind
