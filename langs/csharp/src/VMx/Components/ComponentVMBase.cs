@@ -26,7 +26,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     private readonly IMessageHub _hub;
     private readonly List<IDisposable> _ownedResources = [];
 
-    // Member VMs registered through OwnMember, disposed in registration order.
+    // Member VMs registered through OwnMember or Member, disposed in registration order.
     // With no foreign hook running, they reach Disposed before this VM
     // publishes Disposed; a foreign disposal publishes Disposed first and
     // disposes them after the hook releases its lease (spec/02 §7.1,
@@ -39,8 +39,9 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     // that disposal publishes Disposed, any further Dispose() on any thread
     // returns at once and does nothing (spec/02 §7.1).
     private bool _memberCascadeRunning;
-    // The VM that registered this one with OwnMember, until that VM takes its
-    // members for disposal (spec/02 §7.1, ADR-0403).
+    // The VM that registered this one with OwnMember or Member, until that VM
+    // takes its members for disposal or this one reaches Disposed (spec/02 §7.1,
+    // ADR-0403).
     private volatile IComponentVM? _memberOwner;
 
     /// <summary>
@@ -70,7 +71,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     // lifecycle messages without acquiring their gates in opposing order.
     private readonly object _gate = new();
 
-    // Makes the owner check and the registration in OwnMember one step, so two
+    // Makes the owner check and the registration of a member one step, so two
     // owners on two threads never both register one member (ADR-0403). It is a
     // leaf lock, taken inside the registering owner's _gate.
     private static readonly object MemberOwnerGate = new();
@@ -366,7 +367,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     /// the result of a child that is no longer a member when it settles.
     /// </para>
     /// </summary>
-    private protected static async Task TransitionChildrenAsync(
+    private protected static Task TransitionChildrenAsync(
         IEnumerable<IComponentVM> children,
         bool construct,
         Action? after,
@@ -374,12 +375,27 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
         Func<IComponentVM, Task>? join = null,
         Func<IComponentVM?>? seal = null,
         Func<IComponentVM, bool>? isMember = null)
-    {
-        bool Removed(IComponentVM child) => construct && isMember is not null && !isMember(child);
+        => WalkChildrenAsync(t_lifecycleHookScope, children, construct, after, joined, join, seal, isMember);
 
-        // Captured synchronously while the owner's lifecycle hook runs, before
-        // the first await, so the walk can return to the owner's foreground.
-        var scope = t_lifecycleHookScope;
+    /// <summary>
+    /// The walk of <see cref="TransitionChildrenAsync(IEnumerable{IComponentVM}, bool, Action?, ISet{IComponentVM}?, Func{IComponentVM, Task}?, Func{IComponentVM?}?, Func{IComponentVM, bool}?)"/>
+    /// for the hook of <paramref name="scope"/>, through which it returns to the
+    /// owner's foreground.
+    /// </summary>
+    private static async Task WalkChildrenAsync(
+        LifecycleHookScope? scope,
+        IEnumerable<IComponentVM> children,
+        bool construct,
+        Action? after = null,
+        ISet<IComponentVM>? joined = null,
+        Func<IComponentVM, Task>? join = null,
+        Func<IComponentVM?>? seal = null,
+        Func<IComponentVM, bool>? isMember = null)
+    {
+        // The child is a member registered with Member, which the container does not hold.
+        var registered = false;
+        bool Removed(IComponentVM child) => construct && !registered && isMember is not null && !isMember(child);
+
         using var walk = children.GetEnumerator();
         var walkedAll = false;
         try
@@ -407,11 +423,14 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
                     // A container's commit step (spec/06 §5.1): `seal` returns a
                     // child added after the walk's last scan, which the walk then
                     // joins, or commits the Constructed state and returns null.
-                    // `after` runs once, never again.
+                    // `after` runs once, never again. The registered members come
+                    // before the commit step (R13.1 step 4, ADR-0484).
                     if (seal is null || WalkStopped(scope)) return;
-                    var late = seal();
-                    if (late is null) return;
-                    child = late;
+                    var next = scope?.Owner.NextMember(scope);
+                    registered = next is not null;
+                    next ??= seal();
+                    if (next is null) return;
+                    child = next;
                 }
 
                 // An abandoned walk (its hook threw after deferring) drives no
@@ -596,6 +615,10 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     {
         internal ComponentVMBase Owner { get; } = owner;
         internal volatile bool Abandoned;
+
+        // The identities of the members that the construct walk visited (R11.4). Guarded by the owner's _gate.
+        internal HashSet<IComponentVM> VisitedMembers => _visitedMembers ??= new(ChildReferenceComparer.Instance);
+        private HashSet<IComponentVM>? _visitedMembers;
     }
 
     /// <summary>
@@ -1030,11 +1053,11 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
 
     /// <inheritdoc/>
     public void Construct() => ReactiveGraph.LibraryOperation("Construct()", LibraryOperationKind.Call, this,
-        static vm => vm.RunTransition(ConstructTransition, vm.OnConstruct));
+        static vm => vm.RunTransition(ConstructTransition, vm.RunConstructHook));
 
     /// <inheritdoc/>
     public void Destruct() => ReactiveGraph.LibraryOperation("Destruct()", LibraryOperationKind.Call, this,
-        static vm => vm.RunTransition(DestructTransition, vm.OnDestruct));
+        static vm => vm.RunTransition(DestructTransition, vm.RunDestructHook));
 
     /// <summary>
     /// The one body of construct and destruct, run for one direction value.
@@ -1273,7 +1296,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
 
     /// <inheritdoc/>
     public Task ConstructAsync() => ReactiveGraph.LibraryOperation("ConstructAsync()", LibraryOperationKind.Call, this,
-        static vm => RunLifecycleAsync(waiter => vm.RunTransition(ConstructTransition, vm.OnConstruct, waiter)));
+        static vm => RunLifecycleAsync(waiter => vm.RunTransition(ConstructTransition, vm.RunConstructHook, waiter)));
 
     /// <summary>
     /// Runs one lifecycle operation for its async caller. The end of the
@@ -1350,7 +1373,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
 
     /// <inheritdoc/>
     public Task DestructAsync() => ReactiveGraph.LibraryOperation("DestructAsync()", LibraryOperationKind.Call, this,
-        static vm => RunLifecycleAsync(waiter => vm.RunTransition(DestructTransition, vm.OnDestruct, waiter)));
+        static vm => RunLifecycleAsync(waiter => vm.RunTransition(DestructTransition, vm.RunDestructHook, waiter)));
 
     /// <summary>
     /// Joins a destruct already in flight without starting a second one
@@ -1390,7 +1413,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
                 return;
             try
             {
-                RunLifecycleHook(OnDestruct, hookLease);
+                RunLifecycleHook(RunDestructHook, hookLease);
             }
             catch
             {
@@ -1447,7 +1470,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
             return false;
         try
         {
-            RunLifecycleHook(OnConstruct, hookLease);
+            RunLifecycleHook(RunConstructHook, hookLease);
         }
         catch
         {
@@ -1668,6 +1691,8 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
         // orders: a composite clears this child as Current (spec/06 §4.3
         // rule 9, ADR-0189). It skips the clear in its own dispose cascade.
         FirstFailure.Capture(ref firstError, () => Parent?.ChildDisposed(this));
+        // R11.5: a member that reaches Disposed leaves its owner's list, whoever disposed it.
+        (_memberOwner as ComponentVMBase)?.RemoveDisposedMember(this);
         void FinishDisposal()
         {
             // A container reaches its child cascade only after the admitted
@@ -1780,6 +1805,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
         if (_members.Count == 0) return cascade;
         IComponentVM[] members = [.. _members];
         _members.Clear();
+        _lifecycleMembers = null;
         foreach (var member in members)
             if (ReferenceEquals(member.GetMemberOwner(), this)) member.SetMemberOwner(null);
         // Set before the first child or member is disposed. It is never
@@ -2308,6 +2334,8 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
         // The publication starts: a committed Constructed is no longer pending,
         // so subscribers observe a completed transition.
         _constructPublicationPending = false;
+        // A new construct has a new member walk (R11.4).
+        if (newStatus == ConstructionStatus.Constructing) _memberWalkOver = false;
         var message = ConstructionStatusChangedMessage.Create(this, Name, newStatus);
         var notifyTrigger = !_triggerDisposed;
         Action deliver = () =>
@@ -2533,8 +2561,9 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     /// does not construct it. Use
     /// <see cref="TransitionChildrenAsync(IEnumerable{IComponentVM}, bool, Action?)"/>
     /// to construct and destruct members. The member records this VM as its
-    /// owner until this VM takes its members for disposal, and registering it
-    /// again from this VM keeps one registration (ADR-0403).
+    /// owner until this VM takes its members for disposal, or the member reaches
+    /// <see cref="ConstructionStatus.Disposed"/> and leaves the list. Registering
+    /// it again from this VM keeps one registration (ADR-0403).
     /// </summary>
     /// <typeparam name="T">The member's type.</typeparam>
     /// <param name="member">The member view-model.</param>
@@ -2550,34 +2579,11 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
         ThrowHelper.ThrowIfNull(member, nameof(member));
         if (ReferenceEquals(member.GetOwnershipIdentity(), this))
             throw new InvalidOperationException($"View-model '{Name}' cannot own itself as a member.");
-        var identity = member.GetOwnershipIdentity();
-        var visited = new HashSet<IComponentVM>(ChildReferenceComparer.Instance);
-        for (IComponentVM? cursor = this; cursor is not null && visited.Add(cursor);)
-        {
-            var parent = cursor.GetParent();
-            cursor = parent is not null ? parent.Owner?.GetOwnershipIdentity() : cursor.GetMemberOwner();
-            if (ReferenceEquals(cursor, identity))
-                throw new InvalidOperationException(
-                    $"View-model '{Name}' cannot own '{member.Name}' as a member: ownership cycle.");
-        }
-
-        bool owned, disposeNow;
-        lock (_gate)
-        {
-            lock (MemberOwnerGate)
-            {
-                var registeredBy = member.GetMemberOwner();
-                if (ReferenceEquals(registeredBy, this)) return member;
-                owned = registeredBy is not null || member.GetParent() is not null;
-                disposeNow = !owned && _membersTaken;
-                if (!owned && !disposeNow)
-                {
-                    _members.Add(member);
-                    member.SetMemberOwner(this);
-                }
-            }
-        }
-        if (owned)
+        if (WouldCloseOwnerCycle(member.GetOwnershipIdentity()))
+            throw new InvalidOperationException(
+                $"View-model '{Name}' cannot own '{member.Name}' as a member: ownership cycle.");
+        if (ReferenceEquals(member.GetMemberOwner(), this)) return member;
+        if (member.GetParent() is not null || !TryAddMember(member, lifecycle: false, out var disposeNow))
             throw new InvalidOperationException($"Cannot own '{member.Name}' as a member: it already has an owner.");
         if (disposeNow)
             member.Dispose();

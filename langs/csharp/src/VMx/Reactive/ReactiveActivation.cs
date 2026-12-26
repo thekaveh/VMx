@@ -6,15 +6,16 @@ namespace VMx.Reactive;
 
 /// <summary>
 /// Activation (R4): the steps of R4.1, idempotence and the disposal window
-/// (R4.3), and the cascade over materialized container children and the
-/// forwarding decorators that follow a view-model (R3.8, R4.1 step 2).
+/// (R4.3), and the cascade over registered members, materialized container
+/// children and the forwarding decorators that follow a view-model (R3.8, R4.1
+/// step 2).
 /// </summary>
 /// <remarks>
 /// The cascade uses an explicit stack, so neither a composite nesting nor a
 /// hierarchical subtree is bounded by the call stack (ADR-0247 D3). Step 1,
 /// the shadowing check, is TypeScript only (R3.12). Activation runs no user
 /// code other than the baselines, and a baseline failure is an error node, so
-/// no usage error of a child is collected (R4.1 step 2). Steps 4 and 5 (alive
+/// no usage error of a member or a child is collected (R4.1 step 2). Steps 4 and 5 (alive
 /// reactions, #2148; the development probe, #2158) join the baselines later.
 /// </remarks>
 internal static class ReactiveActivation
@@ -50,7 +51,7 @@ internal static class ReactiveActivation
     }
 
     /// <summary>
-    /// Adds the hosts of container child <paramref name="child"/> to a
+    /// Adds the hosts of <paramref name="child"/>, a container child or a member, to a
     /// cascade: its ownership identity, then the child itself when it is a
     /// forwarding decorator with registrations (R3.8).
     /// </summary>

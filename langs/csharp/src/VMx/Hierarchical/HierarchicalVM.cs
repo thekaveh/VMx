@@ -369,6 +369,10 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
             throw new InvalidOperationException(
                 $"Cannot reparent '{child.Name}' under '{Name}': it is this node or one of its ancestors (HIER-018).");
 
+        // A container refuses a view-model that has an owner (ADR-0236 §2.1 rule 2).
+        if (child.GetMemberOwner() is { } owner)
+            throw new InvalidOperationException($"Cannot attach '{child.Name}': it is a member of '{owner.Name}'.");
+
         // Materialize both collections before mutation so a factory failure
         // cannot leave the child detached from its original parent.
         EnsureChildrenMaterialized();
@@ -892,6 +896,9 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
                         "The children factory returned this node or one of its ancestors.");
                 if (child._hierarchicalParent is not null)
                     throw new InvalidOperationException("The children factory returned an already-parented child.");
+                if (child.GetMemberOwner() is { } owner)
+                    throw new InvalidOperationException(
+                        $"The children factory returned '{child.Name}', a member of '{owner.Name}'.");
             }
             // Initial hydration is silent, but it still changes ancestry.
             // Stamp each child's root and clear any path cached by the factory
@@ -1005,6 +1012,8 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         if (IsReactiveActivated) ActivateAttached(children.ToArray());
         return children;
     }
+
+    internal override ComponentVMBase? HierarchicalParentNode => _hierarchicalParent;
 
     /// <summary>
     /// The materialized children that the activation of this node cascades

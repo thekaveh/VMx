@@ -34,8 +34,9 @@ internal interface IReactiveHost : INodeOwner
 
     /// <summary>
     /// Adds the hosts that the activation of this host cascades to (R4.1 step
-    /// 2): its materialized container children in container order, then the
-    /// forwarding decorators that follow it (R3.8).
+    /// 2): its registered members in registration order, its materialized
+    /// container children in container order, then the forwarding decorators
+    /// that follow it (R3.8).
     /// </summary>
     void AddCascade(List<IReactiveHost> cascade);
 }

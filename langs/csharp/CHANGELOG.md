@@ -477,6 +477,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 - A fixed aggregate slot refuses a view-model that another view-model registered with `OwnMember`, with the `InvalidOperationException` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
 
+- A container refuses a view-model that another view-model registered with `OwnMember`, with `InvalidOperationException`: `CompositeVM` and `GroupVM` on add, insert, index assignment and population, and `HierarchicalVM` on `AddChild`, `ReparentChild` and in the result of its children factory. `HierarchicalVM.AttachMany` does not throw and rejects such an item with `AttachmentFailed`. The container does not change, and the member keeps its owner and is not disposed. Before, the container took the member, which then had two owners. The cycle check of `OwnMember` also goes up through hierarchical parents, so a view-model refuses a node above its owner with `InvalidOperationException` (ADR-0236 §2.1, #2143).
+
 - `OwnMember` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, and an owner above the registering view-model, with `InvalidOperationException`; a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 
 - `DerivedProperty` keeps its last value and stays subscribed when its transform or source fails; the failure is reported on the stream-fed route (spec 15 §4.2, ADR-0358, #374).

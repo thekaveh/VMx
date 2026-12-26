@@ -101,9 +101,30 @@ public static class Tree
     /// <param name="node">The node whose children to list.</param>
     /// <returns>A lazy sequence of the children of <paramref name="node"/>.</returns>
     public static IEnumerable<IComponentVM> ChildrenOf(IComponentVM node)
+        => node.GetOwnershipIdentity() is ComponentVMBase identity
+            ? WithMembers(OwnChildrenOf(node), identity)
+            : OwnChildrenOf(node);
+
+    private static IEnumerable<IComponentVM> OwnChildrenOf(IComponentVM node)
     {
         if (node is IEnumerable<IComponentVM> children) return children;
         if (node is IAggregateSlots agg) return agg.EnumerateSlots();
         return [];
+    }
+
+    // The registered members of a view-model come after its children, in registration order. A
+    // member that the children yielded already is skipped (R11.6, ADR-0236 §2.4).
+    private static IEnumerable<IComponentVM> WithMembers(IEnumerable<IComponentVM> children, ComponentVMBase identity)
+    {
+        var members = identity.LifecycleMembers();
+        var yielded = members.Length == 0 ? null : new HashSet<IComponentVM>(ComponentVMBase.ChildReferenceComparer.Instance);
+        foreach (var child in children)
+        {
+            yielded?.Add(child);
+            yield return child;
+        }
+        foreach (var member in members)
+            if (!yielded!.Contains(member))
+                yield return member;
     }
 }

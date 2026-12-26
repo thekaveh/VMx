@@ -200,6 +200,11 @@ internal static class ComponentOwnership
                 throw new InvalidOperationException(
                     $"Cannot add '{child.Name}': the operation would create a parent cycle.");
 
+            // A container refuses a view-model that has an owner (ADR-0236 §2.1 rule 2).
+            if (identity.GetMemberOwner() is { } owner)
+                throw new InvalidOperationException(
+                    $"Cannot add '{child.Name}': it is a member of '{owner.Name}'.");
+
             staged = child.GetParent()?.DetachForTransfer(child);
         }
         catch
