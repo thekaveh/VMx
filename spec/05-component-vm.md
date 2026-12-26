@@ -480,6 +480,19 @@ ExpandableState : IExpandable, ICollapsible, IExpansionTogglable:
 1. After `dispose()` the call does nothing, as the verbs do.
 1. `IsExpanded` stays read-only; `SetExpanded` is a method, not a property setter.
 
+`IsExpandedChanged` is a hot stream without replay. A subscriber may change the
+expansion or dispose the helper while it receives a value (ADR-0474):
+
+1. A change that a subscriber makes sets `IsExpanded` at once, and the call returns
+   before its value is delivered. The helper finishes delivering the first value to
+   every subscriber before it delivers the new one. Every subscriber receives the
+   changes in order, and the last value it receives is `IsExpanded`.
+1. In C#, Python and Swift, a change that another thread makes during a delivery
+   waits in the same way. The thread that delivers sends its value.
+1. A disposal completes the stream once. A subscriber that has not yet received the
+   value in progress may miss it. C#, Python, TypeScript and Swift drop the changes
+   that wait. Rust delivers them first, as every `ValueStream` does.
+
 Rust exposes `IsExpandedChanged` as `expansion_changes()`, a hot
 `ReadOnlyValueStream<bool>` that sends the new value once per effective change and does
 not replay the current value to a new subscriber. Under concurrent changes, an
@@ -487,7 +500,9 @@ older value is skipped when a newer change commits before it publishes, so the
 stream always ends on the current value (ADR-0206). Rust also keeps the
 `expanded_changed()` hub, which publishes a `Message::Custom` whose `name` is
 `"true"` or `"false"` on each effective change; the expansion commands use that
-hub as their trigger (ADR-0206).
+hub as their trigger (ADR-0206). The order of a nested change is a rule of
+`expansion_changes()` only: a change that one of its subscribers makes reaches the
+hub before the message of the first change.
 
 The helper is composition-friendly: VMs that want expand/collapse hold an
 `ExpandableState` and delegate the capability members to it. The
@@ -557,6 +572,7 @@ behavior of each ID.
 | `CVM-014`..`CVM-016`            | §2.4 typed property stream                                              |
 | `CVM-017`                       | §3 and §3.4 model equality (ADR-0338)                                   |
 | `EXP-001`..`EXP-004`, `EXP-010` | §8 `IExpandable` integration, `SetExpanded` (ADR-0339)                  |
+| `EXP-011`                       | §8 order of a nested change (ADR-0474)                                  |
 | `EXP-006`..`EXP-009`            | §8.1 expansion commands                                                 |
 | `DISP-007`..`DISP-013`          | §2.2 hub exposure and owned-resource registration (chapter 02 §2.3)     |
 | `DISP-014`                      | §3 modeled assignment after disposal (chapter 02 §7)                    |

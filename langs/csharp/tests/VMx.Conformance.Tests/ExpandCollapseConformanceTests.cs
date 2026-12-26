@@ -8,7 +8,7 @@ using Xunit;
 namespace VMx.Conformance.Tests;
 
 /// <summary>
-/// Conformance tests for expand / collapse, EXP-001..010.
+/// Conformance tests for expand / collapse, EXP-001..011.
 /// See spec/05-component-vm.md, spec/13-tree-utilities.md, ADR-0015, ADR-0159.
 /// </summary>
 public class ExpandCollapseConformanceTests
@@ -243,6 +243,37 @@ public class ExpandCollapseConformanceTests
         state.SetExpanded(true);
         state.IsExpanded.Should().BeFalse();
         observed.Should().Equal(true, false);
+    }
+
+    // ── EXP-011 ─────────────────────────────────────────────────────────────
+
+    /// <summary>EXP-011: a change that a subscriber makes waits until every subscriber has the first value.</summary>
+    [Fact, Trait("Conformance", "EXP-011")]
+    public void EXP_011_A_Nested_Change_Is_Delivered_After_The_First_One()
+    {
+        using var state = new ExpandableState();
+        var first = new List<bool>();
+        var second = new List<bool>();
+        var stateInside = new List<bool>();
+        var falseSeenInside = 0;
+        using var following = state.IsExpandedChanged.Subscribe(expanded =>
+        {
+            first.Add(expanded);
+            if (!expanded) return;
+            state.Collapse();
+            // The state changes at once; only the delivery waits.
+            stateInside.Add(state.IsExpanded);
+            falseSeenInside = first.Concat(second).Count(value => !value);
+        });
+        using var recording = state.IsExpandedChanged.Subscribe(second.Add);
+
+        state.Expand();
+
+        first.Should().Equal(true, false);
+        second.Should().Equal(true, false);
+        stateInside.Should().Equal(false);
+        falseSeenInside.Should().Be(0);
+        state.IsExpanded.Should().BeFalse();
     }
 
     private sealed class FakeLeaf(string name) : FakeVm

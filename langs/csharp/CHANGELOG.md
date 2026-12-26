@@ -463,6 +463,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 - Two owners on two threads no longer both register one member. `OwnMember` checks the member's owner and records the registration as one step, under a lock that all owners share (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
 
+- A change that an `ExpandableState.IsExpandedChanged` subscriber makes while it receives a value is delivered after that value has reached every subscriber. Before, a later subscriber received the new value first and the old value last. `IsExpanded` still changes at once (spec 05 §8, ADR-0474, `EXP-011`, #3150).
+
 - A value that reaches a `DerivedProperty` while another thread disposes it is dropped, as in Swift and Rust. Before, the call that made the source emit could throw `ObjectDisposedException`, and the later subscribers of that source missed the value (#3151).
 
 - `ChangeSet.Pending` reaches every subscriber when one throws, and a failing subscriber stays attached. The mark or `Dispose` call rethrows the first failure after every subscriber ran, as `SelectionSet` already did. Before, the first failure stopped the later subscribers, detached the failing one, and left a host's flush unscheduled (spec/03 §3.6, ADR-0398, `COL-098`, #2783).

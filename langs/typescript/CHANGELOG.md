@@ -470,6 +470,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A change that an `ExpandableState.isExpandedChanged` subscriber makes while it receives a value is delivered after that value has reached every subscriber. Before, a later subscriber received the new value first and the old value last. `isExpanded` still changes at once (spec 05 §8, ADR-0474, `EXP-011`, #3150).
+
 - A subscriber that disposes the `MessageHub` during a delivery no longer drops the current message for the other subscribers. The message reaches every `messages` and `messagesFrom` subscriber, and then the stream completes, so a `dispose()` call inside a delivery returns before the stream completes (spec 03 §3.8, ADR-0473, `HUB-018`, #3153).
 
 - An `AsyncRelayCommand` run goes on when a subclass's `raiseCanExecuteChanged` throws at its start. The error goes to rxjs `config.onUnhandledError`. Before, the task did not run, `isExecuting` stayed true and `whenIdle()` never resolved (spec/03 §3.6, ADR-0276, #3155).

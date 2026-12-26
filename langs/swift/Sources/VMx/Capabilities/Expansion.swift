@@ -15,6 +15,7 @@
 // Swift idiom: bare protocol names (no `I`-prefix), camelCase members.
 //
 import Combine
+import Foundation
 
 /// A VM that can be expanded. `isExpanded` is read-only on this contract; a
 /// setter (if any) belongs to the concrete VM (spec/14 §2.2).
@@ -47,18 +48,28 @@ public protocol ExpansionTogglable {
 /// Composition-friendly helper implementing the full expansion triple over a
 /// single boolean. Mirrors `expandableState.ts`.
 ///
-/// State is held in a `CurrentValueSubject<Bool, Never>` so `isExpanded` is a
-/// synchronous read of the latest value. `expand()` / `collapse()` are guarded:
-/// a no-op transition publishes nothing. `toggleExpansion()` flips the state, so
-/// a double-toggle returns to the initial value (CAP-003/006 idempotence).
+/// `isExpanded` changes at once, and `isExpandedChanged` then delivers the new
+/// value. A change that a subscriber makes while it receives a value is
+/// delivered after that value has reached every subscriber (ADR-0474).
+/// `expand()` / `collapse()` are guarded: a no-op transition publishes nothing.
+/// `toggleExpansion()` flips the state, so a double-toggle returns to the
+/// initial value (CAP-003/006 idempotence).
 ///
 /// `expandCommand`, `collapseCommand` and `toggleExpansionCommand` wrap the
 /// three verbs (ADR-0159). Each is built on its first read, so a helper whose
 /// commands are never read holds no trigger subscriptions and disposal creates
 /// none.
 public final class ExpandableState: Expandable, Collapsible, ExpansionTogglable {
+    /// Sends each change; its value is the last change sent.
     private let expandedSubject: CurrentValueSubject<Bool, Never>
+    /// Guards the four fields below. It is never held while a value is
+    /// delivered.
+    private let lock = NSLock()
+    private var expanded: Bool
     private var disposed = false
+    /// The changes that wait for delivery, in order.
+    private var pendingChanges: [Bool] = []
+    private var delivering = false
     private var builtExpandCommand: RelayCommand?
     private var builtCollapseCommand: RelayCommand?
     private var builtToggleExpansionCommand: RelayCommand?
@@ -69,11 +80,16 @@ public final class ExpandableState: Expandable, Collapsible, ExpansionTogglable 
     ///   collapsed).
     public init(initiallyExpanded: Bool = false) {
         self.expandedSubject = CurrentValueSubject(initiallyExpanded)
+        self.expanded = initiallyExpanded
     }
 
     /// Latest expansion state. A native node: a read inside a frame is
     /// tracked (R15.1).
-    public var isExpanded: Bool { _tracked("isExpanded", expandedSubject.value) }
+    public var isExpanded: Bool { _tracked("isExpanded", currentExpansion) }
+
+    private var currentExpansion: Bool { lock.withLock { expanded } }
+
+    private var isDisposed: Bool { lock.withLock { disposed } }
 
     /// Emits each post-construction expansion transition (never replays the
     /// initial value — `dropFirst()` skips the behavior-subject's replay).
@@ -138,7 +154,7 @@ public final class ExpandableState: Expandable, Collapsible, ExpansionTogglable 
 
     public func toggleExpansion() {
         ReactiveLibrary.trapping("toggleExpansion()", .publication) {
-            publishExpansion(!expandedSubject.value)
+            publishExpansion(!currentExpansion)
         }
     }
 
@@ -156,8 +172,13 @@ public final class ExpandableState: Expandable, Collapsible, ExpansionTogglable 
     /// node is dropped (R15.1).
     public func dispose() {
         ReactiveLibrary.trapping("dispose()", .call) {
-            guard !disposed else { return }
-            disposed = true
+            let claimed = lock.withLock {
+                guard !disposed else { return false }
+                disposed = true
+                pendingChanges.removeAll()
+                return true
+            }
+            guard claimed else { return }
             builtExpandCommand?.dispose()
             builtCollapseCommand?.dispose()
             builtToggleExpansionCommand?.dispose()
@@ -166,12 +187,31 @@ public final class ExpandableState: Expandable, Collapsible, ExpansionTogglable 
         }
     }
 
-    /// Commits `isExpanded` and sends the new state, unless it holds already
-    /// or the helper is disposed.
-    private func publishExpansion(_ expanded: Bool) {
-        guard !disposed, expandedSubject.value != expanded else { return }
+    /// Changes the state, commits `isExpanded` and delivers the change, unless
+    /// the state holds already or the helper is disposed.
+    private func publishExpansion(_ newValue: Bool) {
+        let changed = lock.withLock {
+            guard !disposed, expanded != newValue else { return false }
+            expanded = newValue
+            pendingChanges.append(newValue)
+            return true
+        }
+        guard changed else { return }
         _commitNative(["isExpanded"])
-        expandedSubject.send(expanded)
+        while let next = takePendingChange() {
+            expandedSubject.send(next)
+            lock.withLock { delivering = false }
+        }
+    }
+
+    /// Takes the next waiting change and claims its delivery. Returns `nil`
+    /// when none waits or another call delivers.
+    private func takePendingChange() -> Bool? {
+        lock.withLock {
+            guard !delivering, !pendingChanges.isEmpty else { return nil }
+            delivering = true
+            return pendingChanges.removeFirst()
+        }
     }
 
     // The closures hold the helper weakly, so the cached commands do not keep
@@ -182,14 +222,14 @@ public final class ExpandableState: Expandable, Collapsible, ExpansionTogglable 
         task: @escaping () -> Void
     ) -> RelayCommand {
         var builder = RelayCommand.builder().predicate(predicate).task(task).untrackedPredicate()
-        if !disposed {
+        if !isDisposed {
             builder = builder.triggers(
                 isExpandedChanged.map { _ in () }.eraseToAnyPublisher()
             )
         }
         let command = builder.build()
         // The getter may run inside a computed, where `dispose()` traps (R5.7).
-        if disposed { command.disposeNow() }
+        if isDisposed { command.disposeNow() }
         return command
     }
 }

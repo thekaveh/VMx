@@ -1,13 +1,13 @@
 import Combine
 //
-// Expand/collapse conformance tests — EXP-001..010
+// Expand/collapse conformance tests — EXP-001..011
 // (spec/14-capabilities.md §2.2, spec/13-tree-utilities.md, spec/05 §8).
 //
 // EXP-001..004 exercise the existing `ExpandableState` composition helper;
 // EXP-005 exercises `walkExpanded`, which prunes at collapsed Expandable nodes;
 // EXP-006..008 exercise the helper's expansion commands (ADR-0159).
 // EXP-009 checks that a change subscriber does not stop the command triggers;
-// EXP-010 checks setExpanded(_:).
+// EXP-010 checks setExpanded(_:), and EXP-011 the order of a nested change.
 //
 // Ports langs/typescript/tests/conformance/expandCollapse.test.ts.
 //
@@ -272,5 +272,90 @@ class ExpandCollapseTests: XCTestCase {
         XCTAssertFalse(state.isExpanded)
         XCTAssertEqual(values, [true, false])
         XCTAssertEqual(signals, signalsAtDispose)
+    }
+
+    /// EXP-011 — a change that a subscriber makes is delivered after the first value
+    func testExp011NestedChangeIsDeliveredAfterTheFirstOne() {
+        let state = ExpandableState()
+        var received: [[Bool]] = [[], []]
+        var stateInside: [Bool] = []
+        var falseSeenInside = false
+        var cancellables = Set<AnyCancellable>()
+        // Combine does not deliver in subscription order, so the subscriber that
+        // receives true first makes the nested change.
+        for index in received.indices {
+            state.isExpandedChanged.sink { expanded in
+                received[index].append(expanded)
+                guard expanded, stateInside.isEmpty else { return }
+                state.collapse()
+                // The state changes at once; only the delivery waits.
+                stateInside.append(state.isExpanded)
+                falseSeenInside = received.joined().contains(false)
+            }.store(in: &cancellables)
+        }
+
+        state.expand()
+
+        XCTAssertEqual(received, [[true, false], [true, false]])
+        XCTAssertEqual(stateInside, [false])
+        XCTAssertFalse(falseSeenInside)
+        XCTAssertFalse(state.isExpanded)
+    }
+
+    /// A disposal inside a delivery drops the waiting change and completes the
+    /// stream once.
+    func testDisposalDuringDeliveryDropsTheWaitingChange() {
+        let state = ExpandableState()
+        var received: [Bool] = []
+        var completions = [0, 0]
+        var cancellables = Set<AnyCancellable>()
+        for index in completions.indices {
+            state.isExpandedChanged.sink(
+                receiveCompletion: { _ in completions[index] += 1 },
+                receiveValue: { expanded in
+                    received.append(expanded)
+                    state.collapse()
+                    state.dispose()
+                }
+            ).store(in: &cancellables)
+        }
+
+        state.expand()
+        state.dispose()
+
+        XCTAssertEqual(received.first, true)
+        XCTAssertFalse(received.contains(false))
+        XCTAssertEqual(completions, [1, 1])
+        XCTAssertFalse(state.isExpanded)
+    }
+
+    /// A change on another thread during a delivery waits, and it is not lost.
+    func testChangeOnAnotherThreadDuringDeliveryWaits() {
+        let state = ExpandableState()
+        let delivering = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let expanded = DispatchSemaphore(value: 0)
+        var received: [Bool] = []
+        var released = false
+        let subscription = state.isExpandedChanged.sink { value in
+            received.append(value)
+            guard value else { return }
+            delivering.signal()
+            released = release.wait(timeout: .now() + hangGuard * 2) == .success
+        }
+
+        DispatchQueue.global().async {
+            state.expand()
+            expanded.signal()
+        }
+        XCTAssertEqual(delivering.wait(timeout: .now() + hangGuard), .success)
+        state.collapse()
+        XCTAssertFalse(state.isExpanded)
+        release.signal()
+
+        XCTAssertEqual(expanded.wait(timeout: .now() + hangGuard), .success)
+        XCTAssertTrue(released, "the call on this thread returns during the delivery")
+        XCTAssertEqual(received, [true, false])
+        subscription.cancel()
     }
 }
