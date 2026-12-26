@@ -14,9 +14,11 @@
 // The lifecycle sequences, the registration and the graph release are in
 // ReactiveSequences.swift.
 //
-// Threads: a reaction's state is read and written by the thread that runs
-// its view-model's lifecycle and the drain. Phase 1 supports one writing
-// thread at a time; #2164 adds the threading rules of R18.
+// Threads: a reaction starts and runs on the thread that holds the drain
+// (R18.5). A stop or a removal first waits for the drain, so no run is in
+// progress, and then runs the cleanup outside it. After a refused wait
+// (R18.2) a stop can meet a run of another thread: the state of a reaction
+// and of its body is under the graph lock, so each cleanup runs once.
 //
 import Foundation
 
@@ -27,9 +29,32 @@ protocol ReactiveReactionBody: AnyObject {
     /// The start of `reaction` (`first`) or one of its runs. A run that
     /// records reads does so in the frame of `reaction`.
     func run(_ reaction: ReactiveReaction, first: Bool)
-    /// The stop: the cleanup or the resource's release, which must not run
-    /// again.
-    func stop()
+    /// The stop: takes the cleanup or the resource's release, which the
+    /// caller runs once, after the graph lock. Runs under the graph lock; a
+    /// value that it drops goes to `released`.
+    func takeCleanup(_ released: inout [Any]) -> (() -> Void)?
+}
+
+/// The cleanup that a body keeps between its runs.
+struct ReactiveCleanupSlot {
+    private var cleanup: (() -> Void)?
+
+    mutating func take() -> (() -> Void)? {
+        defer { cleanup = nil }
+        return cleanup
+    }
+
+    /// Keeps `cleanup`, which a run of `reaction` returned. Returns it when
+    /// the run stopped or removed its own reaction, or another thread did:
+    /// the caller then runs it at once, so every cleanup runs exactly once
+    /// (R12.3, R12.6).
+    mutating func keep(
+        _ cleanup: (() -> Void)?, of reaction: ReactiveReaction
+    ) -> (() -> Void)? {
+        guard reaction.life.isStarted else { return cleanup }
+        self.cleanup = cleanup
+        return nil
+    }
 }
 
 /// A reaction of a view-model (R12): the frame of an effect, a reaction or a
@@ -53,31 +78,46 @@ final class ReactiveReaction: ReactiveFrame {
     /// An alive reaction runs in every status until the disposal starts
     /// (R12.5); every other reaction is constructed-kind (R12.1).
     let isAlive: Bool
-    private var body: (any ReactiveReactionBody)?
-    private(set) var isStarted = false
-    private(set) var isRemoved = false
-    /// Set by a settle that changed a node the reaction read; cleared before
-    /// each run (R9.2).
-    private var isDirty = false
-    private(set) var scope = Scope.instance
-    /// The reaction whose run registered this one (scope `.run`).
-    private weak var parent: ReactiveReaction?
-    /// The reactions that this reaction's runs registered (R12.10).
-    private var children: [ReactiveReaction] = []
+    /// The state of the reaction, under the graph lock.
+    fileprivate(set) var life: Life
+
+    struct Life {
+        fileprivate var body: (any ReactiveReactionBody)?
+        fileprivate(set) var isStarted = false
+        fileprivate var isRemoved = false
+        /// Set by a settle that changed a node the reaction read; cleared
+        /// before each run (R9.2).
+        fileprivate var isDirty = false
+        fileprivate var scope = Scope.instance
+        /// The reaction whose run registered this one (scope `.run`).
+        fileprivate weak var parent: ReactiveReaction?
+        /// The reactions that this reaction's runs registered (R12.10).
+        fileprivate var children: [ReactiveReaction] = []
+    }
 
     /// A reaction of `host`, named `kind` in the overflow report (R9.6).
     init(host: ComponentVMBase, kind: String, alive: Bool, body: any ReactiveReactionBody) {
         self.host = host
         self.isAlive = alive
-        self.body = body
+        self.life = Life(body: body)
         super.init(owner: host, kind: kind)
     }
 
     override var isReaction: Bool { true }
 
+    var isStarted: Bool { withLife { $0.isStarted } }
+    var isRemoved: Bool { withLife { $0.isRemoved } }
+    var scope: Scope { withLife { $0.scope } }
+
+    /// Runs `body` on the state under the graph lock. It must not drop a
+    /// reference.
+    private func withLife<T>(_ body: (inout Life) -> T) -> T {
+        ReactiveGraph.shared.withLock { _ in body(&life) }
+    }
+
     /// A stopped reaction forgets its dependencies, also those of a run that
     /// stopped it (R12.4).
-    override var keepsReads: Bool { isStarted && super.keepsReads }
+    override var keepsReads: Bool { life.isStarted && super.keepsReads }
 
     /// The reaction whose start or run is in progress on this thread, or
     /// `nil`.
@@ -85,14 +125,16 @@ final class ReactiveReaction: ReactiveFrame {
 
     /// R12.10: registered during a run of `run`, the reaction belongs to it.
     func belong(to run: ReactiveReaction) {
-        scope = .run
-        parent = run
-        run.children.append(self)
+        withLife { life in
+            life.scope = .run
+            life.parent = run
+            run.life.children.append(self)
+        }
     }
 
     /// R12.10: registered while its view-model was Constructing.
     func belongToConstruct() {
-        scope = .construct
+        withLife { $0.scope = .construct }
     }
 
     // ── Runs (R9.2) ─────────────────────────────────────────────────────
@@ -112,7 +154,7 @@ final class ReactiveReaction: ReactiveFrame {
     /// step 2), and an inactive one is not marked.
     override func affected() -> ReactiveEntry? {
         guard let paused = pausedIfActive else { return nil }
-        isDirty = true
+        withLife { $0.isDirty = true }
         if paused { return nil }
         return entry(.run) { [self] in process() }
     }
@@ -123,22 +165,28 @@ final class ReactiveReaction: ReactiveFrame {
     /// (R12.10); afterwards the reaction stays dirty only when a node it read
     /// changed after it read it.
     private func process() {
-        guard isDirty, pausedIfActive == false else { return }
-        isDirty = false
+        guard pausedIfActive == false, withLife({ $0.takeDirty() }) else { return }
         removeChildren()
         perform(first: false)
     }
 
     /// Starts the reaction as one drain entry (R12.9): the writes of its
     /// first run settle at once, and the run they queue comes after the
-    /// start, never inside it. Nothing starts once the view-model's disposal
-    /// started (R13.3 step 1).
+    /// start, never inside it. The thread that holds the drain starts it, also
+    /// later, after a refused wait (R18.5). Nothing starts once the
+    /// view-model's disposal started (R13.3 step 1), nor outside the
+    /// reaction's window (R12.1).
     func start() {
-        guard !isStarted, !isRemoved, let host, !host._reactionGate.closed else { return }
-        ReactiveDrain.runAsEntry(of: host) { [self] in
-            isStarted = true
-            isDirty = false
-            perform(first: true)
+        ReactiveGate.perform { [self] in
+            guard let host, withLife({ $0.begin() }) else { return }
+            // Marked before the check: a stop on another thread closes the
+            // window and then looks for the mark, so one of the two sees the
+            // other.
+            guard host._reactionGate.opens(self) else {
+                withLife { $0.isStarted = false }
+                return
+            }
+            ReactiveDrain.runAsEntry(of: host) { self.perform(first: true) }
         }
     }
 
@@ -147,9 +195,9 @@ final class ReactiveReaction: ReactiveFrame {
     private func perform(first: Bool) {
         let thread = ReactiveThread.current
         thread.reactionRuns.append(self)
-        body?.run(self, first: first)
+        withLife { $0.body }?.run(self, first: first)
         thread.reactionRuns.removeLast()
-        if isDirty && !changedSinceRead { isDirty = false }
+        withLife { if $0.isDirty && !changedSinceRead { $0.isDirty = false } }
     }
 
     // ── Stop and removal (R12.3, R12.4, R12.6, R12.10) ─────────────────
@@ -158,18 +206,25 @@ final class ReactiveReaction: ReactiveFrame {
     /// removed, its cleanup or resource release runs once, untracked, and it
     /// forgets its dependencies. A stopped reaction can start again.
     func stop() {
-        guard isStarted else { return }
-        removeChildren()
-        stopOwn()
+        // A run of another thread ends first (R18.5).
+        let stopped = ReactiveGate.hold { _ in
+            ReactiveGraph.shared.releasing { _, released in end(&released) }
+        }
+        guard let stopped else { return }
+        Self.removeTree(stopped.children)
+        if let cleanup = stopped.cleanup { ReactiveTracking.untracked(cleanup) }
     }
 
-    /// The stop of this reaction alone.
-    private func stopOwn() {
-        guard isStarted else { return }
-        isStarted = false
-        isDirty = false
-        if let body { ReactiveTracking.untracked { body.stop() } }
-        forgetSources()
+    /// Ends a started reaction and takes what its stop removes and runs;
+    /// `nil` for one that is not started. Runs under the graph lock.
+    private func end(
+        _ released: inout [Any]
+    ) -> (children: [ReactiveReaction], cleanup: (() -> Void)?)? {
+        guard life.isStarted else { return nil }
+        life.isStarted = false
+        life.isDirty = false
+        forgetSources(&released)
+        return (life.takeChildren(), life.body?.takeCleanup(&released))
     }
 
     /// Removes the reaction for good, as its handle does (R12.10): it stops,
@@ -177,31 +232,40 @@ final class ReactiveReaction: ReactiveFrame {
     /// Idempotent.
     func remove() {
         guard !isRemoved else { return }
+        stop()
         removeChildren()
         leave()
     }
 
     /// The removal of this reaction alone; its children are removed.
     private func leave() {
-        parent?.children.removeAll { $0 === self }
+        ReactiveGraph.shared.releasing { _, released in
+            guard let parent = life.parent else { return }
+            parent.life.children.removeAll { $0 === self }
+            released.append(parent)
+        }
         release()
         host?._forgetReaction(self)
     }
 
-    /// Removes the reactions that this reaction's runs registered, and
-    /// theirs, the last and the deepest first (R12.7, R12.10). The tree is
-    /// walked with an explicit stack.
+    /// Removes the reactions that this reaction's runs registered (R12.10).
     private func removeChildren() {
-        var stack = children.map { (reaction: $0, expanded: false) }
-        children = []
+        Self.removeTree(withLife { $0.takeChildren() })
+    }
+
+    /// Removes `reactions` and those that their runs registered, the last and
+    /// the deepest first (R12.7, R12.10). The tree is walked with an explicit
+    /// stack.
+    private static func removeTree(_ reactions: [ReactiveReaction]) {
+        var stack = reactions.map { (reaction: $0, expanded: false) }
         while let top = stack.popLast() {
             if top.expanded {
                 top.reaction.leave()
                 continue
             }
             stack.append((top.reaction, true))
-            stack += top.reaction.children.map { (reaction: $0, expanded: false) }
-            top.reaction.children = []
+            let children = top.reaction.withLife { $0.takeChildren() }
+            stack += children.map { (reaction: $0, expanded: false) }
         }
     }
 
@@ -209,12 +273,36 @@ final class ReactiveReaction: ReactiveFrame {
     /// and drops its body with the user's closures. It does not run, start
     /// or register again.
     override func release() {
-        stopOwn()
-        isRemoved = true
-        children = []
-        parent = nil
-        body = nil
+        stop()
+        ReactiveGraph.shared.releasing { _, released in
+            life.isRemoved = true
+            released += [life.takeChildren(), life.body as Any]
+            life.parent = nil
+            life.body = nil
+        }
         super.release()
+    }
+}
+
+extension ReactiveReaction.Life {
+    /// Clears the dirty flag and returns it.
+    fileprivate mutating func takeDirty() -> Bool {
+        defer { isDirty = false }
+        return isDirty
+    }
+
+    /// Marks the start, or returns `false` for a reaction that is started or
+    /// removed.
+    fileprivate mutating func begin() -> Bool {
+        guard !isStarted, !isRemoved else { return false }
+        isStarted = true
+        isDirty = false
+        return true
+    }
+
+    fileprivate mutating func takeChildren() -> [ReactiveReaction] {
+        defer { children = [] }
+        return children
     }
 }
 
@@ -223,30 +311,19 @@ final class ReactiveReaction: ReactiveFrame {
 /// stop runs the cleanup. An effect run is the one frame that may write.
 final class ReactiveEffectBody: ReactiveReactionBody {
     private let effect: () -> (() -> Void)?
-    private var cleanup: (() -> Void)?
+    private var cleanup = ReactiveCleanupSlot()
 
     init(_ effect: @escaping () -> (() -> Void)?) {
         self.effect = effect
     }
 
     func run(_ reaction: ReactiveReaction, first: Bool) {
-        if !first { stop() }
+        ReactiveGraph.shared.withLock { _ in cleanup.take() }?()
         let (result, _) = ReactiveTracking.run(.frame(reaction), evaluation: false, effect)
-        // R12.3: a run that stopped or removed its own reaction (it disposed
-        // its view-model, or called its handle) has the cleanup it returned
-        // run at once, so every cleanup runs exactly once.
-        guard reaction.isStarted else {
-            if let result { ReactiveTracking.untracked(result) }
-            return
-        }
-        cleanup = result
+        ReactiveGraph.shared.withLock { _ in cleanup.keep(result, of: reaction) }?()
     }
 
-    func stop() {
-        let cleanup = cleanup
-        self.cleanup = nil
-        cleanup?()
-    }
+    func takeCleanup(_ released: inout [Any]) -> (() -> Void)? { cleanup.take() }
 }
 
 /// `reaction(select, handler, equals:, immediate:)` (R12.4, R12.5): `select`
@@ -258,14 +335,20 @@ final class ReactiveValueBody<Value>: ReactiveReactionBody {
     private let equality: ReactiveEquality<Value>
     /// An alive reaction has no immediate run (R12.5).
     private let immediate: Bool
-    /// The value of the last evaluation; `nil` while stopped or before a
-    /// select that succeeded.
-    private var reference: Value?
-    /// The last delivered value, kept across a stop for `previous` (R12.4).
-    private var delivered: Value?
-    /// An immediate start whose select failed: the first successful run
-    /// makes the start's delivery (R12.4).
-    private var startPending = false
+    /// Under the graph lock.
+    private var state = State()
+
+    private struct State {
+        /// The value of the last evaluation; `nil` while stopped or before a
+        /// select that succeeded.
+        var reference: Value?
+        /// The last delivered value, kept across a stop for `previous`
+        /// (R12.4).
+        var delivered: Value?
+        /// An immediate start whose select failed: the first successful run
+        /// makes the start's delivery (R12.4).
+        var startPending = false
+    }
 
     init(
         select: @escaping () -> Value, handler: @escaping (Value, Value) -> Void,
@@ -281,28 +364,53 @@ final class ReactiveValueBody<Value>: ReactiveReactionBody {
         // R16.5: a select whose frame failed delivers nothing and keeps its
         // reads; the next successful run takes the reference.
         guard let value = evaluate(reaction) else {
-            if first { startPending = immediate }
+            if first { update(reaction) { $0.startPending = immediate } }
             return
         }
-        guard let reference, !first else {
-            self.reference = value
-            if first ? immediate : startPending { deliverStart(value) }
-            startPending = false
+        let before = ReactiveGraph.shared.withLock { _ in state }
+        guard let reference = before.reference, !first else {
+            // The start's delivery: `previous` is the last value delivered
+            // before, or `value` when nothing was (R12.4).
+            let delivers = first ? immediate : before.startPending
+            let kept = update(reaction) { state in
+                state.reference = value
+                if delivers { state.delivered = value }
+                state.startPending = false
+            }
+            if kept && delivers { call(value, before.delivered ?? value) }
             return
         }
         // The equality is user code with its own context (R6.10).
         if equality.compare(reference, value) { return }
         // The reference is updated before the handler runs (R16.5).
-        self.reference = value
-        delivered = value
-        call(value, reference)
+        let kept = update(reaction) { state in
+            state.reference = value
+            state.delivered = value
+        }
+        if kept { call(value, reference) }
+    }
+
+    /// Changes the state, or returns `false` when another thread stopped the
+    /// reaction meanwhile. The replaced values are released after the lock.
+    @discardableResult
+    private func update(
+        _ reaction: ReactiveReaction, _ change: (inout State) -> Void
+    ) -> Bool {
+        ReactiveGraph.shared.releasing { _, released in
+            guard reaction.life.isStarted else { return false }
+            released.append(state)
+            change(&state)
+            return true
+        }
     }
 
     /// Changes while stopped are not delivered: a restart takes a new
     /// reference (R12.4).
-    func stop() {
-        reference = nil
-        startPending = false
+    func takeCleanup(_ released: inout [Any]) -> (() -> Void)? {
+        released.append(state)
+        state.reference = nil
+        state.startPending = false
+        return nil
     }
 
     /// The value that `select` returns, or `nil` when a write or a cycle
@@ -311,14 +419,6 @@ final class ReactiveValueBody<Value>: ReactiveReactionBody {
         let (value, failure) = ReactiveTracking.run(.frame(reaction), evaluation: true, select)
         ReactiveLibrary.commitDeferredNatives()
         return failure == nil ? value : nil
-    }
-
-    /// The start's delivery: `previous` is the last value delivered before,
-    /// or `value` when nothing was (R12.4).
-    private func deliverStart(_ value: Value) {
-        let previous = delivered ?? value
-        delivered = value
-        call(value, previous)
     }
 
     private func call(_ value: Value, _ previous: Value) {
@@ -331,7 +431,7 @@ final class ReactiveValueBody<Value>: ReactiveReactionBody {
 /// release.
 final class ReactiveSetupBody: ReactiveReactionBody {
     private let setup: () -> (() -> Void)?
-    private var release: (() -> Void)?
+    private var cleanup = ReactiveCleanupSlot()
 
     init(_ setup: @escaping () -> (() -> Void)?) {
         self.setup = setup
@@ -342,18 +442,8 @@ final class ReactiveSetupBody: ReactiveReactionBody {
         // stop.
         guard first else { return }
         let release = ReactiveTracking.untracked(setup)
-        // R12.6: a setup that stopped or removed its own reaction has its
-        // resource released at once.
-        guard reaction.isStarted else {
-            release?()
-            return
-        }
-        self.release = release
+        ReactiveGraph.shared.withLock { _ in cleanup.keep(release, of: reaction) }?()
     }
 
-    func stop() {
-        let release = release
-        self.release = nil
-        release?()
-    }
+    func takeCleanup(_ released: inout [Any]) -> (() -> Void)? { cleanup.take() }
 }

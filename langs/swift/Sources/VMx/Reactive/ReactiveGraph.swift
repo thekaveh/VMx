@@ -1,12 +1,15 @@
 //
 // ReactiveGraph — the process-wide state of the reactive graph (R9.1): the
 // index counter, the open epoch and its bound owner, the settle flags, the
-// drain queue with its per-owner counts and repetitions, and the drain hold of
-// library publications (R15.2).
+// drain queue with its per-owner counts and repetitions, the drain hold of
+// library publications (R15.2), and the thread that holds the drain (R18.1).
 //
-// Lock order: the graph lock is a leaf. No user code runs, and no reference
-// that the state drops is released, while it is held: a state change that
-// removes references returns them, so they are released after the lock.
+// Lock order: the graph lock guards this state and the bookkeeping of every
+// node, frame and reaction: values, versions, colors and edges (R18.3). It is
+// taken after every other VMx lock, and only `ThreadWaitGraph` locks inside
+// it. No user code runs, and no reference that the state drops is released,
+// while it is held: a state change that removes references returns them, or
+// passes them to `releasing`, so they are released after the lock.
 //
 import Foundation
 
@@ -57,6 +60,25 @@ struct ReactiveGraphState {
     /// nothing queued costs one lookup (R9.8).
     private var queuedAnnouncements: [ObjectIdentifier: Int] = [:]
     private var flushDepth = 0
+
+    // ── The holder of the drain (R18.1) ─────────────────────────────────
+
+    /// The thread that holds the drain, or 0.
+    fileprivate(set) var drainer: UInt64 = 0
+    fileprivate var gateWaiters = 0
+    /// The settle requests in the queue (R18.2).
+    private(set) var settleRequests = 0
+    /// Set while a settle runs, from its request's delivery or its start until
+    /// its entries are queued.
+    private var isScheduling = false
+    /// The sends per sender that threads left to the drainer and that are not
+    /// made yet (R18.8).
+    private var pendingSends: [ObjectIdentifier: Int] = [:]
+    /// The commits so far. The thread that holds the drain makes none while it
+    /// evaluates, so an evaluation that sees the number change checks whether
+    /// a thread without the drain changed what it read (R18.2).
+    var commits: UInt64 = 0
+
     /// The deliveries of the active drain per entry identity; `nil` while no
     /// drain runs or its bound is off (R9.6).
     private var repetitions: [ObjectIdentifier: ReactiveRepetition]?
@@ -68,6 +90,7 @@ struct ReactiveGraphState {
     var isIdle: Bool {
         epoch == nil && epochOwner == nil && drainOwner == nil && !settling && !draining
             && flushDepth == 0 && holds == 0 && queue.isEmpty && queuedAnnouncements.isEmpty
+            && drainer == 0 && settleRequests == 0 && !isScheduling && pendingSends.isEmpty
     }
 
     mutating func nextIndex() -> UInt64 {
@@ -96,8 +119,17 @@ struct ReactiveGraphState {
         touched.append(node)
     }
 
-    mutating func addPending(_ nodes: [ReactiveDerivedNode]) {
-        for node in nodes { pending[node.index] = node }
+    mutating func addPending(_ node: ReactiveDerivedNode) {
+        pending[node.index] = node
+    }
+
+    /// Leaves `node`, which a frame of a thread without the drain now reads,
+    /// to the next settle (R6.4, R18.4). Returns `false` when a settle that
+    /// takes it is requested already.
+    mutating func needsRequest(toUpdate node: ReactiveDerivedNode) -> Bool {
+        openEpoch()
+        addPending(node)
+        return settleRequests == 0
     }
 
     mutating func takePending() -> [ReactiveDerivedNode] {
@@ -109,7 +141,8 @@ struct ReactiveGraphState {
     /// Starts the settle of the open epoch, or returns `false` when none is
     /// open. The epoch's bound owner becomes the next drain's (R19.11).
     mutating func beginSettle() -> (started: Bool, displaced: (any ReactiveOwner)?) {
-        guard epoch != nil else { return (false, nil) }
+        isScheduling = epoch != nil
+        guard isScheduling else { return (false, nil) }
         let displaced = drainOwner
         drainOwner = epochOwner?.owner
         epochOwner = nil
@@ -118,11 +151,14 @@ struct ReactiveGraphState {
         return (true, displaced)
     }
 
-    /// Ends the settle: closes the epoch and returns the nodes it touched.
-    mutating func endSettle() -> [ReactiveNode] {
+    /// Ends the settle, or returns `nil` while a marked node waits for it.
+    /// Closes the epoch and returns each node it touched with the check that
+    /// tells whether it changed (R6.5). The checks run after the lock.
+    mutating func endSettle() -> [(node: ReactiveNode, changed: () -> Bool)]? {
+        guard pending.isEmpty else { return nil }
         settling = false
         epoch = nil
-        let nodes = touched
+        let nodes = touched.map { (node: $0, changed: $0.takeChangeCheck()) }
         touched = []
         return nodes
     }
@@ -136,6 +172,12 @@ struct ReactiveGraphState {
 
     // ── The queue ───────────────────────────────────────────────────────
 
+    /// Appends the entries of a settle, which ends it (R9.1).
+    mutating func endSchedule(_ entries: [ReactiveEntry]) {
+        enqueue(entries)
+        isScheduling = false
+    }
+
     /// Appends entries to the FIFO drain queue (R9.1).
     mutating func enqueue(_ entries: [ReactiveEntry]) {
         for entry in entries {
@@ -143,19 +185,47 @@ struct ReactiveGraphState {
             if let key = entry.announcingOwner {
                 queuedAnnouncements[key, default: 0] += 1
             }
+            if entry.kind == .settle { settleRequests += 1 }
         }
     }
 
     /// An entry left the queue: delivered, dropped or abandoned.
     private mutating func dequeued(_ entry: ReactiveEntry) {
+        if entry.kind == .settle {
+            settleRequests -= 1
+            isScheduling = true
+        }
         guard let key = entry.announcingOwner, let count = queuedAnnouncements[key] else { return }
         queuedAnnouncements[key] = count > 1 ? count - 1 : nil
+    }
+
+    /// Queues `entry`, a send of `owner` by a thread without the drain, behind
+    /// what comes before it (R18.8): a queued announcement or an earlier send
+    /// of `owner`, or a settle that is requested or runs, which can queue one.
+    /// Returns `false` when nothing does.
+    mutating func enqueueSend(_ entry: ReactiveEntry, of owner: ObjectIdentifier) -> Bool {
+        guard
+            queuedAnnouncements[owner] != nil || pendingSends[owner] != nil || settleRequests > 0
+                || isScheduling
+        else { return false }
+        pendingSends[owner, default: 0] += 1
+        enqueue([entry])
+        return true
+    }
+
+    /// The send of `owner` that `enqueueSend` queued was made.
+    mutating func endSend(of owner: ObjectIdentifier) {
+        guard let count = pendingSends[owner] else { return }
+        pendingSends[owner] = count > 1 ? count - 1 : nil
     }
 
     /// The queued announcement entries of `owner` (R9.8).
     func queuedAnnouncements(of owner: any ReactiveOwner) -> Int {
         queuedAnnouncements[ObjectIdentifier(owner)] ?? 0
     }
+
+    /// True while the queue has slots that no drain passed.
+    var hasQueue: Bool { head < queue.count }
 
     /// The entries that wait in the queue.
     var queuedEntries: Int {
@@ -224,13 +294,15 @@ struct ReactiveGraphState {
 
     /// Ends the drain. Returns the abandoned rest of the queue and the counts,
     /// to release after the lock, and the most repeated entries when the drain
-    /// passed the bound (R9.6).
+    /// passed the bound (R9.6). What another thread left to the drainer is not
+    /// part of the cycle, so it stays queued.
     mutating func endDrain() -> (released: [Any], overflow: [ReactiveRepetition]?) {
         let rest = queue[head...].compactMap { $0 }
-        for entry in rest { dequeued(entry) }
+        let kept = rest.filter(\.isForeign)
+        for entry in rest where !entry.isForeign { dequeued(entry) }
         let released: [Any] = [queue, repetitions as Any]
         let repeats = overflow
-        queue = []
+        queue = kept
         head = 0
         repetitions = nil
         overflow = nil
@@ -242,7 +314,7 @@ struct ReactiveGraphState {
     /// makes (R9.6, R9.8). Returns `false` when the entry passed the bound.
     private mutating func countDelivery(_ entry: ReactiveEntry) -> Bool {
         guard overflow == nil else { return false }
-        guard var counts = repetitions else { return true }
+        guard !entry.isForeign, var counts = repetitions else { return true }
         repetitions = nil
         let key = ObjectIdentifier(entry.identity)
         let order = counts.count
@@ -308,18 +380,89 @@ struct ReactiveRepetition {
     var count = 0
 }
 
-/// The process-wide graph state behind one leaf lock.
+/// The process-wide graph state behind one lock.
 final class ReactiveGraph: @unchecked Sendable {
     static let shared = ReactiveGraph()
 
-    private let lock = NSLock()
+    /// The graph lock. A thread that waits for the drain waits on it.
+    private let condition = NSCondition()
     private var state = ReactiveGraphState()
 
     /// Runs `body` with the state under the lock. `body` must not run user
     /// code or release a reference that the state drops.
     func withLock<R>(_ body: (inout ReactiveGraphState) -> R) -> R {
-        lock.lock()
-        defer { lock.unlock() }
+        condition.lock()
+        defer { condition.unlock() }
         return body(&state)
+    }
+
+    /// Runs `body` as `withLock` does. `body` adds each reference that it
+    /// drops to the array, which is released after the lock.
+    func releasing<R>(_ body: (inout ReactiveGraphState, inout [Any]) -> R) -> R {
+        var released: [Any] = []
+        let result = withLock { body(&$0, &released) }
+        withExtendedLifetime(released) {}
+        return result
+    }
+
+    // ── The holder of the drain (R18.1, R18.2) ──────────────────────────
+
+    /// Makes `thread` the drainer, and waits while another thread is. Returns
+    /// `false`, without waiting, when the wait would close a wait-for cycle.
+    func acquire(_ thread: UInt64) -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        let graph = ThreadWaitGraph.shared
+        while state.drainer != 0 {
+            guard
+                graph.beginWait(
+                    caller: thread, owner: state.drainer, resource: ObjectIdentifier(self))
+            else { return false }
+            state.gateWaiters += 1
+            condition.wait()
+            state.gateWaiters -= 1
+            graph.endWait(caller: thread)
+        }
+        state.drainer = thread
+        return true
+    }
+
+    /// Makes `thread` the drainer when no thread is.
+    func tryAcquire(_ thread: UInt64) -> Bool {
+        withLock { state in
+            guard state.drainer == 0 else { return false }
+            state.drainer = thread
+            return true
+        }
+    }
+
+    /// Frees the drain, or returns `false` while the queue has entries: the
+    /// check and the release are one step, so no entry of another thread is
+    /// left behind. The edges to the drainer end before the waiters wake
+    /// (spec/03 §4.1 rule 4).
+    func release() -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        guard !state.hasQueue else { return false }
+        state.drainer = 0
+        if state.gateWaiters > 0 {
+            ThreadWaitGraph.shared.release(resource: ObjectIdentifier(self))
+            condition.broadcast()
+        }
+        return true
+    }
+
+    /// Queues `entry` for the thread that holds the drain. When no thread does,
+    /// it makes `thread` the drainer and returns `false`: the caller runs the
+    /// entry itself.
+    func append(_ entry: ReactiveEntry, or thread: UInt64) -> Bool {
+        withLock { state in
+            guard state.drainer != 0 else {
+                state.drainer = thread
+                return false
+            }
+            state.enqueue([entry])
+            return true
+        }
     }
 }

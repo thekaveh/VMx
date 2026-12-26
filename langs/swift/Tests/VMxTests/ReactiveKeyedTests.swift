@@ -7,7 +7,7 @@
 // `attack-r2-keyed.test.ts`; each test names the rules it checks and the
 // case it ports.
 //
-// A load completes in its loader's task, on another thread (#2164). So no
+// A load completes in its loader's task, on another thread. So no
 // load completes while a test writes: a loader waits at its gate until the
 // test opens it, a cancellation only marks the gate, which the test opens at
 // its end, and the test waits for each completion before its next write or

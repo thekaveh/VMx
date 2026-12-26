@@ -77,7 +77,7 @@ enum ReactiveWrappers {
     /// property, so a view-model is bound before it is shared with another
     /// thread: on the thread that made it, at its first construct, local
     /// subscription, container add, wrapper access or helper call. Each
-    /// view-model is bound once. #2164 (threading) owns any further hardening.
+    /// view-model is bound once.
     static func declared(by vm: ComponentVMBase) -> [(name: String, wrapper: any ReactiveWrapper)] {
         let type: AnyClass = Swift.type(of: vm)
         if let layout = ReactiveRegistry.shared.layout(of: type) {

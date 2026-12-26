@@ -151,7 +151,7 @@ private final class SessionKey: Equatable, Sendable {
 }
 
 /// Loads that wait until the test ends: no load completes on another thread
-/// while a test writes (#2164). `pages` records the page of each load.
+/// while a test writes. `pages` records the page of each load.
 private final class ParkedLoads: @unchecked Sendable {
     private let lock = NSLock()
     private var loads: [(page: Int, continuation: CheckedContinuation<Int, any Error>)] = []

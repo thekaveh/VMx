@@ -325,14 +325,12 @@ public final class KeyedServicedObservableCollection<Key: Hashable, T>: Sequence
 
     /// Emits locally, then to the hub. The native node `count` commits first
     /// (R15.2), and the sender's producer flush comes before the hub send
-    /// (R9.8). It reads the switch once.
+    /// (R9.8).
     private func emit(_ message: CollectionChangedMessage<T>) {
-        let tracking = Reactive.nativeTracking
-        if tracking { _commitNativeNodes(["count"]) }
+        _commitNative(["count"])
         subject.send(message)
         guard let hub else { return }
-        if tracking { ReactiveDrain.flushProducer(message.senderObject) }
-        hub.send(message)
+        ReactiveLibrary.send(from: message.senderObject) { hub.send(message) }
     }
 }
 

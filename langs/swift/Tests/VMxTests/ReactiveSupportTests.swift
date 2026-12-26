@@ -425,8 +425,8 @@ final class RaiseCounter {
 ///
 /// The later task of the diagnostics does not run during a test. By default it
 /// runs on the main queue, where it reads nodes while an `async` test changes
-/// them on another thread. The reactive drain that prevents this comes with
-/// #2164. `ReactiveDiagnosticsTests` runs the task on its own scheduler.
+/// them on another thread. `ReactiveDiagnosticsTests` runs the task on its own
+/// scheduler.
 class ReactiveTestCase: XCTestCase {
     let overflows = ReactiveOverflowReports()
     private let laterTasks = VirtualTimeScheduler()

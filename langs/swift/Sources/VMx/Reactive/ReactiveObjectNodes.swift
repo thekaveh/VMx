@@ -60,15 +60,15 @@ protocol ReactiveNamedNatives: ReactiveNativeObject {
 }
 
 extension ReactiveNativeObject {
-    /// `value`, the native property `name` that the caller read with its own
-    /// locks released, with the read recorded in the running frame (R15.1,
-    /// R5.1). With the switch off, outside every frame, or once the object is
-    /// disposed, nothing is recorded. The node is made at the first recorded
-    /// read.
+    /// `value`, the native property `name`, with the read recorded in the
+    /// running frame (R15.1, R5.1), before `value` is evaluated, as in
+    /// NativeNodes.swift. With the switch off, outside every frame, or once
+    /// the object is disposed, nothing is recorded. The node is made at the
+    /// first recorded read.
     @inline(__always)
-    func _tracked<Value>(_ name: String, _ value: Value) -> Value {
+    func _tracked<Value>(_ name: String, _ value: @autoclosure () -> Value) -> Value {
         _trackNative(name)
-        return value
+        return value()
     }
 
     /// Records a read of the native property `name`; see `_tracked(_:_:)`.

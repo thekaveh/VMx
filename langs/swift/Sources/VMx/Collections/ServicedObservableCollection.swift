@@ -192,17 +192,14 @@ public final class ServicedObservableCollection<T>: Sequence {
 
     /// Emit locally first, then publish to the hub (COL-001/002 ordering).
     /// The native node `count` commits first (R15.2), and the sender's
-    /// producer flush comes before the hub send (R9.8). It reads the switch
-    /// once.
+    /// producer flush comes before the hub send (R9.8).
     private func emit(_ message: CollectionChangedMessage<T>) {
-        let tracking = Reactive.nativeTracking
-        if tracking { _commitNativeNodes(["count"]) }
+        _commitNative(["count"])
         // 1. Local subscribers first.
         subject.send(message)
         // 2. Hub publication (no-op when hub is nil — COL-003).
         guard let hub else { return }
-        if tracking { ReactiveDrain.flushProducer(message.senderObject) }
-        hub.send(message)
+        ReactiveLibrary.send(from: message.senderObject) { hub.send(message) }
     }
 }
 

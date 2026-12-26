@@ -91,6 +91,11 @@ public final class ExpandableState: Expandable, Collapsible, ExpansionTogglable 
 
     private var isDisposed: Bool { lock.withLock { disposed } }
 
+    /// A change of another thread during a delivery does not wait for the
+    /// drain of the graph: its call returns, and the thread that delivers
+    /// sends its value (spec/05 §8.1, ADR-0474).
+    private var isDelivering: Bool { lock.withLock { delivering } }
+
     /// Emits each post-construction expansion transition (never replays the
     /// initial value — `dropFirst()` skips the behavior-subject's replay).
     /// Completes on `dispose()`.
@@ -140,20 +145,24 @@ public final class ExpandableState: Expandable, Collapsible, ExpansionTogglable 
     /// evaluation frame it traps; otherwise `isExpanded` commits before
     /// `isExpandedChanged` delivers.
     public func expand() {
-        ReactiveLibrary.trapping("expand()", .publication) { publishExpansion(true) }
+        ReactiveLibrary.trapping("expand()", .publication, waits: !isDelivering) {
+            publishExpansion(true)
+        }
     }
 
     public func canCollapse() -> Bool { isExpanded }
 
     /// An expansion change; see `expand()`.
     public func collapse() {
-        ReactiveLibrary.trapping("collapse()", .publication) { publishExpansion(false) }
+        ReactiveLibrary.trapping("collapse()", .publication, waits: !isDelivering) {
+            publishExpansion(false)
+        }
     }
 
     public func canToggleExpansion() -> Bool { true }
 
     public func toggleExpansion() {
-        ReactiveLibrary.trapping("toggleExpansion()", .publication) {
+        ReactiveLibrary.trapping("toggleExpansion()", .publication, waits: !isDelivering) {
             publishExpansion(!currentExpansion)
         }
     }
@@ -163,7 +172,9 @@ public final class ExpandableState: Expandable, Collapsible, ExpansionTogglable 
     /// so `isExpandedChanged` and the commands' `canExecuteChanged` stay silent.
     /// After `dispose()` the call does nothing. `isExpanded` stays read-only.
     public func setExpanded(_ expanded: Bool) {
-        ReactiveLibrary.trapping("setExpanded(_:)", .publication) { publishExpansion(expanded) }
+        ReactiveLibrary.trapping("setExpanded(_:)", .publication, waits: !isDelivering) {
+            publishExpansion(expanded)
+        }
     }
 
     /// Dispose the commands that were read, complete `isExpandedChanged`, and

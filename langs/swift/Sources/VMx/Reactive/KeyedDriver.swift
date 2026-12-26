@@ -14,10 +14,10 @@
 // that fails delivers nothing (R16.5): the driver keeps its key and its
 // enable, and applies no rule.
 //
-// Threads: the driver's state is read and written by the thread that runs
-// its owner's lifecycle and the drain, and by the thread that admits an
-// intent of the resource. Phase 1 supports one writing thread at a time;
-// #2164 adds the threading rules of R18.
+// Threads: the driver runs on the thread that holds the drain. Its stop, and
+// an intent of the resource, can run on another thread, so the driver's marks
+// are under the graph lock. `key()`, `enabled()` and the key comparison run
+// outside it.
 //
 import Foundation
 
@@ -45,21 +45,27 @@ final class KeyedDriver<Value, Key: Equatable>: ReactiveReactionBody {
     /// the driver's end.
     private var loadingHandler: AsyncResourceLoadingHandler?
 
-    /// The key of the last load that entered Loading; `nil` while unset,
-    /// which differs from every key (R14.3).
-    private var startedKey: Key?
-    /// The resource entered Loading at least once, or it was not Idle at the
-    /// installation (R14.3); R14.6 can clear it.
-    private var startedBefore: Bool
-    /// Set when rule 3 cancels a load in flight; every Loading entry clears
-    /// it (R14.3).
-    private var outdated = false
-    /// The last Loading entry came while `startedBefore` was false: the load
-    /// in flight is a first load (R14.6).
-    private var firstLoadInFlight = false
-    /// The effective enable E (R14.3): the driver is active and `enabled()`
-    /// returned true. `key()` returns a key at every evaluation.
-    private var isEffective = false
+    /// The marks of R14.3, under the graph lock.
+    private var marks: Marks
+
+    private struct Marks {
+        /// The resource entered Loading at least once, or it was not Idle at
+        /// the installation (R14.3); R14.6 can clear it.
+        var startedBefore: Bool
+        /// The key of the last load that entered Loading; `nil` while unset,
+        /// which differs from every key (R14.3).
+        var startedKey: Key?
+        /// Set when rule 3 cancels a load in flight; every Loading entry
+        /// clears it (R14.3).
+        var outdated = false
+        /// The last Loading entry came while `startedBefore` was false: the
+        /// load in flight is a first load (R14.6).
+        var firstLoadInFlight = false
+        /// The effective enable E (R14.3): the driver is active and
+        /// `enabled()` returned true. `key()` returns a key at every
+        /// evaluation.
+        var isEffective = false
+    }
 
     init(
         resource: AsyncResourceVM<Value>, key: @escaping () -> Key,
@@ -69,7 +75,8 @@ final class KeyedDriver<Value, Key: Equatable>: ReactiveReactionBody {
         self.key = key
         self.enabled = enabled
         self.options = options
-        startedBefore = ReactiveTracking.untracked { resource.state.status } != .idle
+        let status = ReactiveTracking.untracked { resource.state.status }
+        marks = Marks(startedBefore: status != .idle)
     }
 
     /// R17.1: the reaction holds the driver as its body, and drops it at the
@@ -97,33 +104,56 @@ final class KeyedDriver<Value, Key: Equatable>: ReactiveReactionBody {
     /// `startedBefore`, clears `outdated` and takes `key()`, read untracked,
     /// as `startedKey`.
     private func loadingEntered() {
-        firstLoadInFlight = !startedBefore
-        startedBefore = true
-        outdated = false
-        startedKey = ReactiveTracking.untracked(key)
+        change { marks in
+            marks.firstLoadInFlight = !marks.startedBefore
+            marks.startedBefore = true
+            marks.outdated = false
+        }
+        let entered = ReactiveTracking.untracked(key)
+        change { $0.startedKey = entered }
     }
 
     /// R14.1, R14.3: the loader of a keyed resource reports the exact key of
     /// the load that starts, after that load's Loading entry.
     func noteLoadKey(_ startKey: Key) {
-        startedBefore = true
-        outdated = false
-        startedKey = startKey
+        change { marks in
+            marks.startedBefore = true
+            marks.outdated = false
+            marks.startedKey = startKey
+        }
     }
+
+    /// Changes the marks and returns those before. A replaced key is released
+    /// after the lock.
+    @discardableResult
+    private func change(_ body: (inout Marks) -> Void) -> Marks {
+        ReactiveGraph.shared.withLock { _ in
+            defer { body(&marks) }
+            return marks
+        }
+    }
+
+    private var current: Marks { ReactiveGraph.shared.withLock { _ in marks } }
 
     // ── The reaction (R12.1, R14.4) ─────────────────────────────────────
 
     /// The start (rule 1 when E is true) or a run (rules 1 to 4).
     func run(_ reaction: ReactiveReaction, first: Bool) {
         guard let selection = select(reaction) else { return }
-        let wasEffective = isEffective
-        isEffective = selection.enabled
+        // A driver that another thread stopped meanwhile applies no rule.
+        let before = ReactiveGraph.shared.withLock { _ -> Marks? in
+            guard reaction.life.isStarted else { return nil }
+            defer { marks.isEffective = selection.enabled }
+            return marks
+        }
+        guard let before else { return }
+        let wasEffective = before.isEffective
         ReactiveTracking.untracked {
             if selection.enabled && !wasEffective {
                 enable(selection.key)
             } else if selection.enabled {
                 // Rule 2: the latest start wins (spec 23 §6).
-                if startedBefore && selection.key != startedKey { startLoad() }
+                if before.startedBefore && selection.key != before.startedKey { startLoad() }
             } else if wasEffective {
                 disable()
             }
@@ -132,10 +162,10 @@ final class KeyedDriver<Value, Key: Equatable>: ReactiveReactionBody {
     }
 
     /// Rule 3 at the driver's stop (R13.2 step 3, R13.3 step 2, R12.10).
-    func stop() {
-        guard isEffective else { return }
-        isEffective = false
-        disable()
+    func takeCleanup(_ released: inout [Any]) -> (() -> Void)? {
+        guard marks.isEffective else { return nil }
+        marks.isEffective = false
+        return disable
     }
 
     /// `enabled()` and `key()` in the driver's evaluation frame (R14.3), or
@@ -153,12 +183,13 @@ final class KeyedDriver<Value, Key: Equatable>: ReactiveReactionBody {
     /// the key differs from `startedKey`, or in Error unless `retryOnEnable`
     /// is false (R14.6).
     private func enable(_ key: Key) {
-        guard startedBefore else {
+        let marks = current
+        guard marks.startedBefore else {
             if options.autoLoad { startLoad() }
             return
         }
         let retry = options.retryOnEnable && resource.state.status == .error
-        if outdated || key != startedKey || retry { startLoad() }
+        if marks.outdated || key != marks.startedKey || retry { startLoad() }
     }
 
     /// Rule 3: a load in flight is cancelled, and `outdated` is set. With
@@ -168,17 +199,19 @@ final class KeyedDriver<Value, Key: Equatable>: ReactiveReactionBody {
     /// the cancel publishes clears them (R14.3).
     private func disable() {
         guard options.cancelWhenDisabled, resource.state.status == .loading else { return }
-        if firstLoadInFlight && !options.resumeCancelledFirstLoad {
-            startedBefore = false
-        } else {
-            outdated = true
+        change { marks in
+            if marks.firstLoadInFlight && !options.resumeCancelledFirstLoad {
+                marks.startedBefore = false
+            } else {
+                marks.outdated = true
+            }
         }
         resource.cancel()
     }
 
     /// Rule 5: `load()` from Idle and `reload()` otherwise, admitted now.
     private func startLoad() {
-        outdated = false
+        change { $0.outdated = false }
         // R14.7 has no failing case in Swift: an intent cannot fail, a loader
         // failure is the Error state (chapter 23 §7), and a subscriber on a
         // library channel cannot fail (chapter 03 §3.6 rule 4). So nothing

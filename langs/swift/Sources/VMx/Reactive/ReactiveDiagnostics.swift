@@ -123,6 +123,17 @@ final class ReactiveDiagnostics: @unchecked Sendable {
         /// A report made inside an evaluation frame, with the switch of its
         /// owner's hub.
         case delivery(String, isOn: Bool)
+
+        func run() {
+            switch self {
+            case .staleness(let node):
+                if let node = node.object { ReactiveDiagnostics.checkStaleness(of: node) }
+            case .inactiveWrite(let vm):
+                if let vm = vm.object { ReactiveDiagnostics.checkActivation(of: vm) }
+            case .delivery(let message, let isOn):
+                if Reactive.developmentDiagnostics ?? isOn { ReactiveDiagnostics.send(message) }
+            }
+        }
     }
 
     /// A check that waits, with the index of the node that identifies it: the
@@ -268,18 +279,9 @@ final class ReactiveDiagnostics: @unchecked Sendable {
             }
             return state.waiting
         }
-        // #2164: acquire the reactive drain here, before a check evaluates, so
-        // no check runs during a settle of another thread (R18.1, R19.12).
-        for entry in waiting {
-            switch entry.check {
-            case .staleness(let node):
-                if let node = node.object { Self.checkStaleness(of: node) }
-            case .inactiveWrite(let vm):
-                if let vm = vm.object { Self.checkActivation(of: vm) }
-            case .delivery(let message, let isOn):
-                if Reactive.developmentDiagnostics ?? isOn { Self.send(message) }
-            }
-        }
+        // On the thread that holds the drain, so no check runs during a settle
+        // of another thread (R18.1, R19.12).
+        ReactiveGate.perform { for entry in waiting { entry.check.run() } }
     }
 
     // ── R19.1 Staleness ─────────────────────────────────────────────────

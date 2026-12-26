@@ -20,8 +20,8 @@
 //
 // Lock order: every slot is read and written under one process-wide leaf
 // lock. A frame or a node is made outside it, and no user code runs under
-// it. Frames are per thread (R18.7); one command that two threads evaluate
-// at once is #2164's.
+// it. Frames are per thread (R18.7). A command that two threads evaluate
+// at once keeps the reads of both (ReactiveFrame.swift).
 //
 import Combine
 import Foundation

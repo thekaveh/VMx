@@ -287,7 +287,10 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     /// A read of the native `children` node (R15.1); `children` and `isLeaf`
     /// read it through this call.
     public func tryChildren() -> Result<[TVM], HierarchyError> {
-        _tracked("children", materializedChildren())
+        // Materialized before the read is recorded, so a frame does not depend
+        // on the change that its own read makes.
+        let children = materializedChildren()
+        return _tracked("children", children)
     }
 
     /// The cached children, materialized first when there are none. The
@@ -498,7 +501,7 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         _commitNative(["children"])
         setHierarchicalParent(of: child, to: nil)
         // R9.8: the structure message is a send of this node.
-        _libraryPublication {
+        _librarySend { [self] in
             hub.send(
                 TreeStructureChangedMessage(
                     sender: selfNode,
@@ -585,7 +588,7 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         }
         let reparented = explicitReparent || oldParent != nil
         // R9.8: the structure message is a send of this node.
-        _libraryPublication {
+        _librarySend { [self] in
             hub.send(
                 TreeStructureChangedMessage(
                     sender: selfNode,
@@ -961,7 +964,7 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         detachCachedChildren()
         _commitNative(["children"])
         // R9.8: the message is a send of this node.
-        _libraryPublication {
+        _librarySend { [self] in
             hub.send(
                 PropertyChangedMessage(
                     sender: selfNode,
@@ -1138,7 +1141,7 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     /// child's hub: a send of the child (R9.8).
     private func notifyParentChanged(of child: TVM) {
         let childNode = node(child)
-        childNode._libraryPublication {
+        childNode._librarySend {
             childNode.hub.send(
                 PropertyChangedMessage(
                     sender: child,

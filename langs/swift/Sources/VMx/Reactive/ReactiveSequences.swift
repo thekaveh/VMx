@@ -14,6 +14,7 @@
 // Lock order: the reaction list and the scope flags live in the
 // view-model's `ReactiveVMState`, under its leaf `_reactiveLock`. No user
 // code runs while it is held: the starts, stops and releases run after it.
+// Each start, stop and removal enters the drain by itself (Reactions.swift).
 //
 import Combine
 import Foundation
@@ -179,11 +180,13 @@ extension ComponentVMBase {
         _reactiveLock.withLock { _reactiveStorage?.reactionState?.reactions ?? [] }
     }
 
-    /// Whether this view-model's disposal started (R13.3 step 1) and whether
-    /// its constructed-kind reactions are paused (R13.2 step 2).
-    var _reactionGate: (closed: Bool, paused: Bool) {
+    /// What the lifecycle lets the reactions do now.
+    var _reactionGate: ReactiveReactionGate {
         _reactiveLock.withLock {
-            (_reactiveFlags.disposalStarted, _reactiveStorage?.reactionState?.paused ?? false)
+            let state = _reactiveStorage?.reactionState
+            return ReactiveReactionGate(
+                closed: _reactiveFlags.disposalStarted, paused: state?.paused ?? false,
+                scopeOpen: state?.scopeOpen ?? false)
         }
     }
 
@@ -207,12 +210,12 @@ extension ComponentVMBase {
     /// registers starts at its registration. Nothing starts once the
     /// disposal started (`ReactiveReaction.start()`).
     func _startConstructedReactions() {
-        let pending = _withReactions { state -> [ReactiveReaction] in
+        let constructed = _withReactions { state -> [ReactiveReaction] in
             state.scopeOpen = true
             state.paused = false
-            return state.reactions.filter { !$0.isAlive && !$0.isStarted }
+            return state.reactions.filter { !$0.isAlive }
         }
-        for reaction in pending ?? [] { reaction.start() }
+        for reaction in constructed ?? [] { reaction.start() }
     }
 
     /// R13.2 step 2: before Destructing is published, the constructed-kind
@@ -233,18 +236,20 @@ extension ComponentVMBase {
     /// stop, last in first out (R12.7). Their cleanups run while every member
     /// is still Constructed.
     func _stopConstructedReactions() {
-        let started = _withReactions { state -> [ReactiveReaction] in
+        let constructed = _withReactions { state -> [ReactiveReaction] in
             state.scopeOpen = false
-            return state.reactions.filter { !$0.isAlive && $0.isStarted }
+            return state.reactions.filter { !$0.isAlive }
         }
-        for reaction in (started ?? []).reversed() { reaction.stop() }
+        for reaction in (constructed ?? []).reversed() { reaction.stop() }
     }
 
     /// R12.10, R13.2 step 6: when Destructed is published, the reactions
     /// registered during the construct that ends are removed.
     func _removeConstructScopedReactions() {
-        let scoped = _withReactions { $0.reactions.filter { $0.scope == .construct } }
-        for reaction in (scoped ?? []).reversed() { reaction.remove() }
+        let reactions = _withReactions { $0.reactions } ?? []
+        for reaction in reactions.reversed() where reaction.scope == .construct {
+            reaction.remove()
+        }
     }
 
     /// R13.3 step 2: the reactions that started, constructed-kind and alive,
@@ -284,6 +289,21 @@ extension ComponentVMBase {
         for node in taken.nodes { node.release() }
         _releaseAnnouncementNodes()
         for decorator in taken.decorators { decorator._releaseReactiveGraph() }
+    }
+}
+
+/// What the lifecycle of a view-model lets its reactions do.
+struct ReactiveReactionGate {
+    /// The disposal started (R13.3 step 1).
+    let closed: Bool
+    /// The constructed-kind reactions are paused (R13.2 step 2).
+    let paused: Bool
+    /// The reaction scope is open (R12.1).
+    let scopeOpen: Bool
+
+    /// Whether `reaction` may start now.
+    func opens(_ reaction: ReactiveReaction) -> Bool {
+        !closed && (reaction.isAlive || scopeOpen)
     }
 }
 
