@@ -14,6 +14,7 @@ import {
   type SchedulerLike,
 } from "rxjs";
 import { RelayCommand } from "../commands/relayCommand.js";
+import { markLibraryCommand } from "../reactive/commandSwitch.js";
 import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
 import { reportUnhandled } from "../services/reportUnhandled.js";
 import type { Notification } from "./notification.js";
@@ -91,10 +92,12 @@ export class NotificationVM {
 
     // From the start of dispose() the command reports canExecute false, also
     // inside disposal notifications (spec/16 §6.2, ADR-0196).
-    this.dismissCommand = RelayCommand.builder()
-      .task(() => operate(null, this, Self.#dismiss))
-      .predicate(() => !this.#disposed)
-      .build();
+    this.dismissCommand = markLibraryCommand(
+      RelayCommand.builder()
+        .task(() => operate(null, this, Self.#dismiss))
+        .predicate(() => !this.#disposed)
+        .build(),
+    );
 
     // Schedule auto-dismiss at lifespan expiry — unless a subclass opts out
     // (VMX-092). ConfirmationVM never auto-resolves, so arming a full-lifespan

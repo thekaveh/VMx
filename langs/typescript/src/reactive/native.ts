@@ -22,6 +22,7 @@
  */
 import type { ComponentVMBase } from "../components/componentVMBase.js";
 import { identityOf, isViewModel, viewModels } from "./activation.js";
+import { commandTracking } from "./commandSwitch.js";
 import { hubDevelopmentDiagnostics, reportStreamFed } from "./diagnostics.js";
 import { ReactiveWriteError } from "./errors.js";
 import {
@@ -61,7 +62,7 @@ export function isNativeTrackingEnabled(): boolean {
 /** Turns native tracking on or off. Off by default; until #2168 only tests turn it on (`tests/setup.ts`). */
 export function setNativeTrackingForTests(on: boolean): void {
   setNativeTracking(on ? NATIVE : null);
-  setEvaluationReturned(on ? commitDeferredNatives : null);
+  setEvaluationReturned(on || commandTracking !== null ? commitDeferredNatives : null);
 }
 
 // ── Native and announcement nodes (R15.1, R15.3) ─────────────────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 import { Subject, Subscription } from "rxjs";
 import type { Observable } from "rxjs";
-import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
+import { commandTracking, sendRaise } from "../reactive/commandSwitch.js";
+import { nativeTracking, operate, runLibrary } from "../reactive/nativeSwitch.js";
 import { reportUnhandled } from "../services/reportUnhandled.js";
 import type { IAsyncCommand } from "./types.js";
 
@@ -90,7 +91,7 @@ export class AsyncRelayCommand implements IAsyncCommand {
    */
   raiseCanExecuteChanged(): void {
     if (this.#disposed) return;
-    this.#canExecuteChangedSubject.next();
+    sendRaise(this, this.#canExecuteChangedSubject);
   }
 
   /**
@@ -103,20 +104,25 @@ export class AsyncRelayCommand implements IAsyncCommand {
   }
 
   canExecute(): boolean {
-    if (this.#disposed) return false;
-    if (this.#isExecuting) return false;
-    if (this.#evaluatingPredicate) return false;
-    if (this.#predicate === null && this.#reason === null) return true;
-    this.#evaluatingPredicate = true;
-    try {
-      // The reason function runs only after the predicate allows execution.
-      if (this.#predicate !== null && !this.#predicate()) return false;
-      return this.#isAdmissionStillValid() && this.#reasonText() === null;
-    } catch {
+    if (this.#disposed || this.#evaluatingPredicate) return false;
+    if (this.#isExecuting) {
+      commandTracking?.track(this);
       return false;
-    } finally {
-      this.#evaluatingPredicate = false;
     }
+    const check = (): boolean => {
+      this.#evaluatingPredicate = true;
+      try {
+        // The reason function runs only after the predicate allows execution.
+        if (this.#predicate !== null && !this.#predicate()) return false;
+        // This reads `#isExecuting`, never the native node, which is no input of the predicate (R10.2).
+        return this.#isAdmissionStillValid() && this.#reasonText() === null;
+      } catch {
+        return false;
+      } finally {
+        this.#evaluatingPredicate = false;
+      }
+    };
+    return commandTracking === null ? check() : commandTracking.run(this, check);
   }
 
   /**
@@ -124,7 +130,9 @@ export class AsyncRelayCommand implements IAsyncCommand {
    * is disposed or in flight, and null when the reason function raises.
    */
   blockedReason(): string | null {
-    if (this.#disposed || this.#isExecuting) return null;
+    if (this.#disposed) return null;
+    commandTracking?.track(this);
+    if (this.#isExecuting) return null;
     try {
       return this.#reasonText();
     } catch {
@@ -140,7 +148,12 @@ export class AsyncRelayCommand implements IAsyncCommand {
     });
   }
 
-  async executeAsync(externalSignal?: AbortSignal): Promise<void> {
+  executeAsync(externalSignal?: AbortSignal): Promise<void> {
+    // Not async, so that a refusal inside an evaluation frame is thrown at the call (R5.7).
+    return runLibrary("executeAsync()", "call", () => this.#run(externalSignal));
+  }
+
+  async #run(externalSignal?: AbortSignal): Promise<void> {
     if (this.#task === null) return;
     if (!this.canExecute()) return;
     this.#cancellationOrigin = null;
@@ -222,9 +235,11 @@ export class AsyncRelayCommand implements IAsyncCommand {
   }
 
   cancel(): void {
-    if (!this.#isExecuting) return;
-    this.#cancellationOrigin ??= "command";
-    this.#controller?.abort();
+    runLibrary("cancel()", "call", () => {
+      if (!this.#isExecuting) return;
+      this.#cancellationOrigin ??= "command";
+      this.#controller?.abort();
+    });
   }
 
   /**
@@ -254,23 +269,24 @@ export class AsyncRelayCommand implements IAsyncCommand {
 
   /** The reason function's text, or null when there is none. A raising function throws. */
   #reasonText(): string | null {
-    if (this.#reason === null) return null;
-    return this.#reason() ?? null;
+    return this.#reason?.() ?? null;
   }
 
   /** Idempotent: subsequent calls are a no-op. */
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
-    if (this.#isExecuting) this.#cancellationOrigin ??= "command";
-    else nativeTracking?.release(this);
-    this.#controller?.abort();
-    // One final notification once the command is inert (spec/04 §10.2, CMD-025).
-    // The cancelled run's completion notification is dropped by raiseCanExecuteChanged.
-    this.#canExecuteChangedSubject.next();
-    this.#canExecuteChangedSubject.complete();
-    this.#errorsSubject.complete();
-    this.#subscriptions.unsubscribe();
+    runLibrary(null, "call", () => {
+      if (this.#isExecuting) this.#cancellationOrigin ??= "command";
+      else nativeTracking?.release(this);
+      this.#controller?.abort();
+      // One final notification once the command is inert (spec/04 §10.2, CMD-025).
+      // The cancelled run's completion notification is dropped by raiseCanExecuteChanged.
+      sendRaise(this, this.#canExecuteChangedSubject, () => {
+        this.#errorsSubject.complete();
+        this.#subscriptions.unsubscribe();
+      });
+    });
   }
 
   static builder(): AsyncRelayCommandBuilder {

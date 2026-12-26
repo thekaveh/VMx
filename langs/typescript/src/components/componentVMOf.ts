@@ -9,7 +9,7 @@ import { isUnset } from "../builders/required.js";
 import { NOT_SET, patchState } from "../builders/builderState.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
 import { markLibraryClass } from "../reactive/library.js";
-import { nativeTracking } from "../reactive/nativeSwitch.js";
+import { nativeTracking, runLibrary } from "../reactive/nativeSwitch.js";
 
 const optionHub = Symbol("optionHub");
 const optionDispatcher = Symbol("optionDispatcher");
@@ -110,12 +110,8 @@ export class ComponentVMOf<M> extends ComponentVMBase {
   }
 
   protected _setModel(value: M): void {
-    const native = nativeTracking;
-    if (native === null) Self.#assignModel(this, value);
     // R5.7, R15.2: a model assignment is one library mutation.
-    else native.run("model assignment", "mutation", () => {
-      Self.#assignModel(this, value);
-    });
+    runLibrary("model assignment", "mutation", () => Self.#assignModel(this, value));
   }
 
   // Static, so that an instance carries no private-method brand (no new per-instance memory).

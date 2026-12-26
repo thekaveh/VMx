@@ -6,6 +6,7 @@ import {
 } from "./confirmationDecoratorCommand.js";
 import { RelayCommand } from "./relayCommand.js";
 import type { ICommand } from "./types.js";
+import { markLibraryCommand } from "../reactive/commandSwitch.js";
 
 // The `M` (model) type parameter is a phantom: the helper only manipulates
 // VMs at runtime, but exposing `M` at the type boundary keeps the public
@@ -50,7 +51,7 @@ export class ModeledCrudCommands<M, VM> {
   #disposed = false;
 
   constructor(opts: ModeledCrudCommandsOptions<M, VM>) {
-    const create = RelayCommand.builder().task(opts.createNew).build();
+    const create = markLibraryCommand(RelayCommand.builder().task(opts.createNew).build());
     let updateBuilder = RelayCommand.builder()
       .task(() => {
         const c = opts.current();
@@ -67,8 +68,8 @@ export class ModeledCrudCommands<M, VM> {
       updateBuilder = updateBuilder.triggers(opts.currentChanged);
       removeBuilder = removeBuilder.triggers(opts.currentChanged);
     }
-    const update = updateBuilder.build();
-    const remove = removeBuilder.build();
+    const update = markLibraryCommand(updateBuilder.build());
+    const remove = markLibraryCommand(removeBuilder.build());
 
     this.#innerRelays = [create, update, remove];
 

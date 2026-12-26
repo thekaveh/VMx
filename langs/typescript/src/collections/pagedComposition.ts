@@ -3,6 +3,7 @@ import type { IPageable } from "../capabilities/pageable.js";
 import { declareCapabilities } from "../capabilities/registry.js";
 import { RelayCommand } from "../commands/relayCommand.js";
 import { disposeBestEffort } from "../components/disposal.js";
+import { markLibraryCommand } from "../reactive/commandSwitch.js";
 import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
 
 /** The native nodes (R15.1) that a page-size change, a page move and a source change commit, by property name. */
@@ -363,7 +364,7 @@ export class PagedComposition<TVM> implements IPageable {
         ),
       );
     }
-    const command = builder.build();
+    const command = markLibraryCommand(builder.build());
     if (this.#disposed) command.dispose();
     return command;
   }

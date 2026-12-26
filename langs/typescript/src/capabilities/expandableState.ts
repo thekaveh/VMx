@@ -1,6 +1,7 @@
 import { Subject, type Observable } from "rxjs";
 import { RelayCommand } from "../commands/relayCommand.js";
 import { disposeBestEffort } from "../components/disposal.js";
+import { markLibraryCommand } from "../reactive/commandSwitch.js";
 import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
 import {
   declareCapabilities,
@@ -187,7 +188,7 @@ export class ExpandableState
     if (!this.#disposed) {
       builder = builder.triggers(this.#changes);
     }
-    const command = builder.build();
+    const command = markLibraryCommand(builder.build());
     if (this.#disposed) command.dispose();
     return command;
   }

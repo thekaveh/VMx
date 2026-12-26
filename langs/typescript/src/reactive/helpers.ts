@@ -2,14 +2,18 @@
  * The registration helpers of registered reactive state (internal until #2166): one module function per member of
  * proposal §4.2, with the view-model first. `observable` registers public state, `computed` wraps getters as computed
  * nodes, `signal` and `memo` make private nodes, `invalidate` writes the invalidation nodes of named computeds, and
- * `change` opens a change scope (R3, R6.1, R7).
+ * `change` opens a change scope (R3, R6.1, R7). `relayCommand`, `relayCommandOf` and `asyncRelayCommand` create a
+ * command and own it in one call (R10.1).
  *
  * Each registration validates every name before it registers any (R3.3), and throws `ReactiveWriteError` inside an
  * evaluation frame, also during an activation (R3.3, R4.4). After the disposal of the view-model started, a
  * registration installs nothing (R3.4).
  */
+import type { Observable } from "rxjs";
+import { AsyncRelayCommand, type AsyncTask } from "../commands/asyncRelayCommand.js";
+import { RelayCommand, RelayCommandOf } from "../commands/relayCommand.js";
 import type { ComponentVMBase } from "../components/componentVMBase.js";
-import { disposalStarted, viewModels } from "./activation.js";
+import { disposalStarted, identityOf, viewModels } from "./activation.js";
 import { reportStreamFed } from "./diagnostics.js";
 import type { Equality } from "./equality.js";
 import {
@@ -27,6 +31,7 @@ import {
 } from "./graph.js";
 import { libraryNames } from "./library.js";
 import { announcements } from "./nativeSwitch.js";
+import { isTrackedPredicatesEnabled, ownCommandFrame } from "./trackedPredicates.js";
 import { labelOf, stateOf, type VMState } from "./vmState.js";
 
 /** Writes several registered state keys as one write (R3.1). */
@@ -315,4 +320,83 @@ export function invalidate<V extends ComponentVMBase>(vm: V, ...names: (keyof V 
 /** R7: runs `fn` as one change; the outermost scope settles and drains once when it exits. */
 export function change<R>(_vm: ComponentVMBase, fn: () => R): R {
   return changeScope(fn);
+}
+
+// ── Commands (R10.1) ─────────────────────────────────────────────────────────────────────────────────────────
+
+export interface CommandOptions {
+  /** Streams that raise the command, for inputs outside the graph (R10.6). */
+  readonly triggers?: readonly Observable<unknown>[];
+}
+
+export interface AsyncCommandOptions extends CommandOptions {
+  /** Makes `executeAsync()` reject when the command itself cancels the run (spec 04 §10.3). */
+  readonly throwOnCancel?: boolean;
+}
+
+/** What the three command builders share, as the helpers use them. */
+interface Builder<B, P, C> {
+  predicate(predicate: P): B;
+  triggers(trigger: Observable<unknown>): B;
+  build(): C;
+}
+
+/**
+ * Builds a command and registers it with `own()` on the canonical ownership identity of `vm` in the same call (R10.1).
+ * A helper is a library operation: it runs untracked, and it throws inside an evaluation frame (R5.7).
+ */
+function ownCommand<B extends Builder<B, P, C>, P, C extends { dispose(): void }>(
+  vm: ComponentVMBase,
+  operation: string,
+  start: () => B,
+  canExecute: P | undefined,
+  options: CommandOptions | undefined,
+): C {
+  assertWritable(operation);
+  return untracked(() => {
+    let builder = start();
+    if (canExecute !== undefined) builder = builder.predicate(canExecute);
+    for (const trigger of options?.triggers ?? []) builder = builder.triggers(trigger);
+    const command = builder.build();
+    // From the start of the disposal on, the command's own disposal releases its frame.
+    if (isTrackedPredicatesEnabled() && !disposalStarted(vm)) ownCommandFrame(command, stateOf(identityOf(vm)));
+    return vm["own"](command);
+  });
+}
+
+/**
+ * R10.1: a `RelayCommand` that `vm` owns, with a tracked predicate (R10.2). Its task is no change scope: the writes of
+ * the task settle as they happen (R10.6).
+ */
+export function relayCommand(
+  vm: ComponentVMBase,
+  task: () => void,
+  canExecute?: () => boolean,
+  options?: CommandOptions,
+): RelayCommand {
+  return ownCommand(vm, "relayCommand()", () => RelayCommand.builder().task(task), canExecute, options);
+}
+
+/** R10.1: a `RelayCommandOf` that `vm` owns. Its dependency set is the union of its reads since its last raise (R10.2). */
+export function relayCommandOf<T>(
+  vm: ComponentVMBase,
+  task: (parameter: T) => void,
+  canExecute?: (parameter: T) => boolean,
+  options?: CommandOptions,
+): RelayCommandOf<T> {
+  return ownCommand(vm, "relayCommandOf()", () => RelayCommandOf.builder(task), canExecute, options);
+}
+
+/** R10.1: an `AsyncRelayCommand` that `vm` owns, with a tracked predicate (R10.2). */
+export function asyncRelayCommand(
+  vm: ComponentVMBase,
+  task: AsyncTask,
+  canExecute?: () => boolean,
+  options?: AsyncCommandOptions,
+): AsyncRelayCommand {
+  const start = (): ReturnType<typeof AsyncRelayCommand.builder> => {
+    const builder = AsyncRelayCommand.builder().task(task);
+    return options?.throwOnCancel === undefined ? builder : builder.throwOnCancel(options.throwOnCancel);
+  };
+  return ownCommand(vm, "asyncRelayCommand()", start, canExecute, options);
 }

@@ -3,7 +3,7 @@ import { Observable, Subject } from "rxjs";
 import { type CollectionChangedEvent, makeCollectionChangedEvent } from "./collectionChangedEvent.js";
 import { emittedIndex, indexOutOfRange } from "./emittedIndex.js";
 import { MEMBERSHIP } from "./observableMembership.js";
-import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
+import { nativeTracking, operate, runLibrary } from "../reactive/nativeSwitch.js";
 
 // ── Payload shapes ────────────────────────────────────────────────────────────
 
@@ -329,11 +329,7 @@ export class ObservableList<T> {
 
   /** Publishes one mutation; with native tracking on, as one library operation (R15.2). */
   #publish<E>(granular: Subject<E>, event: E, countChanged: boolean): void {
-    const native = nativeTracking;
-    if (native === null) this.#emit(granular, event, countChanged);
-    else native.run(null, "publication", () => {
-      this.#emit(granular, event, countChanged);
-    });
+    runLibrary(null, "publication", () => this.#emit(granular, event, countChanged));
   }
 
   /** The commit, the granular event, the any-change signal, then "Count" when it changed (spec/21 §3.2, §3.3). */

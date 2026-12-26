@@ -6,7 +6,7 @@ import type { ComponentVMBase } from "../components/componentVMBase.js";
 import { disposeBestEffort } from "../components/disposal.js";
 import { retire } from "../components/unownedCandidates.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
-import { nativeTracking } from "../reactive/nativeSwitch.js";
+import { runLibrary } from "../reactive/nativeSwitch.js";
 import type { IVmCollection } from "./vmCollection.js";
 
 /** How {@link reconcile} matches, creates and updates the children. */
@@ -53,11 +53,7 @@ export function reconcile<VM extends ComponentVMBase, I, K>(
 ): void {
   // R5.7: refused inside an evaluation frame before anything changes, else untracked. Each change of the
   // collection is a library mutation of its own open batch (R15.2).
-  const native = nativeTracking;
-  if (native === null) run(collection, items, options);
-  else native.run("reconcile()", "call", () => {
-    run(collection, items, options);
-  });
+  runLibrary("reconcile()", "call", () => run(collection, items, options));
 }
 
 function run<VM extends ComponentVMBase, I, K>(

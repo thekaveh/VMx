@@ -7,7 +7,7 @@ import type { ComponentVMBase } from "../components/componentVMBase.js";
 import { disposeUnownedCandidates, retire } from "../components/unownedCandidates.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
 import { markLibraryClass } from "../reactive/library.js";
-import { nativeTracking } from "../reactive/nativeSwitch.js";
+import { nativeTracking, runLibrary } from "../reactive/nativeSwitch.js";
 import type { IDispatcher } from "../services/dispatcher.js";
 import type { IMessageHub } from "../services/messageHub.js";
 import { CompositeVMBase } from "./compositeVMBase.js";
@@ -172,8 +172,7 @@ export class KeyedCompositeVM<K, VM extends ComponentVMBase> extends CompositeVM
    */
   open(key: K, create: (key: K) => VM): VM {
     // R5.7: refused inside an evaluation frame, else untracked. Each change inside is a library mutation.
-    const native = nativeTracking;
-    return native === null ? this.#open(key, create) : native.run("open()", "call", () => this.#open(key, create));
+    return runLibrary("open()", "call", () => this.#open(key, create));
   }
 
   #open(key: K, create: (key: K) => VM): VM {
@@ -231,8 +230,7 @@ export class KeyedCompositeVM<K, VM extends ComponentVMBase> extends CompositeVM
    * @throws Error while another `open` or `close` of this composite runs. Nothing changes.
    */
   close(key: K): boolean {
-    const native = nativeTracking;
-    return native === null ? this.#close(key) : native.run("close()", "call", () => this.#close(key));
+    return runLibrary("close()", "call", () => this.#close(key));
   }
 
   #close(key: K): boolean {

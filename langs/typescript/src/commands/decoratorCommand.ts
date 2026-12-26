@@ -1,4 +1,6 @@
 import { Subject, type Observable } from "rxjs";
+import { commandTracking, sendRaise } from "../reactive/commandSwitch.js";
+import { runLibrary } from "../reactive/nativeSwitch.js";
 import { withDisposalSignal } from "./disposalSignal.js";
 import type { ICommand } from "./types.js";
 
@@ -18,8 +20,11 @@ export class DecoratorCommand implements ICommand {
   readonly #pre: (() => void) | null;
   readonly #post: (() => void) | null;
   readonly #extra: (() => boolean) | null;
-  /** Emits once at disposal, so a binding re-reads `canExecute` (spec §8.4). */
-  readonly #disposal = new Subject<void>();
+  /**
+   * The decorator's own notifications: one at disposal, so a binding re-reads
+   * `canExecute` (spec §8.4), and the raises of its tracked extra predicate.
+   */
+  readonly #changes = new Subject<void>();
   #disposed = false;
 
   constructor(inner: ICommand, opts: DecoratorCommandOptions = {}) {
@@ -27,21 +32,34 @@ export class DecoratorCommand implements ICommand {
     this.#pre = opts.preExecute ?? null;
     this.#post = opts.postExecute ?? null;
     this.#extra = opts.extraPredicate ?? null;
+    commandTracking?.wrap(this, [inner]);
   }
 
   get canExecuteChanged(): Observable<void> {
-    return withDisposalSignal(this.#inner.canExecuteChanged, this.#disposal);
+    return withDisposalSignal(this.#inner.canExecuteChanged, this.#changes);
   }
 
   canExecute(): boolean {
-    if (this.#disposed || !this.#inner.canExecute()) return false;
-    if (this.#extra === null) return !this.#isDisposed();
-    try {
-      // The extra predicate may dispose the decorator.
-      return this.#extra() && !this.#isDisposed();
-    } catch {
-      return false;
-    }
+    if (this.#disposed) return false;
+    commandTracking?.track(this);
+    if (!this.#readInner(() => this.#inner.canExecute())) return false;
+    const extra = this.#extra;
+    if (extra === null) return !this.#isDisposed();
+    const check = (): boolean => {
+      try {
+        // The extra predicate may dispose the decorator.
+        return extra() && !this.#isDisposed();
+      } catch {
+        return false;
+      }
+    };
+    if (commandTracking === null) return check();
+    return commandTracking.run(this, check, false, () => sendRaise(this, this.#changes));
+  }
+
+  /** The decorator forwards the inner command's raises, so the inner reads are not in its frame (R10.8). */
+  #readInner<T>(read: () => T): T {
+    return commandTracking === null ? read() : commandTracking.untracked(read);
   }
 
   /**
@@ -51,11 +69,16 @@ export class DecoratorCommand implements ICommand {
    */
   blockedReason(): string | null {
     if (this.#disposed) return null;
-    const reason = this.#inner.blockedReason?.() ?? null;
+    commandTracking?.track(this);
+    const reason = this.#readInner(() => this.#inner.blockedReason?.() ?? null);
     return this.#isDisposed() ? null : reason;
   }
 
   execute(): void {
+    runLibrary("execute()", "call", () => this.#run());
+  }
+
+  #run(): void {
     if (!this.canExecute()) return;
     if (this.#pre) this.#pre();
     let innerFailure: { readonly error: unknown } | null = null;
@@ -85,8 +108,7 @@ export class DecoratorCommand implements ICommand {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
-    this.#disposal.next();
-    this.#disposal.complete();
+    sendRaise(this, this.#changes, () => undefined);
   }
 
   /** Re-reads disposal after a call-out that may have disposed this wrapper. */

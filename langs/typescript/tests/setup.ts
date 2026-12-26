@@ -17,10 +17,18 @@
 import { config } from "rxjs";
 import { afterEach } from "vitest";
 import { setNativeTrackingForTests } from "../src/reactive/native.js";
+import { setTrackedPredicatesForTests } from "../src/reactive/trackedPredicates.js";
 
 // The internal switch of registered reactive state's native tracking (proposal §7.1) is off by default; a run with
 // VMX_TEST_NATIVE_TRACKING=1 turns it on for the whole suite.
 if (process.env["VMX_TEST_NATIVE_TRACKING"] === "1") setNativeTrackingForTests(true);
+
+// Tracked command predicates have a switch of their own. A run with VMX_TEST_TRACKED_PREDICATES=1 turns both on, as
+// the predicates of the library's users read native nodes.
+if (process.env["VMX_TEST_TRACKED_PREDICATES"] === "1") {
+  setNativeTrackingForTests(true);
+  setTrackedPredicatesForTests(true);
+}
 
 let _expecting = false;
 const _recorded: unknown[] = [];
