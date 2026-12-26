@@ -13,7 +13,9 @@ Opt-in subpaths provide `@thekaveh/vmx/notifications` and the
 test-framework-neutral `@thekaveh/vmx/conformance` adapter runner. The
 `@thekaveh/vmx/testing` subpath adds runner-neutral fixtures, recorders,
 command doubles, and a FormVM harness, and `@thekaveh/vmx/devtools` adds an
-optional Redux DevTools bridge.
+optional Redux DevTools bridge. `@thekaveh/vmx/fixtures/*` serves the four spec
+fixtures as JSON, for example `command-truthtable.json` for the conformance
+adapter.
 
 ## 2. Install
 
@@ -120,6 +122,10 @@ and the build bundles the lifecycle-transitions fixture. Browser code imports
 test loads the library source in a browser-like environment, and the React
 `notes-showcase` app bundles the built package with Vite:
 [`examples/typescript/react/notes-showcase/`](https://github.com/thekaveh/VMx/tree/main/examples/typescript/react/notes-showcase/).
+
+The published JavaScript uses ES2022 class syntax (static blocks, private
+methods). A bundler must parse it. A browser that loads it without a transpile
+step needs Chrome 94, Firefox 93 or Safari 16.4, or later.
 
 ## 4. API surface
 

@@ -40,6 +40,7 @@ export default [
       // Arrow shorthands like `.task(() => this.select())` are intentional void
       // returns, not accidental promise-returning confusion.
       "@typescript-eslint/no-confusing-void-expression": "off",
+      "prefer-object-has-own": "error",
     },
   },
   // ── Test files (relaxed) ─────────────────────────────────────────────────

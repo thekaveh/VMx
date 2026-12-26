@@ -317,7 +317,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - The conformance subpath uses a validator compiled at build time; `ajv` is no longer a runtime dependency (ADR-0349, #1720).
 
-- The bundle targets ES2022: class private fields are native, with no `WeakMap` helpers. Public class fields keep assignment semantics (`useDefineForClassFields: false`). The Node floor stays 20.5.0 (#1885).
+- The bundle targets ES2022: class private fields are native, with no `WeakMap` helpers. Public class fields keep assignment semantics (`useDefineForClassFields: false`). The Node floor stays 20.5.0 (#1885). The published JavaScript uses ES2022 class syntax (static blocks, private methods). A bundler must parse it. A browser that loads it without a transpile step needs Chrome 94, Firefox 93 or Safari 16.4, or later.
 
 - Every index refusal of the collections and containers now reads `Index N out of range`. The six `ObservableList`, `ServicedObservableCollection` and `KeyedServicedObservableCollection` guards said `out of bounds`, and the two `move` guards said `Move index N out of range`. The error type stays `RangeError` (#1892).
 
