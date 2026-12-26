@@ -1,4 +1,3 @@
-import Combine
 //
 // NoteVM — leaf view-model for a single note.
 //
@@ -12,6 +11,7 @@ import Combine
 // Cross-module subclassing enabled by ADR-0066: `hub`, `dispatcher`, and
 // `_notifyPropertyChanged` are `public` on the base class.
 //
+import Combine
 import Foundation
 import VMx
 

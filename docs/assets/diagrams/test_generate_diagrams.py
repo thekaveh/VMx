@@ -294,6 +294,7 @@ class GenerateDiagramsTests(unittest.TestCase):
             "csharp-console-hello-vmx": (console_arrows, False),
             "python-console-hello-vmx": (console_arrows, False),
             "typescript-console-hello-vmx": (console_arrows, False),
+            "swift-console-hello-vmx": (rust_console_arrows, False),
             "rust-console-hello-vmx": (rust_console_arrows, False),
         }
         diagrams = self.generator.build_diagrams()
@@ -490,7 +491,7 @@ class PngFreshnessTests(unittest.TestCase):
         with self._refuse_rsvg():
             self.generator.generate(self.root, rendered=rendered)
 
-        self.assertEqual(len(self.registry), 26)
+        self.assertEqual(len(self.registry), 27)
         self.assertEqual(rendered, [])
         self.assertEqual(self._pngs(self.root), before)
 

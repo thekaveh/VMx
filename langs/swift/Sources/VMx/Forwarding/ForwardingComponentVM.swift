@@ -1,4 +1,3 @@
-import Combine
 //
 // ForwardingComponentVM<Model> — transparent forwarding decorator for
 // `ComponentVMOf<Model>`.
@@ -18,6 +17,7 @@ import Combine
 //
 // See spec/09-forwarding.md.
 //
+import Combine
 import Foundation
 
 open class ForwardingComponentVM<Model>: ComponentVMOf<Model> {

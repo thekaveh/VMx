@@ -1,10 +1,10 @@
-import Combine
 //
 // GroupVM<Child> — homogeneous peer-child container (no selection slot).
 //
 // See spec/07-group-vm.md. Coverage: add / remove / iteration / cascading
 // lifecycle / batch updates (`batchUpdate()`, GRP-006).
 //
+import Combine
 import Foundation
 
 public struct GroupVMOptions<Child: ComponentVMBase> {

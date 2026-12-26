@@ -1,9 +1,9 @@
-import Combine
 //
 // TokenFetchFailureTests.swift — COL-094 and COL-102: a failed token-page fetch
 // fails through the command that triggered it, changes no state, and publishes
 // nothing, also when a later run superseded it (spec 21 §6.2).
 //
+import Combine
 import XCTest
 
 @testable import VMx

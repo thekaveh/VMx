@@ -1,4 +1,3 @@
-import Combine
 //
 // DelayedTask — at most one delayed action on an injected scheduler.
 //
@@ -11,6 +10,7 @@ import Combine
 // counter makes a replaced or cancelled action a no-op, even when the
 // scheduler fires it while `schedule`, `cancel` or `dispose` runs.
 //
+import Combine
 import Foundation
 
 /// Holds at most one pending action on an injected scheduler.

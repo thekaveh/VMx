@@ -1,4 +1,3 @@
-import Combine
 //
 // MessageHubConformanceTests.swift — HUB-001..006 conformance.
 //
@@ -15,6 +14,7 @@ import Combine
 // Combine sink closure uses a reference-type Recorder (final class) to avoid
 // value-capture semantics on var arrays.
 //
+import Combine
 import XCTest
 
 @testable import VMx

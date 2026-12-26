@@ -1,4 +1,3 @@
-import Combine
 //
 // AggregateVM conformance tests.
 //
@@ -6,6 +5,7 @@ import Combine
 // Arity-3 and arity-4 cascades have no dedicated catalog IDs; they remain as
 // plain unit tests.
 //
+import Combine
 import XCTest
 
 @testable import VMx

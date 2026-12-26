@@ -1,8 +1,8 @@
-import Combine
 //
 // TokenRestoreResetTests.swift — COL-099..COL-101: `restore` and `reset` of a
 // token pager (spec 21 §6.2, ADR-0454).
 //
+import Combine
 import XCTest
 
 @testable import VMx

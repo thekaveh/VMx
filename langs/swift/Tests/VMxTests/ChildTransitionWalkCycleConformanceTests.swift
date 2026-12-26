@@ -1,4 +1,3 @@
-import VMx
 //
 // Child-transition walk cycle conformance tests (spec/02-lifecycle.md §6.1,
 // ADR-0255).
@@ -12,6 +11,7 @@ import VMx
 // The file imports VMx without @testable, and reuses the leaf VM and the
 // event log that ChildTransitionHelperConformanceTests.swift defines.
 //
+import VMx
 import XCTest
 
 final class ChildTransitionWalkCycleConformanceTests: XCTestCase {

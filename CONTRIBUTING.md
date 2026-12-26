@@ -128,9 +128,9 @@ swift format lint --strict --recursive --parallel .
 
 Swift requires the toolchain of a current Xcode (CI builds pull requests with
 the default Xcode of `macos-15` (Swift 6.1.2); pushes also build with Xcode 16.0
-(Swift 6.0) and the default Xcode of `macos-26`, the newest generally available
-image; the manifest declares tools version 5.9) and a macOS / iOS / tvOS / watchOS
-host — the flavor depends on Combine, which
+(Swift 6.0) and the default Xcode of `macos-26` (Swift 6.3.3 in December 2026),
+the newest generally available image; the manifest declares tools version 5.9)
+and a macOS / iOS / tvOS / watchOS host — the flavor depends on Combine, which
 is not available on Linux. See `langs/swift/README.md` §5 for the conformance
 summary and the Swift-specific divergences.
 

@@ -1,4 +1,3 @@
-import Combine
 //
 // ReleaseOutsideLockTests.swift — a user object released by a VMx primitive
 // must be released after the primitive's non-recursive critical section, so a
@@ -10,6 +9,7 @@ import Combine
 // NOTE: `swift test` cannot run on a CommandLineTools-only host (no XCTest
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
+import Combine
 import XCTest
 
 @testable import VMx

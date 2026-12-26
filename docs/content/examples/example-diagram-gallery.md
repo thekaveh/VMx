@@ -135,6 +135,18 @@ MVVM layer and the terminal host adapter.
   <a href="../../assets/diagrams/swift-notes-showcase.png">PNG</a>
 </p>
 
+### 8.2.4.2. Swift Console hello-vmx
+
+<img src="../../assets/diagrams/swift-console-hello-vmx.svg" alt="Swift Console hello-vmx Example" class="vmx-diagram" />
+
+<p>
+  <a href="../../assets/diagrams/swift-console-hello-vmx.html">HTML</a>
+  &middot;
+  <a href="../../assets/diagrams/swift-console-hello-vmx.svg">SVG</a>
+  &middot;
+  <a href="../../assets/diagrams/swift-console-hello-vmx.png">PNG</a>
+</p>
+
 ## 8.2.5. Rust
 
 ### 8.2.5.1. Rust Console hello-vmx

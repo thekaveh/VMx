@@ -2,7 +2,8 @@
 
 Demos for the [VMx Swift flavor](../../langs/swift/README.md).
 
-Prerequisite: Swift 5.9 or later on macOS 13 or later. The console demo builds
+Prerequisite: Swift 6.0 or later on macOS 13 or later. The manifest declares
+tools version 5.9, but CI tests only Swift 6.0 and later. The console demo builds
 with the Command Line Tools; it needs no XCTest, which comes with full Xcode.
 
 ## 1. Example 1 — `console/hello-vmx`

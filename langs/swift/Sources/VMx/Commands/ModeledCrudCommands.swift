@@ -1,4 +1,3 @@
-import Combine
 //
 // ModeledCrudCommands — Create / UpdateCurrent / DeleteCurrent helper.
 //
@@ -8,6 +7,7 @@ import Combine
 // (see ADR-0006 §3.2 — phantom types are not idiomatic in Swift). The helper
 // is parameterised only on VM (the view-model type).
 //
+import Combine
 import Foundation
 
 /// Packages the three canonical CRUD commands — `createNewCommand`,

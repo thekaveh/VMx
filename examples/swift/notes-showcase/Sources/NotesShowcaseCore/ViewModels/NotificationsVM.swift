@@ -1,4 +1,3 @@
-import Combine
 //
 // NotificationsVM — bounded, keyed notification collection.
 //
@@ -17,6 +16,7 @@ import Combine
 // Cross-module subclassing enabled by ADR-0066: `hub`, `dispatcher`, and
 // `_notifyPropertyChanged` are `public` on `ComponentVMBase`.
 //
+import Combine
 import Foundation
 import VMx
 

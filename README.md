@@ -207,6 +207,8 @@ Smaller demos:
   NiceGUI web page over the Textual Notes-Showcase's view-models.
 - [`examples/typescript/console/hello-vmx/`](examples/typescript/console/hello-vmx/) — minimal
   Node script.
+- [`examples/swift/console/hello-vmx/`](examples/swift/console/hello-vmx/) —
+  minimal SwiftPM console demo using `CompositeVM` and `RelayCommand`.
 - [`examples/rust/console/hello-vmx/`](examples/rust/console/hello-vmx/) —
   minimal Cargo console demo using `ComponentVm` and `RelayCommand`.
 

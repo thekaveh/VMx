@@ -1,4 +1,3 @@
-import Combine
 //
 // Background hook failures reach `backgroundErrors` (ADR-0409, spec/11 §2).
 //
@@ -10,6 +9,7 @@ import Combine
 // NOTE: `swift test` cannot run on a CommandLineTools-only host (no XCTest
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
+import Combine
 import XCTest
 
 @testable import VMx

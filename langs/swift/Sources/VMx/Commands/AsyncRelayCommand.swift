@@ -1,4 +1,3 @@
-import Combine
 //
 // AsyncRelayCommand — cancellable async `Command` backed by a Swift Task body.
 //
@@ -38,6 +37,7 @@ import Combine
 //   inside an evaluation frame, `executeAsync()` throws `ReactiveError.write` there, and all of
 //   them and `dispose()` run untracked (R5.7).
 //
+import Combine
 import Foundation
 
 // MARK: - AsyncCommand Protocol

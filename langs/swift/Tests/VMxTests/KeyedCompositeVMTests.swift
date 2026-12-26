@@ -1,10 +1,10 @@
-import Combine
 //
 // KeyedCompositeVMTests.swift — KEYED-001..KEYED-005, and the edge cases of
 // `KeyedCompositeVM` that no conformance ID covers.
 //
 // See spec/06-composite-vm.md §10 and ADR-0452.
 //
+import Combine
 import XCTest
 
 @testable import VMx

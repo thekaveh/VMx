@@ -1,9 +1,9 @@
-import Combine
 //
 // NullMessageHub — null-object variant of `MessageHubProtocol`.
 //
 // See spec/03-messages.md §"Null variant" and ADR-0017.
 //
+import Combine
 import Foundation
 
 public final class NullMessageHub: TransactionalMessageHubProtocol, @unchecked Sendable {

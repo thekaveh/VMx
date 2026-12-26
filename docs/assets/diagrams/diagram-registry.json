@@ -250,6 +250,16 @@
     ]
   },
   {
+    "id": "swift-console-hello-vmx",
+    "title": "Swift Console hello-vmx Example",
+    "html": "swift-console-hello-vmx.html",
+    "svg": "swift-console-hello-vmx.svg",
+    "png": "swift-console-hello-vmx.png",
+    "referencedBy": [
+      "docs/content/examples/example-diagram-gallery.md"
+    ]
+  },
+  {
     "id": "rust-console-hello-vmx",
     "title": "Rust Console hello-vmx Example",
     "html": "rust-console-hello-vmx.html",

@@ -1,4 +1,3 @@
-import Combine
 //
 // ConfirmationAsyncInnerTests — conformance tests CMDD-014, CMDD-015,
 // CMDD-016, CMDD-017.
@@ -15,6 +14,7 @@ import Combine
 // time to finish early; it cannot change a correct outcome because every body
 // is parked while it runs.
 //
+import Combine
 import XCTest
 
 @testable import VMx
