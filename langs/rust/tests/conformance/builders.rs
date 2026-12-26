@@ -97,7 +97,6 @@ fn field_defaults_are_applied() {
 /// overwrite clause is pinned through `action`.
 #[test]
 fn relay_command_trigger_setter_is_additive() {
-    // BLD-005 insertion order is not asserted in Rust, pending an owner decision under #1799.
     let trigger_a = MessageHub::new();
     let trigger_b = MessageHub::new();
     let builder = RelayCommand::builder()

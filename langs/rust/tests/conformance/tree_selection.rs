@@ -398,6 +398,30 @@ fn panicking_current_changed_subscriber_reaches_every_subscriber() {
     assert_eq!(*seen.lock().unwrap(), expected);
 }
 
+/// HIER-046 — a panicking completion observer stops no later one, and `dispose`
+/// returns normally (ADR-0277).
+#[test]
+fn panicking_completion_observer_stops_no_later_one() {
+    let [root, ..] = tree();
+    let selection = TreeSelection::new(&root);
+    let completed = Arc::new(Mutex::new(Vec::new()));
+    let (first, second) = (Arc::clone(&completed), Arc::clone(&completed));
+    let _panicking = selection.current_changed().subscribe_with_completion(
+        |_| {},
+        move || {
+            first.lock().unwrap().push("first");
+            panic!("completion observer failed");
+        },
+    );
+    let _later = selection
+        .current_changed()
+        .subscribe_with_completion(|_| {}, move || second.lock().unwrap().push("second"));
+
+    selection.dispose();
+
+    assert_eq!(*completed.lock().unwrap(), ["first", "second"]);
+}
+
 /// HIER-052 — a tree node can also be a composite child in the other flavors.
 /// Rust refuses the add of a node that has a tree parent with
 /// `InconsistentParent`, and the node keeps its tree parent and stays

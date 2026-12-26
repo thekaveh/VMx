@@ -161,16 +161,29 @@ final class ServicedObservableCollectionTests: XCTestCase {
         let sut = ServicedObservableCollection<Int>(hub: hub)
 
         var callOrder: [String] = []
+        var threads: [pthread_t] = []
 
         hub.messages
-            .sink { _ in callOrder.append("hub") }
+            .sink { _ in
+                callOrder.append("hub")
+                threads.append(pthread_self())
+            }
             .store(in: &cancellables)
 
-        sut.append(42)
-        callOrder.append("after-append")
+        let appended = expectation(description: "appended")
+        Thread.detachNewThread {
+            threads.append(pthread_self())
+            sut.append(42)
+            callOrder.append("after-append")
+            appended.fulfill()
+        }
+        wait(for: [appended], timeout: hangGuard)
 
         // Hub handler must have run BEFORE append() returned (COL-004).
         XCTAssertEqual(callOrder, ["hub", "after-append"])
+        // It ran on the thread that called append().
+        XCTAssertEqual(threads.count, 2)
+        XCTAssertEqual(Set(threads).count, 1)
     }
 
     /// remove(_:) removes the first occurrence by value, emits a granular remove,
