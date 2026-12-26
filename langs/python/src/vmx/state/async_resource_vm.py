@@ -17,6 +17,7 @@ from typing import Final, Generic, Literal, TypeAlias, TypeVar
 from vmx._asyncio_runner import post_to_loop
 from vmx._disposal import _run_disposal_steps
 from vmx._reactive import native as _native
+from vmx._reactive.command_tracking import mark_library_command
 from vmx._subscriber_failures import log_stream_fed_failure
 from vmx.commands.async_relay_command import AsyncRelayCommand
 from vmx.commands.relay_command import RelayCommand
@@ -211,13 +212,13 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
         self._resource_disposed = False
         self._resource_gate = RLock()
 
-        self._load_command = (
+        self._load_command = mark_library_command(
             AsyncRelayCommand.builder().task(self.load).predicate(self._can_load).build()
         )
-        self._reload_command = (
+        self._reload_command = mark_library_command(
             AsyncRelayCommand.builder().task(self.reload).predicate(self._can_reload).build()
         )
-        self._cancel_command = (
+        self._cancel_command = mark_library_command(
             RelayCommand.builder().task(self.cancel).predicate(self._can_cancel).build()
         )
         # A seed is the accepted value of a VM that was never loaded (ARES-018, ARES-019).

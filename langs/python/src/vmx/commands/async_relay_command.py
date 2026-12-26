@@ -43,8 +43,10 @@ from reactivex.subject import Subject
 from vmx._asyncio_runner import ScheduledRun, post_to_loop, submit_background
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import command_tracking as _tracked
 from vmx._reactive import native as _native
-from vmx._reactive.graph import ReactiveNode, in_frame
+from vmx._reactive.command_tracking import CommandTracking
+from vmx._reactive.graph import ReactiveNode, in_frame, untracked
 from vmx._subscriber_failures import FanOutSubject, log_stream_fed_failure
 from vmx.commands.relay_command import _log_trigger_failure
 
@@ -187,6 +189,7 @@ class AsyncRelayCommand:
         self._disposed = False
         self._active_emissions = 0
         self._terminal_pending = False
+        self._tracking = CommandTracking("AsyncRelayCommand", self.raise_can_execute_changed)
         self._subscriptions = [t.subscribe(lambda _: self._raise_from_trigger()) for t in triggers]
 
     # ------------------------------------------------------------------
@@ -229,6 +232,22 @@ class AsyncRelayCommand:
         runs only once the predicate allows the run. A non-null reason, or a reason
         function that raises, makes the result False (spec/04 §5.1, rules 2 and 4).
         """
+        if not _tracked.active:
+            return self._check()
+        # The in-flight state is no part of the dependency set (R10.2, R10.5).
+        with self._gate:
+            allowed = not self._disposed and not self._is_executing
+        allowed = allowed and self.__evaluate(self._check)
+        self._tracking.record()
+        return allowed
+
+    def __evaluate(self, check: Callable[[], bool]) -> bool:
+        """Run *check*, the predicate and the reason function, in the command's frame (R10.2)."""
+        if not _tracked.active or (self._predicate is None and self._blocked_reason is None):
+            return check()
+        return self._tracking.evaluate(check)
+
+    def _check(self) -> bool:
         allowed = self._can_execute_without_reason()
         if self._blocked_reason is None or not allowed:
             return allowed
@@ -274,15 +293,17 @@ class AsyncRelayCommand:
         ``parameter`` is ignored; the reason function takes no argument (spec 04 §10.1).
         """
         with self._gate:
-            if self._disposed or self._is_executing:
-                return None
+            inactive = self._disposed or self._is_executing
         reason = self._blocked_reason
-        if reason is None:
-            return None
-        try:
-            return reason()
-        except Exception:
-            return None
+        text: str | None = None
+        if not inactive and reason is not None:
+            try:
+                text = reason()
+            except Exception:
+                text = None
+        if _tracked.active:
+            self._tracking.record()
+        return text
 
     async def execute_async(self, parameter: object = None) -> None:
         """Run the async task once, observing cancellation.
@@ -311,14 +332,7 @@ class AsyncRelayCommand:
             if self._disposed or self._is_executing:
                 return None
             admission_epoch = self._admission_epoch
-        allowed = True
-        if self._predicate is not None:
-            try:
-                allowed = self._predicate()
-            except Exception:
-                allowed = False
-        if allowed and self._blocked_reason is not None:
-            allowed = self._reason_is_clear()
+        allowed = self.__evaluate(self._admits)
         with self._gate:
             if (
                 not allowed
@@ -332,6 +346,15 @@ class AsyncRelayCommand:
             self._settlement = _Settlement(self._gate)
             self._admission_epoch += 1
         return task_factory
+
+    def _admits(self) -> bool:
+        allowed = True
+        if self._predicate is not None:
+            try:
+                allowed = self._predicate()
+            except Exception:
+                allowed = False
+        return allowed and self._reason_is_clear()
 
     async def _run_admitted(
         self,
@@ -592,10 +615,9 @@ class AsyncRelayCommand:
         Valid while idle or in flight; repeated calls are additive. Calls after
         :meth:`dispose` are no-ops.
         """
-        if _native.active:
+        if _native.active or _tracked.active:
             # A delivery: it runs untracked and holds the drain (R5.8, R15.2).
-            with _native.publication(self):
-                self.__raise()
+            self._tracking.publish(self.__raise)
             return
         self.__raise()
 
@@ -635,8 +657,12 @@ class AsyncRelayCommand:
     def dispose(self) -> None:
         """Cancel any in-flight task, release subscriptions, complete the subjects.
 
-        Idempotent: subsequent calls are a no-op.
+        Idempotent: subsequent calls are a no-op. It is not refused inside an
+        evaluation frame, and it runs untracked (R5.7).
         """
+        untracked(self.__dispose)
+
+    def __dispose(self) -> None:
         with self._gate:
             if self._disposed:
                 return
@@ -657,11 +683,7 @@ class AsyncRelayCommand:
         Bypasses :meth:`_emit_subject`, which returns early once ``_disposed`` is
         set. Runs after the command is inert and before the subjects complete.
         """
-        if _native.active:
-            with _native.publication(self):
-                self.__send_final()
-            return
-        self.__send_final()
+        self._tracking.release(self.__send_final)
 
     def __send_final(self) -> None:
         with self._can_execute_changed_delivery_gate:

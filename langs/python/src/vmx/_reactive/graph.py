@@ -238,6 +238,11 @@ class Frame(ABC):
         self.source_versions: list[int] = []
         #: The process-wide creation order (R3.5): affected frames are queued by it (R6.6).
         self.index = next_index()
+        #: The sources as a set, for a parameterized command, whose dependency set is the union
+        #: of the reads since its last raise (R10.2); None when a run replaces the sources.
+        self.union: set[ReactiveNode] | None = None
+        #: Set by :func:`forget_frame`: the frame keeps no source again (R17.1).
+        self.released = False
 
     @abstractmethod
     def affected(self) -> QueueEntry | None:
@@ -313,10 +318,12 @@ Consumer = DerivedNode | Frame
 class _Tracker:
     """The reads of one run of a frame."""
 
-    __slots__ = ("consumer", "recorded", "seen", "versions")
+    __slots__ = ("consumer", "outer", "recorded", "seen", "versions")
 
-    def __init__(self, consumer: Consumer) -> None:
+    def __init__(self, consumer: Consumer, outer: _Tracker | None = None) -> None:
         self.consumer = consumer
+        #: The enclosing tracker that the reads also count for: a command predicate's (R10.2).
+        self.outer = outer
         self.recorded: list[ReactiveNode] = []
         self.versions: list[int] = []
         self.seen: set[ReactiveNode] = set()
@@ -457,26 +464,60 @@ def track(node: ReactiveNode) -> None:
     """Record a read of *node* in the running frame and install the edge (R5.1).
 
     A node never depends on itself (R5.5). The first read decides the recorded
-    version: a change after it makes the reading reaction run again (R9.2).
+    version: a change after it makes the reading reaction run again (R9.2). The
+    reads of a command predicate also count for the frames around it (R10.2).
     """
     tracker = _local.tracker
-    if tracker is None or tracker.consumer is node or node in tracker.seen:
-        return
-    tracker.seen.add(node)
-    tracker.recorded.append(node)
-    tracker.versions.append(node.version)
-    _link(node, tracker.consumer)
+    while tracker is not None:
+        if tracker.consumer is not node and node not in tracker.seen:
+            tracker.seen.add(node)
+            tracker.recorded.append(node)
+            tracker.versions.append(node.version)
+            _link(node, tracker.consumer)
+        tracker = tracker.outer
 
 
 def _commit_sources(tracker: _Tracker) -> None:
-    """Replace the consumer's sources with the run's reads; drop the edges not renewed (R5.2)."""
+    """Replace the consumer's sources with the run's reads; drop the edges not renewed (R5.2).
+
+    A parameterized command's reads join its earlier ones instead (R10.2). A
+    frame that was released during the run keeps none (R17.1).
+    """
     consumer = tracker.consumer
+    if isinstance(consumer, Frame):
+        if consumer.released:
+            for node in tracker.recorded:
+                _unlink(node, consumer)
+            return
+        if consumer.union is not None:
+            for node, version in zip(tracker.recorded, tracker.versions, strict=True):
+                if node not in consumer.union:
+                    consumer.union.add(node)
+                    consumer.sources.append(node)
+                    consumer.source_versions.append(version)
+            return
+        consumer.source_versions = tracker.versions
     for old in consumer.sources:
         if old not in tracker.seen:
             _unlink(old, consumer)
     consumer.sources = tracker.recorded
+
+
+def release_consumer(consumer: Consumer) -> None:
+    """Forget the consumer's sources and remove their edges to it (R10.3, R17.1)."""
+    for source in consumer.sources:
+        _unlink(source, consumer)
+    consumer.sources = []
     if isinstance(consumer, Frame):
-        consumer.source_versions = tracker.versions
+        consumer.source_versions = []
+        if consumer.union is not None:
+            consumer.union.clear()
+
+
+def forget_frame(frame: Frame) -> None:
+    """Release *frame* for good: no edge remains, also from a run in progress (R17.1)."""
+    frame.released = True
+    release_consumer(frame)
 
 
 def _update_height(node: DerivedNode) -> None:
@@ -515,15 +556,17 @@ def is_consumer_read() -> bool:
     return state.tracker is None and state.evaluation_depth == 0 and not _graph.settling
 
 
-def run_frame(consumer: Consumer, fn: Callable[[], T], *, evaluation: bool) -> T:
+def run_frame(
+    consumer: Consumer, fn: Callable[[], T], *, evaluation: bool, pass_through: bool = False
+) -> T:
     """Run *fn* in the frame of *consumer*: its reads become the consumer's sources (R5.2).
 
     An evaluation frame must not write (R6.2, R16.7); every frame is one except an
-    effect run.
+    effect run. With *pass_through*, the reads also count for the running frame (R10.2).
     """
-    tracker = _Tracker(consumer)
     state = _local
     previous = state.tracker
+    tracker = _Tracker(consumer, previous if pass_through else None)
     state.tracker = tracker
     if evaluation:
         state.evaluation_depth += 1

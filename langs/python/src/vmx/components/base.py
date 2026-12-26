@@ -17,7 +17,7 @@ import threading
 import weakref
 from abc import ABC, abstractmethod
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import AbstractContextManager, contextmanager
 from functools import partial
@@ -29,13 +29,16 @@ from reactivex.subject import Subject
 
 from vmx._disposal_scope import _DisposalScope
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import commands as _commands
 from vmx._reactive import native as _native
 from vmx._reactive import registration as _registration
 from vmx._reactive.activation import activate_identity
+from vmx._reactive.command_tracking import mark_library_command
 from vmx._reactive.graph import LibraryOperation, in_frame
 from vmx._reactive.registration import Memo, Signal, StateWriter, VMState
 from vmx._wait_for_graph import WAITS
-from vmx.commands.relay_command import RelayCommand
+from vmx.commands.async_relay_command import AsyncRelayCommand
+from vmx.commands.relay_command import RelayCommand, RelayCommandOf
 from vmx.components._ownership import _ParentCompositeVM
 from vmx.lifecycle.exceptions import StatusTransitionError
 from vmx.lifecycle.status import ConstructionStatus
@@ -751,6 +754,41 @@ class ComponentVMBase(ABC, _DisposalScope):
         """One change (R7): ``with self._change(): ...``, which must not contain ``await``."""
         return _registration.change_scope()
 
+    def _relay_command(
+        self,
+        task: Callable[[], None],
+        can_execute: Callable[[], bool] | None = None,
+        *,
+        triggers: Sequence[rx.Observable[object]] = (),
+    ) -> RelayCommand:
+        """Build a ``RelayCommand`` and own it in one call (R10.1).
+
+        ``dispose()`` of this VM disposes it with the other :meth:`_own`
+        resources. ``triggers`` are for inputs outside registered state (R10.6).
+        """
+        return _commands.relay_command(self, task, can_execute, triggers)
+
+    def _relay_command_of(
+        self,
+        task: Callable[[_ValueT], None],
+        can_execute: Callable[[_ValueT], bool] | None = None,
+        *,
+        triggers: Sequence[rx.Observable[object]] = (),
+    ) -> RelayCommandOf[_ValueT]:
+        """Build a ``RelayCommandOf`` and own it, as :meth:`_relay_command` does."""
+        return _commands.relay_command_of(self, task, can_execute, triggers)
+
+    def _async_relay_command(
+        self,
+        task: Callable[[], Awaitable[None]],
+        can_execute: Callable[[], bool] | None = None,
+        *,
+        triggers: Sequence[rx.Observable[object]] = (),
+        throw_on_cancel: bool = False,
+    ) -> AsyncRelayCommand:
+        """Build an ``AsyncRelayCommand`` and own it, as :meth:`_relay_command` does."""
+        return _commands.async_relay_command(self, task, can_execute, triggers, throw_on_cancel)
+
     def _reactive_children(self) -> Iterable[_ComponentVMBase]:
         """The materialized container children, in container order (R4.1 step 2)."""
         return ()
@@ -778,7 +816,7 @@ class ComponentVMBase(ABC, _DisposalScope):
             if selection_inputs:
                 selection_obs: rx.Observable[object] = self._selection_trigger
                 builder = builder.triggers(selection_obs)
-        return builder.build()
+        return mark_library_command(builder.build())
 
     @property
     def select_command(self) -> RelayCommand:

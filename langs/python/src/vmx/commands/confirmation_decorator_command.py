@@ -19,6 +19,7 @@ from reactivex.subject import Subject
 from vmx._asyncio_runner import submit_background
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import command_tracking as _tracked
 from vmx._reactive import native as _native
 from vmx._reactive.graph import in_frame
 from vmx.commands._disposal_signal import DisposalSignal
@@ -46,7 +47,9 @@ class ConfirmationDecoratorCommand:
         self._confirm = confirm
         self._disposed = False
         self._errors: Subject[BaseException] = Subject()
-        self._disposal = DisposalSignal()
+        self._disposal = DisposalSignal(
+            "ConfirmationDecoratorCommand", lambda: inner.can_execute_changed
+        )
 
     @property
     def can_execute_changed(self) -> Observable[None]:
@@ -55,7 +58,7 @@ class ConfirmationDecoratorCommand:
         A subscriber of the inner command receives no disposal notification.
         The inner completion passes through (spec §8.4).
         """
-        return self._disposal.wrap(self._inner.can_execute_changed)
+        return self._disposal.changes
 
     @property
     def errors(self) -> Observable[BaseException]:
@@ -75,7 +78,11 @@ class ConfirmationDecoratorCommand:
     def can_execute(self, parameter: Any = None) -> bool:
         # Re-check after the call-out: the inner predicate may dispose this
         # wrapper (spec/04 §8.4).
-        return not self._disposed and self._inner.can_execute(parameter) and not self._disposed
+        allowed = not self._disposed and self._inner.can_execute(parameter) and not self._disposed
+        # The decorator has no predicate and no frame of its own (R10.7, R10.8).
+        if _tracked.active:
+            self._disposal.record()
+        return allowed
 
     def blocked_reason(self, parameter: Any = None) -> str | None:
         """Return the inner command's reason (spec §8.3, ADR-0331).
@@ -83,10 +90,12 @@ class ConfirmationDecoratorCommand:
         ``None`` when the decorator is disposed, without reading the inner command,
         and ``None`` when the inner reason read disposes it (spec §8.4).
         """
-        if self._disposed:
-            return None
         inner = self._inner
-        reason = inner.blocked_reason(parameter) if isinstance(inner, ReasonedCommand) else None
+        reason: str | None = None
+        if not self._disposed and isinstance(inner, ReasonedCommand):
+            reason = inner.blocked_reason(parameter)
+        if _tracked.active:
+            self._disposal.record()
         return None if self._disposed else reason
 
     def execute(self, parameter: Any = None) -> None:

@@ -11,6 +11,7 @@ from typing import Generic, TypeVar
 import reactivex as rx
 
 from vmx._disposal import _run_disposal_steps
+from vmx._reactive.command_tracking import mark_library_command
 from vmx.commands.confirmation_decorator_command import ConfirmationDecoratorCommand
 from vmx.commands.protocols import Command
 from vmx.commands.relay_command import RelayCommand
@@ -54,7 +55,7 @@ class ModeledCrudCommands(Generic[M, VM]):
             if c is not None:
                 delete_current(c)
 
-        create = RelayCommand.builder().task(create_new).build()
+        create = mark_library_command(RelayCommand.builder().task(create_new).build())
         update_builder = (
             RelayCommand.builder().task(_do_update).predicate(lambda: current() is not None)
         )
@@ -64,8 +65,8 @@ class ModeledCrudCommands(Generic[M, VM]):
         if current_changed is not None:
             update_builder = update_builder.triggers(current_changed)
             delete_builder = delete_builder.triggers(current_changed)
-        update = update_builder.build()
-        delete = delete_builder.build()
+        update = mark_library_command(update_builder.build())
+        delete = mark_library_command(delete_builder.build())
 
         # Track the inner RelayCommands so dispose() can complete their
         # can_execute_changed subjects and release their current_changed

@@ -10,6 +10,7 @@ from datetime import timedelta
 
 from reactivex.abc import SchedulerBase
 
+from vmx._reactive.command_tracking import mark_library_command
 from vmx.commands.relay_command import RelayCommand
 from vmx.notifications.notification import Notification
 from vmx.notifications.notification_hub import INotificationHub
@@ -62,13 +63,13 @@ class ConfirmationVM(NotificationVM):
             tick_interval,
         )
 
-        self._approve_command = (
+        self._approve_command = mark_library_command(
             RelayCommand.builder()
             .task(lambda: self._resolve_with(NotificationReaction.APPROVE))
             .predicate(self._is_live)
             .build()
         )
-        self._reject_command = (
+        self._reject_command = mark_library_command(
             RelayCommand.builder()
             .task(lambda: self._resolve_with(NotificationReaction.REJECT))
             .predicate(self._is_live)
