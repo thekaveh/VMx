@@ -245,4 +245,51 @@ public sealed class PostDisposeInertnessTests
 
         public override ViewModelType Type => ViewModelType.Component;
     }
+
+    /// <summary>A value whose comparison with the current value waits for <see cref="Release"/>.</summary>
+    private sealed class HeldValue : IEquatable<HeldValue>
+    {
+        public ManualResetEventSlim Comparing { get; } = new();
+
+        public ManualResetEventSlim Release { get; } = new();
+
+        public bool Equals(HeldValue? other)
+        {
+            Comparing.Set();
+            Release.Wait(Liveness.HangGuard).Should().BeTrue();
+            return ReferenceEquals(this, other);
+        }
+
+        public override bool Equals(object? obj) => Equals(obj as HeldValue);
+
+        public override int GetHashCode() => 0;
+    }
+
+    [Fact]
+    public async Task A_derived_property_drops_a_value_that_meets_a_disposal_on_another_thread()
+    {
+        using var source = new BehaviorSubject<HeldValue>(new HeldValue());
+        var property = DerivedProperty.From(source, value => value);
+        var changes = 0;
+        var completions = 0;
+        using var subscription = property.ValueChanged.Subscribe(_ => changes++, () => completions++);
+        var later = new List<HeldValue>();
+        using var laterSubscription = source.Subscribe(later.Add);
+        var held = new HeldValue();
+
+        var emitter = Task.Run(() => source.OnNext(held));
+        try
+        {
+            held.Comparing.Wait(Liveness.HangGuard).Should().BeTrue();
+            property.Dispose();
+        }
+        finally
+        {
+            held.Release.Set();
+        }
+
+        await emitter.WaitAsync(Liveness.HangGuard);
+        later.Should().HaveCount(2).And.EndWith(held);
+        (changes, completions).Should().Be((0, 1));
+    }
 }

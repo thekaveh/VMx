@@ -12,6 +12,7 @@ from typing import Generic, TypeVar, cast
 
 import reactivex as rx
 from reactivex import Observable, abc
+from reactivex.internal.exceptions import DisposedException
 from typing_extensions import deprecated
 
 from vmx._disposal import _run_disposal_steps
@@ -115,6 +116,12 @@ class DerivedProperty(Generic[TValue]):
                 # The first value is not a value_changed emission (DPROP-009).
                 if not first:
                     self._changes.on_next(v)
+            except DisposedException:
+                # dispose() on another thread can dispose the subject while a value
+                # is on its way here. The value is dropped, so the error does not
+                # reach the source. The subscribers are isolated, so only the
+                # subject raises here.
+                pass
             finally:
                 self._values.deliver()
 
