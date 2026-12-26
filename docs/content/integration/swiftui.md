@@ -35,10 +35,12 @@ stacks, lazy lists). Choose an ownership policy instead:
   [Notes Workspace](../../../examples/swift/notes-showcase/) keeps its
   `WorkspaceVM` for the window's lifetime. The view only observes it.
 
-To run a view-model only while some view shows it, call the counter of
-[Views That Share One View-Model](index.md#9111-views-that-share-one-view-model)
-in `.onAppear` and its release in `.onDisappear`. Disposal stays with the
-owner.
+To run a view-model only while some view shows it, give the view a borrowed
+adapter, so the adapter does not construct the view-model. Then call the counter
+of [Views That Share One View-Model](index.md#9111-views-that-share-one-view-model):
+`acquire()` in `.onAppear` and its release in `.onDisappear`. The counter never
+destructs a view-model that the owned adapter constructed. Disposal stays with
+the owner.
 
 ## 9.12.3. Adapter And View
 
@@ -204,8 +206,9 @@ uses the packaged `@thekaveh/vmx-react` adapter ([react.md](react.md)).
 Apple's Observation framework (`@Observable`) starts at iOS 17, macOS 14,
 tvOS 17 and watchOS 10, above the VMx floors of iOS 16, macOS 13, tvOS 16 and
 watchOS 9. VMx ships no Observation bridge. An app whose own models use
-`@Observable` binds a VMx view model with the adapter on this page: hold it in
-`@StateObject` (owned) or `@ObservedObject` (borrowed). SwiftUI accepts both
-kinds of model in one view tree.
+`@Observable` binds a VMx view model with the adapter on this page. Hold the
+adapter in `@StateObject` when the view creates it, as `NoteView` does in both
+ownership modes, or in `@ObservedObject` when a parent creates it and passes it
+in. SwiftUI accepts both kinds of model in one view tree.
 [ADR-0377](../../../spec/ADRs/0377-no-swift-observation-bridge-product.md)
 records why and which evidence would change it.

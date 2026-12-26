@@ -265,9 +265,9 @@ tracker.dispose();
 
 - **One hub.** The tracker sees view-models on the hub it watches. Watch each
   hub of the application.
-- **Ownership is yours.** `walk` visits container children only. A view-model
-  that a component holds through `own()` is not a child; add it to the owned
-  set yourself.
+- **Ownership is yours.** `walk` visits container children only. A member
+  view-model registered with `ownMember()` is not a child: also walk from each
+  member, and add what that walk returns to the owned set.
 - **Start early.** Create the tracker before the view-models are constructed.
 
 This recipe runs as `langs/typescript/tests/unit/unownedViewModelsRecipe.test.ts`.
