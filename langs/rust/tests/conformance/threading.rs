@@ -124,7 +124,7 @@ fn rejected_foreground_completion_rolls_back_and_reports_error() {
     assert!(vm.construct().is_ok());
 }
 
-/// THR-001 — PropertyChanged observed on foreground scheduler
+/// THR-001 — PropertyChanged reaches an ObserveOn subscriber on the foreground scheduler
 #[test]
 fn property_changed_can_be_observed_on_foreground_dispatcher() {
     let hub = MessageHub::new();
@@ -613,7 +613,7 @@ fn component_family_builders_preserve_reusable_lifecycle_callbacks() {
     assert_eq!(readonly_calls.load(Ordering::SeqCst), 1);
 }
 
-/// THR-003 — CollectionChanged observed on foreground scheduler
+/// THR-003 — CollectionChanged reaches an ObserveOn subscriber on the foreground scheduler
 #[test]
 fn collection_changed_can_be_observed_on_foreground_dispatcher() {
     let hub = MessageHub::new();

@@ -1758,7 +1758,7 @@ ______________________________________________________________________
 
 ## 13. Threading (`THR-NNN`)
 
-### THR-001 — PropertyChanged observed on foreground scheduler
+### THR-001 — PropertyChanged reaches an ObserveOn subscriber on the foreground scheduler
 
 **Given** a modeled `ComponentVM<M>` built with a dispatcher whose `Foreground` is
 a `TestScheduler`-equivalent
@@ -1775,7 +1775,7 @@ that uses `ObserveOn(dispatcher.Foreground)`
 **Then** the construction work is scheduled on `dispatcher.Background`
 **And** the test scheduler advancing time advances the construction
 
-### THR-003 — CollectionChanged observed on foreground scheduler
+### THR-003 — CollectionChanged reaches an ObserveOn subscriber on the foreground scheduler
 
 **Given** a `CompositeVM<VM>` built with a foreground `TestScheduler` and a
 subscriber to `CollectionChanged` with `ObserveOn(dispatcher.Foreground)`

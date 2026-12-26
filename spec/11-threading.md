@@ -60,33 +60,35 @@ foreground scheduler tied to the UI thread.
 
 ## 3. Foreground emissions
 
-VMs MUST dispatch the following emissions via `IDispatcher.Foreground`:
+VMx publishes a `PropertyChangedMessage`, the local `CollectionChanged` event
+of a composite or group, and an `IsCurrent` change on the thread that makes the
+change. It does not marshal them to `IDispatcher.Foreground`. VMx delivers only
+the following on `IDispatcher.Foreground` (ADR-0047 §2.2, ADR-0492):
 
-- Every `PropertyChangedMessage` they emit.
-- Every `INotifyCollectionChanged.CollectionChanged` event (composites and groups).
-- The `IsCurrent` property change on every child of a composite whose `Current`
-  changed.
 - The **terminal** `ConstructionStatusChangedMessage` of a *background*
-  construct/destruct — i.e. the `Constructed` / `Destructed` emission, and the
-  `02-lifecycle.md §2.5` transactional-rollback emission — which the reference
-  implementations marshal onto `IDispatcher.Foreground` rather than publish on the
-  background (pool) thread (ADR-0047; see §4).
+  construct or destruct (`Constructed` or `Destructed`), and its
+  `02-lifecycle.md` §2.5 transactional-rollback emission (§4).
+- The `Current` change that a selection call makes on a composite built with
+  `AsyncSelection(true)` (chapter 06 §3).
+- The rest of a walk that waited for a child (chapter 02 §6, ADR-0218).
+- In Swift only, the `IsCurrent` notification of a composite's previous
+  current child (ADR-0061 §2.8, `COMP-006`).
 
-Implementations MAY achieve this either by:
+A subscriber that needs foreground delivery of any other notification opts in:
 
-- **(a)** marshalling the `Send` onto `IDispatcher.Foreground` so the publish
-  itself runs on the foreground thread; or
-- **(b)** calling `Send` on any thread and exposing the hub's `Messages`
-  observable so subscribers can apply `.ObserveOn(dispatcher.Foreground)` and get
-  a foreground-dispatched delivery.
+- On the hub, it applies `ObserveOn(dispatcher.Foreground)`, or the flavor
+  equivalent, to `Messages` (`THR-001`, `THR-004`).
+- For the local `CollectionChanged` event, it observes the hub
+  `CollectionChangedMessage` that follows each local event (chapter 06 §4)
+  through `ObserveOn`, or its handler posts its work to
+  `IDispatcher.Foreground` (`THR-003`). In Rust, the handler of
+  `collection_changed()` dispatches its work to the foreground dispatcher. The
+  serviced collections follow the same rule (chapter 21 §2.5).
 
-These two options are **not** observationally equivalent: under (b) a subscriber
-that does not apply `ObserveOn` has no thread guarantee. The normative rule is
-therefore: a subscriber is guaranteed foreground delivery only when the
-implementation marshals via (a) **or** the subscriber opts in via `ObserveOn`;
-absent both, no thread guarantee is made (ADR-0047). The reference implementations
-marshal background lifecycle completions via (a) (§4), so those terminal-status
-emissions reach subscribers on the foreground thread regardless of `ObserveOn`.
+Without either, a subscriber has no thread guarantee.
+
+A consumer MUST mutate a composite or a group on the foreground. VMx does not
+check this.
 
 Message-hub transactions do not introduce a scheduler. The transaction owner
 drains its queued messages on the thread that exits the outermost scope. Other
@@ -122,8 +124,8 @@ awaited work completes, not on the caller's thread and not on
 A consumer that needs foreground delivery marshals the work itself. It
 subscribes through `ObserveOn(dispatcher.Foreground)` or the flavor
 equivalent, or it makes the inner command post its work to
-`IDispatcher.Foreground`. An inner command that mutates a composite must do
-so on the foreground (§3).
+`IDispatcher.Foreground`. An inner command that mutates a composite or a group
+does so on the foreground, as §3 requires of every consumer.
 
 ## 4. Background work
 
