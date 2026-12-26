@@ -525,8 +525,9 @@ subscription on the first message
 - single-subscriber scenarios use `expected_observed` (a list of message identifiers)
 - the `multiple-subscribers-same-message` scenario uses `expected_observed_per_subscriber`
   (each of the `subscriber_count` subscribers observes that same list)
-- the `unsubscribe-during-emit` scenario uses `expected_observed` (the surviving
-  subscription's observed list)
+- the `unsubscribe-during-emit` scenario has one subscriber, which disposes its own
+  subscription after the first message when `unsubscribe_after_first` is true; it uses
+  `expected_observed`
 
 ### HUB-007 — Subscriber handler that raises does not break the hub
 
@@ -4469,10 +4470,14 @@ refreshed next token (COL-065 covers the branches that retain it)
 
 ### COL-028 — refresh dedup suppresses redundant mutation
 
-**Given** a token-paged composition whose refreshed first page matches the current accumulator head
+**Given** a token-paged composition whose refreshed first page matches the current accumulator
+head and is as long as the accumulator, or is shorter, non-empty and has a non-terminal next
+token (chapter 21 §6.2 rules 1 and 2)
 **When** `RefreshCommand` is executed
 **Then** the accumulator is not mutated
 **And** no `CollectionChanged` event is emitted for the redundant refresh
+**And** a shorter matching page that is empty or has a terminal next token replaces the
+accumulator instead (`COL-065`)
 
 ### COL-029 — token-paged collection changes use reset semantics
 
@@ -5021,7 +5026,6 @@ TypeScript `Error`, Swift `ObservableDictionaryError.duplicateKey`, or Rust
 **And** the stored value at `("a", 1)`, the entries, both key views, and
 `Count` do not change
 **And** no local event and no hub message is sent
-**And** Rust, which has no local event, checks the hub subscriber only
 
 ### COL-072 — a failing subscriber skips no later notification step
 
@@ -5050,6 +5054,8 @@ changes that key view
 skips neither the single `CollectionChanged` event nor the single hub message
 of an add, remove, clear, or whole-list replacement, nor, for `Item[]`, of a
 replace or move
+**And** in C#, a `PropertyChanged` raised outside a mutation, such as a subclass's
+own property, runs every handler and rethrows the first failure at once
 **And** C# and Python rethrow the failure after the last step, TypeScript and
 Rust return normally, and Swift, whose subscribers cannot fail, asserts that
 structure
