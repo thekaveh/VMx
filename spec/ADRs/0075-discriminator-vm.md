@@ -1,6 +1,6 @@
 # ADR 0075 — Add DiscriminatorVM active-key coordinator
 
-**Status:** Accepted (2026-07-01)
+**Status:** Accepted (2026-07-01; clarified by ADR-0498)
 **Spec version:** introduced in 3.1.0
 
 ## 1. Context

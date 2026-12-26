@@ -1,4 +1,4 @@
-"""DISC-001..009 — DiscriminatorVM."""
+"""DISC-001..010 — DiscriminatorVM."""
 
 from __future__ import annotations
 
@@ -112,3 +112,28 @@ def test_DISC_009_non_modal_set_abandons_history_including_same_key() -> None:
     sut.set_active_key("modal")
     assert sut.modal_depth == 0
     assert len(seen) == change_count
+
+
+@pytest.mark.conformance("DISC-010")
+def test_DISC_010_modal_calls_emit_key_changes_without_replay_and_complete_once() -> None:
+    sut = DiscriminatorVM("k0")
+    seen: list[str] = []
+    completions: list[bool] = []
+    sut.active_changed.subscribe(on_next=seen.append, on_completed=lambda: completions.append(True))
+
+    sut.modal_open("m")
+    sut.modal_open("m")
+    sut.modal_close()
+    sut.modal_close()
+
+    assert seen == ["m", "k0"]
+
+    late: list[str] = []
+    sut.active_changed.subscribe(late.append)
+    assert late == []
+    sut.set_active_key("k1")
+    assert late == ["k1"]
+
+    sut.dispose()
+    sut.dispose()
+    assert completions == [True]

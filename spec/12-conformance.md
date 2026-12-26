@@ -7095,6 +7095,20 @@ the first approval is in flight
 **Then** `ModalDepth == 0`
 **And** no duplicate active-key change is emitted
 
+### DISC-010 — Modal calls emit only key changes, without replay, and dispose completes once
+
+**Given** a `DiscriminatorVM<TKey>` with active key `k0` and a subscriber to
+`ActiveChanged`
+**When** `ModalOpen(m)`, `ModalOpen(m)`, `ModalClose()` and `ModalClose()` are
+called
+**Then** the subscriber receives `m`, then `k0`, and nothing else
+**And** a subscriber added after these calls receives nothing until the next
+change
+**When** `Dispose()` is called twice
+**Then** the first subscriber receives exactly one completion
+
+(Added in spec 3.30.0 per ADR-0498.)
+
 ## 29. THEME — Theme as a VM concern (spec v2.4 scenario contract)
 
 The `THEME-NNN` family covers the **scenario contract** at
