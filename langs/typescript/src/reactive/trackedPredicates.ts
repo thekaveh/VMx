@@ -18,6 +18,7 @@
 import { AsyncRelayCommand } from "../commands/asyncRelayCommand.js";
 import { RelayCommand, RelayCommandOf } from "../commands/relayCommand.js";
 import type { ICommand } from "../commands/types.js";
+import { notePredicateFailure } from "./checks.js";
 import { type CommandTracking, commandTracking, setCommandTracking } from "./commandSwitch.js";
 import { reportStreamFed } from "./diagnostics.js";
 import { ReactiveWriteError } from "./errors.js";
@@ -27,9 +28,11 @@ import {
   forgetFrame,
   Frame,
   inEvaluation,
+  isProbing,
   isTracking,
   libraryOperation,
   nextIndex,
+  noteProbeRead,
   type NodeOwner,
   type QueueEntry,
   ReactiveNode,
@@ -181,7 +184,9 @@ function release(command: object): void {
 }
 
 function track(command: object): void {
-  if (isTracking()) recordRaises(command);
+  // A development check makes no raise node and subscribes to nothing (R19.1).
+  if (isProbing()) noteProbeRead();
+  else if (isTracking()) recordRaises(command);
 }
 
 const TRACKING: CommandTracking = {
@@ -197,10 +202,17 @@ const TRACKING: CommandTracking = {
 
   run(command, check, union = false, raise?) {
     track(command);
-    const known = frames.get(command);
-    if (known === null || libraryCommands.has(command)) return untracked(check);
-    const frame = known ?? makeFrame(command, null, raise);
-    return runFrame(frame, check, { evaluation: true, passThrough: true, union });
+    let frame = frames.get(command);
+    try {
+      if (frame === null || libraryCommands.has(command)) return untracked(check);
+      // In a development check the reads count for the probed function, and the command keeps its dependency set (R19.1).
+      if (isProbing()) return check();
+      frame ??= makeFrame(command, null, raise);
+      return runFrame(frame, check, { evaluation: true, passThrough: true, union });
+    } catch (error) {
+      notePredicateFailure(command, frame?.owner ?? null, error);
+      return false;
+    }
   },
 
   send(command, changes, finish) {

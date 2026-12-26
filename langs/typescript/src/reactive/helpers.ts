@@ -18,6 +18,7 @@ import type { IDispatcher } from "../services/dispatcher.js";
 import type { IMessageHub } from "../services/messageHub.js";
 import { AsyncResourceVM } from "../state/asyncResourceVM.js";
 import { disposalStarted, identityOf, viewModels } from "./activation.js";
+import { noteLateState, noteWrite } from "./checks.js";
 import { reportStreamFed } from "./diagnostics.js";
 import type { Equality } from "./equality.js";
 import {
@@ -36,6 +37,7 @@ import {
 import { type FollowKeyOptions, KeyedDriver, type KeyedResourceOptions } from "./keyedDriver.js";
 import { libraryNames } from "./library.js";
 import { registerMember } from "./members.js";
+import { installAnnouncements } from "./native.js";
 import { announcements } from "./nativeSwitch.js";
 import { EffectReaction, type ReactionOptions, ValueReaction, WhileConstructedReaction } from "./reactions.js";
 import { addReaction } from "./sequences.js";
@@ -138,14 +140,16 @@ export function observable<V extends ComponentVMBase, K extends keyof V & string
       enumerable: true,
       get,
       set: (value: unknown): void => {
-        writeSources([[node, value]]);
+        write(state, [[node, value]]);
       },
     });
     state.entries.set(key, { kind: "state", node, get });
     nodes.set(key, node);
   }
+  installAnnouncements();
   announcements?.registered(vm, keys);
-  if (keys.length > 0 && state.activated && state.computeds.length > 0) {
+  if (keys.length > 0 && state.activated) {
+    noteLateState(state, keys);
     try {
       bumpVersions(state.computeds.map((entry) => entry.invalidation));
     } catch (error) {
@@ -159,8 +163,13 @@ export function observable<V extends ComponentVMBase, K extends keyof V & string
       if (node === undefined) throw new Error(`${state.label}: the writer has no state key '${key}'`);
       changes.push([node, value]);
     }
-    writeSources(changes);
+    write(state, changes);
   };
+}
+
+/** One write of the state of a view-model, or of its private values (R6.1). */
+function write(state: VMState | null, changes: Iterable<readonly [ReactiveNode, unknown]>): void {
+  if (writeSources(changes)) noteWrite(state);
 }
 
 // ── Computed (R3.2, R4.3) ────────────────────────────────────────────────────────────────────────────────────
@@ -203,6 +212,7 @@ export function computed(vm: ComponentVMBase, ...args: unknown[]): void {
       baseline(entry.node);
     }
   }
+  installAnnouncements();
   announcements?.registered(vm, [...seen]);
 }
 
@@ -227,9 +237,11 @@ function privateOwner(vm: ComponentVMBase): {
 
 class SignalBox<T> implements Signal<T> {
   readonly #node: ReactiveNode;
+  readonly #state: VMState | null;
 
-  constructor(node: ReactiveNode) {
+  constructor(node: ReactiveNode, state: VMState | null) {
     this.#node = node;
+    this.#state = state;
   }
 
   get value(): T {
@@ -237,7 +249,7 @@ class SignalBox<T> implements Signal<T> {
   }
 
   set value(value: T) {
-    writeSources([[this.#node, value]]);
+    write(this.#state, [[this.#node, value]]);
   }
 
   peek(): T {
@@ -248,10 +260,12 @@ class SignalBox<T> implements Signal<T> {
 class MemoBox<T> implements Memo<T> {
   readonly #node: DerivedNode;
   readonly #invalidation: ReactiveNode;
+  readonly #state: VMState | null;
 
-  constructor(node: DerivedNode, invalidation: ReactiveNode) {
+  constructor(node: DerivedNode, invalidation: ReactiveNode, state: VMState | null) {
     this.#node = node;
     this.#invalidation = invalidation;
+    this.#state = state;
   }
 
   get value(): T {
@@ -263,7 +277,7 @@ class MemoBox<T> implements Memo<T> {
   }
 
   invalidate(): void {
-    bumpVersions([this.#invalidation]);
+    if (bumpVersions([this.#invalidation])) noteWrite(this.#state);
   }
 
   #read(track: boolean): T {
@@ -284,7 +298,7 @@ export function signal<T>(vm: ComponentVMBase, initial: T, equals?: Equality<T>)
   const name = `signal#${String(number)}`;
   const node = new ReactiveNode("signal", owner, name, initial, (equals ?? Object.is) as Equality<unknown>);
   state?.keepPrivate(node);
-  return new SignalBox<T>(node);
+  return new SignalBox<T>(node, state);
 }
 
 /**
@@ -307,7 +321,7 @@ export function memo<T>(vm: ComponentVMBase, fn: (previous: T | undefined) => T,
     (equals ?? Object.is) as Equality<unknown>,
   );
   state?.keepPrivate(node, invalidation);
-  return new MemoBox(node, invalidation);
+  return new MemoBox(node, invalidation, state);
 }
 
 // ── Invalidation and change scopes (R6.1, R7) ────────────────────────────────────────────────────────────────
@@ -325,7 +339,7 @@ export function invalidate<V extends ComponentVMBase>(vm: V, ...names: (keyof V 
     if (entry?.kind !== "computed") throw usageError(vm, name, "is not a registered computed");
     return entry.invalidation;
   });
-  bumpVersions(nodes);
+  if (bumpVersions(nodes)) noteWrite(viewModels().stateOf(vm));
 }
 
 /** R7: runs `fn` as one change; the outermost scope settles and drains once when it exits. */

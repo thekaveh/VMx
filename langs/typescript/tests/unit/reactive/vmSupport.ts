@@ -3,7 +3,7 @@
  * view-model, a recorder of hub and VM-local property changes, and the internal switches with a watching view-model.
  */
 import type { Observable } from "rxjs";
-import { afterEach, beforeEach } from "vitest";
+import { afterEach, beforeEach, onTestFinished } from "vitest";
 import {
   CollectionChangedMessage,
   ComponentVM,
@@ -21,6 +21,7 @@ import { activate } from "../../../src/reactive/activation.js";
 import { setReactiveDevelopmentDiagnostics } from "../../../src/reactive/diagnostics.js";
 import { computed, observable } from "../../../src/reactive/helpers.js";
 import { isNativeTrackingEnabled, setNativeTrackingForTests } from "../../../src/reactive/native.js";
+import { resetReactiveReports, setReactiveReportSink } from "../../../src/reactive/reports.js";
 import { isTrackedPredicatesEnabled, setTrackedPredicatesForTests } from "../../../src/reactive/trackedPredicates.js";
 
 export interface Services {
@@ -122,6 +123,21 @@ export function useTrackedPredicates(): void {
   afterEach(() => {
     setTrackedPredicatesForTests(previous);
   });
+}
+
+/**
+ * Collects the development reports of the running test, also those of the later tasks that run after its body. The test
+ * starts with an empty "once" memory (R19.12).
+ */
+export function captureReports(): string[] {
+  const reports: string[] = [];
+  resetReactiveReports();
+  setReactiveReportSink((message) => reports.push(message));
+  onTestFinished(() => {
+    setReactiveReportSink(null);
+    resetReactiveReports();
+  });
+  return reports;
 }
 
 /** A view-model with one registered boolean, `open`, which other objects' predicates read. */

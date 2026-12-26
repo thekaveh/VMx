@@ -23,7 +23,16 @@ import { setNativeTrackingForTests } from "../../../src/reactive/native.js";
 import { stateOf } from "../../../src/reactive/vmState.js";
 import { captureRxUnhandledErrors } from "../../setup.js";
 import { tick } from "./support.js";
-import { base, deferred, hubLog, type Services, services, thrownBy, useTrackedPredicates } from "./vmSupport.js";
+import {
+  base,
+  captureReports,
+  deferred,
+  hubLog,
+  type Services,
+  services,
+  thrownBy,
+  useTrackedPredicates,
+} from "./vmSupport.js";
 
 useTrackedPredicates();
 
@@ -551,6 +560,7 @@ describe("R14.4 the rules", () => {
   });
 
   it("rule 2, KR8: an object key loads again when the driver's other dependencies change, unless equals compares it", async () => {
+    captureReports();
     const s = services();
     class Paged extends ComponentVM {
       declare page: number;
@@ -682,6 +692,7 @@ describe("R14.4 the rules", () => {
   });
 
   it("rules 1 and 3, KD4: the equality decides, so a nested key under shallowEqual loads at every show", async () => {
+    captureReports();
     const s = services();
     const vm = new (class extends ComponentVM {
       declare hidden: boolean;

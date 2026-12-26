@@ -45,6 +45,11 @@ export function markLibraryClass(
   return true;
 }
 
+/** True for the prototype of a VMx library class, where the consumer's own classes end (R3.3, R19.2). */
+export function isLibraryPrototype(prototype: object): boolean {
+  return Object.hasOwn(prototype, LIBRARY_CLASS);
+}
+
 const namesByPrototype = new WeakMap<object, ReadonlySet<string>>();
 
 /**
