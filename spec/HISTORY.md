@@ -1470,3 +1470,5 @@ v3.30.0 also rewrites chapter 11 §3. VMx publishes property, collection and `Is
 v3.30.0 also states that every aggregate `construct()`, not only `reconstruct()`, runs the population transaction, so a slot instance read before a `construct()` is `Disposed` after it (Rust: lazy slots only; chapter 08 §2, ADR-0493, #1766, `AGG-010`). Chapters 06, 07 and 08 no longer say that a child's `construct()` always completes first, that containers drive their children sequentially, or that a group has no selection commands.
 
 v3.30.0 also states each flavor's capability test in chapter 14 §4, with the TypeScript `declareCapabilities` rule that `walkExpanded` follows, and the constructor arguments of `SearchableState` in chapter 06 §8 (ADR-0494, #1768). No conformance ID is added.
+
+v3.30.0 also replaces the `DoGet…` hooks of chapter 09, which no flavor has, with the override surface of each flavor for both forwarding decorators, and states that Swift decorators cannot override `name` or `hint` (ADR-0495, #1769). No conformance ID is added.
