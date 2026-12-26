@@ -220,8 +220,19 @@ def test_required_security_gate_scans_committed_secrets() -> None:
     assert re.search(r"gitleaks/gitleaks-action@[0-9a-f]{40}\b", workflow)
     assert 'GITLEAKS_VERSION: "8.30.1"' in workflow
     assert "needs: [secrets, codeql, npm, cargo, python, docs, nuget]" in workflow
-    assert "currently has no secret-scanner\nallowlist entries" in policy
-    assert "`.gitleaksignore`" in policy
+    assert "The secret-scanner allowlist is\n`.gitleaksignore`" in policy
+    assert "regular-expression exclusions are not accepted" in policy
+
+
+def test_gitleaks_allowlist_holds_only_explained_exact_fingerprints() -> None:
+    lines = (REPO_ROOT / ".gitleaksignore").read_text(encoding="utf-8").splitlines()
+    entries = [line for line in lines if line and not line.startswith("#")]
+
+    assert lines[0].startswith("#"), "explain the entries in a comment"
+    assert entries, "delete .gitleaksignore when it has no entry"
+    for entry in entries:
+        # commit:file:rule:line, as the gitleaks report prints it.
+        assert re.fullmatch(r"[0-9a-f]{40}:[^:\s]+:[a-z0-9-]+:[0-9]+", entry), entry
 
 
 def test_codeql_covers_every_implementation_language() -> None:
