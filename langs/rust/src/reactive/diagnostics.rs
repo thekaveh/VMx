@@ -54,7 +54,7 @@ enum Kind {
 struct State {
     /// `None` is the default, `eprintln!`.
     sink: Option<Arc<ReportSink>>,
-    /// `None` is the default, [`SystemScheduler`].
+    /// `None` is the default, [`SystemScheduler`] after [`DEFAULT_DELAY`].
     scheduler: Option<Arc<dyn Scheduler>>,
     /// The names that were reported, per kind and class.
     reported: BTreeMap<(Kind, &'static str), BTreeSet<String>>,
@@ -103,6 +103,11 @@ impl Waiting {
     }
 }
 
+/// How long a later task waits on the default scheduler, which is a timer
+/// thread. With no delay a check could run between two statements of the
+/// caller and report correct code (R19.12).
+pub(crate) const DEFAULT_DELAY: Duration = Duration::from_millis(100);
+
 static STATE: Mutex<State> = Mutex::new(State {
     sink: None,
     scheduler: None,
@@ -137,10 +142,12 @@ pub(crate) fn reset_reports() {
 }
 
 /// Runs the later tasks as zero-delay actions of `scheduler`; `None` restores
-/// the default, [`SystemScheduler`]. Its thread, which also runs the library's
-/// delayed work, runs a check beside the threads that use the view-models, so
-/// a check can see a change before its announcement, and a thread-local of its
-/// own. The checks that wait stay, and the next one schedules a task on the
+/// the default, [`SystemScheduler`] after [`DEFAULT_DELAY`]. Its thread, which
+/// also runs the library's delayed work, runs a check beside the threads that
+/// use the view-models. So a check sees a thread-local of its own, and it can
+/// still see a change before its announcement: when the caller pauses longer
+/// than the delay, or when the check joins a task that is about to start. The
+/// checks that wait stay, and the next one schedules a task on the
 /// new scheduler, also when the replaced one never runs its task.
 pub(crate) fn set_diagnostics_scheduler(scheduler: Option<Arc<dyn Scheduler>>) {
     let replaced = {
@@ -221,15 +228,16 @@ fn isolated(f: impl FnOnce()) {
 
 // ── The later task (R19.12) ──────────────────────────────────────────────────
 
-/// Runs `action` as a zero-delay action of the diagnostics scheduler. A panic
-/// of `action`, or of the scheduler, is ignored.
+/// Runs `action` on the diagnostics scheduler: with no delay on one that
+/// [`set_diagnostics_scheduler`] set, and after [`DEFAULT_DELAY`] on the
+/// default. A panic of `action`, or of the scheduler, is ignored.
 pub(crate) fn later(action: impl FnOnce() + Send + 'static) {
     let scheduler = lock(&STATE).scheduler.clone();
     let action = Box::new(move || isolated(action));
     isolated(|| {
         match &scheduler {
             Some(scheduler) => scheduler.schedule(Duration::ZERO, action),
-            None => SystemScheduler.schedule(Duration::ZERO, action),
+            None => SystemScheduler.schedule(DEFAULT_DELAY, action),
         };
     });
 }

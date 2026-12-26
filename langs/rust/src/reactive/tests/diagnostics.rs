@@ -11,11 +11,12 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::support::{is_cycle_error, is_write, observers, serial, Log, Names, ReactiveTestGuard};
 use crate::reactive::diagnostics::{
     explain, later, reset_reports, set_diagnostics_scheduler, set_report_sink, waiting_checks,
+    DEFAULT_DELAY,
 };
 use crate::reactive::native::read;
 use crate::reactive::reactions::ReactionOptions;
@@ -560,8 +561,8 @@ fn a_check_beside_an_open_write_of_another_thread_decides_nothing() {
         let names = Names::of(&bench.hub);
         release.send(()).unwrap();
         // The announcement ends the write.
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while names.take().is_empty() && std::time::Instant::now() < deadline {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while names.take().is_empty() && Instant::now() < deadline {
             thread::yield_now();
         }
         assert_eq!(value.peek(), before + 1);
@@ -2097,6 +2098,56 @@ fn by_default_the_later_task_runs_on_the_system_scheduler() {
     let (ended, wait) = mpsc::channel::<()>();
     later(move || drop(ended));
     assert!(wait.recv_timeout(Duration::from_secs(10)).is_err());
+}
+
+/// Up to 100 rounds of a write and the construct after it, and of a plain
+/// change and its `invalidate`, each with a pause between the two statements,
+/// on the default scheduler. Returns how long the rounds took, once every task
+/// that they scheduled has run.
+fn short_pauses(bench: &Bench) -> Duration {
+    set_diagnostics_scheduler(None);
+    let pause = Duration::from_micros(20);
+    let read = Listing::new("read", &bench.hub);
+    activate(&read.vm);
+    let started = Instant::now();
+    for _ in 0..100 {
+        if started.elapsed() > DEFAULT_DELAY / 2 {
+            break; // A slow machine: fewer rounds end before the first task.
+        }
+        let written = Listing::new("written", &bench.hub);
+        written.wide.set(true).unwrap();
+        thread::sleep(pause);
+        written.vm.construct().unwrap();
+
+        let _ = read.total_text.get();
+        read.add();
+        thread::sleep(pause);
+        read.vm.reactive().invalidate(&["total_text"]).unwrap();
+    }
+    let elapsed = started.elapsed();
+    // This task starts after the ones that made the checks.
+    let (ended, wait) = mpsc::channel::<()>();
+    later(move || drop(ended));
+    assert!(wait.recv_timeout(Duration::from_secs(10)).is_err());
+    assert_eq!(waiting_checks(), 0, "every check was made");
+    elapsed
+}
+
+#[test]
+fn by_default_a_short_pause_between_two_statements_gives_no_report() {
+    // R19.1, R19.7, R19.12: the timer thread runs no check between the two
+    // statements. No task starts before the delay has passed, so an attempt
+    // decides only when its rounds ended by then: after a longer stall a
+    // report is correct.
+    const ATTEMPTS: usize = 5;
+    for _ in 0..ATTEMPTS {
+        let bench = Bench::new();
+        if short_pauses(&bench) < DEFAULT_DELAY {
+            assert_eq!(bench.reports.take(), [""; 0]);
+            return;
+        }
+    }
+    panic!("the machine stalled past {DEFAULT_DELAY:?} in each of {ATTEMPTS} attempts");
 }
 
 // ── R19.11 and R19.13 The switch ─────────────────────────────────────────────

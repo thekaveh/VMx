@@ -1,6 +1,7 @@
 # ADR 0234 — Registered reactive state with tracked dependencies for view-models
 
-- **Status:** Accepted (§2.5 rule 2 and §2.6 rule 1 clarified by ADR-0479)
+- **Status:** Accepted (§2.5 rule 2 and §2.6 rule 1 clarified by ADR-0479; §2.7 rule 1
+  clarified by ADR-0480)
 - **Date:** 2026-11-15
 - **Spec version:** 3.30.0 (decision record; chapter 05 §2.3 records the
   direction now; chapter 24 and the other chapter edits land with the
