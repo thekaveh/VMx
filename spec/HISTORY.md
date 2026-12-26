@@ -1430,3 +1430,5 @@ In `@thekaveh/vmx-react`, `useVmCollection` accepts `null` too (ADR-0472, #2999)
 v3.30.0 also makes the TypeScript hub deliver the current message to every subscriber before a disposal inside a delivery completes the stream, as the other four flavors do (chapter 03 §3.8, ADR-0473, #3153, `HUB-018`).
 
 v3.30.0 also makes `ExpandableState` deliver a change that a subscriber makes after the value in progress has reached every subscriber, as `ChoiceState` does (chapter 05 §8, ADR-0474, #3150, `EXP-011`).
+
+v3.30.0 also records that the Python `ManualDispatcher` of `vmx.testing` reports `queued_count`, `foreground_queued_count` and `background_queued_count`, as the other manual dispatchers do (ADR-0475, #2996). No conformance ID is added.

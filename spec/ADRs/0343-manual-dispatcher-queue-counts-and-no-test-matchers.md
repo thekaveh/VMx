@@ -1,6 +1,6 @@
 # ADR 0343 — Manual dispatcher queue counts, and no test matchers
 
-- **Status:** Accepted
+- **Status:** Accepted (Decision rule 4 amended by ADR-0475)
 - **Date:** 2026-12-14
 - **Spec version:** 3.30.0 (no normative change)
 - **Related:** [ADR-0006](0006-idiomatic-api-per-language.md),
