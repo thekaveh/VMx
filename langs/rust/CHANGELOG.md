@@ -626,8 +626,8 @@ moves past 0.36.0 because 0.37.0 removes public API
     under `RetainPrevious`, by the rollback of a panicked loader, and by the
     cancellation restore. A `Clone` that calls back into the VM on one of those
     paths, for example `resource_status()`, may deadlock (derived from the code,
-    not probed). The rustdoc of the type lists these paths. #1925 stays open for
-    these paths.
+    not probed). The rustdoc of the type lists these paths.
+    They are documented limits.
 
 - A built-in reconstruct command no longer drops a failure of its `reconstruct()`.
   The component, composite, group, aggregate and hierarchical node commands
