@@ -24,7 +24,7 @@ shadowing check, R3.12) is TypeScript only.
 
 No lock is held while a baseline runs, except an aggregate's slot lock, which
 already wraps its slot factories and constructs. The activation flags are plain
-attributes; the threading of the graph is #2163.
+attributes. The baselines run on the drainer (R18.1).
 """
 
 from __future__ import annotations
@@ -35,14 +35,14 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 from reactivex import Observable
 from reactivex.abc import DisposableBase, ObserverBase, SchedulerBase
 
-from vmx._reactive import native
+from vmx._reactive import gate, native
 from vmx._reactive.graph import (
     DerivedNode,
     _report_stream_fed,
     as_evaluation,
     assert_writable,
-    baseline,
     outside_probe,
+    take_baselines,
     untracked,
 )
 
@@ -88,11 +88,14 @@ def _begin(target: ComponentVMBase, activated: list[ComponentVMBase]) -> _Level 
     identity = target if state is None else state.identity
     if identity._reactive_disposal_started:
         return None
-    if target._reactive_activated:
+    with gate.lock:
+        # Two threads can reach one view-model; one of them activates it (R4.3).
+        activated_before = target._reactive_activated
+        target._reactive_activated = True
+    if activated_before:
         if state is None or not state.pending_decorators:
             return None
         return _Level((), state.take_decorators(), [])
-    target._reactive_activated = True
     activated.append(target)
     computeds: tuple[DerivedNode, ...] = ()
     if state is not None:
@@ -134,8 +137,7 @@ def _activate_tree(root: ComponentVMBase) -> tuple[list[ComponentVMBase], list[R
         # R4.1 step 3: index order, each in its own evaluation frame. A computed that an
         # earlier baseline pulled is not evaluated again; a failing one becomes an error
         # node with no report and no announcement (R16.3).
-        for node in top.computeds:
-            baseline(node)
+        take_baselines(top.computeds)
         alive.extend(top.alive)
     return activated, alive
 
@@ -250,9 +252,6 @@ def activate_attached(container: _Container, children: Iterable[ComponentVMBase]
 def baseline_late(nodes: Sequence[DerivedNode]) -> None:
     """R4.3: computeds registered on an activated view-model take their silent baselines at once."""
 
-    def run() -> None:
-        for node in nodes:
-            node.eager_published = True
-            baseline(node)
-
-    untracked(lambda: as_evaluation(run))
+    for node in nodes:
+        node.eager_published = True
+    untracked(lambda: as_evaluation(lambda: take_baselines(nodes)))

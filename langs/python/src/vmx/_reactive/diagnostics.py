@@ -14,8 +14,7 @@ runs on the later task, in a probe frame (``graph.probe``), which installs no ed
 and changes no node. Any other effect of a getter happens again, because the check
 calls it again.
 
-``_lock`` is a leaf lock: no user code runs while it is held. The drain that a
-check takes on another thread is #2163.
+``_lock`` is a leaf lock: no user code runs while it is held.
 """
 
 from __future__ import annotations
@@ -188,7 +187,16 @@ def _schedule() -> None:
 
 
 def _run_waiting() -> None:
-    """The later task: the reports and the checks that wait, each for the switch at this time."""
+    """The later task: the reports and the checks that wait, each for the switch at this time.
+
+    It takes the drain first, so no check runs during a write, a scope or a
+    settle of another thread (R18.1). When that wait is refused, the drainer runs
+    the checks (R18.2).
+    """
+    graph.run_on_drainer("the development checks", _run_checks)
+
+
+def _run_checks() -> None:
     with _lock:
         _state.scheduled = False
         if graph.in_evaluation():

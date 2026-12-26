@@ -31,9 +31,11 @@ import weakref
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Protocol, TypeVar
 
-from vmx._reactive import graph
+from vmx._reactive import gate, graph
 from vmx._reactive.errors import ReactiveWriteError
 from vmx._reactive.graph import LibraryOperation, ReactiveNode
+from vmx._reactive.graph import enter_drain as enter_drain
+from vmx._reactive.graph import leave_drain as leave_drain
 from vmx.lifecycle.status import ConstructionStatus
 
 if TYPE_CHECKING:
@@ -131,13 +133,14 @@ def track(vm: ComponentVMBase, name: str, *, constant: bool = False) -> None:
         from vmx._reactive.registration import state_of
 
         state = state_of(identity)
-    natives = state.natives
-    if natives is None:
-        natives = state.natives = {}
-    node = natives.get(name)
-    if node is None:
-        node = natives[name] = ReactiveNode("native", _SourceOwner(identity), name, 0)
-    graph.track(node)
+    with gate.lock:
+        natives = state.natives
+        if natives is None:
+            natives = state.natives = {}
+        node = natives.get(name)
+        if node is None:
+            node = natives[name] = ReactiveNode("native", _SourceOwner(identity), name, 0)
+        graph.track(node)
 
 
 def _track_in_probe(owner: _SourceOwner | None, name: str, constant: bool = False) -> None:
@@ -269,19 +272,20 @@ def track_announcement(identity: ComponentVMBase, source: ComponentVMBase, name:
     from vmx._reactive.registration import state_of
 
     state = state_of(identity)
-    announcements = state.announcements
-    if announcements is None:
-        announcements = state.announcements = Announcements()
-        _announcements_used = sends_tracked = True
-    if source is identity:
-        table = announcements.own
-    else:
-        table = announcements.of(source) or announcements.add(source)
-    node = table.get(name)
-    if node is None:
-        owner = _SourceOwner(source, announcement=True)
-        node = table[name] = ReactiveNode("announcement", owner, name, 0)
-    graph.track(node)
+    with gate.lock:
+        announcements = state.announcements
+        if announcements is None:
+            announcements = state.announcements = Announcements()
+            _announcements_used = sends_tracked = True
+        if source is identity:
+            table = announcements.own
+        else:
+            table = announcements.of(source) or announcements.add(source)
+        node = table.get(name)
+        if node is None:
+            owner = _SourceOwner(source, announcement=True)
+            node = table[name] = ReactiveNode("announcement", owner, name, 0)
+        graph.track(node)
 
 
 def _announced(
@@ -369,18 +373,20 @@ def track_object(source: NodeSource, name: str) -> None:
     """Record a read of the native node *name* of *source* in the running frame (R15.1, R5.1)."""
     if not graph.is_tracking():
         return
-    nodes = source._native_nodes
-    if nodes is _RELEASED:
-        return
     if graph.is_probing():
-        _track_in_probe(None, name)
+        if source._native_nodes is not _RELEASED:
+            _track_in_probe(None, name)
         return
-    if nodes is None:
-        nodes = source._native_nodes = {}
-    node = nodes.get(name)
-    if node is None:
-        node = nodes[name] = ReactiveNode("native", None, name, 0)
-    graph.track(node)
+    with gate.lock:
+        nodes = source._native_nodes
+        if nodes is None:
+            nodes = source._native_nodes = {}
+        elif nodes is _RELEASED:
+            return
+        node = nodes.get(name)
+        if node is None:
+            node = nodes[name] = ReactiveNode("native", None, name, 0)
+        graph.track(node)
 
 
 class _ObjectCommit(LibraryOperation):
@@ -535,12 +541,31 @@ def publish(vm: ComponentVMBase, names: tuple[str, ...], deliver: Callable[[], o
     The native nodes *names*, whose state the caller stored, commit first; then
     the producer flush, whose observers read them fresh; then *deliver* runs as
     a publication that holds the drain, untracked (R5.8). Inside an evaluation
-    frame the commit marks nothing (R16.7).
+    frame the commit marks nothing (R16.7). All of it runs on the drainer
+    (R18.8).
     """
-    if names:
-        _commit(vm, names, True)
+    held = enter_drain()
+    try:
+        if names:
+            _commit(vm, names, True)
+        _flush_and_deliver(vm, deliver, stream_fed=False)
+    finally:
+        leave_drain(held)
+
+
+def _flush_and_deliver(
+    vm: ComponentVMBase, deliver: Callable[[], object], *, stream_fed: bool
+) -> None:
+    """The producer flush, then *deliver* as a publication (R9.8, R15.2).
+
+    A thread whose wait for the drain was refused leaves the send behind the
+    announcements that *vm* has queued, for the drainer (R18.8).
+    """
     flush(vm)
-    with LibraryOperation(hold=True):
+    if graph.is_refused() and has_queued(vm):
+        graph.send_later(f"a send of {vm._name}", deliver)
+        return
+    with LibraryOperation(hold=True, stream_fed=stream_fed):
         deliver()
 
 
@@ -631,13 +656,17 @@ def _send(vm: ComponentVMBase, name: str, deliver: Callable[[], None], *, dispos
         return
     if not committed:
         _report_in_frame(vm, name)
-    if followed:
-        graph.commit_native(followed, publication=True)
-    if active:
-        publish(vm, () if committed else (name,), deliver)
-        return
-    with LibraryOperation(hold=True):
-        deliver()
+    held = enter_drain()
+    try:
+        if followed:
+            graph.commit_native(followed, publication=True)
+        if active:
+            publish(vm, () if committed else (name,), deliver)
+            return
+        with LibraryOperation(hold=True):
+            deliver()
+    finally:
+        leave_drain(held)
 
 
 def commit_status(vm: ComponentVMBase, status: ConstructionStatus) -> None:
@@ -683,6 +712,4 @@ def deliver_status(vm: ComponentVMBase, deliver: Callable[[], None]) -> None:
     delivery holds the drain. A failure of the drain goes to the stream-fed
     route.
     """
-    flush(vm)
-    with LibraryOperation(hold=True, stream_fed=True):
-        deliver()
+    graph.on_drain(lambda: _flush_and_deliver(vm, deliver, stream_fed=True))

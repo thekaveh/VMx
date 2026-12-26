@@ -14,7 +14,9 @@ index order. The reaction scope and the pause are flags of the view-model
 A registration installs a reaction only while native tracking is on, as in the
 other flavors (proposal §7.1): an effect reads native nodes.
 
-No lock is held while user code runs. The threading of the graph is #2163.
+No lock is held while user code runs. The runs happen on the holder of the drain;
+a stop runs its teardown on the thread that stops, so the two exchange a cleanup
+under ``gate.lock`` (R18.3).
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from abc import abstractmethod
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
-from vmx._reactive import native
+from vmx._reactive import gate, native
 from vmx._reactive.graph import (
     Equality,
     ReactionFrame,
@@ -108,12 +110,16 @@ class Reaction(ReactionFrame):
 
     def start(self) -> None:
         """Start as one drain entry (R12.9). An error of the first run propagates (R12.12)."""
-        if self.started or self.removed or self.state.identity._reactive_disposal_started:
+        if self.started or self.removed:
             return
         run_as_drain_entry(self.state, self._start_now)
 
     def _start_now(self) -> None:
-        self.started = True
+        with gate.lock:
+            # A disposal on another thread began while this start waited for the drain.
+            if self.started or self.removed or self.state.identity._reactive_disposal_started:
+                return
+            self.started = True
         self._perform(self.first_run)
 
     def _perform(self, run: Callable[[], None]) -> None:
@@ -131,11 +137,12 @@ class Reaction(ReactionFrame):
 
     def stop(self) -> None:
         """Run the teardown once and forget the dependencies; the reaction can start again."""
-        if not self.started:
-            return
-        self.started = False
-        self.dirty = False
-        self.generation += 1
+        with gate.lock:
+            if not self.started:
+                return
+            self.started = False
+            self.dirty = False
+            self.generation += 1
         self.remove_children()
         untracked(self.tear_down)
         release_consumer(self)
@@ -153,8 +160,9 @@ class Reaction(ReactionFrame):
         if self.parent is not None and self in self.parent.children:
             self.parent.children.remove(self)
         self.parent = None
-        if self in self.state.reactions:
-            self.state.reactions.remove(self)
+        with gate.lock:
+            if self in self.state.reactions:
+                self.state.reactions.remove(self)
 
     def remove_children(self) -> None:
         """Remove what the current run registered, last in first out (R12.7, R12.10)."""
@@ -206,9 +214,11 @@ class EffectReaction(Reaction):
         result = run_frame(self, fn, evaluation=False)
         _refuse_awaitable(result, "an effect function")
         cleanup = result if callable(result) else None
-        if self.generation == run:
-            self._cleanup = cleanup
-        elif cleanup is not None:
+        with gate.lock:
+            current = self.generation == run
+            if current:
+                self._cleanup = cleanup
+        if not current and cleanup is not None:
             # The run stopped or removed its own reaction, so its cleanup runs at once.
             untracked(lambda: _swallow(cleanup))
 
@@ -224,7 +234,8 @@ class EffectReaction(Reaction):
             _report_stream_fed(error, "%s raised", self.key)
 
     def tear_down(self) -> None:
-        cleanup, self._cleanup = self._cleanup, None
+        with gate.lock:
+            cleanup, self._cleanup = self._cleanup, None
         if cleanup is not None:
             _swallow(cleanup)
 
@@ -317,16 +328,19 @@ class SetupReaction(Reaction):
             return
         run = self.generation
         resource = setup()
-        if self.generation == run:
-            self._resource = resource
-        else:
+        with gate.lock:
+            current = self.generation == run
+            if current:
+                self._resource = resource
+        if not current:
             self._release_resource(resource)
 
     def body(self) -> None:
         """A setup records no dependency, so it never runs again before its stop."""
 
     def tear_down(self) -> None:
-        resource, self._resource = self._resource, None
+        with gate.lock:
+            resource, self._resource = self._resource, None
         self._release_resource(resource)
 
     def _release_resource(self, resource: Any) -> None:

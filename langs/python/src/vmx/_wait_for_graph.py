@@ -6,13 +6,14 @@ cycle is refused, and the caller takes its own escape, or raises its own error,
 instead of waiting (spec/03 §4.1, ADR-0172). These waits record here:
 container membership transactions (ADR-0153, #1059), child ownership locks
 (#1155), message hub batch, drain and borrowed-scope waits (#1157, #1179),
-lifecycle publication and hook-lease waits (#1182, #1202), and ``FormVM``
-publication-scope waits (#1170, ADR-0176). C# keeps the counterpart in
+lifecycle publication and hook-lease waits (#1182, #1202), ``FormVM``
+publication-scope waits (#1170, ADR-0176), and the waits for the reactive drain
+(ADR-0234 §2.6, ``vmx._reactive.gate``). C# keeps the counterpart in
 ``VMx.Internal.WaitForGraph``.
 
 An edge names the waiting thread and one resource instance: a container's
 membership gate, a child's ownership lock, a hub, one lifecycle publication,
-one hook lease or one form's publication scope. It finds the resource's owner
+one hook lease, one form's publication scope or the reactive drain. It finds the resource's owner
 in one of two ways.
 
 - **Resource-named edge** (:meth:`_WaitForGraph.try_begin_wait`). The owner
@@ -20,8 +21,8 @@ in one of two ways.
   calls :meth:`_WaitForGraph.release` before it releases the resource, so the
   edge stops counting at once, even before the waiter wakes (#736, #1182).
   Membership gates, ownership locks, lifecycle publications (owned by the
-  VM's publication drainer) and hook leases (owned by the hook's thread) use
-  this form.
+  VM's publication drainer), hook leases (owned by the hook's thread) and the
+  reactive drain use this form.
 - **Owner-named edge** (:meth:`_WaitForGraph.try_begin_owner_wait`). The edge
   names the owner thread when the wait starts. A hub has several owners (the
   batch owner, the drainer and any borrowers), so it names the one that the

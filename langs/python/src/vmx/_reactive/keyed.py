@@ -14,7 +14,7 @@ driver is scheduled (``AsyncResourceVM._start_for_driver``) and the resource
 enters Loading only when that coroutine runs. A start that waits counts as a
 load in flight: a disable cancels it, a key change schedules no second one, and
 when it runs it reads the current key, and does nothing when that key's data is
-loaded or loading. The threading of the driver is #2163.
+loaded or loading.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ from vmx._reactive.graph import (
     _report_stream_fed,
     assert_writable,
     compare_values,
+    on_drain,
     run_frame,
     untracked,
 )
@@ -191,7 +192,7 @@ class KeyedDriver(Reaction):
         """Rule 3 at the driver's stop (R13.2 step 3, R13.3 step 2, R12.10)."""
         if self._effective:
             self._effective = False
-            self._disable()
+            on_drain(self._disable)
 
     def drop_functions(self) -> None:
         self._key = self._enabled = None
@@ -295,7 +296,13 @@ class KeyedDriver(Reaction):
         )
 
     def _begin(self, start: _Start) -> bool:
-        """The scheduled start runs now; False when it has nothing to load."""
+        """The scheduled start runs now; False when it has nothing to load.
+
+        It runs on the event loop, so it takes the drain, where the rules run (R18.1).
+        """
+        return on_drain(lambda: self._take_start(start))
+
+    def _take_start(self, start: _Start) -> bool:
         if self._pending is not start:
             return False
         self._pending = None
