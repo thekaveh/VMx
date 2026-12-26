@@ -761,4 +761,40 @@ final class MessageHubConformanceTests: XCTestCase {
         XCTAssertEqual(hub.keyedSenderCountForTesting, 0)
         XCTAssertFalse(hub.isRouteAttachedForTesting)
     }
+
+    /// HUB-018 — Disposing during a delivery delivers the current message first.
+    /// Combine fixes no subscriber order, so each `messages` subscriber disposes.
+    func testHub018DisposeDuringDeliveryDeliversTheCurrentMessageFirst() throws {
+        let hub = MessageHub()
+        let sender = NSObject()
+        let trace = Recorder()
+        let keyed = Recorder()
+        func note(_ name: String) -> PropertyChangedMessage {
+            PropertyChangedMessage(sender: sender, senderName: "sender", propertyName: name)
+        }
+        var cancellables = Set<AnyCancellable>()
+        for _ in 0..<2 {
+            hub.messages.sink(
+                receiveCompletion: { _ in trace.entries.append("completed") },
+                receiveValue: { message in
+                    guard let change = message as? PropertyChangedMessage else { return }
+                    trace.entries.append(change.propertyName)
+                    hub.dispose()
+                    hub.send(note("C"))
+                }
+            ).store(in: &cancellables)
+        }
+        hub.messages(from: sender).sink { message in
+            guard let change = message as? PropertyChangedMessage else { return }
+            keyed.entries.append(change.propertyName)
+        }.store(in: &cancellables)
+
+        try hub.batch {
+            hub.send(note("A"))
+            hub.send(note("B"))
+        }
+
+        XCTAssertEqual(trace.entries, ["A", "A", "completed", "completed"])
+        XCTAssertEqual(keyed.entries, ["A"])
+    }
 }

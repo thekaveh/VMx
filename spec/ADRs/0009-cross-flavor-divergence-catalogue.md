@@ -882,17 +882,6 @@ both directions. C# cannot declare variance on a class.
   `type` as a property (TS2610). It waits for the TypeScript 4.0 major
   (ADR-0465, #1654, #2789).
 
-### 2.51 Hub disposal during a delivery (TypeScript)
-
-- **C#, Python, Swift and Rust**: a subscriber that disposes the hub during a
-  delivery ends the hub after that delivery. The remaining subscribers receive
-  the current message, and then the stream completes.
-- **TypeScript**: the stream completes at once. A subscriber that has not
-  received the current message receives completion and not the message.
-- **Reason**: an rxjs `Subject` stops its subscribers when it completes. ADR-0466
-  records the difference and changes no behavior. A later issue can align
-  TypeScript.
-
 ## 3. Rationale
 
 ADR-0006 already declares the principle; this ADR is its operational catalogue.

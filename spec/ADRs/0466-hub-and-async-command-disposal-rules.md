@@ -1,6 +1,6 @@
 # ADR 0466 — Hub disposal and the disposal of an in-flight `AsyncRelayCommand`
 
-- **Status:** Accepted
+- **Status:** Accepted (Decision rule 4 amended by ADR-0473)
 - **Date:** 2026-12-23
 - **Spec version:** 3.30.0 (chapter 03 §3.8, chapter 04 §10.6; no normative change)
 - **Clarifies:** [ADR-0084](0084-cross-cutting-disposal-invariant.md). Related:

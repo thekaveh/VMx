@@ -470,6 +470,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A subscriber that disposes the `MessageHub` during a delivery no longer drops the current message for the other subscribers. The message reaches every `messages` and `messagesFrom` subscriber, and then the stream completes, so a `dispose()` call inside a delivery returns before the stream completes (spec 03 §3.8, ADR-0473, `HUB-018`, #3153).
+
 - An `AsyncRelayCommand` run goes on when a subclass's `raiseCanExecuteChanged` throws at its start. The error goes to rxjs `config.onUnhandledError`. Before, the task did not run, `isExecuting` stayed true and `whenIdle()` never resolved (spec/03 §3.6, ADR-0276, #3155).
 
 - A fixed aggregate slot refuses a view-model that another view-model registered with `ownMember`, with the `Error` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).

@@ -86,40 +86,57 @@ fn disposal_completes_current_and_late_message_subscriptions_once() {
     assert_eq!(late_completions.load(Ordering::SeqCst), 1);
 }
 
+/// HUB-018 — Disposing during a delivery delivers the current message first
 #[test]
-fn reentrant_dispose_completes_after_in_flight_message_reaches_subscribers() {
+fn dispose_during_a_delivery_delivers_the_current_message_first() {
     let hub = MessageHub::new();
-    let trace = Arc::new(Mutex::new(Vec::new()));
+    let trace = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = |entry: &'static str| {
+        let trace = trace.clone();
+        move || trace.lock().unwrap().push(entry.to_string())
+    };
     let first_trace = trace.clone();
-    let first_completion = trace.clone();
     let reentrant = hub.clone();
     let _first = hub.subscribe_with_completion(
-        move |_| {
-            first_trace.lock().unwrap().push("first:start");
+        move |message| {
+            let name = custom_name(message);
+            first_trace.lock().unwrap().push(format!("first:{name}"));
             reentrant.dispose();
-            first_trace.lock().unwrap().push("first:end");
+            reentrant.send(make_msg("C"));
+            first_trace.lock().unwrap().push("first:returned".into());
         },
-        move || first_completion.lock().unwrap().push("first:completed"),
+        log("first:completed"),
     );
     let second_trace = trace.clone();
-    let second_completion = trace.clone();
     let _second = hub.subscribe_with_completion(
-        move |_| second_trace.lock().unwrap().push("second:message"),
-        move || second_completion.lock().unwrap().push("second:completed"),
+        move |message| {
+            let name = custom_name(message);
+            second_trace.lock().unwrap().push(format!("second:{name}"));
+        },
+        log("second:completed"),
     );
+    let keyed = Arc::new(Mutex::new(Vec::<String>::new()));
+    let keyed_log = keyed.clone();
+    let _keyed = hub.subscribe_sender(1, move |message| {
+        keyed_log.lock().unwrap().push(custom_name(message).into());
+    });
 
-    hub.send(make_msg("dispose"));
+    hub.batch(|| {
+        hub.send(make_msg("A"));
+        hub.send(make_msg("B"));
+    });
 
     assert_eq!(
         *trace.lock().unwrap(),
-        vec![
-            "first:start",
-            "first:end",
-            "second:message",
+        [
+            "first:A",
+            "first:returned",
+            "second:A",
             "first:completed",
             "second:completed",
         ]
     );
+    assert_eq!(*keyed.lock().unwrap(), ["A"]);
 }
 
 /// HUB-002 — Late subscribers do not see prior messages

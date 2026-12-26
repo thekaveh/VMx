@@ -1426,3 +1426,5 @@ In Rust, a tree attach refuses a node that a container holds, and the node keeps
 In Python, `ModalVM`, `FilteredCompositeVM`, `ScoredFilteredCompositeVM` and `DiscriminatorVM` support the `with` statement too (ADR-0471, #3001).
 
 In `@thekaveh/vmx-react`, `useVmCollection` accepts `null` too (ADR-0472, #2999).
+
+v3.30.0 also makes the TypeScript hub deliver the current message to every subscriber before a disposal inside a delivery completes the stream, as the other four flavors do (chapter 03 §3.8, ADR-0473, #3153, `HUB-018`).
