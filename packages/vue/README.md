@@ -22,11 +22,21 @@ npm install @thekaveh/vmx @thekaveh/vmx-vue vue rxjs
 
 ## 2. Use
 
-`useVmProperty(vm, name)` returns a read-only `ShallowRef` that follows one
-property of a view-model. Call it inside `setup()` or an effect scope. It
-subscribes just before the first render, releases the subscription when the
-component unmounts or the scope stops, and subscribes nothing during a server
-render. Give the component a `:key` to bind it to another view-model.
+- `useVmProperty(vm, name)` returns a read-only `ShallowRef` that follows one
+  property of a view-model.
+- `useVm(vm)` returns a `ShallowRef` that triggers on every message the
+  view-model sends. `useVm(vm, selector, equality?)` follows a value selected
+  from it and updates when `equality` (default `Object.is`) reports a change.
+- `useCommand(command)` returns `{ canExecute, execute }`. Pass a parameter,
+  `useCommand(command, parameter)`, to bind an `ICommandOf<T>`.
+- `useObservableList(list)` follows an `ObservableList` as frozen array
+  snapshots.
+
+Call each composable inside `setup()` or an effect scope. It subscribes just
+before the first render, releases the subscription when the component unmounts or
+the scope stops, and subscribes nothing during a server render. Its inputs are
+fixed: give the component a `:key` to bind it to another view-model, command or
+list.
 
 The integration guide is at
 <https://thekaveh.github.io/VMx/integration/vue/>.

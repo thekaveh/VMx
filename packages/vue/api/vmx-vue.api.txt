@@ -3,11 +3,24 @@
 
 // ==== index.d.ts ====
 import { ShallowRef } from 'vue';
-import { IMessageHub } from '@thekaveh/vmx';
+import { IMessageHub, ICommand, ICommandOf, ObservableList } from '@thekaveh/vmx';
 
 interface HubBackedValue {
     readonly hub: IMessageHub;
 }
 declare function useVmProperty<TVm extends object & HubBackedValue, K extends keyof TVm & string>(vm: TVm, property: K): Readonly<ShallowRef<TVm[K]>>;
 
-export { type HubBackedValue, useVmProperty };
+type Equality<T> = (previous: T, next: T) => boolean;
+declare function useVm<TVm extends object & HubBackedValue>(vm: TVm): Readonly<ShallowRef<TVm>>;
+declare function useVm<TVm extends object & HubBackedValue, TSelected>(vm: TVm, selector: (vm: TVm) => TSelected, equality?: Equality<TSelected>): Readonly<ShallowRef<TSelected>>;
+
+interface UseCommandResult {
+    readonly canExecute: Readonly<ShallowRef<boolean>>;
+    readonly execute: () => void;
+}
+declare function useCommand(command: ICommand): UseCommandResult;
+declare function useCommand<T>(command: ICommandOf<T>, parameter: T): UseCommandResult;
+
+declare function useObservableList<T>(list: ObservableList<T>): Readonly<ShallowRef<readonly T[]>>;
+
+export { type Equality, type HubBackedValue, type UseCommandResult, useCommand, useObservableList, useVm, useVmProperty };
