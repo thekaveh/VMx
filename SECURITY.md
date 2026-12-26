@@ -30,8 +30,8 @@ timelines are negotiated case by case.
 ## 3. Secret Scanning and Allowlist Review
 
 Pull requests and protected-branch pushes run Gitleaks, and the weekly security
-workflow scans repository history. VMx currently has no secret-scanner
-allowlist entries. If a verified false positive requires one, add its exact
-fingerprint to `.gitleaksignore` with a review comment explaining why the value
-is non-secret; broad path, rule, or regular-expression exclusions are not
-accepted.
+workflow scans repository history. The secret-scanner allowlist is
+`.gitleaksignore`. It holds only exact finding fingerprints, and a comment in
+the file explains why each value is non-secret. If a verified false positive
+requires an entry, add its exact fingerprint there with such a comment; broad
+path, rule, or regular-expression exclusions are not accepted.
