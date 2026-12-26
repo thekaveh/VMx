@@ -563,6 +563,33 @@ final class MessageHubConformanceTests: XCTestCase {
         lateSubscription?.cancel()
     }
 
+    /// HUB-016 — A `messages` subscriber added by a keyed subscriber during a
+    /// delivery does not get the message being delivered, and gets the next one
+    /// (spec/03 §3.7 rule 4).
+    func testHub016MessagesSubscriberAddedByKeyedSubscriberMissesThatMessage() {
+        let hub = MessageHub()
+        let alpha = NSObject()
+        let late = Recorder()
+        var lateSubscription: AnyCancellable?
+        let first = hub.messages(from: alpha).sink { message in
+            guard let pc = message as? PropertyChangedMessage, pc.propertyName == "a1" else {
+                return
+            }
+            lateSubscription = hub.messages.sink { message in
+                guard let pc = message as? PropertyChangedMessage else { return }
+                late.entries.append(pc.propertyName)
+            }
+        }
+
+        hub.send(PropertyChangedMessage(sender: alpha, senderName: "alpha", propertyName: "a1"))
+        hub.send(PropertyChangedMessage(sender: alpha, senderName: "alpha", propertyName: "a2"))
+
+        XCTAssertEqual(late.entries, ["a2"])
+        XCTAssertNotNil(lateSubscription)
+        first.cancel()
+        lateSubscription?.cancel()
+    }
+
     /// HUB-016 — A `messages` subscriber that adds a sender-keyed subscriber during
     /// a delivery does not add it to that message (spec/03 §3.7 rule 4).
     func testHub016KeyedSubscriberAddedByMessagesSubscriberMissesTheCurrentMessage() {

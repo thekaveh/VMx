@@ -1309,6 +1309,27 @@ def test_HUB_016_subscriber_added_during_a_delivery_misses_that_message() -> Non
 
 
 @pytest.mark.conformance("HUB-016")
+def test_HUB_016_messages_subscriber_added_by_a_keyed_subscriber_misses_that_message() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    sender = object()
+    late: list[str] = []
+    added: list[bool] = []
+
+    def join_on_first(_: Message) -> None:
+        if not added:
+            added.append(True)
+            hub.messages.subscribe(_name_recorder(late))
+
+    hub.messages_from(sender).subscribe(join_on_first)
+
+    hub.send(_sent_by(sender, "first"))
+    assert late == []
+    hub.send(_sent_by(sender, "second"))
+    assert late == ["second"]
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-016")
 def test_HUB_016_sender_subscriber_gets_no_replay() -> None:
     hub: MessageHub[Message] = MessageHub()
     sender = object()
