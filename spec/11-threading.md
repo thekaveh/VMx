@@ -30,19 +30,19 @@ Each flavor ships an idiomatic default dispatcher whose channels are:
 | Rust       | `DefaultDispatcher` → dedicated serial `vmx-foreground` worker                           | dedicated serial `vmx-background` worker    |
 
 > **TypeScript:** `RxDispatcher.default()` uses `asyncScheduler` (a genuine
-> macrotask) for background. An earlier `asapScheduler` (Promise microtask) was
-> replaced because it drains before the next macrotask and can starve the event
-> loop, contradicting the "background" intent.
+> macrotask) for background. A Promise-microtask scheduler such as
+> `asapScheduler` drains before the next macrotask and can starve the event
+> loop, which contradicts the "background" intent.
 
 > **Swift:** Swift's `Dispatcher` protocol is closure-based
 > (`scheduleForeground` / `scheduleBackground` over `DispatchQueue`, **not** Combine
 > `Scheduler` properties). The shipped `DefaultDispatcher` preset — main-queue
 > foreground (run inline when already on the main thread) and a `.userInitiated`
-> global background queue — is the Swift equivalent of `RxDispatcher.default()`
-> (shipped since v2.4.0). ADR-0061 §4 rejected adding `Scheduler`-typed
-> foreground/background properties, making the closure shape final. A failed
-> background construct or destruct hook is sent on the VM's `backgroundErrors`
-> publisher after the foreground rollback (ADR-0409).
+> global background queue — is the Swift equivalent of `RxDispatcher.default()`.
+> ADR-0061 §4 rejected `Scheduler`-typed foreground and background properties, so
+> the closure shape is final. A failed background construct or destruct hook is
+> sent on the VM's `backgroundErrors` publisher after the foreground rollback
+> (ADR-0409).
 
 > **Rust:** Rust's `Dispatcher` is likewise closure-based. `dispatch` is the
 > foreground channel and `dispatch_background` is the background channel.
@@ -96,7 +96,7 @@ producers are serialized behind that scope and retain ordinary synchronous
 delivery on their own calling thread after it exits. Re-entrant sends are
 delivered iteratively on the current drainer's thread. See `03-messages.md §3.3`.
 
-### 3.1 Continuations after awaited work (spec v3.30, ADR-0195)
+### 3.1 Continuations after awaited work (ADR-0195)
 
 Some VMx operations await work and then continue. A
 `ConfirmationDecoratorCommand` awaits `confirm()` and then runs the inner
@@ -184,13 +184,13 @@ Three normative guarantees apply to the background completion:
   route; Swift has no awaiter and sends the error on the VM's `backgroundErrors`
   publisher after rollback (ADR-0409).
 
-Rust and C# additionally harden their rejectable custom-scheduler APIs: rejection
-before closure acceptance restores the prior settled state and clears admission.
-Foreground-completion rejection uses the flavor's asynchronous error route and
-rolls back on the current worker because the requested foreground channel is
-unavailable. This is implementation robustness, not a new cross-flavor normative
-requirement; Python and TypeScript scheduler exceptions and Swift's nonthrowing
-scheduler closure remain governed by their ecosystem APIs.
+> **Implementation note (informative):** Rust and C# additionally harden their
+> rejectable custom-scheduler APIs: rejection before closure acceptance restores
+> the prior settled state and clears admission. Foreground-completion rejection
+> uses the flavor's asynchronous error route and rolls back on the current
+> worker because the requested foreground channel is unavailable. Python and
+> TypeScript scheduler exceptions and Swift's nonthrowing scheduler closure
+> follow their ecosystem APIs.
 
 The await primitive for a consumer-defined background wrapper is the
 terminal-status subscription above; the hub does not replay the last status to a
@@ -225,7 +225,7 @@ uses another dispatcher. A walk whose waits all end at once runs on the
 calling thread to its end. TypeScript has one thread, so the rule holds there
 without a hop.
 
-## 5. Null variant — `NullDispatcher` (spec v2.0)
+## 5. Null variant — `NullDispatcher`
 
 Every service contract in VMx has a **null-object** variant per ADR-0017. For
 `IDispatcher`, the variant is `NullDispatcher`:
@@ -240,7 +240,7 @@ hosts, or any code path where async dispatch is not required.
 
 The null variant is conformance-tested by `NULL-002`.
 
-## 6. Delayed work: the scheduler and `DelayedTask` (spec v3.30, ADR-0219)
+## 6. Delayed work: the scheduler and `DelayedTask` (ADR-0219)
 
 Some work runs after a delay: a search-term debounce (chapter 06 §8), a
 notification lifespan (chapter 16 §6), and application timers such as polling

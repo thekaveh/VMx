@@ -175,9 +175,7 @@ uses one combined `services` error retain that combined diagnostic. Validation
 order remains identical to `Build()` / `build()` (ADR-0112).
 
 This is a public-surface addition only (ADR-0055). No behaviour of the
-existing builders changes, and the equivalence above is pinned by the `BLD-006`
-conformance ID (added in ADR-0079; it was originally left to per-flavor
-construction-equivalence tests before Swift parity required an explicit catalog ID).
+existing builders changes, and `BLD-006` checks the equivalence above (ADR-0079).
 
 ### 7.1 Constructors
 

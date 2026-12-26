@@ -61,7 +61,7 @@ hub.MessagesFrom(vm)
     .Select(_ => Unit.Default)
 ```
 
-**Failing handlers (spec v3.30, ADR-0191).** `CanExecuteChanged` follows
+**Failing handlers (ADR-0191).** `CanExecuteChanged` follows
 chapter 03 §3.6. Each notification reaches every handler, even when an earlier
 handler fails. A failing handler detaches neither itself nor a trigger
 subscription, also for a trigger built with operators. A trigger emission is
@@ -112,7 +112,7 @@ let subscription = hub.subscribe(move |message| {
 let command = RelayCommand::builder().action(|| {}).trigger(trigger).build();
 ```
 
-### 4.2 Recipe: selection-driven `CanExecute` (spec v3, ADR-0049)
+### 4.2 Recipe: selection-driven `CanExecute` (ADR-0049)
 
 A command whose `CanExecute` depends on a mutable provider — most notably one
 gated on "is something currently selected" — has no way to refresh a bound
@@ -144,7 +144,7 @@ Absent the trigger, the predicate's value goes stale: the button enables on
 construction (or never) and never tracks the selection. See chapter 06 §7 for
 the normative `ModeledCrudCommands` contract.
 
-### 4.3 Imperative re-evaluation notification (spec v3.6, ADR-0086)
+### 4.3 Imperative re-evaluation notification (ADR-0086)
 
 Concrete relay commands expose an imperative escape valve for predicate inputs
 that do not have an observable trigger:
@@ -202,9 +202,9 @@ Disposing a relay command makes it inert. After disposal:
 This applies equally to parameterized relay commands. Disposing a live relay
 command MUST send exactly one `CanExecuteChanged` notification, after the command
 is inert and before its stream completes, so a bound control shows the disabled
-state (spec v3.30, ADR-0311). A repeated disposal sends nothing.
+state (ADR-0311). A repeated disposal sends nothing.
 
-### 5.1 Blocked reason (spec v3.30, ADR-0330)
+### 5.1 Blocked reason (ADR-0330)
 
 Each relay and async command builder takes an optional `BlockedReason(fn)` step,
 where `fn` returns application text or null: `() -> string?`, or `(T) -> string?`
@@ -245,7 +245,7 @@ parameterized command's query takes the parameter too. The rules are:
 trigger behavior, expected `CanExecute` return, whether `Execute` invokes the task,
 and whether `CanExecuteChanged` fires.
 
-## 8. Decorators (spec v2.0)
+## 8. Decorators
 
 Three decorator commands wrap one or more inner commands, layering additional
 behavior on top. All three implement `ICommand` and may themselves be composed
@@ -325,7 +325,7 @@ Per ADR-0012, the confirmation delegate is intentionally generic — it does NOT
 depend on the notification service (chapter 16). Consumers may bridge it to
 `INotificationHub` via an optional helper in the notifications sub-package.
 
-#### 8.3.1 Async gating and the `errors` channel (spec v3, ADR-0049)
+#### 8.3.1 Async gating and the `errors` channel (ADR-0049)
 
 The `confirm` delegate is asynchronous (`() -> Task<bool>`) while the
 `ICommand.Execute` contract is synchronous and returns `void` (§1). The
@@ -338,13 +338,13 @@ asynchronous inner through its awaitable entry point and a synchronous inner
 through `inner.Execute()`. The awaited call completes when that invocation
 completes.
 
-`Execute()` never invokes the inner command inside its own call (spec v3.30,
-ADR-0195). This holds also when `confirm()` returns a result that is already
-complete. The inner command then runs after `Execute()` returns, or on another
-thread. `Execute()` MAY call `confirm()` before it returns. The awaitable
-`ExecuteAsync()` path has no such rule. Chapter 11 §3.1 states the thread
-that runs the confirmed inner command. In C#, it can be a thread-pool thread,
-also when the caller has a `SynchronizationContext`.
+`Execute()` never invokes the inner command inside its own call (ADR-0195). This
+holds also when `confirm()` returns a result that is already complete. The inner
+command then runs after `Execute()` returns, or on another thread. `Execute()`
+MAY call `confirm()` before it returns. The awaitable `ExecuteAsync()` path has
+no such rule. Chapter 11 §3.1 states the thread that runs the confirmed inner
+command. In C#, it can be a thread-pool thread, also when the caller has a
+`SynchronizationContext`.
 
 Because the synchronous `Execute` has already returned, a `confirm` delegate that
 rejects/raises and an `inner.Execute()` that throws have **no caller to propagate
@@ -379,7 +379,7 @@ dedicated error observable rather than discarding it.
 > the panic message (ADR-0137). The decorator's `errors` channel is exercised by
 > `CMDD-010`.
 
-#### 8.3.2 Asynchronous inner commands (spec v3.29, ADR-0145)
+#### 8.3.2 Asynchronous inner commands (ADR-0145)
 
 An inner command is **asynchronous** when it offers the flavor's awaitable
 execution: the async command capability (`IAsyncCommand` in C# and
@@ -433,7 +433,7 @@ awaitable entry point when it has one. `AsyncRelayCommand` and
 an asynchronous inner. Other commands keep the synchronous default. This is the
 one public addition of this section.
 
-### 8.4 Wrapper disposal (spec v3.24, ADR-0134)
+### 8.4 Wrapper disposal (ADR-0134)
 
 Disposing a `CompositeCommand`, `DecoratorCommand`, or
 `ConfirmationDecoratorCommand` makes it inert, as §5 makes a disposed relay
@@ -478,16 +478,16 @@ releases them at disposal; a wrapper that exposes a merged or delegated inner
 stream leaves that stream to the inner commands. In Rust, clones of a wrapper
 share its disposal state.
 
-An undisposed wrapper does not stay reachable through its inner commands (spec
-v3.30, ADR-0355). In C#, Python and TypeScript, a wrapper subscribes to its inner
-change streams only while its own change stream has a subscriber, and it releases
-them when its last subscriber leaves. A Swift wrapper holds its inner subscriptions
-without a strong reference to itself, and a Rust wrapper releases them when its
-last clone is dropped. Disposal stays the only way to make a wrapper inert and to
-send its disposal notification.
+An undisposed wrapper does not stay reachable through its inner commands
+(ADR-0355). In C#, Python and TypeScript, a wrapper subscribes to its inner
+change streams only while its own change stream has a subscriber, and it
+releases them when its last subscriber leaves. A Swift wrapper holds its inner
+subscriptions without a strong reference to itself, and a Rust wrapper releases
+them when its last clone is dropped. Disposal stays the only way to make a
+wrapper inert and to send its disposal notification.
 
 Disposing a live wrapper MUST send exactly one `CanExecuteChanged`
-notification to the wrapper's own subscribers (spec v3.30, ADR-0222). The
+notification to the wrapper's own subscribers (ADR-0222). The
 wrapper is already inert when it notifies, so a subscriber reads
 `CanExecute == false` and a bound control shows the disabled state. A repeated
 disposal sends nothing, and the subscribers of an inner command receive
@@ -497,7 +497,7 @@ passes the inner completion through, and a Rust decorator's change hub
 completes when the inner hub completes. Whether the wrapper's own stream
 completes at disposal is flavor-defined (`CMDD-019`).
 
-## 9. Fluent composition (spec v2.1)
+## 9. Fluent composition
 
 Five fluent helper methods provide ergonomic shortcuts over the decorator
 constructors introduced in §8 and the relay-command builder of §5. Per ADR-0027,
@@ -590,7 +590,7 @@ argument positions.
 All three arguments are optional/nullable. Passing all defaults is valid and
 yields a semantically transparent decorator (no extra gate, no pre/post hooks).
 
-### 9.5 `WithParameter(source)` (spec v3.30, ADR-0329)
+### 9.5 `WithParameter(source)` (ADR-0329)
 
 ```
 cmd.WithParameter(source)
@@ -607,7 +607,7 @@ The result is a parameterless relay command (§5) that reads `source()` on each
 change of the source's value is not observed: raise on `cmd` (§4.3). Disposing
 the result does not dispose `cmd` (ADR-0084).
 
-## 10. Async command cancellation (spec v3, ADR-0056)
+## 10. Async command cancellation (ADR-0056)
 
 The base `RelayCommand` task (§3) is synchronous and uncancellable. A
 long-running async task therefore had **no cancellation channel**, even though
@@ -676,7 +676,7 @@ reads it from view-model state, or each item view-model owns its own
   command does not marshal it to the caller's thread (chapter 11 §3.1).
 - Disposing a live `AsyncRelayCommand`, idle or in flight, MUST send exactly
   one `CanExecuteChanged` notification after the command is inert and before
-  its streams complete (spec v3.30, ADR-0311). The completion notification of a
+  its streams complete (ADR-0311). The completion notification of a
   run cancelled by the disposal is not sent. A repeated disposal sends nothing.
 
 ### 10.3 Cancellation is non-throwing by default
@@ -715,11 +715,11 @@ A task that faults for a non-cancellation reason is **not** swallowed:
   unhandled rejection). Cancellations never reach this channel. `errors` completes
   on dispose. This mirrors the `ConfirmationDecoratorCommand` error channel (§8.3.1,
   ADR-0049) and the `FormVM` approve channel (chapter 20 §8, ADR-0048).
-- On the fire-and-forget path, the completion comes first (spec v3.30,
-  ADR-0195). The command clears its in-flight state and raises the completion
-  `CanExecuteChanged` (§10.2). Only then does it emit the fault on `errors`.
-  An `errors` subscriber therefore reads `IsExecuting == false`, and its
-  `Execute` call can start a new execution.
+- On the fire-and-forget path, the completion comes first (ADR-0195). The
+  command clears its in-flight state and raises the completion
+  `CanExecuteChanged` (§10.2). Only then does it emit the fault on `errors`. An
+  `errors` subscriber therefore reads `IsExecuting == false`, and its `Execute`
+  call can start a new execution.
 
 ### 10.5 Cross-flavor parity (ADR-0006 / ADR-0056)
 
@@ -758,7 +758,7 @@ and §10.7 the wait for its end.
   that follows an unfinished `cancel()` can therefore interrupt the body's
   cleanup. In the other flavors a second request changes nothing.
 
-### 10.7 Waiting for settlement (spec v3.30, ADR-0468)
+### 10.7 Waiting for settlement (ADR-0468)
 
 `AsyncRelayCommand` has one awaitable that waits for the end of a run:
 

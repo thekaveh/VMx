@@ -77,10 +77,8 @@ Rust returns an `Err`: every illegal call returns
 name the state and the operation, also from `Disposed` and during another
 transition (ADR-0203).
 The exception's message MUST include the current state and the attempted
-operation. As of v3 the Swift flavor **throws** a catchable
-`StatusTransitionError` here — the same recoverable contract as the other
-flavors — converging from its v2 trap (`preconditionFailure`) per ADR-0053,
-which supersedes the documented divergence in ADR-0037 §2.5. The throwing
+operation. The Swift flavor **throws** a catchable `StatusTransitionError`
+here, the same recoverable contract as the other flavors (ADR-0053). The throwing
 surface covers the three lifecycle operations (`construct` / `destruct` /
 `reconstruct`) and the concurrent-re-invocation guard (`LIFE-008`); these are
 `throws` in Swift, so legal call sites use `try`. Swift property setters that
@@ -451,7 +449,8 @@ ordered list of children, a direction, and an optional `after` callback:
   The parent rolls back to its prior settled status, as in §2.5, and the
   failure surfaces from the call or through the flavor's background-failure
   path (`LIFE-017`). The helper does not undo a sibling that already reached
-  the target. Whether a walk should undo it is an open question.
+  the target. Whether a walk should undo it is an open question; see
+  [open decisions §1.3](../docs/maintenance/2026-10-18-open-cross-flavor-decisions.md#13-rollback-failure-loses-the-original-failure-in-swift-and-rust).
 - It runs `after` exactly once, after every child settled at the target and
   before the parent publishes its terminal status. A failing `after` rolls the
   parent back like a failing child.
