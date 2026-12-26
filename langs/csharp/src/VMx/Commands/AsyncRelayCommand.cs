@@ -208,8 +208,15 @@ public sealed class AsyncRelayCommand
     /// already swallowed by the non-throwing default).
     /// </summary>
     /// <param name="parameter">Ignored; the task receives only the cancellation token (spec 04 §10.1).</param>
-    public void Execute(object? parameter) =>
-        _ = StartAsync("Execute()", default).ContinueWith(
+    public void Execute(object? parameter) => ReportFaultOf(StartAsync("Execute()", default));
+
+    /// <summary>
+    /// Routes a fault of <paramref name="run"/>, which nobody awaits, to
+    /// <see cref="Errors"/>: a run of this command, or an intent that a keyed
+    /// driver started in its place (R14.7).
+    /// </summary>
+    internal void ReportFaultOf(Task run) =>
+        _ = run.ContinueWith(
             t => EmitError(t.Exception!.GetBaseException()),
             CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,

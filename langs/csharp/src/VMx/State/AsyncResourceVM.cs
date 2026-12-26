@@ -194,6 +194,30 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
         Intent("EnsureLoadedAsync()", StartIntent.EnsureLoaded, cancellationToken);
 
     /// <summary>
+    /// Raised when an operation of any intent has entered <c>Loading</c> and is
+    /// still the current one, after its publication and before its loader runs
+    /// (R14.3). A handler does not throw.
+    /// </summary>
+    internal event Action? LoadingEntered;
+
+    /// <summary>Test-only: whether a keyed driver follows this resource.</summary>
+    internal bool HasLoadingHandlersForTesting => LoadingEntered is not null;
+
+    /// <summary>
+    /// Starts the load of a keyed driver (R14.4 rule 5): the load from
+    /// <c>Idle</c>, and the reload otherwise. An unexpected fault of the intent
+    /// goes to the <c>Errors</c> of its command, as that of a fire-and-forget
+    /// execution does (R14.7, spec/04 §10.4).
+    /// </summary>
+    internal void StartForDriver()
+    {
+        bool idle;
+        lock (_resourceGate) idle = _state.Status == AsyncResourceStatus.Idle;
+        if (idle) LoadCommand.ReportFaultOf(LoadAsync());
+        else ReloadCommand.ReportFaultOf(ReloadAsync());
+    }
+
+    /// <summary>
     /// Starts an intent. While native tracking is on, each intent is one
     /// library mutation (R5.7, R15.2): inside an evaluation frame it throws
     /// before it changes anything, and its synchronous part is one write. Its
@@ -409,6 +433,7 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
             operation.Dispose();
             return;
         }
+        LoadingEntered?.Invoke();
         // An observer of the Loading publication may have called Cancel(), which
         // cancels the token but leaves the operation current until its handler
         // runs: restore the baseline and never call the loader (#729).

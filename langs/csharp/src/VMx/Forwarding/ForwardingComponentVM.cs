@@ -5,6 +5,7 @@ using VMx.Commands;
 using VMx.Components;
 using VMx.Reactive;
 using VMx.Services;
+using VMx.State;
 
 namespace VMx.Forwarding;
 
@@ -228,6 +229,14 @@ public abstract class ForwardingComponentVM<M> : IComponentVM<M>, IComponentVMIn
     /// <summary>A setup that follows the lifecycle of the wrapped VM (R12.6).</summary>
     internal IDisposable WhileConstructed(Func<IDisposable?> setup)
         => _membership.OwnerBase("register reactions").WhileConstructed(setup);
+
+    /// <summary>A keyed resource that is a member of the wrapped VM (R14.1).</summary>
+    internal AsyncResourceVM<T> KeyedResource<TKey, T>(KeyedResourceOptions<TKey, T> options)
+        => _membership.OwnerBase("register members").KeyedResource(options);
+
+    /// <summary>A keyed driver for <paramref name="resource"/> that follows the lifecycle of the wrapped VM (R14.2).</summary>
+    internal IDisposable FollowKey<TKey, T>(AsyncResourceVM<T> resource, FollowKeyOptions<TKey> options)
+        => _membership.OwnerBase("register reactions").FollowKey(resource, options);
 
     /// <summary>Creates a <see cref="RelayCommand"/> that the wrapped VM owns (R10.1, ADR-0151).</summary>
     internal RelayCommand Command(Action task, Func<bool>? canExecute = null, CommandOptions? options = null)
