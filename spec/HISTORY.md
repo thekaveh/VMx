@@ -1492,3 +1492,5 @@ v3.30.0 also lists the local channels of `ObservableDictionary` per flavor in ch
 v3.30.0 also corrects chapter 21 and the catalog: §2.5 gives the notification order per collection type, §3.3 names `"Count"` as the one literal notification name, §5.1 and §6.1 show the page size and the page-equality hook with its defaults, and `COL-028`, `COL-071`, `COL-072` and `HUB-006` match the rules that they test (ADR-0504, #1784). No conformance ID is added.
 
 v3.30.0 also states that a modeled composite calls `ChildrenModels` once per committed population, as the non-modeled composite calls its factory: a later construct or reconstruct keeps the children (chapter 06 §6, ADR-0505, #1896, `COMP-071`).
+
+v3.30.0 also corrects chapter 10: it names the types without a builder, the child mapper of the modeled composite, the VM factory of `HierarchicalVM`, `AsyncRelayCommand`, seven more defaults and the public constructors beside the builder. `BLD-002` and `BLD-006` name the Rust builder error (ADR-0506, #1588). No conformance ID is added.
