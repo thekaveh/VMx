@@ -234,6 +234,7 @@ def test_release_dispatch_runs_only_python_validation_even_on_tag_refs() -> None
             "refs/tags/python-v1.0.0",
             "refs/tags/csharp-v1.0.0",
             "refs/tags/react-v1.0.0",
+            "refs/tags/vue-v1.0.0",
             "refs/tags/swift-v1.0.0",
             "refs/tags/rust-v1.0.0",
             "refs/tags/typescript-v1.0.0",
@@ -263,6 +264,7 @@ def test_release_push_still_selects_only_the_matching_flavor() -> None:
             "csharp-dependency-injection",
             "typescript",
             "react",
+            "vue",
             "rust",
             "swift",
         )

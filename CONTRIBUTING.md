@@ -520,7 +520,7 @@ directory above, unless the script exempts it for that directory.
 
 Each flavor versions and releases independently. Most operational tags use
 `<lang>-vX.Y.Z`, where `<lang>` is `csharp`, `python`, `typescript`, `swift`,
-`rust`, or `react` (the React adapter). C# keeps that form for the core `VMx`
+`rust`, `react`, or `vue` (the npm adapters). C# keeps that form for the core `VMx`
 package and uses package-specific `csharp-notifications-vX.Y.Z` and
 `csharp-dependency-injection-vX.Y.Z` tags for its independently versioned
 companions. A spec tag uses `spec-vX.Y.Z`. Swift
@@ -542,6 +542,7 @@ version are unused, then follow the flavor-specific runbook:
 - [`langs/python/RELEASING.md`](langs/python/RELEASING.md)
 - [`langs/typescript/RELEASING.md`](langs/typescript/RELEASING.md)
 - [`packages/react/RELEASING.md`](packages/react/RELEASING.md) (React adapter)
+- [`packages/vue/RELEASING.md`](packages/vue/RELEASING.md) (Vue adapter)
 - [`langs/swift/RELEASING.md`](langs/swift/RELEASING.md)
 - [`langs/rust/RELEASING.md`](langs/rust/RELEASING.md)
 - [Spec releases](#45-spec-releases) (the `spec-vX.Y.Z` tag)
@@ -623,7 +624,7 @@ and a flavor's own source-breaking change requires a flavor major bump even
 under a spec minor bump (`README.md` §6.1).
 
 **Tag prefixes.** Every operational tag prefix (`csharp-*`, `python-v`,
-`typescript-v`, `react-v`, `rust-v`, `swift-v`) selects only its own release
+`typescript-v`, `react-v`, `vue-v`, `rust-v`, `swift-v`) selects only its own release
 jobs. Spec tags and Swift semantic tags trigger no release jobs. `release.yml`
 filters jobs by prefix, so one flavor's tag never publishes another package.
 
@@ -671,7 +672,7 @@ request every URL below for the package you release and expect HTTP 200:
 | Registry | File | Fields |
 | --- | --- | --- |
 | PyPI | `langs/python/pyproject.toml` | every entry of `[project.urls]` |
-| npm | `langs/typescript/package.json`, `packages/react/package.json` | `homepage`, `bugs.url`, and `repository.url` without its `git+` prefix and `.git` suffix |
+| npm | `langs/typescript/package.json`, `packages/react/package.json`, `packages/vue/package.json` | `homepage`, `bugs.url`, and `repository.url` without its `git+` prefix and `.git` suffix |
 | NuGet | `langs/csharp/Directory.Build.props` | `<PackageProjectUrl>`, `<RepositoryUrl>` |
 | crates.io | `langs/rust/Cargo.toml` | `homepage`, `repository`; `documentation` (docs.rs) answers only after the first publication |
 | SwiftPM | `README.md`, `langs/swift/README.md` | the URL in `.package(url:)`; SwiftPM has no manifest link field |
@@ -751,9 +752,9 @@ git push origin "spec-vX.Y.Z"
 
 The last job of each release creates the GitHub Release from the tagged
 CHANGELOG section: `csharp-release-notes`, `python-release-notes`,
-`typescript-release-notes`, `react-release-notes`, `rust-release-notes` or
-`swift-release`. It runs only after the package and its fresh consumers
-verify. When it fails:
+`typescript-release-notes`, `react-release-notes`, `vue-release-notes`,
+`rust-release-notes` or `swift-release`. It runs only after the package and its
+fresh consumers verify. When it fails:
 
 1. Keep the tag where it is, and do not publish the package again
    (**Immutability** in §4.3).

@@ -12,6 +12,7 @@ on:
       - "python-v*"
       - "typescript-v*"
       - "react-v*"
+      - "vue-v*"
       - "rust-v*"
       - "swift-v*"
   # Validation only: dispatch runs python-test and cannot publish, even on tag refs.
@@ -1026,6 +1027,185 @@ jobs:
           [ -s /tmp/react-release-notes.md ] && grep -q '[^[:space:]]' /tmp/react-release-notes.md || { echo "::error::No adapter release notes." >&2; exit 1; }
           cat /tmp/react-release-notes.md
           gh release create "$GITHUB_REF_NAME" --title "React adapter v${version} (npm)" --notes-file /tmp/react-release-notes.md --target "$GITHUB_SHA"
+
+  vue-build:
+    # Every install, build, lint, test, audit and consumer smoke runs here,
+    # without id-token: write or the publishing environment (#1333).
+    # vue-publish publishes the tarball this job packs.
+    timeout-minutes: 30
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/vue-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify tag commit is on main
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "::error::Release tags must point at commits reachable from origin/main." >&2
+            exit 1
+          }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - name: Install the pinned npm CLI
+        run: npm install --global npm@11.18.0
+      - name: Verify tag and public core prerequisite
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF#refs/tags/vue-v}"
+          package_version=$(node -p 'require("./packages/vue/package.json").version')
+          [ "$version" = "$package_version" ] || { echo "::error::Tag/package version mismatch." >&2; exit 1; }
+          # The adapter installs against a published core, so check its peer
+          # range on npm, not the unreleased langs/typescript source version.
+          core_range=$(node -p 'require("./packages/vue/package.json").peerDependencies?.["@thekaveh/vmx"] ?? ""')
+          [ -n "$core_range" ] || { echo "::error::packages/vue has no @thekaveh/vmx peer range." >&2; exit 1; }
+          published=$(npm view "@thekaveh/vmx@${core_range}" version --json) || {
+            echo "::error::No published @thekaveh/vmx satisfies the adapter peer range ${core_range}." >&2
+            exit 1
+          }
+          echo "Published @thekaveh/vmx versions in ${core_range}: ${published}"
+      - name: Build core and install adapter
+        run: |
+          node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm ci --prefix langs/typescript
+          npm run build --prefix langs/typescript
+          node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm ci --prefix packages/vue
+      - name: Verify adapter
+        run: |
+          npm run check:deps --prefix packages/vue
+          # Production-only at release time: dev-only advisories cannot reach
+          # consumers, and security-audit.yml audits the full lockfile.
+          node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm audit --prefix packages/vue --package-lock-only --omit=dev --audit-level=low
+          npm run typecheck --prefix packages/vue
+          npm run lint --prefix packages/vue
+          npm test --prefix packages/vue
+          npm run build --prefix packages/vue
+          python3 tools/check-vue-package.py
+          python3 tools/smoke-vue-consumer.py --vue 3.5.0
+          python3 tools/smoke-vue-consumer.py --vue 3.5.47
+      - name: Pack the release tarball
+        working-directory: packages/vue
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/npm-release
+          npm pack --pack-destination /tmp/npm-release
+          test -f "/tmp/npm-release/thekaveh-vmx-vue-${GITHUB_REF#refs/tags/vue-v}.tgz"
+          test "$(find /tmp/npm-release -mindepth 1 | wc -l)" -eq 1
+      - name: Upload the release tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vue-release-${{ github.run_id }}
+          path: /tmp/npm-release
+          if-no-files-found: error
+
+  vue-publish:
+    # Only this job holds id-token: write. Apart from the pinned npm CLI it
+    # installs, builds and tests nothing: it publishes the checked tarball.
+    timeout-minutes: 15
+    needs: [vue-build, release-metadata]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/vue-v')
+    runs-on: ubuntu-latest
+    environment:
+      name: npm-vue
+      url: https://www.npmjs.com/package/@thekaveh/vmx-vue
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Select publication authentication
+        id: npm-auth
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then echo "bootstrap=true" >> "$GITHUB_OUTPUT"; else echo "bootstrap=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Download the release tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vue-release-${{ github.run_id }}
+          path: /tmp/npm-release
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - name: Install trusted-publishing npm CLI
+        run: npm install --global npm@11.18.0
+      - name: Verify the tarball matches the tag
+        id: tarball
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF#refs/tags/vue-v}"
+          tarball="/tmp/npm-release/thekaveh-vmx-vue-${version}.tgz"
+          test -f "$tarball"
+          test "$(find /tmp/npm-release -mindepth 1 | wc -l)" -eq 1
+          identity="$(tar -xzOf "$tarball" package/package.json | node -e \
+            'const p = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(p.name + "@" + p.version)')"
+          test "$identity" = "@thekaveh/vmx-vue@${version}"
+          echo "path=$tarball" >> "$GITHUB_OUTPUT"
+      - name: Publish initial package with bootstrap token
+        if: steps.npm-auth.outputs.bootstrap == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TARBALL: ${{ steps.tarball.outputs.path }}
+        run: npm publish "$TARBALL" --access public --provenance
+      - name: Publish with npm trusted publishing
+        if: steps.npm-auth.outputs.bootstrap != 'true'
+        env:
+          TARBALL: ${{ steps.tarball.outputs.path }}
+        run: npm publish "$TARBALL" --access public
+
+  vue-verify-published:
+    timeout-minutes: 20
+    needs: vue-publish
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/vue-v')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        vue: ["3.5.0", "3.5.47"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - name: Verify exact public package and provenance
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF#refs/tags/vue-v}"
+          for attempt in $(seq 1 30); do
+            if [ "$(npm view "@thekaveh/vmx-vue@${version}" version 2>/dev/null)" = "$version" ]; then break; fi
+            [ "$attempt" -lt 30 ] || exit 1
+            sleep 20
+          done
+          npm view "@thekaveh/vmx-vue@${version}" dist.attestations --json | grep -q 'provenance'
+          mkdir /tmp/vue-consumer
+          cd /tmp/vue-consumer
+          npm init -y
+          npm install --ignore-scripts --no-audit --no-fund "@thekaveh/vmx-vue@${version}" "vue@${{ matrix.vue }}"
+          node -e "if(typeof require('@thekaveh/vmx-vue').useVmProperty!=='function')process.exit(1)"
+
+  vue-release-notes:
+    timeout-minutes: 10
+    needs: vue-verify-published
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/vue-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Extract Vue adapter release notes and create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF#refs/tags/vue-v}"
+          awk -v v="$version" -f tools/extract-release-notes.awk packages/vue/CHANGELOG.md > /tmp/vue-release-notes.md
+          [ -s /tmp/vue-release-notes.md ] && grep -q '[^[:space:]]' /tmp/vue-release-notes.md || { echo "::error::No adapter release notes." >&2; exit 1; }
+          cat /tmp/vue-release-notes.md
+          gh release create "$GITHUB_REF_NAME" --title "Vue adapter v${version} (npm)" --notes-file /tmp/vue-release-notes.md --target "$GITHUB_SHA"
 
   rust-test:
     name: rust — release gates (${{ matrix.toolchain }})
