@@ -1444,3 +1444,5 @@ v3.30.0 also records that a command can be disposed inside an evaluation frame o
 v3.30.0 also records that a later task of the development diagnostics waits 100 ms on the default scheduler of C#, Python and Rust, so a check does not run between two statements of the caller (ADR-0480, #3103). No conformance ID is added.
 
 v3.30.0 also records that a forwarding decorator is a source of its own for `read(source, name)`, so its announcement of a name does not count as a change of the wrapped property (ADR-0481, #3100). No conformance ID is added.
+
+v3.30.0 also records that the `vmx-rs` README names the crates.io install only from publish day on; the text that merged early is withdrawn (ADR-0482, #2979). No behavior changes, and no conformance ID is added.

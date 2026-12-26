@@ -232,7 +232,6 @@ VERSION_COPIES = (
     ("langs/python/README.md", r"the unpublished (\S+) line", ("source.python",)),
     ("langs/python/README.md", r"`TreeSelection`, are not in (\S+)\. ", ("published.python",)),
     ("langs/rust/README.md", r"\*\*v(\S+)\*\* implements spec", ("source.rust",)),
-    ("langs/rust/README.md", r'vmx-rs = "(\S+)"', ("source.rust",)),
     ("langs/swift/README.md", r"\*\*v(\S+) source — total parity", ("source.swift",)),
     (
         "langs/swift/README.md",
