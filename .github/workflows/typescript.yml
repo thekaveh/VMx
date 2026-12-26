@@ -22,6 +22,7 @@ on:
       - "tools/check-react-package.py"
       - "tools/smoke-react-consumer.py"
       - "tools/check-vue-package.py"
+      - "tools/smoke-vue-consumer.py"
       - ".github/workflows/typescript.yml"
       - "tools/check-conformance-coverage.py"
       - "tools/check-conformance-execution.py"
@@ -358,6 +359,11 @@ jobs:
         run: npm test --prefix packages/vue
       - name: Verify package payload
         run: python3 tools/check-vue-package.py
+      - name: Verify fresh consumers at the Vue floor and the tested Vue
+        run: |
+          python3 tools/smoke-vue-consumer.py --vue 3.5.0
+          python3 tools/smoke-vue-consumer.py --vue \
+            "$(node -p 'require("./packages/vue/node_modules/vue/package.json").version')"
 
   package:
     timeout-minutes: 15

@@ -136,6 +136,7 @@ Cross-cutting scripts that operate across `spec/` and `langs/`.
 - `smoke-react-consumer.py` — Packs core and the React adapter and verifies a fresh ESM/CJS SSR consumer.
 - `smoke-rust-consumer.py` — Builds and runs VMx from a local `.crate` or the public crates.io registry.
 - `smoke-swiftpm-consumer.py` — Resolves and runs VMx from a fresh public SwiftPM consumer package.
+- `smoke-vue-consumer.py` — Packs core and the Vue adapter, checks one installed copy of each peer, and verifies a fresh ESM/CJS SSR consumer.
 
 ## 2. Pure-VM contract checks (notes-showcase)
 

@@ -254,7 +254,7 @@ uv --project langs/python run python tools/check-python-interpreter.py --venv la
 uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-typescript-schema-sync.py
 # mdformat --check of the tracked spec/ and docs/ pages and the release CHANGELOGs, with CI's exclusions.
 git ls-files 'spec/*.md' 'docs/*.md' \
-  ':(glob)langs/*/CHANGELOG.md' 'packages/react/CHANGELOG.md' \
+  ':(glob)langs/*/CHANGELOG.md' 'packages/react/CHANGELOG.md' 'packages/vue/CHANGELOG.md' \
   | grep -Ev '^(docs/content/architecture/lifecycle-messaging\.md|docs/content/examples/rust-tui-notes-showcase\.md|docs/content/primitives/(command-families|services-messages-dispatching)\.md|docs/content/primitives/viewmodel-families/(composite-family|forwarding-wrapper-family|hierarchical-family)\.md|docs/content/primitives/viewmodel-families/specialized/(confirmation-vm|discriminator-vm|form-vm|modal-vm|notification-vm)\.md)$' \
   | xargs uv --project langs/python run \
       --with "mdformat==0.7.22" --with "mdformat-gfm==1.0.0" --with "mdformat-tables==1.0.0" \
@@ -659,8 +659,8 @@ empty while its package's current section is an unreleased source version.
 `tools/check-version-consistency.py` rejects `[Unreleased]` notes for a package
 whose current section is an unreleased source version.
 
-The React adapter changelog, `packages/react/CHANGELOG.md`, follows the same rule; its headings
-use ` - ` as the separator, for example
+The adapter changelogs, `packages/react/CHANGELOG.md` and `packages/vue/CHANGELOG.md`, follow
+the same rule; their headings use ` - ` as the separator, for example
 `## [X.Y.Z] - unreleased source version` and
 `## [X.Y.Z] - source version of YYYY-MM-DD, not tagged`.
 

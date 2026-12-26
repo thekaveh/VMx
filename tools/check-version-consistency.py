@@ -108,7 +108,7 @@ _VERSION_RE = re.compile(rf"\b({_SEMVER_TRIPLE})\b", re.ASCII)
 _STABLE_SEMVER_RE = re.compile(rf"^{_SEMVER_TRIPLE}$", re.ASCII)
 _CHANGELOG_HEADING_RE = re.compile(r"^## \[([^\]]+)\](?:\([^)]*\))?(?:\s+.*)?$")
 # The release-notes extractor (tools/extract-release-notes.awk)
-# reads awk fields, so a React release heading must start in column 0, keep
+# reads awk fields, so an adapter release heading must start in column 0, keep
 # its optional link free of whitespace, and use only ASCII spaces or tabs.
 _AWK_INVISIBLE_LINE_BREAKS = (
     "\r",
@@ -136,7 +136,10 @@ _DATED_HEADING_CHANGELOGS = (
     ("langs/swift/CHANGELOG.md", "swift", " — "),
     ("langs/rust/CHANGELOG.md", "rust", " — "),
     ("packages/react/CHANGELOG.md", "react", " - "),
+    ("packages/vue/CHANGELOG.md", "vue", " - "),
 )
+# The npm adapters under packages/. Each has its own version, CHANGELOG and tag prefix.
+_NPM_ADAPTERS = ("react", "vue")
 
 _COMMONMARK = MarkdownIt("commonmark")
 
@@ -534,41 +537,55 @@ def check_changelog_sections(repo_root: Path, manifests: dict[str, dict[str, str
     return issues
 
 
-def check_react_changelog_section(repo_root: Path) -> list[str]:
-    """Require a substantive section for the React adapter's current version.
+def _adapter_versions(repo_root: Path) -> dict[str, str]:
+    """Return the package.json version of each npm adapter under ``packages/``."""
+    versions: dict[str, str] = {}
+    for adapter in _NPM_ADAPTERS:
+        manifest = repo_root / "packages" / adapter / "package.json"
+        if manifest.is_file():
+            version = str(json.loads(manifest.read_text(encoding="utf-8")).get("version", ""))
+            if version:
+                versions[adapter] = version
+    return versions
+
+
+def check_react_changelog_section(repo_root: Path, adapter: str = "react") -> list[str]:
+    """Require a substantive section for an npm adapter's current version.
+
+    ``adapter`` names the directory under ``packages/``: ``react`` or ``vue``.
 
     The versioned sections must also start at the package.json version and
     descend strictly, as check_changelog_sections requires of each flavor.
 
-    The adapter is versioned independently of the core TypeScript package and
+    An adapter is versioned independently of the core TypeScript package and
     is not part of the flavor manifests, so it gets its own check: a release
     tag must never publish a version whose notes are missing.
     """
-    package_json = repo_root / "packages" / "react" / "package.json"
+    package_json = repo_root / "packages" / adapter / "package.json"
     if not package_json.is_file():
         return []
     version = str(json.loads(package_json.read_text(encoding="utf-8")).get("version", ""))
     if not version:
-        return ["  react: packages/react/package.json has no version"]
+        return [f"  {adapter}: packages/{adapter}/package.json has no version"]
     if not _STABLE_SEMVER_RE.fullmatch(version):
         # A key such as "Unreleased" would otherwise match a CHANGELOG section (#1401).
         return [
-            f"  react: packages/react/package.json version={version!r} "
+            f"  {adapter}: packages/{adapter}/package.json version={version!r} "
             "is not exact stable SemVer (X.Y.Z)"
         ]
-    changelog = repo_root / "packages" / "react" / "CHANGELOG.md"
+    changelog = repo_root / "packages" / adapter / "CHANGELOG.md"
     if not changelog.is_file():
-        return [f"  react: missing {changelog.relative_to(repo_root)}"]
+        return [f"  {adapter}: missing {changelog.relative_to(repo_root)}"]
     sections, parse_errors = _parse_changelog_sections(changelog, ())
     if parse_errors:
         return parse_errors
     text = changelog.read_bytes().decode("utf-8")
     if any(separator in text for separator in _AWK_INVISIBLE_LINE_BREAKS):
         # Python splits lines on these, awk does not, so the two would disagree.
-        return ["  react: CHANGELOG contains a line break other than \\n"]
+        return [f"  {adapter}: CHANGELOG contains a line break other than \\n"]
     lines = text.splitlines()
     extractable = [
-        f"  react: CHANGELOG heading {lines[index]!r} is not in a form the release-notes "
+        f"  {adapter}: CHANGELOG heading {lines[index]!r} is not in a form the release-notes "
         "extractor reads (column 0, a link without spaces, ASCII spacing)"
         for index, _, _ in _top_level_headings(lines, 2)
         if not _REACT_CHANGELOG_HEADING_RE.fullmatch(lines[index])
@@ -576,13 +593,13 @@ def check_react_changelog_section(repo_root: Path) -> list[str]:
     if extractable:
         return extractable
     if version not in sections:
-        return [f"  react: CHANGELOG section {version!r} is missing for current version"]
+        return [f"  {adapter}: CHANGELOG section {version!r} is missing for current version"]
     # The same order rule as the flavor CHANGELOGs (#786).
-    order = _check_changelog_version_order(changelog, sections, {"": version}, "react")
+    order = _check_changelog_version_order(changelog, sections, {"": version}, adapter)
     if order:
         return order
     if not _has_substantive_markdown(sections[version]):
-        return [f"  react: CHANGELOG section {version!r} has no substantive release notes"]
+        return [f"  {adapter}: CHANGELOG section {version!r} has no substantive release notes"]
     return []
 
 
@@ -679,9 +696,9 @@ def check_unreleased_source_placement(
     CONTRIBUTING.md §4.3 records a change in the section of the package's
     current source version. While that section is headed
     ``unreleased source version``, the package's [Unreleased] notes (its
-    ``### <package>`` subsection in C#) must stay empty (#1337). The React
-    adapter changelog, versioned by ``packages/react/package.json``, follows
-    the same rule.
+    ``### <package>`` subsection in C#) must stay empty (#1337). Each npm
+    adapter changelog, versioned by its own ``package.json``, follows the same
+    rule.
     """
     targets: list[tuple[str, Path, str, str]] = []
     for flavor, info in sorted(manifests.items()):
@@ -692,14 +709,8 @@ def check_unreleased_source_placement(
         package = info.get("package_id", "") if family == "csharp" else ""
         heading = version if package in ("", "VMx") else f"{package} {version}"
         targets.append((flavor, repo_root / "langs" / family / "CHANGELOG.md", heading, package))
-    react_package = repo_root / "packages" / "react" / "package.json"
-    if react_package.is_file():
-        react_version = str(
-            json.loads(react_package.read_text(encoding="utf-8")).get("version", "")
-        )
-        if react_version:
-            react_changelog = repo_root / "packages" / "react" / "CHANGELOG.md"
-            targets.append(("react", react_changelog, react_version, ""))
+    for adapter, version in _adapter_versions(repo_root).items():
+        targets.append((adapter, repo_root / "packages" / adapter / "CHANGELOG.md", version, ""))
 
     issues: list[str] = []
     for label, changelog, heading, package in targets:
@@ -739,13 +750,9 @@ def check_dated_changelog_headings(
         for info in manifests.values()
         if info.get("tag_prefix") and info.get("version")
     }
-    react_package = repo_root / "packages" / "react" / "package.json"
-    if react_package.is_file():
-        react_version = str(
-            json.loads(react_package.read_text(encoding="utf-8")).get("version", "")
-        )
-        if react_version:
-            current.add(f"react-v{react_version}")
+    current.update(
+        f"{adapter}-v{version}" for adapter, version in _adapter_versions(repo_root).items()
+    )
 
     issues: list[str] = []
     for relative, prefix, separator in _DATED_HEADING_CHANGELOGS:
@@ -797,7 +804,7 @@ def release_flavor(tag: str) -> str:
     """Map one supported immutable release tag to its flavor directory."""
     if tag.startswith("csharp-"):
         return "csharp"
-    for flavor in ("python", "typescript", "react", "rust", "swift"):
+    for flavor in ("python", "typescript", "react", "vue", "rust", "swift"):
         if tag.startswith(f"{flavor}-v"):
             return flavor
     return ""
@@ -1404,7 +1411,8 @@ def main(argv: Iterable[str] | None = None) -> int:
     msv_issues.extend(check_min_spec_versions(spec_version, manifests))
     msv_issues.extend(check_notifications_min_spec(repo_root, manifests))
     msv_issues.extend(check_changelog_sections(repo_root, manifests))
-    msv_issues.extend(check_react_changelog_section(repo_root))
+    for adapter in _NPM_ADAPTERS:
+        msv_issues.extend(check_react_changelog_section(repo_root, adapter))
     msv_issues.extend(check_unreleased_source_placement(repo_root, manifests))
     msv_issues.extend(check_dated_changelog_headings(repo_root, manifests, tags))
     if any(
@@ -1424,8 +1432,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         else:
             package = csharp_release_package(args.release_tag) if flavor == "csharp" else ""
             changelog = (
-                repo_root / "packages" / "react" / "CHANGELOG.md"
-                if flavor == "react"
+                repo_root / "packages" / flavor / "CHANGELOG.md"
+                if flavor in _NPM_ADAPTERS
                 else repo_root / "langs" / flavor / "CHANGELOG.md"
             )
             msv_issues.extend(check_release_unreleased(changelog, package))
@@ -1434,13 +1442,9 @@ def main(argv: Iterable[str] | None = None) -> int:
     typescript_version = manifests.get("typescript", {}).get("version", "")
     if typescript_version:
         msv_issues.extend(check_typescript_example_locks(repo_root, typescript_version))
-    react_package_json = repo_root / "packages" / "react" / "package.json"
-    if react_package_json.is_file():
-        react_version = str(
-            json.loads(react_package_json.read_text(encoding="utf-8")).get("version", "")
-        )
-        if react_version:
-            msv_issues.extend(check_react_example_locks(repo_root, react_version))
+    react_version = _adapter_versions(repo_root).get("react", "")
+    if react_version:
+        msv_issues.extend(check_react_example_locks(repo_root, react_version))
     rust_version = manifests.get("rust", {}).get("version", "")
     if rust_version:
         msv_issues.extend(check_rust_example_locks(repo_root, rust_version))

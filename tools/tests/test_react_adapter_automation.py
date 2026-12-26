@@ -161,5 +161,5 @@ def test_automation_owns_and_monitors_adapter() -> None:
 
 def test_release_checker_accepts_adapter_tag_namespace() -> None:
     checker = (ROOT / "tools/check-version-consistency.py").read_text()
-    assert '"python", "typescript", "react", "rust", "swift"' in checker
-    assert 'repo_root / "packages" / "react" / "CHANGELOG.md"' in checker
+    assert '"python", "typescript", "react", "vue", "rust", "swift"' in checker
+    assert 'repo_root / "packages" / flavor / "CHANGELOG.md"' in checker
