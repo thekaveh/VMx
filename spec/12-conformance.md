@@ -99,6 +99,10 @@ Within Given/When/Then prose:
 - An entry with no operation under test has the line `**When** (setup only)` between
   its **Given** and **Then** lines. Its **Then** clauses hold right after the **Given**
   setup.
+- An entry whose body starts with the line `` > Alias of `XXX-NNN` (§2.1). `` states
+  no rule beyond the named entry. The alias keeps its ID, its Given/When/Then text and
+  its test markers, because IDs are stable keys. Its tests check the rule of the named
+  entry, in full or in part. An alias never names another alias.
 - An entry that exempts a flavor ends with one line
   `> Exemptions: <Flavor> <kind>[, <kind>]; <Flavor> <kind>.` Flavors are written
   `C#`, `Python`, `TypeScript`, `Swift` and `Rust`, in that order. The prose of the
@@ -1085,6 +1089,8 @@ ______________________________________________________________________
 **And** `vm.IsConstructed` is true after the call
 
 ### CVM-002 — Modeled component fires PropertyChanged("Model") on set
+
+> Alias of `PROP-001` (§2.1).
 
 **Given** a modeled `ComponentVM<M>` with `Model = m1`
 **And** a subscriber filtered on `PropertyChangedMessage`
@@ -3891,19 +3897,23 @@ ______________________________________________________________________
 
 ## 21. GroupVM additions (`GRP-NNN`)
 
-This section holds the `GRP` IDs added after §9. `GRP-007` to `GRP-010` use
-the `SearchableState<TItem>` helper of the composites (ADR-0014) and verify
-that it behaves identically when the items are group children. The later IDs
-cover peer selection, hub publication, destruct order, construct walks and
-membership changes. Chapter 07 §7 maps each ID to its rule.
+This section holds the `GRP` IDs added after §9. `GRP-007` to `GRP-010` are
+aliases of `COMP-014` to `COMP-017` (§2.1). `SearchableState<TItem>` cannot see
+where its items come from, so group children add no rule (ADR-0014 §4, ADR-0064
+§2.3). The later IDs cover peer selection, hub publication, destruct order,
+construct walks and membership changes. Chapter 07 §7 maps each ID to its rule.
 
 ### GRP-007 — SearchableState defaults to empty search term (group context)
+
+> Alias of `COMP-014` (§2.1).
 
 **Given** a `SearchableState` over a list of group children
 **When** `SearchTerm` is read after construction
 **Then** the value is `""`
 
 ### GRP-008 — Setting SearchTerm triggers debounced recompute (group context)
+
+> Alias of `COMP-015` (§2.1).
 
 **Given** a `SearchableState` over `["x", "yx", "z"]` with predicate
 "case-insensitive substring match" and debounce 0
@@ -3913,12 +3923,16 @@ membership changes. Chapter 07 §7 maps each ID to its rule.
 
 ### GRP-009 — search() forces immediate recompute (group context)
 
+> Alias of `COMP-016` (§2.1).
+
 **Given** a `SearchableState` with a large debounce
 **When** `SearchTerm` is set then `search()` is called immediately
 **Then** the subscriber observes the filtered snapshot before the debounce
 window elapses
 
 ### GRP-010 — Predicate is user-supplied (group context)
+
+> Alias of `COMP-017` (§2.1).
 
 **Given** a `SearchableState` with a custom predicate
 **When** `SearchTerm` is set and `search()` is called
