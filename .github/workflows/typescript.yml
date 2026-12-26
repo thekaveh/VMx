@@ -75,6 +75,11 @@ jobs:
         # vitest 5 does not support Node 20. The exact 20.5.0 floor has a separate
         # built-artifact probe because repository dev tools require Node 20.19+.
         node-version: ["20", "22", "24", "26"]
+        # Adds one Windows job to a pull request, so a failure there blocks it, not
+        # develop (#2980). A push already has this combination, so it adds none there.
+        include:
+          - os: windows-latest
+            node-version: "26"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

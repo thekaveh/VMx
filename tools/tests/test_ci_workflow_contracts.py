@@ -224,6 +224,24 @@ def test_protected_branch_checks_are_always_present_and_aggregate_every_job() ->
             assert "RESULTS: ${{ toJSON(needs) }}" in workflow
 
 
+def test_pull_requests_run_one_windows_job_in_typescript_and_rust() -> None:
+    # #2980: a Windows-only failure blocks the pull request instead of develop.
+    typescript = (WORKFLOWS / "typescript.yml").read_text(encoding="utf-8")
+    build = workflow_job(typescript, "build")
+    assert "github.event_name == 'pull_request' && '[\"ubuntu-latest\"]' ||" in build
+    include = """        include:
+          - os: windows-latest
+            node-version: "26"
+    steps:
+"""
+    assert include in build
+
+    rust = workflow_job((WORKFLOWS / "rust.yml").read_text(encoding="utf-8"), "build")
+    assert (
+        "github.event_name == 'pull_request' && '[\"ubuntu-latest\",\"windows-latest\"]' ||" in rust
+    )
+
+
 def test_wpf_example_builds_on_windows_with_real_xaml_enabled() -> None:
     csharp = (WORKFLOWS / "csharp.yml").read_text(encoding="utf-8")
     job = workflow_job(csharp, "wpf-example")
