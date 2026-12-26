@@ -1442,3 +1442,5 @@ v3.30.0 also gives the typed property stream a threading rule: a subscription de
 v3.30.0 also records that a command can be disposed inside an evaluation frame of registered reactive state, also from its own predicate, as chapter 04 §8.4 says (ADR-0479, #3098). No conformance ID is added.
 
 v3.30.0 also records that a later task of the development diagnostics waits 100 ms on the default scheduler of C#, Python and Rust, so a check does not run between two statements of the caller (ADR-0480, #3103). No conformance ID is added.
+
+v3.30.0 also records that a forwarding decorator is a source of its own for `read(source, name)`, so its announcement of a name does not count as a change of the wrapped property (ADR-0481, #3100). No conformance ID is added.

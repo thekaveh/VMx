@@ -1,7 +1,8 @@
 //! `read(source, name, get)` and announcement nodes (R15.3, R15.4, §6
 //! question 1; #2136 step 8, step 9). The ports of the prototype's `interop`
 //! cases (model assignment, status transition, `read()`) and `fix-r2` R15.2
-//! (`read()` fresh in a hub observer, an expansion change).
+//! (`read()` fresh in a hub observer, an expansion change), and `read()`
+//! through and below forwarding decorators.
 
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -10,19 +11,20 @@ use super::native::{count, on_hub, Watch};
 use super::support::{serial, Log, Names};
 use crate::reactive::diagnostics::{explain, ExplainEntry};
 use crate::reactive::native::read;
-use crate::reactive::{activate, Node, State};
+use crate::reactive::{activate, set_development_diagnostics, Node, State};
 use crate::{
     lock, AsyncRelayCommand, ComponentVm, ConstructionStatus, ExpandableState,
     ForwardingComponentVm, Message, MessageHub, NullDispatcher, ObservableList, VmxError,
 };
 
 /// The announcement node of (`vm`, `name`), held weakly; `None` when `vm`
-/// has none.
+/// has none. A decorator's nodes are not looked up.
 fn announcement(vm: &ComponentVm, name: &str) -> Option<Weak<Node>> {
     let state = vm.core.with_reactive(|reactive| reactive.state.clone())?;
     let registry = lock(&state.registry);
     registry
         .announcements
+        .get(&0)?
         .get(name)
         .map(|version| Arc::downgrade(&version.node))
 }
@@ -572,4 +574,120 @@ fn read_of_a_registered_name_records_its_node_whatever_the_getter_reads() {
     assert_eq!((state.runs(), computed.runs()), (1, 1));
     assert_eq!(total.get(), 2);
     assert!(announcement(&source, "count").is_none());
+}
+
+// ── Forwarding decorators (R15.3, R3.8) ──────────────────────────────────────
+
+#[test]
+fn a_decorators_computed_over_the_wrapped_property_of_its_name_runs_once_per_change() {
+    // R15.3: `read` of the wrapped name does not find the decorator's own
+    // computed, and the graph's announcement of that computed is no change of
+    // the wrapped property
+    let _serial = serial();
+    set_development_diagnostics(Some(true));
+    let hub = MessageHub::new();
+    let legacy = Legacy::new("inner", &hub);
+    let face = ForwardingComponentVm::new(legacy.vm.clone());
+    let runs = Arc::new(AtomicUsize::new(0));
+    let shown = face
+        .reactive()
+        .computed(
+            "count",
+            with!(legacy, runs => move || {
+                runs.fetch_add(1, Ordering::SeqCst);
+                read(&legacy.vm, "count", || legacy.count()).unwrap() * 2
+            }),
+        )
+        .unwrap();
+    activate(&face);
+    assert_eq!(shown.try_get().unwrap(), 0);
+    assert_eq!(runs.swap(0, Ordering::SeqCst), 1);
+    let names = Names::of(&hub);
+    legacy.bump();
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    assert_eq!(names.take(), ["inner.count", "inner.count"]);
+    assert_eq!(shown.try_get().unwrap(), 2);
+}
+
+#[test]
+fn an_emission_of_a_decorator_bumps_no_node_of_the_wrapped_view_model() {
+    // R15.3; ports `test_a_send_of_a_decorator_bumps_no_node_of_the_wrapped
+    // _view_model` and `test_an_automatic_announcement_of_a_decorator_bumps_no
+    // _node_of_the_view_model` of the Python flavor. The decorator registers
+    // the name first, and the reader still follows the wrapped property.
+    let _serial = serial();
+    let hub = MessageHub::new();
+    let legacy = Legacy::new("inner", &hub);
+    let face = ForwardingComponentVm::new(legacy.vm.clone());
+    let own = face.reactive().observable("count", 7).unwrap();
+    let watch = Watch::new(
+        &hub,
+        with!(legacy => move || read(&legacy.vm, "count", || legacy.count()).unwrap()),
+    );
+    face.notify_property_changed("count");
+    own.set(8).unwrap();
+    assert_eq!(watch.runs(), 0);
+    legacy.bump();
+    assert_eq!(watch.runs(), 1);
+    assert_eq!(watch.c.get(), 1);
+}
+
+#[test]
+fn a_read_through_a_decorator_follows_a_name_that_it_registers_later() {
+    // R15.3, §6 question 1: the read took the announcement node of the
+    // decorator, which the graph's announcement of the registered name bumps;
+    // also through an outer decorator that passes the name on
+    let _serial = serial();
+    let hub = MessageHub::new();
+    let decorator = ForwardingComponentVm::new(on_hub("n", &hub));
+    let outer = ForwardingComponentVm::wrap(decorator.clone());
+    let slot: Arc<Mutex<Option<State<i32>>>> = Arc::default();
+    let count = with!(slot => move || lock(&slot).as_ref().map_or(0, State::get));
+    let direct = Watch::new(
+        &hub,
+        with!(decorator, count => move || read(&decorator, "count", &count).unwrap()),
+    );
+    let through = Watch::new(
+        &hub,
+        with!(outer, count => move || read(&outer, "count", &count).unwrap()),
+    );
+    let state = decorator.reactive().observable("count", 0).unwrap();
+    *lock(&slot) = Some(state.clone());
+    for value in 1..=2 {
+        state.set(value).unwrap();
+        assert_eq!((direct.runs(), through.runs()), (1, 1));
+        assert_eq!((direct.c.get(), through.c.get()), (value, value));
+    }
+    outer.notify_property_changed("count");
+    assert_eq!((direct.runs(), through.runs()), (0, 1), "the outer's own");
+}
+
+#[test]
+fn a_decorators_own_send_of_a_native_name_commits_the_wrapped_node() {
+    // R15.1, R15.3; ports `test_a_decorators_own_send_of_a_native_name_commits
+    // _the_wrapped_node` of the Python flavor. A Rust decorator overrides no
+    // method, so the reader adds what the decorator changes.
+    let _serial = serial();
+    let hub = MessageHub::new();
+    let doc = ComponentVm::with_model("doc", "a".to_string(), hub.clone(), NullDispatcher::new());
+    let decorator = ForwardingComponentVm::new(doc.clone());
+    let suffix = Arc::new(Mutex::new("!".to_string()));
+    let shown = with!(decorator, suffix => move || decorator.model() + &*lock(&suffix));
+    let direct = Watch::new(&hub, shown.clone());
+    let bridged = Watch::new(
+        &hub,
+        with!(decorator, shown => move || read(&decorator, "model", &shown).unwrap()),
+    );
+    lock(&suffix).push('!');
+    decorator.notify_property_changed("model");
+    assert_eq!((direct.runs(), bridged.runs()), (1, 1));
+    assert_eq!(
+        (direct.c.get(), bridged.c.get()),
+        ("a!!".into(), "a!!".into())
+    );
+    doc.set_model("b".to_string());
+    assert_eq!(
+        (direct.c.get(), bridged.c.get()),
+        ("b!!".into(), "b!!".into())
+    );
 }

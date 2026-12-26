@@ -709,7 +709,7 @@ pub(crate) fn explain(vm: &impl VmClass, name: &str) -> Vec<ExplainEntry> {
         .core
         .upgrade()
         .and_then(|core| core.with_reactive(|reactive| reactive.state.clone()))
-        .and_then(|state| state.registered_node(name).flatten());
+        .and_then(|state| state.registered_node(name)?.1);
     let sources = node.map_or_else(Vec::new, |node| lock(&node.data).sources.clone());
     sources
         .iter()

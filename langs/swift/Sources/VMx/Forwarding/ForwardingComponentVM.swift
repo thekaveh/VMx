@@ -43,6 +43,7 @@ open class ForwardingComponentVM<Model>: ComponentVMOf<Model> {
     }
 
     override var _ownershipIdentity: ComponentVMBase { _wrapped._ownershipIdentity }
+    override var _wrappedLayer: ComponentVMBase? { _wrapped }
 
     override var _transferOwnershipParent: OwnershipParentVM? {
         _ownershipParent ?? _ownershipIdentity._transferOwnershipParent
@@ -74,13 +75,13 @@ open class ForwardingComponentVM<Model>: ComponentVMOf<Model> {
     /// decorator's `propertyChanged` is the wrapped VM's publisher, so the
     /// helper acts on the wrapped VM (#1352).
     public override func _raisePropertyChanged(_ propertyName: String) {
-        _wrapped._raisePropertyChanged(propertyName)
+        _passOn(propertyName) { _wrapped._raisePropertyChanged(propertyName) }
     }
 
     /// Publishes through the wrapped VM: the hub message names the wrapped VM
     /// as its sender, and its `propertyChanged` emits once (#1352).
     public override func _notifyPropertyChanged(_ propertyName: String) {
-        _wrapped._notifyPropertyChanged(propertyName)
+        _passOn(propertyName) { _wrapped._notifyPropertyChanged(propertyName) }
     }
 
     override func _commitIsCurrent(_ value: Bool) -> Bool {

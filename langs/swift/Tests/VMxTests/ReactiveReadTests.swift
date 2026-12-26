@@ -45,6 +45,57 @@ private final class Labelled: ComponentVM {
     private var labelValue: Int { base * 10 }
 }
 
+/// A modeled view-model that notifies its `item` by hand.
+private final class Boxed: ComponentVMOf<Int> {
+    private(set) var item = 0
+
+    func bump() {
+        item += 1
+        _notifyPropertyChanged("item")
+    }
+}
+
+/// A new reference at each evaluation.
+private final class Shown {
+    let item: Int
+    init(_ item: Int) { self.item = item }
+}
+
+/// A forwarding decorator with a computed over the wrapped property of its
+/// name.
+private final class Face: ForwardingComponentVM<Int> {
+    @Computed(\Face.itemValue, equals: ===) var item: Shown
+    private(set) var runs = 0
+
+    private var boxed: Boxed { _wrapped as! Boxed }
+
+    private var itemValue: Shown {
+        runs += 1
+        return Shown(Reactive.read(boxed, "item") { boxed.item })
+    }
+}
+
+/// A forwarding decorator that registers `item` as state of its own.
+private final class Counting: ForwardingComponentVM<Int> {
+    @Observed var item = 0
+}
+
+/// A forwarding decorator that overrides a native property and sends its name
+/// by hand.
+private final class Shouting: ForwardingComponentVM<String> {
+    private var suffix = "!"
+
+    override var model: String {
+        get { super.model + suffix }
+        set { super.model = newValue }
+    }
+
+    func shout() {
+        suffix += "!"
+        _notifyPropertyChanged("model")
+    }
+}
+
 /// A plain object, which no frame can follow.
 private final class Topic {
     let topic = "t1"
@@ -167,9 +218,7 @@ final class ReactiveReadTests: ReactiveNativeTestCase {
         // announcement node of (N, "count"); the graph's own announcement of
         // N's write bumps it in `_notifyPropertyChanged`.
         let counted = keep(Counted(name: "n", hub: hub, dispatcher: immediate))
-        guard case .node(let node)? = decide(counted, "count") else {
-            return XCTFail("expected a node")
-        }
+        let node = try self.node(of: counted, "count")
         XCTAssertEqual(node.kind, .announcement)
         XCTAssertFalse(counted._reactiveLock.withLock { counted._reactiveFlags.isBound })
         let reader = ReactiveTestVM("r", hub: hub)
@@ -232,9 +281,7 @@ final class ReactiveReadTests: ReactiveNativeTestCase {
         XCTAssertEqual(log.take(), ["legacy.count", "reactive.go"])
         XCTAssertEqual(echo.peek(), 0)
         XCTAssertEqual(runs.items.count, 2)
-        guard case .node(let node)? = decide(legacy, "count") else {
-            return XCTFail("expected a node")
-        }
+        let node = try self.node(of: legacy, "count")
         XCTAssertEqual(node.version, 0, "nothing bumped it")
     }
 
@@ -261,7 +308,7 @@ final class ReactiveReadTests: ReactiveNativeTestCase {
     func testTheAnnouncementNodesAreReleasedWhenTheLocalSurfaceCompletes() throws {
         // R15.3, R17.1
         let legacy = keep(Legacy(name: "legacy", hub: hub, dispatcher: immediate))
-        guard case .node? = decide(legacy, "count") else {
+        guard case .nodes? = decide(legacy, "count") else {
             return XCTFail("expected a node")
         }
         XCTAssertNotNil(announcementNode("count", of: legacy))
@@ -342,10 +389,17 @@ final class ReactiveReadTests: ReactiveNativeTestCase {
             ComponentVMOf<String>(name: "doc", initialModel: "a", hub: hub, dispatcher: immediate))
         XCTAssertEqual(try node(of: doc, "modeledHint").kind, .native)
 
-        // A forwarding decorator resolves on the view-model it wraps.
+        // A forwarding decorator records its own announcement node, then what
+        // the view-model that it wraps gives.
         let decorator = keep(ForwardingComponentVM(doc))
-        XCTAssertIdentical(try node(of: decorator, "model"), try node(of: doc, "model"))
-        XCTAssertIdentical(try node(of: decorator, "note"), try node(of: doc, "note"))
+        for name in ["model", "note"] {
+            guard case .nodes(let nodes)? = decide(decorator, name) else {
+                return XCTFail("no node for \(name)")
+            }
+            XCTAssertEqual(nodes.count, 2)
+            XCTAssertIdentical(nodes.first, announcementNode(name, of: decorator))
+            XCTAssertIdentical(nodes.last, try node(of: doc, name))
+        }
 
         // A read-only list and a dictionary's key views resolve on their list.
         let backing = ObservableList<Int>()
@@ -367,6 +421,108 @@ final class ReactiveReadTests: ReactiveNativeTestCase {
         XCTAssertEqual(try node(of: labelled, "base").kind, .state)
     }
 
+    // ── Forwarding decorators (R15.3, R3.8) ─────────────────────────────
+
+    private func boxed() -> Boxed {
+        keep(Boxed(name: "inner", initialModel: 0, hub: hub, dispatcher: immediate))
+    }
+
+    func testADecoratorsComputedOverTheWrappedPropertyOfItsNameRunsOncePerChange() {
+        // R15.3: the graph's announcement of the decorator's name is no
+        // change of the wrapped property. Each run returns a new reference.
+        Reactive.developmentDiagnostics = true
+        let inner = boxed()
+        let face = keep(Face(inner))
+        Reactive.activate(inner)
+        XCTAssertEqual(face.item.item, 0)
+        XCTAssertEqual(face.runs, 1)
+        let log = reactiveHubLog(hub)
+
+        inner.bump()
+        XCTAssertEqual(face.runs, 2)
+        XCTAssertEqual(log.take(), ["inner.item", "inner.item"])
+        XCTAssertEqual(face.item.item, 1)
+    }
+
+    func testAnEmissionOfADecoratorBumpsNoNodeOfTheWrappedViewModel() {
+        // R15.3; ports test_a_send_of_a_decorator_bumps_no_node_of_the_wrapped
+        // _view_model and test_an_automatic_announcement_of_a_decorator_bumps
+        // _no_node_of_the_view_model of the Python flavor
+        let inner = boxed()
+        let decorator = keep(Counting(inner))
+        let reader = ReactiveTestVM("r", hub: hub)
+        var runs = 0
+        let value = reader.computed("value") { () -> Int in
+            runs += 1
+            return Reactive.read(inner, "item") { inner.item }
+        }
+        reader.activate()
+
+        decorator._notifyPropertyChanged("item")
+        decorator._raisePropertyChanged("item")
+        decorator.item = 5
+        XCTAssertEqual(runs, 1)
+        inner.bump()
+        XCTAssertEqual(runs, 2)
+        XCTAssertEqual(value.peek(), 1)
+    }
+
+    func testASendByAnObserverOfADecoratorsSendIsItsOwn() {
+        // R15.3: the wrapped view-model's own send during the delivery
+        let inner = boxed()
+        let decorator = keep(ForwardingComponentVM(inner))
+        let reader = ReactiveTestVM("r", hub: hub)
+        let value = reader.computed("value") { Reactive.read(inner, "item") { inner.item } }
+        reader.activate()
+        var sent = false
+        let sink = inner.propertyChanged.sink { name in
+            guard name == "item", !sent else { return }
+            sent = true
+            inner.bump()
+        }
+
+        decorator._notifyPropertyChanged("item")
+        XCTAssertEqual(value.peek(), 1)
+        sink.cancel()
+    }
+
+    func testAReadThroughADecoratorFollowsTheNameThatTheDecoratorBindsLater() {
+        // R15.3, §6 question 1: the read took the announcement node of the
+        // decorator, which the graph's announcement of the bound name bumps
+        let decorator = keep(Counting(boxed()))
+        let outer = keep(ForwardingComponentVM(decorator))
+        for source in [decorator, outer] as [ForwardingComponentVM<Int>] {
+            let reader = ReactiveTestVM("r", hub: hub)
+            var shown = 0
+            let value = reader.computed("value") { Reactive.read(source, "item") { shown } }
+            reader.activate()
+            shown = decorator.item + 1
+            decorator.item = shown
+            XCTAssertEqual(value.peek(), shown)
+        }
+    }
+
+    func testADecoratorsOwnSendOfANativeNameCommitsTheWrappedNode() {
+        // R15.1, R15.3; ports test_a_decorators_own_send_of_a_native_name
+        // _commits_the_wrapped_node of the Python flavor
+        let doc = keep(
+            ComponentVMOf<String>(name: "doc", initialModel: "a", hub: hub, dispatcher: immediate))
+        let decorator = keep(Shouting(doc))
+        let reader = ReactiveTestVM("r", hub: hub)
+        let direct = reader.computed("direct") { decorator.model }
+        let bridged = reader.computed("bridged") {
+            Reactive.read(decorator, "model") { decorator.model }
+        }
+        reader.activate()
+        let log = reactiveHubLog(hub)
+
+        decorator.shout()
+        XCTAssertEqual([direct.peek(), bridged.peek()], ["a!!", "a!!"])
+        XCTAssertEqual(log.take(), ["doc.model", "r.direct", "r.bridged"])
+        doc.model = "b"
+        XCTAssertEqual([direct.peek(), bridged.peek()], ["b!!", "b!!"])
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────
 
     /// The decision for `name` of `source` inside a running frame, where it
@@ -381,9 +537,9 @@ final class ReactiveReadTests: ReactiveNativeTestCase {
         return decided.take().first ?? nil
     }
 
-    /// The node that the decision gives for `name` of `source` inside a frame.
+    /// The node that `name` of `source` resolves to inside a frame.
     private func node(of source: AnyObject, _ name: String) throws -> ReactiveNode {
-        guard case .node(let node)? = decide(source, name) else {
+        guard case .nodes(let nodes)? = decide(source, name), let node = nodes.last else {
             throw ReactiveError.usage("no node for \(name)")
         }
         return node

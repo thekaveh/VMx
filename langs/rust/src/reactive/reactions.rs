@@ -1156,6 +1156,7 @@ impl VmState {
             let mut nodes: Vec<Arc<Node>> = registry
                 .nodes
                 .values()
+                .map(|registered| &registered.node)
                 .chain(&registry.private_nodes)
                 .filter_map(Weak::upgrade)
                 .collect();

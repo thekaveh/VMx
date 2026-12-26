@@ -413,6 +413,16 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm
     pub(crate) fn node_core(&self) -> &crate::component_core::ComponentCore<D> {
         self.inner().node_core()
     }
+
+    /// The number of decorator layers around the wrapped component, this one
+    /// included: the source of what this decorator registers and sends
+    /// (R3.8, R15.3).
+    pub(crate) fn decorator_layer(&self) -> usize {
+        match &self.inner {
+            ForwardingComponentInner::Component(_) => 1,
+            ForwardingComponentInner::Forwarding(inner) => 1 + inner.decorator_layer(),
+        }
+    }
 }
 
 impl_component_family!({ M: Clone + PartialEq + Send + 'static, D: Dispatcher } ForwardingComponentVm<M, D>);
