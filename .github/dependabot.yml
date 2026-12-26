@@ -15,6 +15,7 @@ updates:
       - /packages/react
       # The React 18 dependency tree of the adapter's CI matrix (#1334).
       - /packages/react-18-deps
+      - /packages/vue
       - /examples/typescript/console/hello-vmx
       - /examples/typescript/react/notes-showcase
       - /examples/typescript/integration-recipes

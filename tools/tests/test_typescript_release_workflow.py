@@ -91,6 +91,7 @@ def test_typescript_ci_runs_no_vitest_step_on_node_20() -> None:
     for name, version, count in (
         ("build", "20", 3),
         ("react", "20", 1),
+        ("vue", "20", 1),
         ("example-floor", "20.19.0", 2),
     ):
         steps = [

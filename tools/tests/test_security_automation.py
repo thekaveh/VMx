@@ -25,6 +25,7 @@ def test_dependabot_covers_every_committed_dependency_ecosystem() -> None:
             "/langs/typescript",
             "/packages/react",
             "/packages/react-18-deps",
+            "/packages/vue",
             "/examples/typescript/console/hello-vmx",
             "/examples/typescript/react/notes-showcase",
             "/examples/typescript/integration-recipes",
@@ -81,6 +82,7 @@ def test_typescript_projects_track_the_latest_peer_supported_compiler() -> None:
     manifests = (
         REPO_ROOT / "langs/typescript/package.json",
         REPO_ROOT / "packages/react/package.json",
+        REPO_ROOT / "packages/vue/package.json",
         REPO_ROOT / "examples/typescript/console/hello-vmx/package.json",
         REPO_ROOT / "examples/typescript/react/notes-showcase/package.json",
     )
@@ -106,6 +108,7 @@ def test_typescript_dependency_graph_is_validated_with_scoped_security_override(
         REPO_ROOT / "packages/react/package.json",
         REPO_ROOT / "examples/typescript/console/hello-vmx/package.json",
         REPO_ROOT / "examples/typescript/react/notes-showcase/package.json",
+        REPO_ROOT / "packages/vue/package.json",
     )
     for path in manifests:
         manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -116,11 +119,12 @@ def test_typescript_dependency_graph_is_validated_with_scoped_security_override(
     # so no project overrides it any more.
     library_manifest = json.loads(manifests[0].read_text(encoding="utf-8"))
     assert library_manifest.get("overrides") == {"esbuild": "0.28.2"}
-    react_manifest = json.loads(manifests[1].read_text(encoding="utf-8"))
-    assert react_manifest.get("overrides") == {"esbuild": "0.28.2"}
+    for adapter in (manifests[1], manifests[4]):
+        adapter_manifest = json.loads(adapter.read_text(encoding="utf-8"))
+        assert adapter_manifest.get("overrides") == {"esbuild": "0.28.2"}
     showcase_manifest = json.loads(manifests[3].read_text(encoding="utf-8"))
     assert "overrides" not in showcase_manifest
-    for path in (manifests[0], manifests[1], manifests[3]):
+    for path in (manifests[0], manifests[1], manifests[3], manifests[4]):
         locked = json.loads(path.with_name("package-lock.json").read_text(encoding="utf-8"))
         version = locked["packages"]["node_modules/minimatch"]["version"]
         assert tuple(int(part) for part in version.split(".")) >= (11, 0, 10), path

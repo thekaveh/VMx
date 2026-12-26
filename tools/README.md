@@ -116,6 +116,7 @@ Cross-cutting scripts that operate across `spec/` and `langs/`.
 - `check-typescript-package.py` — Verifies the exact allowlisted contents of the TypeScript npm package.
 - `check-typescript-schema-sync.py` — Asserts that TypeScript's tracked conformance schema copies match the spec.
 - `check-version-consistency.py` — Cross-checks manifest versions, the compatibility matrix, changelog sections, and git tags; `--release-tag` adds the release preflight.
+- `check-vue-package.py` — Checks the Vue adapter manifest name and peer dependencies, then fails on any missing or unexpected file in its npm payload (an exact allowlist).
 - `check-workflow-pins.py` — Verifies immutable GitHub Action pins and their maintenance-ledger inventory.
 - `compare-benchmarks.py` — Compares two benchmark reports and flags cases outside the noise band.
 - `compare-coverage-runs.py` — Compares llvm-cov exports of repeated runs and lists where their coverage differs.

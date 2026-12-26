@@ -199,7 +199,7 @@ def test_protected_branch_checks_are_always_present_and_aggregate_every_job() ->
         ),
         "typescript.yml": (
             "required: typescript",
-            "needs: [build, runtime-floor, react, react-runtime-floor, package, examples, "
+            "needs: [build, runtime-floor, react, react-runtime-floor, vue, package, examples, "
             "example-floor]",
         ),
         "docs.yml": ("required: docs", "needs: [build]"),

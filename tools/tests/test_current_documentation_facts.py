@@ -270,6 +270,7 @@ def test_contract_ledger_matches_python_reactivex_locks() -> None:
 JSDOM_MANIFESTS = (
     "langs/typescript/package.json",
     "packages/react/package.json",
+    "packages/vue/package.json",
     "examples/typescript/react/notes-showcase/package.json",
 )
 

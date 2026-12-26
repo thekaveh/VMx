@@ -110,6 +110,7 @@ jobs:
           - langs/typescript
           - packages/react
           - packages/react-18-deps
+          - packages/vue
           - examples/typescript/console/hello-vmx
           - examples/typescript/react/notes-showcase
           - examples/typescript/integration-recipes
