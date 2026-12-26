@@ -56,7 +56,7 @@ final class GameViewLayerRecipeTests: XCTestCase {
         let facade = try ComponentVMOf<UnitView>.builder()
             .name("unit-\(entity)")
             .model(GameViewLayerRecipeTests.projectUnit(entity, unit))
-            .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
+            .services(hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
             .build()
         try facade.construct()
         let changes = facade.propertyChanged.sink { name in
