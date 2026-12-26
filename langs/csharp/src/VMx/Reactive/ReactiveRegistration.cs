@@ -52,7 +52,9 @@ internal static class ReactiveRegistration
     internal static Signal<T> Signal<T>(IReactiveHost host, T initial, IEqualityComparer<T>? comparer)
     {
         ReactiveGraph.AssertWritable("Signal()");
-        return new Signal<T>(new SourceNode<T>(ReactiveNodeKind.Signal, PrivateOwner(host), "signal", initial, comparer));
+        var node = new SourceNode<T>(ReactiveNodeKind.Signal, PrivateOwner(host), "signal", initial, comparer);
+        KeepPrivateNode(host, node);
+        return new Signal<T>(node);
     }
 
     /// <summary>
@@ -102,6 +104,8 @@ internal static class ReactiveRegistration
             invalidation.Read();
             return evaluate(previous);
         }, comparer);
+        KeepPrivateNode(host, node);
+        KeepPrivateNode(host, invalidation);
         return new Memo<T>(node, invalidation);
     }
 
@@ -167,6 +171,12 @@ internal static class ReactiveRegistration
     /// <summary>The owner of a signal or a memo: the host, or a released owner once its disposal started (R3.4).</summary>
     private static INodeOwner PrivateOwner(IReactiveHost host)
         => host.DisposalStarted ? new ReleasedOwner(host) : host;
+
+    /// <summary>Keeps a private node for the host's graph release (R17.1). A released one has no edge to remove.</summary>
+    private static void KeepPrivateNode(IReactiveHost host, ReactiveNode node)
+    {
+        if (!node.OwnerDisposing) host.EnsureRegistry().KeepPrivateNode(node);
+    }
 
     /// <summary>A null or empty name is a bad argument (§4.7).</summary>
     private static void RequireName(string name)

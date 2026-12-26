@@ -15,8 +15,8 @@ namespace VMx.Reactive;
 /// hierarchical subtree is bounded by the call stack (ADR-0247 D3). Step 1,
 /// the shadowing check, is TypeScript only (R3.12). Activation runs no user
 /// code other than the baselines, and a baseline failure is an error node, so
-/// no usage error of a member or a child is collected (R4.1 step 2). Steps 4 and 5 (alive
-/// reactions, #2148; the development probe, #2158) join the baselines later.
+/// no usage error of a member or a child is collected (R4.1 step 2). Step 5, the
+/// development probe, is #2158.
 /// </remarks>
 internal static class ReactiveActivation
 {
@@ -99,6 +99,8 @@ internal static class ReactiveActivation
             // evaluated again; a failing one leaves an error node with no
             // report and no announcement (R16.3).
             foreach (var node in top.Computeds) ReactiveGraph.Baseline(node);
+            // Step 4. A failing select is reported and does not stop the activation (R16.5).
+            top.Host?.StartAliveReactions();
         }
     }
 
@@ -117,7 +119,7 @@ internal static class ReactiveActivation
             if (host.Registry is not { HasPendingDecorators: true } registry) return null;
             var decorators = new List<IReactiveHost>();
             registry.TakeDecorators(decorators);
-            return decorators.Count == 0 ? null : new Level(Array.Empty<DerivedNode>(), decorators);
+            return decorators.Count == 0 ? null : new Level(host: null, Array.Empty<DerivedNode>(), decorators);
         }
         var computeds = host.Registry?.Computeds() ?? Array.Empty<DerivedNode>();
         // From here a read of these computeds is memoized, also from the
@@ -125,12 +127,14 @@ internal static class ReactiveActivation
         foreach (var node in computeds) node.EagerPublished = true;
         var cascade = new List<IReactiveHost>();
         host.AddCascade(cascade);
-        return new Level(computeds, cascade);
+        return new Level(host, computeds, cascade);
     }
 
-    /// <summary>One host being activated: its computeds and the rest of its cascade.</summary>
-    private sealed class Level(DerivedNode[] computeds, List<IReactiveHost> cascade)
+    /// <summary>One host being activated: its computeds and the rest of its cascade. The host is null when it was activated before.</summary>
+    private sealed class Level(IReactiveHost? host, DerivedNode[] computeds, List<IReactiveHost> cascade)
     {
+        internal IReactiveHost? Host { get; } = host;
+
         internal DerivedNode[] Computeds { get; } = computeds;
 
         internal List<IReactiveHost> Cascade { get; } = cascade;

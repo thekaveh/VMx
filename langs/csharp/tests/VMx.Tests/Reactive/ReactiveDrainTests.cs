@@ -624,6 +624,36 @@ public sealed class ReactiveDrainTests : IDisposable
         reports.Messages.Should().Equal("observer failed");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_Queued_Run_Of_A_Frame_That_Is_No_Longer_Active_Or_Is_Paused_Is_Dropped(bool paused)
+    {
+        // R9.2, R13.2 step 2: a paused frame stays dirty, and an inactive one is not marked again.
+        var vm = new ReactiveTestVM("host");
+        var a = vm.State("a", 0);
+        var runs = 0;
+        var effect = new StubEffect(vm, () =>
+        {
+            _ = a.Read();
+            runs++;
+        });
+        effect.Start();
+        vm.OnLocal(_ =>
+        {
+            effect.Active = paused;
+            effect.Paused = paused;
+        });
+        a.Write(1);
+        runs.Should().Be(1);
+        effect.Dirty.Should().BeTrue();
+
+        effect.Dirty = false;
+        a.Write(2);
+        effect.Dirty.Should().Be(paused);
+        runs.Should().Be(1);
+    }
+
     [Fact]
     public void One_Queue_Delivers_Announce_Run_And_Raise_Entries_In_FIFO_Order()
     {
@@ -635,7 +665,7 @@ public sealed class ReactiveDrainTests : IDisposable
         var effect = new StubEffect(owner, () => order.Add("run"));
 
         ReactiveGraph.Enqueue(new QueueEntry(owner, node.Label, node, isAnnouncement: true, () => order.Add("announce")));
-        ReactiveGraph.Enqueue(effect.Affected());
+        ReactiveGraph.Enqueue(effect.Affected()!);
         ReactiveGraph.Enqueue(command.Affected());
         ReactiveGraph.QueuedAnnouncements(owner).Should().Be(1);
         ReactiveGraph.Drain();

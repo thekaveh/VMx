@@ -69,10 +69,17 @@ internal static class AnnouncementNodes
         return sources.Decorators.TryGetValue(source, out var nodes) ? NativeNodes.Find(nodes, name) : null;
     }
 
-    /// <summary>Drops the nodes of <paramref name="identity"/>, which published Disposed, and of its forwarding decorators.</summary>
-    internal static void Drop(IComponentVM identity)
+    /// <summary>
+    /// Releases the nodes of <paramref name="identity"/>, a disposed view-model, and
+    /// drops them with the nodes of its forwarding decorators (R15.3, R17.1). Those
+    /// refer to their decorator weakly, and a frame that read one loses it at its
+    /// next run.
+    /// </summary>
+    internal static void Release(IComponentVM identity)
     {
-        if (InUse) s_sources.Remove(identity);
+        if (!InUse || !s_sources.TryGetValue(identity, out var sources)) return;
+        NativeNodes.ReleaseAll(sources.Own);
+        s_sources.Remove(identity);
     }
 
     /// <summary>The nodes of one canonical ownership identity and of its forwarding decorators.</summary>

@@ -60,22 +60,22 @@ public sealed class NativeNodeRetentionTests : NativeTrackingTests
     [Fact]
     public void A_Disposed_Source_Of_An_Announcement_Node_Is_Not_Retained_By_A_Frame()
     {
-        // R15.3, R17.2.
+        // R15.3, R17.1, R17.2.
         var (source, reader) = ReadAndDispose(() => new LegacyVM(new MessageHub()),
             vm => ReactiveGraph.Read(vm, nameof(vm.Count), () => vm.Count), vm => vm.Dispose());
         Collect();
         source.IsAlive.Should().BeFalse();
-        reader.Sources().Should().Equal("Announcement Count");
+        reader.Sources().Should().BeEmpty("the graph release removed the edge");
     }
 
     [Fact]
     public void A_Disposed_View_Model_Is_Not_Retained_By_A_Frame_That_Read_A_Native_Property()
     {
-        // R17.2.
+        // R17.1, R17.2.
         var (vm, reader) = ReadAndDispose(() => new LabelVM(new MessageHub()), vm => vm.Model, vm => vm.Dispose());
         Collect();
         vm.IsAlive.Should().BeFalse();
-        reader.Sources().Should().Equal("Native Model");
+        reader.Sources().Should().BeEmpty("the graph release removed the edge");
     }
 
     [Fact]

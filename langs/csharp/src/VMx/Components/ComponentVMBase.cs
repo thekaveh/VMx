@@ -423,12 +423,17 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
                     // A container's commit step (spec/06 §5.1): `seal` returns a
                     // child added after the walk's last scan, which the walk then
                     // joins, or commits the Constructed state and returns null.
-                    // `after` runs once, never again. The registered members come
-                    // before the commit step (R13.1 step 4, ADR-0484).
+                    // `after` runs once, never again. The registered members and the
+                    // starts of the reactions come before the commit step (R13.1
+                    // steps 4 and 5, ADR-0484).
                     if (seal is null || WalkStopped(scope)) return;
                     var next = scope?.Owner.NextMember(scope);
                     registered = next is not null;
-                    next ??= seal();
+                    if (next is null)
+                    {
+                        scope?.Owner.StartReactionsBeforeCommit();
+                        next = seal();
+                    }
                     if (next is null) return;
                     child = next;
                 }
@@ -1079,8 +1084,11 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
         PublishTransient(admitted, transition.Rollback);
         // R4.2 (a): a construct activates this VM after Constructing is
         // published and before OnConstruct, inline and in the background.
-        // Activation is idempotent.
+        // Activation is idempotent. A destruct stops the reactions while every
+        // member is still Constructed, on this thread also for a background
+        // hook (R13.2 step 3).
         if (construct) ActivateReactive();
+        else StopReactions();
         if (_background)
             ScheduleBackgroundTransition(transition, hook);
         else
@@ -1157,6 +1165,8 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
             throw new StatusTransitionException(_status, operation);
         _inFlight = true;
         _transitionCount++;
+        // R13.2 step 2: the publication of Destructing runs no effect.
+        if (transient == ConstructionStatus.Destructing) PauseReactionsLocked();
 
         // Emit the transient status synchronously so subscribers observe the
         // transition starting; the hook runs on the selected scheduler.
@@ -1233,8 +1243,14 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
                 // thread. SetStatus re-checks Disposed under _gate, so a Dispose()
                 // landing before this marshalled emission runs still aborts the
                 // transition (VMX-001/054).
+                // The reactions start there too, before the publication (R13.1 step 5).
                 ScheduleForegroundLifecycle(() =>
                 {
+                    if (StartReactionsOrRollBack(transition.Settled) is { } startFailure)
+                    {
+                        FailInFlight(startFailure.SourceException);
+                        startFailure.Throw();
+                    }
                     try
                     {
                         SetStatus(transition.Settled);
@@ -1285,6 +1301,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
                 CompleteDeferredLifecycle(deferred, transition.Settled, transition.Rollback);
                 return;
             }
+            StartReactionsOrRollBack(transition.Settled)?.Throw();
             SetStatus(transition.Settled);
         }
         finally
@@ -1404,6 +1421,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
         if (AdmitTransition("reconstruct", ConstructionStatus.Destructing, null, waiter) is not { } admitted)
             return;
         PublishTransient(admitted, ConstructionStatus.Constructed);
+        StopReactions();
 
         var completionDeferred = false;
         try
@@ -1488,6 +1506,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
             return true;
         }
 
+        StartReactionsOrRollBack(ConstructionStatus.Constructed)?.Throw();
         SetStatus(ConstructionStatus.Constructed);
         return false;
     }
@@ -1602,7 +1621,8 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
                 static s => s.Vm.DisposeAtHookBoundary(s.Cascade, s.Resumed));
             return;
         }
-        StartReactiveDisposal();
+        // R13.3 steps 1 and 2.
+        if (!resumed && !BeginDisposal()) return;
         if (ReactiveGraph.NativeTracking && ReactiveGraph.HasQueuedAnnouncements && !FlushBeforeDisposed(resumed))
             return;
         ExceptionDispatchInfo? firstError = null;
@@ -1674,9 +1694,6 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
                 if (notifyTrigger)
                     FirstFailure.Capture(ref firstError, () =>
                         _statusTrigger.OnNext(Unit.Default));
-                // Later reads return the field values and record nothing (R5.6, R15.3).
-                if (native) NativeNodes.Drop(this);
-                AnnouncementNodes.Drop(this);
             };
             var statusDelivery = QueueLifecycleDeliveryLocked(
                 native ? StatusPublication(deliver) : deliver, out drain);
@@ -1706,6 +1723,8 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
             // completed, so a subclass override can still publish a final
             // status value or touch hub-published subjects during cleanup.
             FirstFailure.Capture(ref firstError, OnDispose);
+            // R13.3 step 7.
+            ReleaseReactiveGraph();
             FirstFailure.Capture(ref firstError, DisposeOwnedResources);
 
             // Admit trigger teardown under _gate, then invoke Subject observers in
@@ -2028,6 +2047,12 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
                 {
                     ScheduleForegroundLifecycle(() =>
                     {
+                        if (completed.Status == TaskStatus.RanToCompletion &&
+                            StartReactionsOrRollBack(successStatus) is { } startFailure)
+                        {
+                            FailInFlight(startFailure.SourceException);
+                            return;
+                        }
                         var published = true;
                         try
                         {
@@ -2112,6 +2137,8 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     {
         LifecycleDelivery delivery;
         bool shouldDrain;
+        // R13.1 step 5: a construct that rolls back stops the reactions that it started.
+        if (newStatus == ConstructionStatus.Destructed) StopReactions();
         if (ReactiveGraph.NativeTracking) FlushAnnouncements();
         lock (_gate)
         {
@@ -2329,6 +2356,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
         // mark only. A status that the commit step assigned already commits
         // nothing more.
         var native = ReactiveGraph.NativeTracking;
+        var previous = _status;
         if (native) CommitStatusLocked(newStatus);
         _status = newStatus;
         // The publication starts: a committed Constructed is no longer pending,
@@ -2351,7 +2379,18 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
             if (notifyTrigger)
                 _statusTrigger.OnNext(Unit.Default);
         };
-        return QueueLifecycleDeliveryLocked(native ? StatusPublication(deliver) : deliver, out shouldDrain);
+        var publish = native ? StatusPublication(deliver) : deliver;
+        return QueueLifecycleDeliveryLocked(() =>
+        {
+            try
+            {
+                publish();
+            }
+            finally
+            {
+                FollowStatus(previous, newStatus);
+            }
+        }, out shouldDrain);
     }
 
     private LifecycleDelivery QueueLifecycleDeliveryLocked(

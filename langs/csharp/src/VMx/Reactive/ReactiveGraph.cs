@@ -247,16 +247,28 @@ internal static partial class ReactiveGraph
     /// <summary>
     /// Replaces the consumer's sources with the reads of the run, and drops the
     /// edges that the run did not renew (R5.2). A parameterized command adds the
-    /// reads to its set instead (R10.2). A frame that was released during its
-    /// own run keeps nothing (R10.9).
+    /// reads to its set instead (R10.2). A frame that forgot its reads during its
+    /// own run keeps none of them (R10.9, R12.4), and no consumer keeps a node
+    /// that was released during the run (R17.2).
     /// </summary>
     private static void CommitSources(Tracker tracker)
     {
         var consumer = tracker.Consumer;
-        if (consumer is ReactiveFrame { Released: true })
+        if (consumer is ReactiveFrame frame && (frame.Released || frame.Generation != tracker.Generation))
         {
-            foreach (var node in tracker.Recorded) Unlink(node, consumer);
+            // A run that started meanwhile can have read the same nodes.
+            foreach (var node in tracker.Recorded)
+            {
+                if (!frame.Sources.Contains(node)) Unlink(node, frame);
+            }
             return;
+        }
+        for (var i = tracker.Recorded.Count - 1; i >= 0; i--)
+        {
+            if (!tracker.Recorded[i].Released) continue;
+            Unlink(tracker.Recorded[i], consumer);
+            tracker.Recorded.RemoveAt(i);
+            tracker.Versions.RemoveAt(i);
         }
         if (consumer is CommandFrame { Union: true } union)
         {
@@ -268,7 +280,7 @@ internal static partial class ReactiveGraph
             if (!tracker.Seen.Contains(old)) Unlink(old, consumer);
         }
         consumer.Sources = tracker.Recorded;
-        if (consumer is ReactiveFrame frame) frame.SourceVersions = tracker.Versions;
+        if (consumer is ReactiveFrame reader) reader.SourceVersions = tracker.Versions;
     }
 
     /// <summary>One more than the highest current dependency, or 1 with none (R6.8).</summary>
@@ -542,9 +554,10 @@ internal static partial class ReactiveGraph
         if (node.Evaluating) throw CycleError(node);
         if (node.Color == ReactiveColor.Check)
         {
-            foreach (var source in node.Sources)
+            // By index: a source that is released meanwhile leaves the list (R17.1).
+            for (var i = 0; i < node.Sources.Count; i++)
             {
-                if (source is DerivedNode derived) Refresh(derived, forRead: false);
+                if (node.Sources[i] is DerivedNode derived) Refresh(derived, forRead: false);
                 if (node.Color != ReactiveColor.Check) break;
             }
             if (node.Color == ReactiveColor.Check) node.Color = ReactiveColor.Clean;
@@ -890,18 +903,52 @@ internal static partial class ReactiveGraph
     }
 
     /// <summary>
-    /// Queues <paramref name="entry"/> and drains it with the entry's owner as
-    /// the bound owner. This is phase 1 scaffolding for the start of a reaction;
-    /// it does not meet R12.9 or R16.5 yet: a start made while a drain is
-    /// active is only queued, an overflow takes precedence over the start's
-    /// error, and a run's failure reaches the writer by the drain rule. The
-    /// reactions of #2148 complete it.
+    /// True when an operation or a start delivers the queue as it returns: no
+    /// change scope, evaluation or settle surrounds it and delivers later.
     /// </summary>
-    internal static void RunAsDrainEntry(QueueEntry entry)
+    private static bool DeliversAtReturn => t_changeDepth == 0 && t_evaluationDepth == 0 && !s_settling && !t_inSettle;
+
+    /// <summary>
+    /// Runs <paramref name="body"/>, the start of a reaction of
+    /// <paramref name="owner"/>, as one drain entry (R12.9): at once and untracked
+    /// (R5.8). While it runs the drain counts as active, so its writes settle and
+    /// only append their entries. They are delivered right after it, with
+    /// <paramref name="owner"/> as the bound owner (R19.11), unless a drain, a
+    /// library publication, a change scope or an evaluation surrounds the call and
+    /// delivers them later. A failure of the body takes precedence over a failure
+    /// of that drain.
+    /// </summary>
+    internal static void RunAsDrainEntry<TState>(INodeOwner owner, TState state, Action<TState> body)
     {
-        s_drainOwner = entry.Owner;
-        Enqueue(entry);
-        Drain();
+        if (s_draining || t_holdDepth > 0)
+        {
+            Untracked(state, body);
+            return;
+        }
+        ExceptionDispatchInfo? failure = null;
+        s_draining = true;
+        try
+        {
+            Untracked(state, body);
+        }
+        catch (Exception error)
+        {
+            failure = ExceptionDispatchInfo.Capture(error);
+        }
+        s_draining = false;
+        if (DeliversAtReturn)
+        {
+            s_drainOwner = owner;
+            try
+            {
+                Drain();
+            }
+            catch (Exception) when (failure is not null)
+            {
+                // The start's error wins.
+            }
+        }
+        failure?.Throw();
     }
 
     /// <summary>
@@ -1081,6 +1128,38 @@ internal static partial class ReactiveGraph
         }
     }
 
+    // ── The graph release (R17) ──────────────────────────────────────────────
+
+    /// <summary>
+    /// Removes every edge to and from <paramref name="node"/>, a node of a disposed
+    /// owner, and drops its function (R17.1). It keeps its last value for readers
+    /// (R5.6). A consumer that read it keeps its own value and loses this
+    /// dependency, so nothing of another view-model refers to the node.
+    /// </summary>
+    internal static void ReleaseNode(ReactiveNode node)
+    {
+        if (node.Released) return;
+        node.Released = true;
+        node.Publish = null;
+        foreach (var observer in node.Observers) observer.DropSource(node);
+        node.Observers.Clear();
+        if (node is not DerivedNode derived) return;
+        derived.FrameObservers = 0;
+        ReleaseConsumer(derived);
+        s_pendingDerived.Remove(derived);
+        derived.DropFunction();
+    }
+
+    /// <summary>Removes <paramref name="node"/> from the reads of a consumer. Returns its position, or -1.</summary>
+    internal static int RemoveSource(IReadOnlyList<ReactiveNode> sources, ReactiveNode node)
+    {
+        // The reads of a run are a list; a consumer without reads has an empty array.
+        if (sources is not List<ReactiveNode> list) return -1;
+        var index = list.IndexOf(node);
+        if (index >= 0) list.RemoveAt(index);
+        return index;
+    }
+
     // ── Test seams ───────────────────────────────────────────────────────────
 
     /// <summary>Test seam: sees the sending object of each producer flush (R9.8). Null outside tests.</summary>
@@ -1123,6 +1202,9 @@ internal static partial class ReactiveGraph
     {
         internal IReactiveConsumer Consumer { get; } = consumer;
         internal Tracker? Enclosing { get; } = enclosing;
+
+        /// <summary>The generation of a frame when the run began (<see cref="ReactiveFrame.Generation"/>).</summary>
+        internal int Generation { get; } = (consumer as ReactiveFrame)?.Generation ?? 0;
         internal List<ReactiveNode> Recorded { get; } = [];
         internal List<long> Versions { get; } = [];
         internal HashSet<ReactiveNode> Seen { get; } = new(ReferenceComparer.Instance);
