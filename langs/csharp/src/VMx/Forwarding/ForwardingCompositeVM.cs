@@ -2,6 +2,7 @@
 using System.Collections;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using VMx.Commands;
 using VMx.Components;
 using VMx.Composites;
 using VMx.Reactive;
@@ -279,6 +280,19 @@ public abstract class ForwardingCompositeVM<VM> : ICompositeVM<VM>, IComponentVM
     /// <summary>Runs <paramref name="body"/> as one change (R7) and returns its result.</summary>
     internal TResult Change<TResult>(Func<TResult> body) => ReactiveGraph.Change(body);
 #pragma warning restore CA1822
+
+    /// <summary>Creates a <see cref="RelayCommand"/> that the wrapped VM owns (R10.1, ADR-0151).</summary>
+    internal RelayCommand Command(Action task, Func<bool>? canExecute = null, CommandOptions? options = null)
+        => ReactiveCommands.Relay(_membership.OwnerBase("create commands"), task, canExecute, options);
+
+    /// <summary>Creates a <see cref="RelayCommand{T}"/> that the wrapped VM owns (R10.1).</summary>
+    internal RelayCommand<T> CommandOf<T>(Action<T> task, Func<T, bool>? canExecute = null, CommandOptions? options = null)
+        => ReactiveCommands.RelayOf(_membership.OwnerBase("create commands"), task, canExecute, options);
+
+    /// <summary>Creates an <see cref="AsyncRelayCommand"/> that the wrapped VM owns (R10.1).</summary>
+    internal AsyncRelayCommand AsyncCommand(
+        Func<CancellationToken, Task> task, Func<bool>? canExecute = null, AsyncCommandOptions? options = null)
+        => ReactiveCommands.Async(_membership.OwnerBase("create commands"), task, canExecute, options);
 
     // ── Parent membership (FWD-002/FWD-004): one identity with the wrapped composite ──
 

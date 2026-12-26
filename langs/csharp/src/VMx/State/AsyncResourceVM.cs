@@ -108,14 +108,17 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
         _cleanupValue = cleanupValue;
 
         LoadCommand = AsyncRelayCommand.Builder()
+            .UntrackedPredicate()
             .Task(LoadAsync)
             .Predicate(CanLoad)
             .Build();
         ReloadCommand = AsyncRelayCommand.Builder()
+            .UntrackedPredicate()
             .Task(ReloadAsync)
             .Predicate(CanReload)
             .Build();
         CancelCommand = RelayCommand.Builder()
+            .UntrackedPredicate()
             .Task(Cancel)
             .Predicate(CanCancel)
             .Build();

@@ -59,11 +59,13 @@ public sealed class ModeledCrudCommands<M, VM> : IDisposable
             var approved = await confirm().ConfigureAwait(false);
             return approved && target is not null && ReferenceEquals(current(), target);
         };
-        var create = RelayCommand.Builder().Task(createNew).Build();
+        var create = RelayCommand.Builder().UntrackedPredicate().Task(createNew).Build();
         var updateBuilder = RelayCommand.Builder()
+            .UntrackedPredicate()
             .Task(() => { var c = current(); if (c is not null) updateCurrent(c); })
             .Predicate(() => current() is not null);
         var deleteBuilder = RelayCommand.Builder()
+            .UntrackedPredicate()
             .Task(() => { var c = current(); if (c is not null) deleteCurrent(c); })
             .Predicate(() => current() is not null);
         if (currentChanged is not null)

@@ -1,7 +1,7 @@
 using System.Reactive.Concurrency;
 using System.Runtime.ExceptionServices;
 using System.Windows.Input;
-using VMx.Commands;
+using VMx.Reactive;
 
 namespace VMx.Notifications;
 
@@ -38,12 +38,12 @@ public sealed class ConfirmationVM : NotificationVM
     {
         // Both commands report CanExecute false from the start of Dispose()
         // (spec/16 §6.2, ADR-0196).
-        ApproveCommand = RelayCommand.Builder()
+        ApproveCommand = NotificationNodes.Command()
             .Task(() => ResolveWith(NotificationReaction.Approve))
             .Predicate(() => !IsDisposed)
             .Build();
 
-        RejectCommand = RelayCommand.Builder()
+        RejectCommand = NotificationNodes.Command()
             .Task(() => ResolveWith(NotificationReaction.Reject))
             .Predicate(() => !IsDisposed)
             .Build();

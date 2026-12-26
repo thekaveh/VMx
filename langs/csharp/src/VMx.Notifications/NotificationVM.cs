@@ -3,7 +3,6 @@ using System.Reactive.Concurrency;
 using System.Reactive.Linq;
 using System.Runtime.ExceptionServices;
 using System.Windows.Input;
-using VMx.Commands;
 using VMx.Reactive;
 
 namespace VMx.Notifications;
@@ -90,7 +89,7 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged, INativeNodeSo
 
         // Every owned command reports CanExecute false from the start of
         // Dispose() (spec/16 §6.2, ADR-0196).
-        DismissCommand = RelayCommand.Builder()
+        DismissCommand = NotificationNodes.Command()
             .Task(Dismiss)
             .Predicate(() => !IsDisposed)
             .Build();

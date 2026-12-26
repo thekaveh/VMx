@@ -16,14 +16,15 @@ namespace VMx.Tests.Reactive;
 
 /// <summary>
 /// The base of a test class whose tests run with native tracking on: each test
-/// turns the switch on and restores it, with the stream-fed seam, at its end,
-/// and fails when it leaves the graph busy, so that the next test does not
-/// inherit its state. The classes run in the "Reactive" collection, one test at
-/// a time.
+/// turns the switch on and restores both switches, with the stream-fed seam, at
+/// its end, and fails when it leaves the graph busy, so that the next test does
+/// not inherit its state. The classes run in the "Reactive" collection, one test
+/// at a time.
 /// </summary>
 public abstract class NativeTrackingTests : IDisposable
 {
     private readonly bool _previous = ReactiveGraph.NativeTracking;
+    private readonly bool _previousPredicates = ReactiveGraph.TrackedPredicates;
 
     protected NativeTrackingTests() => ReactiveGraph.NativeTracking = true;
 
@@ -31,6 +32,7 @@ public abstract class NativeTrackingTests : IDisposable
     {
         var idle = ReactiveGraph.IsIdle;
         ReactiveGraph.NativeTracking = _previous;
+        ReactiveGraph.TrackedPredicates = _previousPredicates;
         ReactiveGraph.StreamFedObserver = null;
         ReactiveGraph.DevelopmentDiagnostics = null;
         GC.SuppressFinalize(this);
@@ -170,6 +172,21 @@ internal static class NativeSupport
         catch (Exception error)
         {
             return error;
+        }
+    }
+
+    /// <summary>Runs <paramref name="complete"/> without a synchronization context, so a continuation runs inline.</summary>
+    internal static void Inline(Action complete)
+    {
+        var context = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+        try
+        {
+            complete();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
         }
     }
 

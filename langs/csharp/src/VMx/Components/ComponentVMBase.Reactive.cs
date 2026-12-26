@@ -1,3 +1,4 @@
+using VMx.Commands;
 using VMx.Lifecycle;
 using VMx.Reactive;
 using VMx.Services;
@@ -117,6 +118,25 @@ public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
     /// <summary>Runs <paramref name="body"/> as one change (R7) and returns its result.</summary>
     internal TResult Change<TResult>(Func<TResult> body) => ReactiveGraph.Change(body);
 #pragma warning restore CA1822
+
+    // ── Commands (R10.1, §4.3) ──────────────────────────────────────────────
+
+    /// <summary>
+    /// Creates a <see cref="RelayCommand"/> and owns it in one call (R10.1):
+    /// this view-model's disposal disposes it. Its predicate is tracked while
+    /// tracked predicates are on (R10.2). Its task is no change scope (R10.6).
+    /// </summary>
+    internal RelayCommand Command(Action task, Func<bool>? canExecute = null, CommandOptions? options = null)
+        => ReactiveCommands.Relay(this, task, canExecute, options);
+
+    /// <summary>Creates and owns a <see cref="RelayCommand{T}"/>; see <see cref="Command"/>.</summary>
+    internal RelayCommand<T> CommandOf<T>(Action<T> task, Func<T, bool>? canExecute = null, CommandOptions? options = null)
+        => ReactiveCommands.RelayOf(this, task, canExecute, options);
+
+    /// <summary>Creates and owns an <see cref="AsyncRelayCommand"/>; see <see cref="Command"/>.</summary>
+    internal AsyncRelayCommand AsyncCommand(
+        Func<CancellationToken, Task> task, Func<bool>? canExecute = null, AsyncCommandOptions? options = null)
+        => ReactiveCommands.Async(this, task, canExecute, options);
 
     // ── Activation triggers (R4.2) and the start of the disposal ───────────
 

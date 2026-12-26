@@ -67,6 +67,13 @@ internal static class NativeNodes
     internal static VersionNode? Find(object source, string name)
         => s_tables.TryGetValue(source, out var nodes) ? Find(nodes, name) : null;
 
+    /// <summary>Drops the native node <paramref name="name"/> of <paramref name="source"/>. Its edges stay, so a commit that is not settled yet reaches its readers.</summary>
+    internal static void Drop(object source, string name)
+    {
+        if (!s_tables.TryGetValue(source, out var nodes)) return;
+        lock (nodes) nodes.Remove(name);
+    }
+
     /// <summary>Drops the table of <paramref name="source"/>, which was disposed.</summary>
     internal static void Drop(object source) => s_tables.Remove(source);
 

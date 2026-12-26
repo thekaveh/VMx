@@ -78,6 +78,23 @@ internal abstract class ReactiveFrame : IReactiveConsumer
     /// <summary>Commands are raised before reactions run (R6.6, R8.1).</summary>
     internal ReactiveFrameKind FrameKind { get; }
 
+    /// <summary>True once the frame was released: it keeps no read again, also of a run in progress (R10.9).</summary>
+    internal bool Released { get; private set; }
+
+    /// <summary>Forgets the dependency set and keeps none again (R10.9).</summary>
+    internal void Release()
+    {
+        Released = true;
+        ReactiveGraph.ReleaseConsumer(this);
+    }
+
+    /// <summary>Forgets the reads; the graph removed their edges.</summary>
+    internal virtual void ClearSources()
+    {
+        Sources = Array.Empty<ReactiveNode>();
+        SourceVersions = Array.Empty<long>();
+    }
+
     /// <summary>A settle changed a node that the frame read: returns the entry to queue, or null (R6.6 b, c).</summary>
     internal abstract QueueEntry? Affected();
 
