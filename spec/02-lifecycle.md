@@ -62,6 +62,14 @@ operations in the matching state is a no-op (§4), not an error. The predicate
 signals "the operation is safe to call", not "the operation will produce a
 state change".
 
+Two windows qualify this rule. During a container's construct commit step
+(§2.4, chapter 06 §5.1), `Status` reads `Constructed` but the transition is
+in flight: the predicates return `false`, and the operations raise as for an
+in-flight transition (`LIFE-008`). TypeScript has no such window. During the
+inline dispose cascade (§7.2), the predicates still read `Status`, which does
+not read `Disposed` yet, so a predicate can return `true` while the matching
+call raises.
+
 Calling an operation when its predicate returns `false` MUST raise
 `StatusTransitionError` (Python / TS / Swift) / `StatusTransitionException` (C#).
 Rust returns an `Err`: every illegal call returns
@@ -102,7 +110,9 @@ hook with a closure returning `VmxResult<()>`. `HierarchicalVm`,
   `OnConstruct`.
 - `OnDispose` — invoked once during `dispose()`. Perform subclass-specific
   terminal work. Long-lived resources SHOULD use the owned-resource helper in
-  §2.3 when their cleanup fits an accepted resource shape.
+  §2.3 when their cleanup fits an accepted resource shape. It runs after the
+  VM publishes `Disposed` (§7), so inside the hook `Status` reads `Disposed`
+  and the notification helpers of chapter 05 §2.3 do nothing.
 
 A Rust view-model releases its stored hooks, and a Rust `CompositeVm` its current selector and current-changed callback, when disposal completes; a closure set after that is dropped. A hook may therefore capture a clone of its own view-model: `dispose()` breaks the reference cycle (ADR-0289).
 
@@ -309,7 +319,12 @@ These hold for every VM at every point in its lifetime:
 1. Every `Status` change publishes exactly one `ConstructionStatusChangedMessage`
    on the VM's message hub before the operation returns (synchronous) or before the
    awaiter resumes (asynchronous). A transactional rollback (§2.5) is itself a
-   status change and so publishes its own message.
+   status change and so publishes its own message. Two cases of §2.4 qualify
+   this invariant. A container's construct commit step reserves the
+   `Constructed` message, and a `Disposed` publication can replace it, so that
+   `Constructed` message is never published. A foreign call MAY enqueue its
+   publication and return before delivery when waiting would close a thread
+   wait cycle (ADR-0117).
 
 1. A VM in `Constructing` or `Destructing` MUST NOT have its operation re-invoked
    concurrently. Implementations MUST raise on the second invocation, detected via
@@ -510,13 +525,27 @@ when `dispose()` starts (ADR-0179). A *foreign dispose* is a `dispose()` call
 while a construct or destruct hook of the parent is admitted on another thread
 (§2.4).
 
-- **Not foreign.** The parent disposes its children inline, under the rules of
-  §7.2. Every child reaches `Disposed` before the parent publishes `Disposed`
-  (`LIFE-013`). A dispose from the hook's own thread is not foreign.
-- **Foreign.** The parent publishes `Disposed` first. It then waits for the
-  hook, or defers its terminal cleanup to the hook's completion when the wait
-  would close a cycle (§2.4). After that, it disposes its children, before its
-  subclass dispose hook runs (`LIFE-015`).
+- **Not foreign.** A dispose from the hook's own thread is not foreign. The
+  parent runs, in order:
+
+  1. its children, under the rules of §7.2, then its registered members
+     (§7.1); every child reaches `Disposed` before the parent publishes
+     `Disposed` (`LIFE-013`);
+  1. the `Disposed` publication;
+  1. its subclass dispose hook (§2.2), then its owned resources in LIFO
+     order (§2.3);
+  1. stream completion, then command teardown.
+
+- **Foreign.** The parent runs, in order:
+
+  1. the `Disposed` publication;
+  1. the wait for the admitted hook, or the deferral of the remaining steps
+     to the hook's completion when the wait would close a cycle (§2.4);
+  1. its children, then its registered members (`LIFE-015`);
+  1. its subclass dispose hook, then its owned resources in LIFO order;
+  1. stream completion, then command teardown.
+
+A VM with no children and no members skips the step that disposes them.
 
 TypeScript runs its hooks on one thread, so a foreign dispose cannot occur
 there.
