@@ -42,7 +42,10 @@ jobs:
         id: expected
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: echo "sha=$(python -m scripts.docs.check_deployed expected --workflow wiki.yml)" >> "$GITHUB_OUTPUT"
+        # A separate assignment: a failed lookup stops the step under `bash -e`.
+        run: |
+          sha="$(python -m scripts.docs.check_deployed expected --workflow wiki.yml)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.expected.outputs.sha }}
