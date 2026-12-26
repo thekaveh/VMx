@@ -16,6 +16,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Added
 
+- Conformance test `COL-102` for a failed token-pager load or refresh that a later run superseded (ADR-0476, #3152). No source change: Rust already sent the failure to the command of the superseded run.
+
 - Conformance test `EXP-011` for a change that an `expansion_changes()` subscriber makes during a delivery (ADR-0474, #3150). No source change: Rust already delivered the changes in order.
 
 - Conformance test `HUB-018` for a hub that a subscriber disposes during a delivery (ADR-0473, #3153). No source change: Rust already delivered the current message first.

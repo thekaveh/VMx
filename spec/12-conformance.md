@@ -5355,6 +5355,19 @@ callback receives each item given to `Restore` once
 
 > Spec: `21-collections.md` §6.2 and §8, ADR-0454.
 
+### COL-102 — a superseded load or refresh that fails reaches its own command
+
+**Given** a token pager with one item and a token
+**And** a load in flight whose fetch is held, or in a second case a refresh
+**When** the other operation runs and commits, and then the held fetch fails
+**Then** the command of the superseded run is in flight until its fetch ends
+**And** its error route receives the failure once, and the error route of the other
+command receives nothing
+**And** `Items`, `CurrentToken` and `HasMore` keep the result of the newer run, and
+the pager publishes nothing for the older one
+
+> Spec: `21-collections.md` §6.2, ADR-0476.
+
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
 
 ### HIER-001 — Recursive generic constraint compiles

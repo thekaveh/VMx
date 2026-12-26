@@ -1,6 +1,6 @@
 # ADR 0454 — `TokenPagedComposition` gains `Restore(items, nextToken)` and `Reset()`
 
-- **Status:** Accepted
+- **Status:** Accepted (clarified by ADR-0476)
 - **Date:** 2026-12-23
 - **Spec version:** 3.30.0 (chapter 21 §6.1, §6.2 and §8; chapter 03 §3.6 and §4.1; chapter 12
   `COL-099`..`COL-101`)
