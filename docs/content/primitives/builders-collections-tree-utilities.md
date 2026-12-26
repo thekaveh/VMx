@@ -794,7 +794,8 @@ Representative traversal contract:
 - `walk(root)` yields root first, then descendants in depth-first pre-order
 - `find(root, predicate)` returns the first match in walk order. In TypeScript,
   a type-guard predicate (`vm is T`) narrows the result to `T | null`.
-- `walk_expanded(root)` respects `IExpandable` boundaries
+- `walk_expanded(root)` respects `IExpandable` boundaries. In TypeScript a node
+  is `IExpandable` only after `declareCapabilities(this, "IExpandable")`.
 - `children_of(node)` lists the children the walks visit below one node, in walk
   order (C# `Tree.ChildrenOf`, TypeScript and Swift `childrenOf`, Rust
   `TreeNodeRef::try_children_nodes`). Build a custom tree view or parent map

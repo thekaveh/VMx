@@ -136,6 +136,10 @@ Properties:
   the `IExpandable` check.
 - A node that does NOT implement `IExpandable` is treated as always-expanded
   (i.e., the traversal descends as `walk` would).
+- "Implements `IExpandable`" is the flavor's capability test (chapter 14 §4). In
+  TypeScript a node implements it only after it calls
+  `declareCapabilities(this, "IExpandable")`, so a node that exposes `isExpanded`
+  without the declaration is walked as always-expanded.
 - A node that DOES implement `IExpandable` gates descent on `IsExpanded`:
   collapsed nodes contribute themselves to the iteration but contribute none
   of their descendants.
