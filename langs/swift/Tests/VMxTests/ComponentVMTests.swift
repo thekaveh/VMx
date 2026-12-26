@@ -65,14 +65,23 @@ private func countFromAnotherThread(_ read: @escaping () -> Int) -> Int? {
 
 private final class NotificationProbeVM: ComponentVMBase {
     private var storedValue = 0
+    /// How many times `value` was read.
+    private(set) var valueReads = 0
 
     var value: Int {
-        get { storedValue }
+        get {
+            valueReads += 1
+            return storedValue
+        }
         set {
             guard storedValue != newValue else { return }
             storedValue = newValue
             _notifyPropertyChanged("value")
         }
+    }
+
+    func emitOtherNotification() {
+        _notifyPropertyChanged("other")
     }
 
     func emitValueNotification() {
@@ -781,6 +790,11 @@ final class ComponentVMTests: XCTestCase {
         XCTAssertEqual(values, [3], "the first value arrives during the subscribe call")
         vm.value = 4
         XCTAssertEqual(values, [3, 4])
+        let readsBefore = vm.valueReads
+        vm.emitOtherNotification()
+        XCTAssertEqual(values, [3, 4])
+        XCTAssertEqual(
+            vm.valueReads, readsBefore, "a notification of another name does not read the property")
 
         var other: [Int] = []
         let otherCancel = observeProperty(vm, "other", \.value).sink { other.append($0) }

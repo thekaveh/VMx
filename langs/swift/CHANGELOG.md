@@ -518,6 +518,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 - Two owners on two threads no longer both register one member. `ownMember(_:)` checks the member's owner and records the new owner as one step, and traps when another view-model registered the member first (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
 
+- A subscription of `observeProperty` delivers one value at a time and no older value after a newer one when the property changes on more than one thread, and its last value equals the property when no notification is in progress. Before, it could deliver an older value last, and a change during the first read waited for that read. A change that a subscriber makes is delivered after the value that it handles (spec 05 §2.4 rule 8, ADR-0478, #3025).
+
 - A change that an `ExpandableState.isExpandedChanged` subscriber makes while it receives a value is delivered after that value has reached every subscriber. Before, a later subscriber received the new value first and the old value last. `isExpanded` still changes at once (spec 05 §8, ADR-0474, `EXP-011`, #3150).
 
 - A container now waits for a forwarding-decorator child whose wrapped view-model runs its hooks in the background. Before, the container failed with `ChildTransitionError` (#2992).

@@ -1,6 +1,6 @@
 # ADR 0335 — Typed property stream of one view-model property
 
-- **Status:** Accepted
+- **Status:** Accepted (extended by ADR-0478)
 - **Date:** 2026-12-13
 - **Spec version:** 3.30.0 (chapter 03 §7; chapter 05 §2.4 and §9; chapter 12 `CVM-014`..`CVM-016`)
 - **Related:** [ADR-0006](0006-idiomatic-api-per-language.md),

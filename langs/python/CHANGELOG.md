@@ -432,6 +432,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - Two owners on two threads no longer both register one member, and a concurrent repeat by one owner no longer registers it twice or raises a false owned-member error. `_own_member` checks the member's owner and records the registration as one step, under a lock that all owners share (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
 
+- A subscription of `observe_property` delivers one value at a time and no older value after a newer one when the property changes on more than one thread, and its last value equals the property when no notification is in progress. Before, it dropped a change made during the first read, and it could deliver an older value last. A change that a subscriber makes is delivered after the value that it handles (spec 05 §2.4 rule 8, ADR-0478, #3025).
+
 - A change that an `ExpandableState.is_expanded_changed` subscriber makes while it receives a value is delivered after that value has reached every subscriber. Before, a later subscriber received the new value first and the old value last. `is_expanded` still changes at once (spec 05 §8, ADR-0474, `EXP-011`, #3150).
 
 - A value that reaches a `DerivedProperty` while another thread disposes it is dropped, as in Swift and Rust. Before, the call that made the source emit could raise reactivex's `DisposedException`, and the later subscribers of that source missed the value (#3151).

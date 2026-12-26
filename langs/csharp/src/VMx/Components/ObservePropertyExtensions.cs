@@ -16,7 +16,9 @@ public static class ObservePropertyExtensions
     /// emits the property's current value during the subscribe call, then each later value that
     /// differs from the previous emitted value, and completes when <paramref name="source"/> is
     /// disposed. The stream reads the VM-local <c>PropertyChanged</c> surface, not the message hub,
-    /// and registers nothing on the view-model; disposing a subscription detaches it.
+    /// and registers nothing on the view-model; disposing a subscription detaches it. The property
+    /// can change on more than one thread: a subscription delivers one value at a time and no older
+    /// value after a newer one, and it can skip a value that a newer one replaced (ADR-0478).
     /// </summary>
     /// <typeparam name="TSource">The component view-model type.</typeparam>
     /// <typeparam name="TProperty">The property value type.</typeparam>
@@ -76,115 +78,234 @@ public static class ObservePropertyExtensions
             return subscription;
         }
 
+        // One subscription (spec/05 §2.4 rule 8). A read is accepted only if no other read was
+        // accepted since it began; else the property is read again. Each accepted read therefore
+        // began after the one before it ended, so the values are queued in the order in which the
+        // property had them. One thread at a time delivers the queue. _gate guards the state, and
+        // it is not held while the getter, the comparer or the observer runs.
         private sealed class Subscription(
             PropertyValueStream<TSource, TProperty> owner,
             IObserver<TProperty> observer) : IDisposable
         {
-            // One lock serializes the baseline read, every notification and the terminal
-            // event, so emitted values stay in the order the source changed.
             private readonly object _gate = new();
-            private TProperty _last = default!;
-            private bool _started;
-            private bool _done;
+            private readonly Queue<TProperty> _queue = new();
+
+            // The value of the last accepted read that changed it, once _established.
+            private TProperty _baseline = default!;
+            private bool _established;
+
+            // Counts the accepted reads.
+            private long _accepted;
+
+            // Notifications whose read is not finished.
+            private int _reading;
+
+            // The property was announced before the baseline was read.
+            private bool _announcedEarly;
+            private bool _delivering;
+
+            // The source completed during a read, so the stream completes after its value.
+            private bool _completing;
+
+            // The stream takes no more values. _terminal runs after the queued ones.
+            private bool _ended;
+            private Action? _terminal;
 
             public void Start()
             {
+                // Attach first, so a change or a disposal that lands during the first read is
+                // still delivered to this subscription.
+                owner._source.PropertyChanged += OnPropertyChanged;
+                if (owner._source.Status == ConstructionStatus.Disposed)
+                {
+                    End(observer.OnCompleted);
+                    return;
+                }
+
+                TProperty value;
+                try
+                {
+                    value = owner._getter(owner._source);
+                }
+                catch (Exception error)
+                {
+                    End(() => observer.OnError(error));
+                    return;
+                }
+
                 lock (_gate)
                 {
-                    // Attach first, so a disposal that lands after the status check below
-                    // is still delivered to this subscription.
-                    owner._source.PropertyChanged += OnPropertyChanged;
-
-                    if (owner._source.Status == ConstructionStatus.Disposed)
-                    {
-                        Complete();
-                        return;
-                    }
-
-                    try
-                    {
-                        _last = owner._getter(owner._source);
-                    }
-                    catch (Exception error)
-                    {
-                        Fail(error);
-                        return;
-                    }
-
-                    _started = true;
-                    observer.OnNext(_last);
+                    if (_ended) return;
+                    _baseline = value;
+                    _established = true;
+                    _queue.Enqueue(value);
+                    _delivering = true;
+                    if (_announcedEarly) _reading++;
                 }
+                Deliver();
+                if (_announcedEarly) ReadChange();
             }
 
             public void Dispose()
             {
                 lock (_gate)
                 {
-                    Detach();
+                    _ended = true;
+                    _terminal = null;
+                    _queue.Clear();
                 }
+                Detach();
             }
 
             private void OnPropertyChanged(object? sender, PropertyChangedEventArgs e)
             {
+                if (e.PropertyName == owner._propertyName) OnAnnounced();
+
+                // Disposal sets Status to Disposed before it raises IsConstructed, its last
+                // local notification (spec/05 §2.4 rule 5).
+                if (e.PropertyName == nameof(IComponentVM.IsConstructed)
+                    && owner._source.Status == ConstructionStatus.Disposed)
+                {
+                    Complete();
+                }
+            }
+
+            private void OnAnnounced()
+            {
                 lock (_gate)
                 {
-                    if (_done || !_started) return;
-
-                    if (e.PropertyName == owner._propertyName)
+                    if (!_established)
                     {
-                        TProperty next;
-                        bool changed;
-                        try
-                        {
-                            next = owner._getter(owner._source);
-                            changed = !owner._comparer.Equals(_last, next);
-                        }
-                        catch (Exception error)
-                        {
-                            Fail(error);
-                            return;
-                        }
+                        _announcedEarly = true;
+                        return;
+                    }
+                    _reading++;
+                }
+                ReadChange();
+            }
 
-                        if (changed)
-                        {
-                            _last = next;
-                            observer.OnNext(next);
-                        }
-
-                        // A subscriber may have disposed this subscription re-entrantly.
-                        if (_done) return;
+            // Reads the property for one notification, which _reading counts already.
+            private void ReadChange()
+            {
+                while (true)
+                {
+                    long accepted;
+                    TProperty baseline;
+                    lock (_gate)
+                    {
+                        if (_ended) return;
+                        accepted = _accepted;
+                        baseline = _baseline;
                     }
 
-                    // Disposal sets Status to Disposed before it raises IsConstructed, its last
-                    // local notification (spec/05 §2.4 rule 5).
-                    if (e.PropertyName == nameof(IComponentVM.IsConstructed)
-                        && owner._source.Status == ConstructionStatus.Disposed)
+                    TProperty value;
+                    bool differs;
+                    try
                     {
-                        Complete();
+                        value = owner._getter(owner._source);
+                        differs = !owner._comparer.Equals(baseline, value);
                     }
+                    catch (Exception error)
+                    {
+                        End(() => observer.OnError(error));
+                        return;
+                    }
+
+                    var completed = false;
+                    bool claimed;
+                    lock (_gate)
+                    {
+                        if (_ended) return;
+                        if (accepted != _accepted) continue;
+                        _accepted++;
+                        if (differs)
+                        {
+                            _baseline = value;
+                            _queue.Enqueue(value);
+                        }
+                        _reading--;
+                        if (_completing && _reading == 0)
+                        {
+                            completed = _ended = true;
+                            _terminal = observer.OnCompleted;
+                        }
+                        claimed = !_delivering;
+                        _delivering = true;
+                    }
+                    if (completed) Detach();
+                    if (claimed) Deliver();
+                    return;
                 }
             }
 
             private void Complete()
             {
-                if (_done) return;
-                Detach();
-                observer.OnCompleted();
+                lock (_gate)
+                {
+                    if (_reading > 0)
+                    {
+                        _completing = true;
+                        return;
+                    }
+                }
+                End(observer.OnCompleted);
             }
 
-            private void Fail(Exception error)
+            // Detaches, and runs terminal after the queued values.
+            private void End(Action terminal)
             {
-                if (_done) return;
+                bool claimed;
+                lock (_gate)
+                {
+                    if (_ended) return;
+                    _ended = true;
+                    _terminal = terminal;
+                    claimed = !_delivering;
+                    _delivering = true;
+                }
                 Detach();
-                observer.OnError(error);
+                if (claimed) Deliver();
             }
 
-            private void Detach()
+            // Delivers the queued values, then the terminal. The caller claimed _delivering.
+            private void Deliver()
             {
-                if (_done) return;
-                _done = true;
-                owner._source.PropertyChanged -= OnPropertyChanged;
+                while (true)
+                {
+                    TProperty value = default!;
+                    Action? terminal = null;
+                    lock (_gate)
+                    {
+                        if (_queue.Count > 0)
+                        {
+                            value = _queue.Dequeue();
+                        }
+                        else if (_terminal is not null)
+                        {
+                            terminal = _terminal;
+                            _terminal = null;
+                        }
+                        else
+                        {
+                            _delivering = false;
+                            return;
+                        }
+                    }
+
+                    try
+                    {
+                        if (terminal is null) observer.OnNext(value);
+                        else terminal();
+                    }
+                    catch
+                    {
+                        lock (_gate) _delivering = false;
+                        throw;
+                    }
+                }
             }
+
+            private void Detach() => owner._source.PropertyChanged -= OnPropertyChanged;
         }
     }
 }

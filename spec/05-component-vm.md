@@ -191,6 +191,15 @@ The helper follows these rules in every flavor.
    the first read propagates from `subscribe` after the helper detaches. A panic
    during delivery is caught by the property-change stream, the subscription stays
    attached, and the old baseline stays.
+1. **Threads.** In C#, Python, Swift and Rust, the §2.1 notifications of one source
+   can arrive on more than one thread. A subscription delivers one value at a time
+   and delivers no older value after a newer one. When no notification is in
+   progress, its last value equals the property. It can skip a value that a newer
+   one replaced. A change made while the baseline is read is delivered after the
+   baseline. When the source completes during a later read, the value of that read
+   comes before the completion. The helper holds no lock while it calls the getter
+   or the subscriber. A custom equality can run under the subscription lock, so it
+   must not block (ADR-0478).
 
 ## 3. Modeled variant additions (`ComponentVM<M>`)
 
