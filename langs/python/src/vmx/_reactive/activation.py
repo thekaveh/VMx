@@ -17,8 +17,9 @@ registration order, then its materialized container children in container order,
 then the forwarding decorators that registered on its identity (R3.8). It uses an
 explicit stack, so a deep hierarchy does not recurse per level (ADR-0247 D3). A
 view-model's baselines run after its cascade: the members' first, then the
-children's, then the decorators', then its own (R4.1). Steps 4 and 5 are #2149
-and #2159; step 1 (the shadowing check, R3.12) is TypeScript only.
+children's, then the decorators', then its own (R4.1). The alive reactions of
+all of them start after the evaluation frame closed (step 4, R12.5). Step 5 is
+#2159; step 1 (the shadowing check, R3.12) is TypeScript only.
 
 No lock is held while a baseline runs, except an aggregate's slot lock, which
 already wraps its slot factories and constructs. The activation flags are plain
@@ -44,6 +45,7 @@ from vmx._reactive.graph import (
 )
 
 if TYPE_CHECKING:
+    from vmx._reactive.reactions import Reaction
     from vmx.components.base import ComponentVMBase
 
 T = TypeVar("T")
@@ -57,13 +59,20 @@ class _Container(Protocol):
 
 
 class _Level:
-    """One view-model being activated: its computeds and the rest of its cascade."""
+    """One view-model being activated: its computeds, its alive reactions and the rest of its
+    cascade."""
 
-    __slots__ = ("cascade", "computeds", "next")
+    __slots__ = ("alive", "cascade", "computeds", "next")
 
-    def __init__(self, computeds: Sequence[DerivedNode], cascade: list[ComponentVMBase]) -> None:
+    def __init__(
+        self,
+        computeds: Sequence[DerivedNode],
+        cascade: list[ComponentVMBase],
+        alive: list[Reaction],
+    ) -> None:
         self.computeds = computeds
         self.cascade = cascade
+        self.alive = alive
         self.next = 0
 
 
@@ -80,7 +89,7 @@ def _begin(target: ComponentVMBase) -> _Level | None:
     if target._reactive_activated:
         if state is None or not state.pending_decorators:
             return None
-        return _Level((), state.take_decorators())
+        return _Level((), state.take_decorators(), [])
     target._reactive_activated = True
     computeds: tuple[DerivedNode, ...] = ()
     if state is not None:
@@ -92,15 +101,19 @@ def _begin(target: ComponentVMBase) -> _Level | None:
     if target is identity:
         cascade.extend(member._ownership_identity for member in target._registered_members())
     cascade.extend(child._ownership_identity for child in target._reactive_children())
+    alive: list[Reaction] = []
     if state is not None:
         cascade.extend(state.take_decorators())
-    return _Level(computeds, cascade)
+        alive = [reaction for reaction in state.reactions if reaction.alive]
+    return _Level(computeds, cascade, alive)
 
 
-def _activate_tree(root: ComponentVMBase) -> None:
+def _activate_tree(root: ComponentVMBase) -> list[Reaction]:
+    """Activate *root* and its cascade; return the alive reactions to start (R4.1 step 4)."""
+    alive: list[Reaction] = []
     level = _begin(root)
     if level is None:
-        return
+        return alive
     stack = [level]
     while stack:
         top = stack[-1]
@@ -116,6 +129,8 @@ def _activate_tree(root: ComponentVMBase) -> None:
         # node with no report and no announcement (R16.3).
         for node in top.computeds:
             baseline(node)
+        alive.extend(top.alive)
+    return alive
 
 
 def activate_identity(vm: ComponentVMBase) -> None:
@@ -132,7 +147,12 @@ def activate_identity(vm: ComponentVMBase) -> None:
             return
     elif vm._reactive_disposal_started:
         return
-    untracked(lambda: as_evaluation(lambda: _activate_tree(vm)))
+
+    def run() -> None:
+        for reaction in as_evaluation(lambda: _activate_tree(vm)):
+            reaction.start()
+
+    untracked(run)
 
 
 def activate(vm: ComponentVMBase) -> None:

@@ -52,6 +52,7 @@ from vmx.lifecycle.status import ConstructionStatus
 from vmx.services.message_hub import MessageHub
 
 if TYPE_CHECKING:
+    from vmx._reactive.reactions import Reaction
     from vmx.components.base import ComponentVMBase
 
 T = TypeVar("T")
@@ -123,6 +124,8 @@ class VMState:
         "natives",
         "pending_decorators",
         "private_count",
+        "private_nodes",
+        "reactions",
         "vm",
     )
 
@@ -150,6 +153,10 @@ class VMState:
         #: The predicate frames of the commands that the helpers made for this identity, held
         #: weakly, for its graph release (R10.9, R17.1).
         self.command_frames: list[weakref.ref[CommandFrame]] = []
+        #: The nodes of the signals and memos, for the graph release (R17.1).
+        self.private_nodes: weakref.WeakSet[ReactiveNode] = weakref.WeakSet()
+        #: The reactions registered on this identity, in index order (R12).
+        self.reactions: list[Reaction] = []
 
     @property
     def label(self) -> str:
@@ -495,6 +502,11 @@ def _private_owner(vm: ComponentVMBase) -> tuple[VMState | _ReleasedOwner, int]:
     return state, state.private_count
 
 
+def _keep_private(owner: VMState | _ReleasedOwner, *nodes: ReactiveNode) -> None:
+    if isinstance(owner, VMState):
+        owner.private_nodes.update(nodes)
+
+
 # ── The helpers (§4.4) ───────────────────────────────────────────────────────
 
 
@@ -578,7 +590,9 @@ def signal(vm: ComponentVMBase, initial: T, equals: Equality | None) -> Signal[T
     """R3.11: a private signal; released at once after disposal started (R3.4)."""
     assert_writable("_signal()")
     owner, number = _private_owner(vm)
-    return Signal(ReactiveNode("signal", owner, f"signal#{number}", initial, equals or operator.eq))
+    node = ReactiveNode("signal", owner, f"signal#{number}", initial, equals or operator.eq)
+    _keep_private(owner, node)
+    return Signal(node)
 
 
 def memo(vm: ComponentVMBase, fn: Callable[[T | None], T], equals: Equality | None) -> Memo[T]:
@@ -592,7 +606,9 @@ def memo(vm: ComponentVMBase, fn: Callable[[T | None], T], equals: Equality | No
         read_source(invalidation)
         return fn(previous)
 
-    return Memo(DerivedNode("memo", owner, label, evaluate, equals or operator.eq), invalidation)
+    node = DerivedNode("memo", owner, label, evaluate, equals or operator.eq)
+    _keep_private(owner, node, invalidation)
+    return Memo(node, invalidation)
 
 
 def invalidate(vm: ComponentVMBase, names: tuple[str, ...]) -> None:

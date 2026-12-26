@@ -119,6 +119,7 @@ class ReactiveNode:
     """A source or derived value with an equality and a version (proposal §2)."""
 
     __slots__ = (
+        "__weakref__",
         "cmp_a",
         "cmp_b",
         "cmp_epoch",
@@ -133,6 +134,7 @@ class ReactiveNode:
         "observers",
         "owner",
         "publish",
+        "released",
         "snap_epoch",
         "snap_error",
         "snap_evaluated",
@@ -169,6 +171,8 @@ class ReactiveNode:
         self.version = 0
         #: Announces the node; set for published nodes (state and computed) only (R8.3).
         self.publish: Callable[[], object] | None = None
+        #: Set by :func:`release_node`: no frame keeps the node again (R17.2).
+        self.released = False
         # The settled outcome of the open epoch (R6.5), released when its settle ends.
         self.snap_epoch = 0
         self.snap_version = 0
@@ -243,6 +247,9 @@ class Frame(ABC):
         self.union: set[ReactiveNode] | None = None
         #: Set by :func:`forget_frame`: the frame keeps no source again (R17.1).
         self.released = False
+        #: Grows at each stop of a reaction: a run that was open then keeps none of its reads
+        #: (R12.4), also when the reaction started again during it.
+        self.generation = 0
 
     @abstractmethod
     def affected(self) -> QueueEntry | None:
@@ -259,11 +266,10 @@ class Frame(ABC):
 class ReactionFrame(Frame):
     """A frame whose user code runs as a run entry of the drain (R6.6 c, R9.2).
 
-    The graph level of an effect or a reaction: a settle that changes a node that
-    the frame read marks it dirty and queues one run entry. Phase 1 scaffolding:
-    the start and the failure routes of a reaction (R12.9, R16.5, R16.6) are
-    completed by #2149; until then a failing run reaches the writer by the drain
-    rule (R16.10), and :meth:`start` only queues its run while a drain is active.
+    The graph level of a reaction: a settle that changes a node that the frame
+    read marks it dirty and queues one run entry. A failing run reaches the
+    writer by the drain rule (R16.10); the reactions of a view-model
+    (``vmx._reactive.reactions``) report theirs instead (R16.5).
     """
 
     frame_kind: ClassVar[FrameKind] = "reaction"
@@ -290,16 +296,25 @@ class ReactionFrame(Frame):
         return QueueEntry("run", self.owner, self.key, self, self.process)
 
     def start(self) -> None:
-        """Start the frame: its first run is a drain entry bound to the frame's owner (R19.11)."""
-        self.dirty = True
-        run_as_drain_entry(self.run_entry())
+        """Start the frame: its first run is one drain entry (R12.9)."""
+        run_as_drain_entry(self.owner, lambda: self._perform(self.body))
 
     def process(self) -> None:
-        """One run (R9.2): clear the dirty flag; stay dirty only if a node it read changed."""
-        if not self.dirty:
-            return
+        """One run entry (R9.2)."""
+        if self.dirty:
+            self._perform(self.body)
+
+    def _perform(self, run: Callable[[], None]) -> None:
+        """One run (R9.2): clear the dirty flag; stay dirty only if a node it read changed.
+
+        A run that raises leaves no pending run (R12.9).
+        """
         self.dirty = False
-        self.body()
+        try:
+            run()
+        except BaseException:
+            self.dirty = False
+            raise
         if self.dirty and not self.changed_since_read():
             self.dirty = False
 
@@ -318,12 +333,13 @@ Consumer = DerivedNode | Frame
 class _Tracker:
     """The reads of one run of a frame."""
 
-    __slots__ = ("consumer", "outer", "recorded", "seen", "versions")
+    __slots__ = ("consumer", "generation", "outer", "recorded", "seen", "versions")
 
     def __init__(self, consumer: Consumer, outer: _Tracker | None = None) -> None:
         self.consumer = consumer
         #: The enclosing tracker that the reads also count for: a command predicate's (R10.2).
         self.outer = outer
+        self.generation = consumer.generation if isinstance(consumer, Frame) else 0
         self.recorded: list[ReactiveNode] = []
         self.versions: list[int] = []
         self.seen: set[ReactiveNode] = set()
@@ -481,13 +497,18 @@ def _commit_sources(tracker: _Tracker) -> None:
     """Replace the consumer's sources with the run's reads; drop the edges not renewed (R5.2).
 
     A parameterized command's reads join its earlier ones instead (R10.2). A
-    frame that was released during the run keeps none (R17.1).
+    frame that was released or stopped during the run keeps none of them (R12.4,
+    R17.1), and no consumer keeps a node that was released meanwhile (R17.2).
     """
     consumer = tracker.consumer
+    if any(node.released for node in tracker.recorded):
+        _drop_released(tracker)
     if isinstance(consumer, Frame):
-        if consumer.released:
+        if consumer.released or consumer.generation != tracker.generation:
+            # A reaction that started again during the run keeps the reads of that start.
             for node in tracker.recorded:
-                _unlink(node, consumer)
+                if node not in consumer.sources:
+                    _unlink(node, consumer)
             return
         if consumer.union is not None:
             for node, version in zip(tracker.recorded, tracker.versions, strict=True):
@@ -501,6 +522,19 @@ def _commit_sources(tracker: _Tracker) -> None:
         if old not in tracker.seen:
             _unlink(old, consumer)
     consumer.sources = tracker.recorded
+
+
+def _drop_released(tracker: _Tracker) -> None:
+    kept = [
+        (node, version)
+        for node, version in zip(tracker.recorded, tracker.versions, strict=True)
+        if not node.released
+    ]
+    for node in tracker.recorded:
+        if node.released:
+            _unlink(node, tracker.consumer)
+    tracker.recorded = [node for node, _version in kept]
+    tracker.versions = [version for _node, version in kept]
 
 
 def release_consumer(consumer: Consumer) -> None:
@@ -518,6 +552,36 @@ def forget_frame(frame: Frame) -> None:
     """Release *frame* for good: no edge remains, also from a run in progress (R17.1)."""
     frame.released = True
     release_consumer(frame)
+
+
+def release_node(node: ReactiveNode) -> None:
+    """Remove every edge to and from *node*; its readers keep its last value (R17.1).
+
+    A derived node drops its function, unless it was never evaluated: a read
+    then still calls it (R5.6).
+    """
+    if node.released:
+        return
+    node.released = True
+    node.publish = None
+    for observer in list(node.observers):
+        _unlink(node, observer)
+        if node in observer.sources:
+            position = observer.sources.index(node)
+            del observer.sources[position]
+            if isinstance(observer, Frame):
+                del observer.source_versions[position]
+                if observer.union is not None:
+                    observer.union.discard(node)
+    if isinstance(node, DerivedNode):
+        release_consumer(node)
+        _graph.pending_derived.discard(node)
+        if node.evaluated:
+            node.compute = _released_compute
+
+
+def _released_compute(_previous: Any) -> Any:
+    raise RuntimeError("the function of a released node")
 
 
 def _update_height(node: DerivedNode) -> None:
@@ -1543,15 +1607,38 @@ def drain() -> None:
         raise first_failure
 
 
-def run_as_drain_entry(entry: QueueEntry) -> None:
-    """Queue *entry* and drain it with the entry's owner as the bound owner (R19.11).
+def run_as_drain_entry(owner: NodeOwner, run: Callable[[], None]) -> None:
+    """Run *run*, the start of a reaction of *owner*, as one drain entry (R12.9).
 
-    Phase 1 scaffolding for the start of a reaction: while a drain is active the
-    entry is only queued. #2149 completes R12.9.
+    It runs at the call site, untracked, and is never queued. While it runs the
+    drain counts as active, so its writes settle at once and only append their
+    entries. When no drain and no publication was active, the queue is drained
+    after it, with *owner* as the bound owner (R19.11); inside a change scope, a
+    settle or an evaluation, what is open then drains it. An error of *run* takes
+    precedence over an error of that drain.
     """
-    _graph.drain_owner = entry.owner
-    enqueue(entry)
-    drain()
+    graph = _graph
+    state = _local
+    if graph.draining or state.hold_depth > 0:
+        untracked(run)
+        return
+    failure: BaseException | None = None
+    graph.draining = True
+    try:
+        untracked(run)
+    except BaseException as error:
+        failure = error
+    finally:
+        graph.draining = False
+    if not (state.change_depth or state.evaluation_depth or state.in_settle):
+        graph.drain_owner = owner
+        try:
+            drain()
+        except BaseException:
+            if failure is None:
+                raise
+    if failure is not None:
+        raise failure
 
 
 def enqueue_and_drain(entries: Iterable[QueueEntry]) -> None:

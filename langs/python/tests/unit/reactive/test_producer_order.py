@@ -7,7 +7,7 @@ helper (the prototype's ``fix-r1`` "R9.8 producer order"), the local-only
 raise, the status message (``attack-r1-ordering`` O1 and O1b), the
 collection-change sends, each tree send and the resource ``state`` message.
 The ordering cases O2 to O4 and OR5 to OR7 follow; O2, OR5 and OR6 use a hub
-observer in place of the prototype's effect (#2149 adds effects).
+observer in place of the prototype's effect.
 """
 
 from __future__ import annotations

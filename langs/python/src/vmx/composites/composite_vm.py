@@ -943,6 +943,12 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         visited: dict[int, VM] = {}
         # The commit step is bound to this hook's walk (ADR-0186, #1374).
         commit = self._construct_commit_for_running_hook()
+        start_reactions = self._reaction_start_for_running_hook()
+
+        def seal() -> VM | None:
+            start_reactions()
+            return self._seal_or_next_late(joined, visited, walk, commit)
+
         walking = transition_container_children(
             self._construct_walk(joined, visited, walk),
             construct=True,
@@ -951,11 +957,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             then=member_walk(self) if self._auto_construct_on_add else None,
             joined=joined,
             join=walk.join,
-            seal=(
-                (lambda: self._seal_or_next_late(joined, visited, walk, commit))
-                if self._auto_construct_on_add
-                else None
-            ),
+            seal=seal if self._auto_construct_on_add else None,
             is_member=lambda child: member(child) or is_registered_member(self, child),
         )
 
@@ -991,8 +993,9 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         if _native.active and in_frame():
             _native.call("dispose()", lambda: _CompositeVMBase.dispose(self))
             return
-        # Disposal starts here, also when a transaction defers the rest (R3.4, R13.3 step 1).
-        self._reactive_disposal_started = True
+        # Disposal starts here, also when a transaction defers the rest (R3.4, R13.3 steps 1, 2).
+        if not self._begin_disposal():
+            return
         with self._membership_condition:
             if self._dispose_requested:
                 return
