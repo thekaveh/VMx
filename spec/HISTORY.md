@@ -1462,3 +1462,5 @@ v3.30.0 also states the full dispose order in chapter 02 §7, places the dispose
 v3.30.0 also makes chapter 01 §1.2 describe the `Current` contract and point to chapter 06 §3 for its rules, and names the read-only leaf and the modeled composite in the naming table of chapter 01 §1.5 (ADR-0489, #1757). No conformance ID is added.
 
 v3.30.0 also corrects chapters 02 to 06, 10 and 11: two section references, three examples that named members that no flavor ships, and three statements that omitted facts. The chapters now cite the ADR of a decision instead of a `VMX-NNN` ID (ADR-0490, #1758). No conformance ID is added.
+
+v3.30.0 also states that a `Status` change sends no hub `PropertyChangedMessage`, and chapter 03 §4 points to chapter 11 §3 for the thread of a notification instead of restating the rule (ADR-0491, #1759). No conformance ID is added.
