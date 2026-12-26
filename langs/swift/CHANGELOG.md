@@ -362,6 +362,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Changed
 
+- The `HIER-011` conformance tests also check the removal of a node that is not a child (ADR-0497, #1773). No source change.
+
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). Swift subscribers cannot fail, and the tests check that the failed add delivers the `Reset` once; no source change.
 
 - Internal: a property change no longer copies the subscriber array of its local `propertyChanged` stream. `VMxConcurrentSubject.send(_:)` iterates a copy-on-write snapshot of the entries, so the notification allocates no array. No public member changes (#2501).

@@ -294,6 +294,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Changed
 
+- The `HIER-011` conformance tests also check the removal of a node that is not a child (ADR-0497, #1773). No source change.
+
 - `attach_many` walks a snapshot of the materialized subtree. A key selector that materializes children during the walk no longer extends the walk (ADR-0337).
 
 - **BREAKING:** the tree walks read `components()` only from VMx aggregates; define `__iter__` to list a view-model's children (ADR-0402, #1612). Before, `walk`, `walk_expanded` and `find` also read a `components()` method from any view-model without `__iter__`; such a view-model that is not an aggregate is now a leaf (spec/13 §2).

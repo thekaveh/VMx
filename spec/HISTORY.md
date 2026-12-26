@@ -1474,3 +1474,5 @@ v3.30.0 also states each flavor's capability test in chapter 14 §4, with the Ty
 v3.30.0 also replaces the `DoGet…` hooks of chapter 09, which no flavor has, with the override surface of each flavor for both forwarding decorators, and states that Swift decorators cannot override `name` or `hint` (ADR-0495, #1769). No conformance ID is added.
 
 v3.30.0 also states the collection-change events of an index replacement in a composite or a group: a `Remove`, then an `Add`, at the same index in every flavor (chapter 06 §4, ADR-0496, #1770, `COMP-070`). Rust published one `Replace`; it now publishes the pair.
+
+v3.30.0 also defines `RemoveChild` and `ReparentChild` in chapter 18 §2 and §7, and states the `Index` of each `TreeStructureChangedMessage` in §8. `HIER-011` also checks the index and the removal of a node that is not a child (ADR-0497, #1773). No conformance ID is added.

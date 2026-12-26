@@ -5527,11 +5527,17 @@ on the hub
 `TreeStructureChangedMessage`
 **When** a child is added to the parent
 **Then** a `TreeStructureChangedMessage` with `Change == Added` is published
-with `Source == parent` and `Affected == child`
+with `Source == parent`, `Affected == child` and `Index` equal to the child's new
+index
 **When** a child is removed from the parent
 **Then** a `TreeStructureChangedMessage` with `Change == Removed` is published
+with `Index` equal to the child's old index
+**When** `RemoveChild` is called with a node that is not a child of the parent
+**Then** no `TreeStructureChangedMessage` is published and `Children` does not
+change
 **When** a child is reparented to a different parent
 **Then** a `TreeStructureChangedMessage` with `Change == Reparented` is published
+with `Index == -1`
 
 ### HIER-012 — `walk_expanded` honors lazy boundaries via `ExpandableState`
 

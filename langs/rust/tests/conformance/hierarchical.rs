@@ -1099,6 +1099,9 @@ fn structural_mutations_publish_tree_structure_changed() {
     root.add_child(child.clone()).unwrap();
     root.remove_child(&child).unwrap();
     root.add_child(child.clone()).unwrap();
+    // A node that is not a child: no message and no change.
+    root.remove_child(&leaf("stranger")).unwrap();
+    assert!(root.children() == [child.clone()]);
     destination.reparent_child(&child).unwrap();
 
     let changes = recorder
