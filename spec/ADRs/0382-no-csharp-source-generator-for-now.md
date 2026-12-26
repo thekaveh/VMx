@@ -16,6 +16,10 @@ projects are `VMx`, `VMx.Extensions.DependencyInjection` and `VMx.Notifications`
 the build-time `Microsoft.CodeAnalysis.PublicApiAnalyzers`. The issue asked whether a narrow Roslyn source
 generator could remove that boilerplate.
 
+> **Note (corrections since this ADR).** "This issue" is #399. The three projects also run
+> the SDK trim and AOT analyzers, which `IsAotCompatible` turns on for `net8.0`, so
+> `Microsoft.CodeAnalysis.PublicApiAnalyzers` is not their only analyzer.
+
 ## 2. Decision
 
 1. VMx ships no C# source generator, analyzer project or generator NuGet package now.

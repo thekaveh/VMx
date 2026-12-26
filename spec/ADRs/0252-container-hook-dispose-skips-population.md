@@ -166,6 +166,12 @@ transaction.
 | Swift      | `CompositeVM.swift` `dispose()` when the caller holds a publication lease or owns the membership transaction, or when `activeCurrentPublications > 0`. Another thread's transaction is waited for first. `GroupVM.swift` `dispose()` when the caller owns the membership transaction. | `ContainerHookDisposalTests.swift`: `testDeferredDisposeInsideOwnHookRefusesPopulationAttach`; `testDeferredGroupDisposeInsideOwnHookRefusesPopulationAttach`                                                                       |
 | Rust       | `composites.rs` `dispose()` and `groups.rs` `dispose()` when `dispose_disposition()` returns `Owned` or `PublishingThread` (`runtime.rs`). A composite also defers while a publication of any thread is open (`defer_while_publishing`).                                              | `container_hook_disposal.rs`: `deferred_composite_dispose_in_hook_refuses_population_attach`; `deferred_composite_membership_dispose_in_hook_refuses_population_attach`; `deferred_group_dispose_in_hook_refuses_population_attach` |
 
+> **Note (test names since this ADR).** Pull request #2839 (for #1949) renamed the five
+> Swift tests that §2.4, §3.3 and §4 name. Each new name is `testLife015` followed by the
+> old name without `test`, for example
+> `testLife015DeferredDisposeInsideOwnHookRefusesPopulationAttach`. The old names are kept
+> as the record.
+
 **The refusal.** Every flavor refuses the population of a deferred dispose with its disposing
 error:
 

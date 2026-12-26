@@ -85,6 +85,10 @@ The markers are:
 - Swift: `/// COL-074 — ...` on `testCOL074PageMovesStayInRangeAfterSourceShrink`.
 - Rust: `/// COL-074 — ...` on `paged_composition_moves_stay_in_range_after_source_shrink`.
 
+> **Note (test names since this ADR).** Pull request #2839 (for #1949) renamed the Swift
+> test to `testCol074PageMovesStayInRangeAfterSourceShrink`. The name above is kept as the
+> record.
+
 ### 2.5 Versions
 
 No `spec-v3.30.0` tag exists on origin at this change. `git ls-remote --tags origin spec-v3.30.0` returns nothing. Following the precedent of ADR-0214 to ADR-0227, `spec/VERSION` stays at `3.30.0`. The change adds no public member, so `compatibility-matrix.md` does not change. Each package records the fix under its unreleased source version in its CHANGELOG. The C#, Python and TypeScript flavors each get a `### Fixed` entry. Swift and Rust change no library code. Each adds its tests and a `COL-074` entry under `### Added`.

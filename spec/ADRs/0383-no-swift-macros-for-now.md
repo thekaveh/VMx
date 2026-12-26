@@ -16,6 +16,8 @@ package declares no package-level dependency, and a macro would need a compiler-
 on the third-party `swift-syntax` package. The issue asked whether an optional Swift macro could remove
 that boilerplate.
 
+> **Note (corrections since this ADR).** "This issue" is #400.
+
 ## 2. Decision
 
 1. VMx ships no Swift macro, compiler-plugin target, macro product or `swift-syntax` dependency now.
