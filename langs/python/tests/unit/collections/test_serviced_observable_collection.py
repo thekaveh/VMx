@@ -5,8 +5,12 @@ Conformance-level tests live in tests/conformance/test_col_001_to_004_serviced.p
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Iterator, MutableSequence
+from typing import Any, cast
+
 import pytest
 
+from vmx.collections.keyed_serviced_observable_collection import KeyedServicedObservableCollection
 from vmx.collections.serviced_observable_collection import ServicedObservableCollection
 from vmx.messages.collection_changed import CollectionChangedMessage
 from vmx.services.message_hub import MessageHub
@@ -316,6 +320,75 @@ def test_reverse_of_zero_or_one_item_sends_nothing(items: list[int]) -> None:
     assert local == []
     assert published == []
     assert list(sut) == items
+
+
+# ---------------------------------------------------------------------------
+# pop() and extend() behave as the MutableSequence mixins (#3101)
+# ---------------------------------------------------------------------------
+
+Mutation = Callable[[MutableSequence[int]], object]
+
+
+def _observed(collection: MutableSequence[int], mutate: Mutation) -> tuple[Any, ...]:
+    """The result or error of *mutate*, the local and hub messages, and the items after it."""
+    local: list[CollectionChangedMessage[int]] = []
+    published: list[CollectionChangedMessage[int]] = []
+    sut = cast(ServicedObservableCollection[int], collection)
+    sut.on_collection_changed.subscribe(local.append)
+    assert sut._hub is not None
+    sut._hub.messages.subscribe(published.append)  # type: ignore[arg-type]
+    result: object
+    try:
+        result = mutate(collection)
+    except Exception as error:
+        result = (type(error), str(error))
+    assert published == local
+    messages = [(m.action, m.new_items, m.old_items, m.index) for m in local]
+    return result, messages, list(collection)
+
+
+def _filled(keyed: bool, items: Iterable[int]) -> MutableSequence[int]:
+    collection: MutableSequence[int]
+    if keyed:
+        collection = KeyedServicedObservableCollection(lambda item: item, _hub())
+    else:
+        collection = ServicedObservableCollection(_hub())
+    collection.extend(items)
+    return collection
+
+
+@pytest.mark.parametrize("keyed", [False, True])
+@pytest.mark.parametrize(
+    ("items", "args"),
+    [([1, 2, 3], ()), ([1, 2, 3], (0,)), ([1, 2, 3], (-2,)), ([1, 2, 3], (3,)), ([], ())],
+)
+def test_pop_equals_the_inherited_pop(keyed: bool, items: list[int], args: tuple[int, ...]) -> None:
+    expected = _observed(_filled(keyed, items), lambda c: MutableSequence.pop(c, *args))
+
+    assert _observed(_filled(keyed, items), lambda c: c.pop(*args)) == expected
+
+
+def _failing() -> Iterator[int]:
+    yield 7
+    raise ValueError("the input failed")
+
+
+@pytest.mark.parametrize(
+    "values_for", [lambda c: c, lambda _c: [7, 8], lambda _c: (), lambda _c: _failing()]
+)
+def test_extend_equals_the_inherited_extend(values_for: Callable[[Any], Iterable[int]]) -> None:
+    """Also of itself, and of an input that fails after its first item."""
+    expected = _observed(_filled(False, [1, 2]), lambda c: MutableSequence.extend(c, values_for(c)))
+
+    assert _observed(_filled(False, [1, 2]), lambda c: c.extend(values_for(c))) == expected
+
+
+def test_in_place_addition_extends_and_keeps_the_collection() -> None:
+    sut = _filled(False, [1])
+    same = sut
+    same += [2, 3]
+    assert same is sut
+    assert list(sut) == [1, 2, 3]
 
 
 # ---------------------------------------------------------------------------

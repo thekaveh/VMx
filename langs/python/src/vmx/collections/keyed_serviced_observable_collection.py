@@ -199,6 +199,10 @@ class KeyedServicedObservableCollection(_ServicedCollectionBase[T], Generic[TKey
         self._emit(CollectionChangedMessage.for_remove(self, item, resolved_index))
         return item
 
+    def pop(self, index: int = -1) -> T:
+        """Remove and return the item at *index*, by default the last one."""
+        return self.remove_at(index)
+
     def replace(self, index: int, new_item: T) -> T:
         """Replace one membership, explicitly recapturing its projected key."""
         if _native.active:
