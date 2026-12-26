@@ -463,6 +463,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Fixed
 
+- A lifecycle call from another thread waits while the VM still publishes the settled status of its last transition, and the state after that transition decides it. Before, a thread that saw `Constructed` could get `StatusTransitionException` from its next `Destruct()` or `Reconstruct()`. The async methods wait in the same way before they return their task. A call on the delivering thread, and a call whose wait would close a wait-for cycle, are still refused at once (spec 02 §2.4, ADR-0487, `LIFE-026`, #3162).
+
 - Two owners on two threads no longer both register one member. `OwnMember` checks the member's owner and records the registration as one step, under a lock that all owners share (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
 
 - A subscription of `ObserveProperty` delivers one value at a time and no older value after a newer one when the property changes on more than one thread, and its last value equals the property when no notification is in progress. Before, it called the getter and the subscriber under a lock, so a subscriber that waited for a thread which changed the property blocked forever. A change that a subscriber makes is delivered after the value that it handles (spec 05 §2.4 rule 8, ADR-0478, #3025).

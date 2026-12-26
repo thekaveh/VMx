@@ -457,6 +457,26 @@ frees both
 
 > Exemptions: Swift variant.
 
+### LIFE-026 — A lifecycle call while a settled status is delivered
+
+**Given** a leaf VM `vm` on an inline dispatcher, and a hub subscriber that acts once
+while it receives the first `Constructed` of `vm`
+**When** `vm.construct()` is called and the subscriber calls `vm.destruct()` or
+`vm.reconstruct()`
+**Then** the subscriber's call raises the transition error, as in `LIFE-008`, and the
+hub delivers only `Constructing` and `Constructed`
+**And** when the subscriber calls `vm.construct()` instead, the call raises nothing and
+publishes nothing
+**And** after the outer `construct()` returned, `vm.destruct()` succeeds
+**And** in C#, Python, Swift and Rust, when the subscriber lets another thread call
+`vm.destruct()`, that call waits: `vm.Status` stays `Constructed` until the delivery
+ends. The call then raises nothing, and the hub delivers `Constructing`,
+`Constructed`, `Destructing` and `Destructed`
+
+> Normatively defined in `02-lifecycle.md §2.4`. See ADR-0487.
+
+> Exemptions: TypeScript single-thread.
+
 ______________________________________________________________________
 
 ## 4. Message hub (`HUB-NNN`)

@@ -238,6 +238,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Changed
 
+- **Breaking:** an observer of a settled status cannot start the next transition from inside the delivery. While `Constructed` or `Destructed` is delivered, a `construct()`, `destruct()` or `reconstruct()` on the delivering thread returns `VmxError::InvalidLifecycleTransition`, unless it repeats the settled operation. A call from another thread waits until the transition has ended, and the state it then finds decides it; a wait that would close a wait-for cycle returns that error too. `reconstruct()` of a container, a hierarchy node or a component with members lets no other lifecycle call start between its two phases (spec 02 §2.4 and §5, ADR-0487, `LIFE-026`, #3162).
+
 - **Breaking:** a tree attach refuses a node that a container holds, and the node keeps its container. `HierarchicalVm::add_child` and `reparent_child` return `VmxError::InconsistentParent`, a children factory that returns such a node fails with `VmxError::InvalidArgument`, and `attach_many` rejects it with `AttachmentFailed`. Before, the attach returned `Ok` and the node could no longer be selected in its container (ADR-0470, #2981).
 
 - Internal: `runtime.rs` is split into per-area modules (errors, lifecycle, messages, services, tree, membership, child walks, component core), the crate root re-exports each public item by name instead of a glob, the `FormVm` engine types moved to `forms/engine.rs`, the notification view-models to `notification_vms.rs` and `Localizer` to `localization.rs`. Public paths are unchanged (#1950).

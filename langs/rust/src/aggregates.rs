@@ -1336,7 +1336,7 @@ macro_rules! impl_fixed_aggregate_baseline {
 
             /// Destructs and then constructs the aggregate.
             pub fn reconstruct(&self) -> VmxResult<()> {
-                self.core.admit_reconstruct()?;
+                let admission = self.core.admit_reconstruct()?;
                 self.destruct()?;
                 // The deferred construct holds the core and the command
                 // table weakly, so it cannot keep the aggregate alive (#750).
@@ -1347,7 +1347,7 @@ macro_rules! impl_fixed_aggregate_baseline {
                 let commands = Arc::downgrade(&self.commands);
                 let ownership = self.ownership.clone();
                 $(let $slot = self.$slot.clone();)+
-                self.core.construct_after_destruct(move |core| {
+                self.core.construct_after_destruct(admission, move |core| {
                     let commands = commands.upgrade().unwrap_or_default();
                     $name {
                         core: core.clone(),

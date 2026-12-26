@@ -998,13 +998,13 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     /// the node is not constructed (for example, when it is disposed).
     pub fn reconstruct(&self) -> VmxResult<()> {
         let core = &self.inner.component.core;
-        core.admit_reconstruct()?;
+        let admission = core.admit_reconstruct()?;
         self.destruct()?;
         // A background destruct can settle later, so the construct phase is
         // stored on the core. It holds the node weakly (#750), and a node that
         // is gone skips it.
         let inner = Arc::downgrade(&self.inner);
-        core.construct_after_destruct(move |core| {
+        core.construct_after_destruct(admission, move |core| {
             let Some(inner) = inner.upgrade() else {
                 return Ok(());
             };

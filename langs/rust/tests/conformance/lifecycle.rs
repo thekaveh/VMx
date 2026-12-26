@@ -751,6 +751,52 @@ fn concurrent_operation_while_transitioning_raises() {
     assert_eq!(vm.status(), ConstructionStatus::Destructed);
 }
 
+/// LIFE-026 — a lifecycle call from inside the delivery of a settled status is
+/// refused, and a repeated construct is a no-op
+///
+/// `settled_delivery_wait` tests the call from another thread.
+#[test]
+fn an_observer_of_a_settled_status_cannot_start_the_next_transition() {
+    type Call = fn(&ComponentVm) -> vmx::VmxResult<()>;
+    let calls: [(&str, Call); 3] = [
+        ("destruct", |vm| vm.destruct()),
+        ("reconstruct", |vm| vm.reconstruct()),
+        ("construct", |vm| vm.construct()),
+    ];
+    for (operation, call) in calls {
+        let hub = MessageHub::new();
+        let vm = ComponentVm::with_services("vm", hub.clone(), NullDispatcher::new());
+        let observed = statuses(&hub);
+        let result = Arc::new(Mutex::new(None));
+        let _observer = hub.subscribe({
+            let (vm, result) = (vm.clone(), Arc::clone(&result));
+            move |message| {
+                if matches!(message, Message::ConstructionStatusChanged(change)
+                    if change.status == ConstructionStatus::Constructed)
+                {
+                    *result.lock().unwrap() = Some(call(&vm));
+                }
+            }
+        });
+
+        vm.construct().unwrap();
+
+        let result = result.lock().unwrap().take().expect("the call returned");
+        if operation == "construct" {
+            assert_eq!(result, Ok(()));
+        } else {
+            assert_names_state_and_operation(result, ConstructionStatus::Constructed, operation);
+        }
+        let constructed = [
+            ConstructionStatus::Constructing,
+            ConstructionStatus::Constructed,
+        ];
+        assert_eq!(*observed.lock().unwrap(), constructed, "{operation}");
+        vm.destruct().unwrap();
+        assert_eq!(vm.status(), ConstructionStatus::Destructed);
+    }
+}
+
 /// LIFE-004 — dispose from Constructing (inside the construct hook) reaches Disposed and publishes it
 #[test]
 fn dispose_supersedes_constructing_without_resurrection() {

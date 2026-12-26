@@ -40,7 +40,10 @@ use crate::tree::{
     MemberCheck, MemberNode, MemberOwner, OwnerLink, ParentHandle, VmNode,
 };
 use crate::wait_for_graph::{waits, Resource};
+use settlement::{EndTransition, ReconstructAdmission, ReconstructStage, TransitionEnd};
 use std::sync::atomic::AtomicU8;
+
+mod settlement;
 
 type Hook = Arc<Mutex<dyn FnMut() -> VmxResult<()> + Send + 'static>>;
 /// The status that a publication left, the one that it published, and the
@@ -139,6 +142,15 @@ struct ComponentCoreInner<D: Dispatcher> {
     status: ConstructionStatus,
     transitioning: bool,
     transition_generation: u64,
+    /// Set while the last transition publishes its settled status. Until the
+    /// publication returned, this component starts no other transition.
+    publishes_settled: bool,
+    reconstruct: ReconstructStage,
+    /// The thread that publishes the settled status or entered `reconstruct`.
+    guard_owner: Option<ThreadId>,
+    /// The end of the transition that publishes its settled status. The first
+    /// call that waits for it makes it.
+    ended: Option<Arc<TransitionEnd>>,
     parent: Option<ParentHandle>,
     legacy_parent_id: Option<usize>,
     hub: MessageHub,
@@ -220,6 +232,12 @@ impl<D: Dispatcher> ComponentCoreInner<D> {
     /// Starts a transition: bumps the generation, marks the core
     /// transitioning and sets `transient`. Returns the new generation.
     fn begin_transition(&mut self, transient: ConstructionStatus) -> u64 {
+        self.reconstruct = match (self.reconstruct, transient) {
+            (ReconstructStage::Admitted, ConstructionStatus::Destructing) => {
+                ReconstructStage::Destructing
+            }
+            _ => ReconstructStage::None,
+        };
         self.transition_generation = self.transition_generation.wrapping_add(1);
         self.transitioning = true;
         self.status = transient;
@@ -261,6 +279,12 @@ fn status_nodes(before: ConstructionStatus, after: ConstructionStatus) -> &'stat
     }
 }
 
+fn run_settle_waiters(waiters: Vec<LifecycleSettleCallback>) {
+    for waiter in waiters {
+        let _ = catch_unwind(AssertUnwindSafe(waiter));
+    }
+}
+
 /// Releases a component's settle waiters when dropped, so a transition body
 /// that unwinds from a panicking hook still runs them; otherwise a container
 /// waiting on the component stays transient (#738).
@@ -290,6 +314,10 @@ impl<D: Dispatcher> ComponentCore<D> {
                 status: ConstructionStatus::Destructed,
                 transitioning: false,
                 transition_generation: 0,
+                publishes_settled: false,
+                reconstruct: ReconstructStage::None,
+                guard_owner: None,
+                ended: None,
                 parent: None,
                 legacy_parent_id: None,
                 hub,
@@ -484,9 +512,9 @@ impl<D: Dispatcher> ComponentCore<D> {
             {
                 // R13.1, R13.2: both phases walk the members, as a
                 // reconstruct with walks does (spec/02 §6.1).
-                self.admit_reconstruct()?;
+                let admission = self.admit_reconstruct()?;
                 self.transition_with(LifecycleOperation::Destruct, || Ok(()))?;
-                return self.construct_after_destruct(|core| {
+                return self.construct_after_destruct(admission, |core| {
                     core.transition_with(LifecycleOperation::Construct, || Ok(()))
                 });
             }
@@ -498,22 +526,62 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// Admits `reconstruct` as [`reconstruct_admission`] does, after the
     /// refusal of the inline dispose cascade: once that cascade has started,
     /// the call fails as from `Disposed` whatever `Status` reads (spec/02
-    /// §7.2).
-    pub(crate) fn admit_reconstruct(&self) -> VmxResult<()> {
-        let status = {
-            let inner = lock(&self.inner);
-            if inner.hook_admission_closed {
-                return Err(invalid_transition(
-                    ConstructionStatus::Disposed,
-                    "reconstruct",
-                ));
-            }
-            if inner.transitioning {
-                return Err(invalid_transition(observed_status(&inner), "reconstruct"));
-            }
-            inner.status
-        };
-        reconstruct_admission(status)
+    /// §7.2). It waits for the end of an earlier transition as
+    /// [`Self::admit`] does. No other lifecycle call starts until the returned
+    /// admission is dropped or its destruct phase failed.
+    pub(crate) fn admit_reconstruct(&self) -> VmxResult<ReconstructAdmission<D>> {
+        let mut may_wait = true;
+        loop {
+            let (ended, owner) = {
+                let mut inner = lock(&self.inner);
+                let awaited = may_wait.then(|| inner.end_to_await()).flatten();
+                match awaited {
+                    Some(awaited) => awaited,
+                    None => {
+                        if let Some(error) = inner.refusal_after_disposal("reconstruct") {
+                            return Err(error);
+                        }
+                        if inner.transition_in_flight() {
+                            return Err(invalid_transition(observed_status(&inner), "reconstruct"));
+                        }
+                        reconstruct_admission(inner.status)?;
+                        inner.enter(ReconstructStage::Admitted);
+                        return Ok(ReconstructAdmission::new(self));
+                    }
+                }
+            };
+            may_wait = ended.wait(owner);
+        }
+    }
+
+    /// Publishes the transient status of the lifecycle call that `start`
+    /// admits. A transition holds the guard while it publishes its settled
+    /// status. With `may_wait`, another thread's call waits until that
+    /// transition ended, and the state it then finds decides it (spec/02
+    /// §2.4). The thread that delivers the publication never waits, nor does a
+    /// call whose wait would close a wait-for cycle: `start` refuses those.
+    fn admit<R>(
+        &self,
+        hub: &MessageHub,
+        mut may_wait: bool,
+        mut start: impl FnMut(&mut ComponentCoreInner<D>) -> (VmxResult<Option<R>>, Option<Message>),
+    ) -> VmxResult<Option<R>> {
+        loop {
+            let mut awaited = None;
+            let started = self.send_status(hub, || {
+                let mut inner = lock(&self.inner);
+                awaited = may_wait.then(|| inner.end_to_await()).flatten();
+                if awaited.is_some() {
+                    return (Ok(None), None);
+                }
+                start(&mut inner)
+            });
+            // Neither the hub's lock nor the core's is held here.
+            let Some((ended, owner)) = awaited else {
+                return started;
+            };
+            may_wait = ended.wait(owner);
+        }
     }
 
     fn run_sync_hook(&self, hook: Option<Hook>) -> thread::Result<VmxResult<()>> {
@@ -559,19 +627,24 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// The reactive steps of the sequences hang on it too (R13.2): before a
     /// Destructing delivery the reactions pause, and after the delivery and
     /// its drain `after_status_delivery` stops, restarts or removes them.
+    ///
+    /// A settled status ends its transition when the publication returned
+    /// (spec/02 §2.4). The guard clears before those reactive steps, so a
+    /// reaction that starts again can start the next transition.
     fn send_status<R, F>(&self, hub: &MessageHub, prepare: F) -> R
     where
         F: FnOnce() -> (R, Option<Message>),
     {
+        let end = EndTransition::new(self);
         if !native_tracking_enabled() {
-            return self.send_status_now(hub, prepare, false).0;
+            return self.send_status_now(hub, prepare, false, &end).0;
         }
         crate::reactive::flush(self);
         let (result, transition) = library_operation(OperationKind::Publication, || {
-            self.send_status_now(hub, prepare, true)
+            self.send_status_now(hub, prepare, true, &end)
         });
-        // A newer transition that an observer started during the delivery
-        // runs its own steps.
+        end.clear_guard();
+        // A newer transition that started since runs its own steps.
         if let Some((before, after, generation)) = transition {
             if lock(&self.inner).transition_generation == generation {
                 crate::reactive::after_status_delivery(self, before, after);
@@ -587,6 +660,7 @@ impl<D: Dispatcher> ComponentCore<D> {
         hub: &MessageHub,
         prepare: F,
         commit: bool,
+        end: &EndTransition<'_, D>,
     ) -> (R, Option<StatusChange>)
     where
         F: FnOnce() -> (R, Option<Message>),
@@ -597,6 +671,9 @@ impl<D: Dispatcher> ComponentCore<D> {
             let before = commit.then(|| self.peek_status());
             let (result, message) = prepare();
             published = message.is_some();
+            if let Some(Message::ConstructionStatusChanged(changed)) = &message {
+                end.committed(changed.status);
+            }
             if let (Some(before), Some(Message::ConstructionStatusChanged(changed))) =
                 (before, &message)
             {
@@ -654,8 +731,11 @@ impl<D: Dispatcher> ComponentCore<D> {
                 inner.transitioning = false;
                 return (false, None);
             }
-            inner.status = status;
-            inner.transitioning = transitioning;
+            if transitioning {
+                inner.status = status;
+            } else {
+                inner.settle(status);
+            }
             if claim_hook {
                 inner.active_hook_owner = Some(thread::current().id());
                 // A hook-only reconstruct walks no member: one that its
@@ -677,39 +757,40 @@ impl<D: Dispatcher> ComponentCore<D> {
 
     fn reconstruct_sync(&self) -> VmxResult<()> {
         let hub = lock(&self.inner).hub.clone();
-        let (sender_id, sender_name, destruct_hook, construct_hook, generation) = self
-            .send_status(&hub, || {
-                let mut inner = lock(&self.inner);
-                // The inline dispose cascade refuses the call first (spec/02
-                // §7.2).
-                if let Some(error) = inner.refusal_after_disposal("reconstruct") {
-                    return (Err(error), None);
-                }
-                if inner.transitioning || inner.status != ConstructionStatus::Constructed {
-                    return (
-                        Err(invalid_transition(observed_status(&inner), "reconstruct")),
-                        None,
-                    );
-                }
-                let generation = inner.begin_transition(ConstructionStatus::Destructing);
-                inner.active_hook_owner = Some(thread::current().id());
-                (
-                    Ok((
-                        inner.id,
-                        inner.name.clone(),
-                        inner.on_destruct.clone(),
-                        inner.on_construct.clone(),
-                        generation,
-                    )),
-                    Some(Message::ConstructionStatusChanged(
-                        ConstructionStatusChangedMessage {
-                            sender_id: inner.id,
-                            sender_name: inner.name.clone(),
-                            status: ConstructionStatus::Destructing,
-                        },
-                    )),
-                )
-            })?;
+        let started = self.admit(&hub, true, |inner| {
+            // The inline dispose cascade refuses the call first (spec/02 §7.2).
+            if let Some(error) = inner.refusal_after_disposal("reconstruct") {
+                return (Err(error), None);
+            }
+            if inner.transition_in_flight() || inner.status != ConstructionStatus::Constructed {
+                return (
+                    Err(invalid_transition(observed_status(inner), "reconstruct")),
+                    None,
+                );
+            }
+            let generation = inner.begin_transition(ConstructionStatus::Destructing);
+            inner.active_hook_owner = Some(thread::current().id());
+            (
+                Ok(Some((
+                    inner.id,
+                    inner.name.clone(),
+                    inner.on_destruct.clone(),
+                    inner.on_construct.clone(),
+                    generation,
+                ))),
+                Some(Message::ConstructionStatusChanged(
+                    ConstructionStatusChangedMessage {
+                        sender_id: inner.id,
+                        sender_name: inner.name.clone(),
+                        status: ConstructionStatus::Destructing,
+                    },
+                )),
+            )
+        })?;
+        let Some((sender_id, sender_name, destruct_hook, construct_hook, generation)) = started
+        else {
+            return Ok(());
+        };
 
         // R13.2 step 3: a cleanup that disposed this view-model ends the
         // destruct; the admission still finishes that disposal.
@@ -746,6 +827,8 @@ impl<D: Dispatcher> ComponentCore<D> {
         {
             // R11.4, R13.1: the destruct hook registered a member, so the
             // construct phase walks the members, as a construct does.
+            lock(&self.inner).reconstruct = ReconstructStage::Destructing;
+            let admission = ReconstructAdmission::new(self);
             if !self.publish_reconstruct_status(
                 &hub,
                 sender_id,
@@ -757,7 +840,9 @@ impl<D: Dispatcher> ComponentCore<D> {
             ) {
                 return Ok(());
             }
-            return self.transition_with(LifecycleOperation::Construct, || Ok(()));
+            return admission.resume(self, |core| {
+                core.transition_with(LifecycleOperation::Construct, || Ok(()))
+            });
         }
         if !self.publish_reconstruct_status(
             &hub,
@@ -927,8 +1012,7 @@ impl<D: Dispatcher> ComponentCore<D> {
         body: Option<TransitionBody<D>>,
     ) -> VmxResult<()> {
         let hub = lock(&self.inner).hub.clone();
-        let started = self.send_status(&hub, || {
-            let mut inner = lock(&self.inner);
+        let started = self.admit(&hub, true, |inner| {
             // The inline dispose cascade refuses the call before the
             // idempotent no-op (spec/02 §7.2).
             if let Some(error) = inner.refusal_after_disposal(operation.name()) {
@@ -941,12 +1025,9 @@ impl<D: Dispatcher> ComponentCore<D> {
                 }
                 _ => {}
             }
-            if inner.transitioning {
+            if inner.transition_in_flight() {
                 return (
-                    Err(invalid_transition(
-                        observed_status(&inner),
-                        operation.name(),
-                    )),
+                    Err(invalid_transition(observed_status(inner), operation.name())),
                     None,
                 );
             }
@@ -1057,8 +1138,7 @@ impl<D: Dispatcher> ComponentCore<D> {
                         return ((), None);
                     }
                     cleared = inner.child_settle.take();
-                    inner.status = settled;
-                    inner.transitioning = false;
+                    inner.settle(settled);
                     (
                         (),
                         Some(Message::ConstructionStatusChanged(
@@ -1136,8 +1216,7 @@ impl<D: Dispatcher> ComponentCore<D> {
                 inner.transitioning = false;
                 return (false, None);
             }
-            inner.status = rollback;
-            inner.transitioning = false;
+            inner.settle(rollback);
             (
                 true,
                 Some(Message::ConstructionStatusChanged(
@@ -1216,9 +1295,10 @@ impl<D: Dispatcher> ComponentCore<D> {
         // A stale settle can still queue a step that owns a view-model's last
         // handle; it drops after `send_status` releases the hub lock.
         let mut stale_settle = None;
-        let started = self.send_status(&hub, || {
+        // A dispose does not wait here: it waits for the hub and for a hook.
+        let may_wait = operation != LifecycleOperation::Dispose;
+        let started = self.admit(&hub, may_wait, |inner| {
             let (sender_id, sender_name, hook, transition_status, target, generation, members) = {
-                let mut inner = lock(&self.inner);
                 // Once the inline dispose cascade has started, a construct or
                 // destruct fails as from Disposed, before the idempotent
                 // no-op, the legality check, and the concurrent-operation
@@ -1253,12 +1333,9 @@ impl<D: Dispatcher> ComponentCore<D> {
                     }
                     _ => {}
                 }
-                if inner.transitioning && operation != LifecycleOperation::Dispose {
+                if operation != LifecycleOperation::Dispose && inner.transition_in_flight() {
                     return (
-                        Err(invalid_transition(
-                            observed_status(&inner),
-                            operation.name(),
-                        )),
+                        Err(invalid_transition(observed_status(inner), operation.name())),
                         None,
                     );
                 }
@@ -1501,11 +1578,11 @@ impl<D: Dispatcher> ComponentCore<D> {
             if inner.transition_generation != generation {
                 return ((), None);
             }
-            inner.transitioning = false;
             if inner.status == ConstructionStatus::Disposed || inner.hook_admission_closed {
+                inner.transitioning = false;
                 return ((), None);
             }
-            inner.status = target;
+            inner.settle(target);
             (
                 (),
                 Some(Message::ConstructionStatusChanged(
@@ -1543,11 +1620,11 @@ impl<D: Dispatcher> ComponentCore<D> {
             if inner.transition_generation != generation {
                 return ((), None);
             }
-            inner.transitioning = false;
             if inner.status == ConstructionStatus::Disposed || inner.hook_admission_closed {
+                inner.transitioning = false;
                 return ((), None);
             }
-            inner.status = rollback;
+            inner.settle(rollback);
             cleared = inner.child_settle.take();
             (
                 (),
@@ -1722,7 +1799,9 @@ impl<D: Dispatcher> ComponentCore<D> {
     pub(crate) fn then_after_settle(&self, continuation: LifecycleSettleCallback) {
         let continuation = {
             let mut inner = lock(&self.inner);
-            if inner.transitioning && inner.status != ConstructionStatus::Disposed {
+            if (inner.transitioning || inner.publishes_settled)
+                && inner.status != ConstructionStatus::Disposed
+            {
                 inner.settle_waiters.push(continuation);
                 None
             } else {
@@ -1747,19 +1826,29 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// `Ok(())`, as the leaf reconstruct does (spec/02 §7.2, ADR-0175 §2.3
     /// (b)). The deferred continuation skips it the same way and reports
     /// nothing to `background_errors`.
-    pub(crate) fn construct_after_destruct<F>(&self, construct: F) -> VmxResult<()>
+    ///
+    /// `admission` keeps other lifecycle calls out until the construct phase
+    /// starts.
+    pub(crate) fn construct_after_destruct<F>(
+        &self,
+        admission: ReconstructAdmission<D>,
+        construct: F,
+    ) -> VmxResult<()>
     where
         F: FnOnce(&Self) -> VmxResult<()> + Send + 'static,
     {
-        let (status, superseded) = {
+        let (destructed, superseded) = {
             let inner = lock(&self.inner);
-            (inner.status, inner.hook_admission_closed)
+            // Another thread can still publish a deferred destruct's Destructed.
+            let destructed =
+                inner.status == ConstructionStatus::Destructed && !inner.publishes_settled;
+            (destructed, inner.hook_admission_closed)
         };
         if superseded {
             return Ok(());
         }
-        if status == ConstructionStatus::Destructed {
-            return construct(self);
+        if destructed {
+            return admission.resume(self, construct);
         }
         let core = self.downgrade();
         self.then_after_settle(Box::new(move || {
@@ -1771,7 +1860,7 @@ impl<D: Dispatcher> ComponentCore<D> {
                 (inner.status, inner.hook_admission_closed)
             };
             if status == ConstructionStatus::Destructed && !superseded {
-                if let Err(error) = construct(&core) {
+                if let Err(error) = admission.resume(&core, construct) {
                     let errors = core.background_errors();
                     let emission = errors.begin_emission();
                     errors.send(error);
@@ -1793,18 +1882,20 @@ impl<D: Dispatcher> ComponentCore<D> {
     }
 
     /// Runs settle continuations once no construct or destruct is in flight.
-    /// Called after every terminal publication, outside every lock.
+    /// Called after every transition, outside every lock. A transition that
+    /// still publishes its settled status runs them when it ends
+    /// ([`EndTransition`]).
     fn release_settle_waiters(&self) {
         let waiters = {
             let mut inner = lock(&self.inner);
-            if inner.transitioning && inner.status != ConstructionStatus::Disposed {
+            if (inner.transitioning || inner.publishes_settled)
+                && inner.status != ConstructionStatus::Disposed
+            {
                 return;
             }
             std::mem::take(&mut inner.settle_waiters)
         };
-        for waiter in waiters {
-            let _ = catch_unwind(AssertUnwindSafe(waiter));
-        }
+        run_settle_waiters(waiters);
     }
 
     /// Runs `step` now, or queues it behind a child this transition is still
@@ -2987,6 +3078,10 @@ impl<D: Dispatcher> ComponentCore<D> {
         let state = Arc::clone(&wait);
         let core = self.downgrade();
         let callback: LifecycleSettleCallback = Box::new(move || {
+            let core = core.upgrade();
+            if let Some(core) = &core {
+                core.check_awaited_child(generation);
+            }
             if state
                 .compare_exchange(
                     WAIT_REGISTERING,
@@ -2998,7 +3093,7 @@ impl<D: Dispatcher> ComponentCore<D> {
             {
                 return;
             }
-            if let Some(core) = core.upgrade() {
+            if let Some(core) = core {
                 core.resume_walk(move |core| core.child_settled(generation));
             }
         });
@@ -3035,9 +3130,37 @@ impl<D: Dispatcher> ComponentCore<D> {
         }));
     }
 
-    /// The settle callback of the child this transition waits on.
-    fn child_settled(&self, generation: u64) {
+    /// Checks the child that this transition waits on, on the thread that
+    /// ended the child's transition. A lifecycle call that waits for that end
+    /// cannot change the child's status before the check (spec/02 §2.4).
+    fn check_awaited_child(&self, generation: u64) {
         let awaited = {
+            let mut inner = lock(&self.inner);
+            if !self.settle_is_current(&inner, generation) {
+                return;
+            }
+            inner
+                .child_settle
+                .as_mut()
+                .and_then(|settle| settle.awaited.take())
+        };
+        // The check consumes the awaited child, outside the core guard.
+        let Some(result) = awaited.map(|awaited| awaited()) else {
+            return;
+        };
+        if let Some(settle) = lock(&self.inner)
+            .child_settle
+            .as_mut()
+            .filter(|settle| settle.generation == generation)
+        {
+            settle.checked = Some(result);
+        }
+    }
+
+    /// Continues the walk after the child that this transition waits on
+    /// settled.
+    fn child_settled(&self, generation: u64) {
+        let result = {
             let mut inner = lock(&self.inner);
             if !self.settle_is_current(&inner, generation) {
                 return;
@@ -3045,14 +3168,12 @@ impl<D: Dispatcher> ComponentCore<D> {
             let Some(settle) = inner.child_settle.as_mut() else {
                 return;
             };
-            settle.awaited.take()
+            // The wait stays marked until here, so a walk that ends its own
+            // action meanwhile defers to this settle. Clearing the wait before
+            // the check let that walk publish success and drop a failure found
+            // by the check (ADR-0227 §2.8).
+            settle.checked.take().unwrap_or(Ok(()))
         };
-        // The check consumes the awaited child, outside the core guard. The
-        // wait stays marked while it runs, so a walk that ends its own action
-        // meanwhile defers to this settle. Clearing the wait first let that
-        // walk publish success and drop a failure found by the check
-        // (ADR-0227 §2.8).
-        let result = awaited.map_or(Ok(()), |awaited| awaited());
         if result.is_ok() {
             let mut inner = lock(&self.inner);
             if let Some(settle) = inner
@@ -3260,8 +3381,7 @@ impl<D: Dispatcher> ComponentCore<D> {
                 _ => ConstructionStatus::Destructed,
             };
             cleared = inner.child_settle.take();
-            inner.status = settled;
-            inner.transitioning = false;
+            inner.settle(settled);
             (
                 true,
                 Some(Message::ConstructionStatusChanged(

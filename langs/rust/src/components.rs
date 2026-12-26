@@ -509,7 +509,6 @@ fn reconstruct_component<D: Dispatcher>(
     core: &ComponentCore<D>,
     walks: &MemberWalks<D>,
 ) -> VmxResult<()> {
-    core.admit_reconstruct()?;
     let destruct = walks.get(LifecycleOperation::Destruct);
     let construct = walks.get(LifecycleOperation::Construct);
     if destruct.is_none() && construct.is_none() {
@@ -530,8 +529,9 @@ where
     FD: FnOnce(&ChildTransitions<'_, D>) -> VmxResult<()>,
     FC: FnOnce(&ChildTransitions<'_, D>) -> VmxResult<()> + Send + 'static,
 {
+    let admission = core.admit_reconstruct()?;
     walk_children(core, LifecycleOperation::Destruct, destruct)?;
-    core.construct_after_destruct(move |core| {
+    core.construct_after_destruct(admission, move |core| {
         walk_children(core, LifecycleOperation::Construct, construct)
     })
 }
@@ -995,7 +995,6 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
         FD: FnOnce(&ChildTransitions<'_, D>) -> VmxResult<()>,
         FC: FnOnce(&ChildTransitions<'_, D>) -> VmxResult<()> + Send + 'static,
     {
-        self.core.admit_reconstruct()?;
         reconstruct_walking(&self.core, destruct, construct)
     }
 

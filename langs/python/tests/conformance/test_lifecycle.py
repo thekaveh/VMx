@@ -1,4 +1,4 @@
-"""Conformance tests: LIFE-001..025.
+"""Conformance tests: LIFE-001..026.
 
 Every LIFE id in this file drives a real ``ComponentVM`` instance and asserts
 its own normative behavior directly — transition sequence, emitted
@@ -13,9 +13,10 @@ LIFE-013 (the composite disposal cascade) is exercised by
 natural home is the composite suite, so it is not duplicated here. LIFE-016..020
 (the child-transition helper and member disposal) live in
 ``test_life_016_to_020_child_transition_helper.py``, LIFE-021 (the inline
-dispose cascade) lives in ``test_life_021_inline_dispose_cascade.py``, and
+dispose cascade) lives in ``test_life_021_inline_dispose_cascade.py``,
 LIFE-025 (member registration refusals) lives in
-``test_life_025_member_registration_refusals.py``.
+``test_life_025_member_registration_refusals.py``, and LIFE-026 (a call while a
+settled status is delivered) lives in ``test_life_026_settled_delivery.py``.
 """
 
 from __future__ import annotations

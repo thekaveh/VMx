@@ -828,7 +828,7 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
 
     /// Destructs and then constructs the group.
     pub fn reconstruct(&self) -> VmxResult<()> {
-        self.core.admit_reconstruct()?;
+        let admission = self.core.admit_reconstruct()?;
         self.destruct()?;
         // The deferred construct holds only the parts it needs, never the
         // group's core or commands, so it cannot keep the group alive (#750).
@@ -836,8 +836,9 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
         // already attached and the construct skips it.
         let items = self.items.clone();
         let late = self.late_starts.clone();
-        self.core
-            .construct_after_destruct(move |core| construct_group(core, &items, &late, || Ok(())))
+        self.core.construct_after_destruct(admission, move |core| {
+            construct_group(core, &items, &late, || Ok(()))
+        })
     }
 
     /// Reports whether the group is constructed.

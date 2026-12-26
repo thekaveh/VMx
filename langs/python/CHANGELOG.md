@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- Conformance test `LIFE-026` for a lifecycle call while a settled status is delivered (ADR-0487, #3162). No source change: Python already followed the rule (ADR-0469).
+
 - Conformance test `COL-102` for a failed token-pager load or refresh that a later run superseded (ADR-0476, #3152). No source change: Python already sent the failure to the command of the superseded run.
 
 - Conformance test `HUB-018` for a hub that a subscriber disposes during a delivery (ADR-0473, #3153). No source change: Python already delivered the current message first.

@@ -516,6 +516,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Fixed
 
+- A lifecycle call from another thread waits while the VM still publishes the settled status of its last transition, and the state after that transition decides it. Before, a thread that saw `.constructed` could get `StatusTransitionError` from its next `destruct()` or `reconstruct()`. A call on the delivering thread, and a call whose wait would close a wait-for cycle, are still refused at once. A repeat of the settled operation from inside the delivery, such as `construct()` while `.constructed` is delivered, is a no-op and no longer throws (spec 02 §2.4 and §4, ADR-0487, `LIFE-026`, #3162).
+
 - Two owners on two threads no longer both register one member. `ownMember(_:)` checks the member's owner and records the new owner as one step, and traps when another view-model registered the member first (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
 
 - A subscription of `observeProperty` delivers one value at a time and no older value after a newer one when the property changes on more than one thread, and its last value equals the property when no notification is in progress. Before, it could deliver an older value last, and a change during the first read waited for that read. A change that a subscriber makes is delivered after the value that it handles (spec 05 §2.4 rule 8, ADR-0478, #3025).

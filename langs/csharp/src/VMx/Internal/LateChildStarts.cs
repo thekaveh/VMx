@@ -1,4 +1,5 @@
 using VMx.Components;
+using VMx.Lifecycle;
 
 namespace VMx.Internal;
 
@@ -122,12 +123,14 @@ internal sealed class LateChildStarts
             return JoinAfterPendingAttemptAsync(child, record, isMember);
         }
 
-        private static async Task JoinAfterPendingAttemptAsync(
+        private static async Task<ConstructionStatus> JoinAfterPendingAttemptAsync(
             IComponentVM child, Record record, Func<IComponentVM, bool> isMember)
         {
             await record.Attempted.ConfigureAwait(false);
-            if (!isMember(child)) return;
-            await child.JoinConstructAsync().ConfigureAwait(false);
+            if (!isMember(child)) return child.Status;
+            var construct = child.JoinConstructAsync();
+            await construct.ConfigureAwait(false);
+            return ComponentVMBase.SettledStatus(child, construct);
         }
     }
 

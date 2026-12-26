@@ -180,10 +180,19 @@ same primitive together with an in-flight guard: a second `construct()` /
 than rely on an unsynchronized `Status` read. The enforcement primitive is
 named normatively so flavors do not detect re-entrancy with a racy status read.
 
-In Python, the guard stays set until the settled status is published. A lifecycle
-call on the thread that delivers that publication raises, unless §4 makes it a
-no-op. A call on another thread waits until the transition has ended, and the state
-that it then finds decides it (chapter 03 §4.1, ADR-0469).
+The guard stays set until the settled status is published (ADR-0469, ADR-0487,
+`LIFE-026`):
+
+- A lifecycle call on the thread that delivers that publication raises, unless §4
+  makes it a no-op. So an observer of a settled status cannot start the next
+  transition from inside the delivery.
+- In C#, Python, Swift and Rust, a call on another thread waits until the
+  transition has ended, and the state that it then finds decides it. A wait that
+  would close a wait-for cycle raises instead (chapter 03 §4.1). A C# async method
+  waits in the same way before it returns its task.
+- While the hook or the child walk runs, a call on another thread raises at once
+  (`LIFE-008`). The same holds between the two phases of `reconstruct()` (§5), unless §4
+  makes the call a no-op: that `Destructed` does not end the transition.
 
 Hook admission is part of the same atomic transition decision. Once a
 construct/destruct hook is admitted, foreign `dispose()` publishes the terminal
@@ -663,6 +672,7 @@ of each ID.
 | `LIFE-023`, `LIFE-024`                         | §6.1 walk that waits on itself (ADR-0255)                  |
 | `LIFE-018`                                     | §7.1 depth-first member disposal                           |
 | `LIFE-025`                                     | §7.1 member registration refusals (ADR-0403)               |
+| `LIFE-026`                                     | §2.4 calls while a settled status is delivered (ADR-0487)  |
 | `LIFE-021`                                     | §7.2 lifecycle calls during the inline cascade             |
 | `LIFE-022`                                     | §6 container walks and a `Disposed` child                  |
 | `DISP-001`                                     | §7 repeated parent disposal (chapter 01 §4, ADR-0084)      |

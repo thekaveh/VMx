@@ -1,6 +1,6 @@
 # ADR 0469 — In Python, another thread's lifecycle call waits for a settled publication
 
-- **Status:** Accepted
+- **Status:** Accepted (extended by ADR-0487)
 - **Date:** 2026-12-25
 - **Spec version:** 3.30.0 (chapter 02 §2.4; chapter 03 §4.1)
 - **Extends:** [ADR-0172](0172-one-wait-for-graph-per-flavor.md). Related:
