@@ -11,7 +11,6 @@ import {
   nextIndex,
   type NodeOwner,
   type QueueEntry,
-  ReactionFrame,
   ReactiveNode,
   readDerived,
   readSource,
@@ -20,6 +19,7 @@ import {
   untracked,
   writeSources,
 } from "../../../src/reactive/graph.js";
+import { Reaction, type ReactionOwner } from "../../../src/reactive/reaction.js";
 
 /**
  * A view-model that owns graph nodes. Its owner is disposing once it has published Disposed. `developmentDiagnostics`
@@ -193,17 +193,43 @@ export class StubCommand extends Frame {
   }
 }
 
-/** The stub effect: a reaction frame whose body reads and writes through `runFrame` with evaluation off (R9.2). */
-export class StubEffect extends ReactionFrame {
+/** `owner` as the owner of a reaction whose view-model never pauses it. */
+function reactionOwner(owner: NodeOwner): ReactionOwner {
+  return {
+    get disposing() {
+      return owner.disposing;
+    },
+    label: owner.label,
+    developmentDiagnostics: owner.developmentDiagnostics,
+    paused: false,
+    reactionsClosed: false,
+    forgetReaction: () => undefined,
+  };
+}
+
+/** The stub effect: a reaction of no view-model whose body reads and writes through `runFrame` (R9.2). */
+export class StubEffect extends Reaction {
   constructor(
     owner: NodeOwner,
     private readonly fn: () => void,
   ) {
-    super(owner, "effect");
+    super(reactionOwner(owner), "effect");
   }
 
-  protected body(): void {
+  protected onStart(): void {
     runFrame(this, this.fn, { evaluation: false });
+  }
+
+  protected onRun(): void {
+    this.onStart();
+  }
+
+  protected onStop(): void {
+    // Nothing to clean up.
+  }
+
+  protected dropFunctions(): void {
+    // The tests keep the function.
   }
 }
 

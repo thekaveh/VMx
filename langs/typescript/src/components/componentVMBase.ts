@@ -744,19 +744,27 @@ export abstract class ComponentVMBase {
     // start a reentrant transition. A parent waiting on this VM continues only
     // after the release (see #runWhenReleased), so it may legally start this
     // VM's next transition (reconstruct).
+    let settling = false;
     const finish = (status: ConstructionStatus): void => {
+      const failure = status === success ? this.#startReactions(success) : null;
       try {
-        this._setStatus(status);
+        this._setStatus(failure === null ? status : rollback);
       } finally {
         this.#releaseInFlight();
       }
+      if (failure !== null) this.#surfaceSettledFailure(failure.error, settling);
     };
     if (deferred === null) {
-      if (foreground) this.#queueCompletion(() => { finish(success); });
-      else this._setStatus(success);
+      if (foreground) {
+        this.#queueCompletion(() => { finish(success); });
+        return false;
+      }
+      const failure = this.#startReactions(success);
+      this._setStatus(failure === null ? success : rollback);
+      if (failure !== null) throw failure.error;
       return false;
     }
-    let settling = true;
+    settling = true;
     deferred.then(({ failed, error, rethrow }) => {
       const status = failed ? rollback : success;
       if (!foreground) {
@@ -772,6 +780,11 @@ export abstract class ComponentVMBase {
     });
     settling = false;
     return true;
+  }
+
+  /** The reactions of a construct start before Constructed is published (R13.1 step 5). Returns the failure of a start. */
+  #startReactions(status: ConstructionStatus): { readonly error: unknown } | null {
+    return sequences === null || status !== ConstructionStatus.Constructed ? null : sequences.start(this);
   }
 
   /**
@@ -921,6 +934,8 @@ export abstract class ComponentVMBase {
     // R13.3 step 1: registrations are ignored and activation is refused from here (R3.4, R4.3).
     this.#reactiveFlags |= REACTIVE_DISPOSAL_STARTED;
     this.#cascadeStarted = true;
+    // R13.3 step 2: the reactions end while the children are alive.
+    if (sequences !== null) sequences.tearDown(this);
     this.#abandonDeferredLifecycle();
   }
 
@@ -1186,6 +1201,8 @@ export abstract class ComponentVMBase {
     this.#reactiveFlags |= REACTIVE_DISPOSAL_STARTED;
     // The member cascade closes hook admission first (spec/02 §7.2).
     this.#cascadeStarted = true;
+    // R13.3 step 2: the reactions end while the members are alive.
+    if (sequences !== null) sequences.tearDown(this);
 
     disposeBestEffort([
       // A transition waiting on a child never settles once Disposed.
@@ -1216,6 +1233,8 @@ export abstract class ComponentVMBase {
     this.#terminalCleanupStarted = true;
     disposeBestEffort([
       () => this._onDispose(),
+      // R13.3 step 7: the graph release.
+      () => { if (sequences !== null) sequences.release(this); },
       () => this.#disposeOwnedResources(),
       () => {
         if (!this.#triggersDisposed) {
@@ -1420,6 +1439,11 @@ export abstract class ComponentVMBase {
 
   protected _setStatus(newStatus: ConstructionStatus): void {
     if (!this.#admitsStatus(newStatus)) return;
+    if (sequences === null) this.#commitStatus(newStatus);
+    else sequences.commitStatus(this, newStatus, () => this.#commitStatus(newStatus));
+  }
+
+  #commitStatus(newStatus: ConstructionStatus): void {
     const native = nativeTracking;
     if (native === null) {
       this.#applyStatus(newStatus);

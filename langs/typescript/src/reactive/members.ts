@@ -12,7 +12,8 @@ import { closesOwnerCycle, memberOwnerOf, setMemberOwner } from "../components/m
 import { ConstructionStatus } from "../lifecycle/status.js";
 import { activateAttached, disposalStarted, identityOf, viewModels } from "./activation.js";
 import { hierarchicalParent } from "./library.js";
-import { type Deferral, type DeferredLifecycleResult, type PhaseHost, type Sequences, setSequences } from "./sequenceSwitch.js";
+import type { Deferral, DeferredLifecycleResult, PhaseHost } from "./sequenceSwitch.js";
+import { installSequences } from "./sequences.js";
 import { labelOf } from "./vmState.js";
 
 const NO_MEMBERS: readonly ComponentVMBase[] = [];
@@ -23,7 +24,8 @@ const members = new WeakSet<ComponentVMBase>();
 /** The Constructing owners whose member walk is over: a member that registers now is constructed at once (R11.4). */
 const walkOver = new WeakSet<ComponentVMBase>();
 
-function membersOf(vm: ComponentVMBase): readonly ComponentVMBase[] {
+/** The members that follow the lifecycle of `vm`, in registration order: a copy (R11.1). */
+export function membersOf(vm: ComponentVMBase): readonly ComponentVMBase[] {
   const registered = viewModels().membersOf(identityOf(vm));
   return registered.length === 0 ? NO_MEMBERS : registered.filter((member) => members.has(identityOf(member)));
 }
@@ -40,7 +42,7 @@ function refusal(owner: ComponentVMBase, vm: ComponentVMBase, reason: string): E
  * member stays registered (R11.4).
  */
 export function registerMember(owner: ComponentVMBase, vm: ComponentVMBase): void {
-  setSequences(SEQUENCES);
+  installSequences();
   const identity = identityOf(vm);
   if (identity === owner) throw refusal(owner, vm, "a view-model cannot be its own member");
   const registeredBy = memberOwnerOf(identity);
@@ -123,7 +125,6 @@ function inOrder(
 }
 
 function runConstruct(vm: ComponentVMBase, host: PhaseHost): Deferral | null {
-  walkOver.delete(vm);
   // A disposal during the hook took the members, so the walk then finds none.
   const walk = (): Deferral | null =>
     host.run(() => host.walk(unvisitedMembers(vm), () => {
@@ -133,7 +134,6 @@ function runConstruct(vm: ComponentVMBase, host: PhaseHost): Deferral | null {
 }
 
 function runDestruct(vm: ComponentVMBase, host: PhaseHost): Deferral | null {
-  walkOver.delete(vm);
   const registered = membersOf(vm);
   if (registered.length === 0) return host.run(host.hook);
   // The hook runs after the walk, and a disposal during the walk ends the destruct.
@@ -141,19 +141,24 @@ function runDestruct(vm: ComponentVMBase, host: PhaseHost): Deferral | null {
   return inOrder(host.run(() => host.walk([...registered].reverse())), hook, (work) => host.schedule(work));
 }
 
-const SEQUENCES: Sequences = {
-  membersOf,
+/** The hook of a phase of `vm` with its member walk (R13.1 steps 3 and 4, R13.2 steps 4 and 5). */
+export function runPhase(vm: ComponentVMBase, host: PhaseHost): Deferral | null {
+  return host.construct ? runConstruct(vm, host) : runDestruct(vm, host);
+}
 
-  runPhase: (vm, host) => (host.construct ? runConstruct(vm, host) : runDestruct(vm, host)),
+/** A construct of `vm` ended: until the member walk of the next one is over, a new member joins it (R11.4). */
+export function reopenWalk(vm: ComponentVMBase): void {
+  walkOver.delete(vm);
+}
 
-  disposed(vm) {
-    if (!members.delete(vm)) return;
-    const owner = memberOwnerOf(vm);
-    // Null while the owner's own disposal takes its members.
-    if (owner === null) return;
-    setMemberOwner(vm, null);
-    const registered = viewModels().membersOf(owner);
-    const index = registered.findIndex((member) => identityOf(member) === vm);
-    if (index >= 0) registered.splice(index, 1);
-  },
-};
+/** R11.5: `vm` published Disposed, so it leaves the member list of its owner. */
+export function memberDisposed(vm: ComponentVMBase): void {
+  if (!members.delete(vm)) return;
+  const owner = memberOwnerOf(vm);
+  // Null while the owner's own disposal takes its members.
+  if (owner === null) return;
+  setMemberOwner(vm, null);
+  const registered = viewModels().membersOf(owner);
+  const index = registered.findIndex((member) => identityOf(member) === vm);
+  if (index >= 0) registered.splice(index, 1);
+}
