@@ -1,5 +1,5 @@
 # gitleaks findings that are not secrets (SECURITY.md §3). One exact fingerprint per line.
-# The two entries are attribute reads in a test, not values:
-# `keys1 = dictionary.keys1` and `keys2 = dictionary.keys2`.
+# The two entries are attribute reads in a test, not values: lines 38 and 39 of test_col_070.
+# They read two dictionary attributes and hold no secret.
 71636485894c6b5324083545c2dd51b8aac9f620:langs/python/tests/conformance/test_col_070_dictionary_key_views_read_only.py:generic-api-key:38
 71636485894c6b5324083545c2dd51b8aac9f620:langs/python/tests/conformance/test_col_070_dictionary_key_views_read_only.py:generic-api-key:39
