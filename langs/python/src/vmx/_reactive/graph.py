@@ -124,6 +124,7 @@ class ReactiveNode:
         "cmp_b",
         "cmp_epoch",
         "cmp_equal",
+        "constant",
         "equals",
         "error",
         "error_traceback",
@@ -173,6 +174,8 @@ class ReactiveNode:
         self.publish: Callable[[], object] | None = None
         #: Set by :func:`release_node`: no frame keeps the node again (R17.2).
         self.released = False
+        #: A native node whose value never changes: no getter has to be published for it (R19.2).
+        self.constant = False
         # The settled outcome of the open epoch (R6.5), released when its settle ends.
         self.snap_epoch = 0
         self.snap_version = 0
@@ -331,11 +334,11 @@ Consumer = DerivedNode | Frame
 
 
 class _Tracker:
-    """The reads of one run of a frame."""
+    """The reads of one run of a frame, or of a probe frame, which has no consumer."""
 
     __slots__ = ("consumer", "generation", "outer", "recorded", "seen", "versions")
 
-    def __init__(self, consumer: Consumer, outer: _Tracker | None = None) -> None:
+    def __init__(self, consumer: Consumer | None, outer: _Tracker | None = None) -> None:
         self.consumer = consumer
         #: The enclosing tracker that the reads also count for: a command predicate's (R10.2).
         self.outer = outer
@@ -343,6 +346,28 @@ class _Tracker:
         self.recorded: list[ReactiveNode] = []
         self.versions: list[int] = []
         self.seen: set[ReactiveNode] = set()
+
+
+class ProbeStop(BaseException):
+    """Ends a probe frame that would have to change what it reads.
+
+    It is no ``Exception``, so a getter that handles its errors does not catch it.
+    """
+
+
+class Probe:
+    """One probe frame (R19.1, R19.2): what it read, and what it keeps instead of a change."""
+
+    __slots__ = ("evaluating", "reads", "result", "values")
+
+    def __init__(self) -> None:
+        #: What the function returned; None when it raised.
+        self.result: Any = None
+        #: The nodes that the function itself read.
+        self.reads: list[ReactiveNode] = []
+        #: The values of the nodes that were not up to date: each is evaluated once.
+        self.values: dict[DerivedNode, Any] = {}
+        self.evaluating: set[DerivedNode] = set()
 
 
 class _ThreadState(threading.local):
@@ -369,6 +394,8 @@ class _ThreadState(threading.local):
         self.emission: ReactiveNode | None = None
         #: True while a settle runs on this thread, from its start to its scheduling.
         self.in_settle = False
+        #: The probe frame that runs on this thread, if any (R19.1).
+        self.probe: Probe | None = None
 
 
 _local = _ThreadState()
@@ -489,7 +516,8 @@ def track(node: ReactiveNode) -> None:
             tracker.seen.add(node)
             tracker.recorded.append(node)
             tracker.versions.append(node.version)
-            _link(node, tracker.consumer)
+            if tracker.consumer is not None:
+                _link(node, tracker.consumer)
         tracker = tracker.outer
 
 
@@ -501,6 +529,7 @@ def _commit_sources(tracker: _Tracker) -> None:
     R17.1), and no consumer keeps a node that was released meanwhile (R17.2).
     """
     consumer = tracker.consumer
+    assert consumer is not None
     if any(node.released for node in tracker.recorded):
         _drop_released(tracker)
     if isinstance(consumer, Frame):
@@ -525,6 +554,7 @@ def _commit_sources(tracker: _Tracker) -> None:
 
 
 def _drop_released(tracker: _Tracker) -> None:
+    assert tracker.consumer is not None
     kept = [
         (node, version)
         for node, version in zip(tracker.recorded, tracker.versions, strict=True)
@@ -614,10 +644,15 @@ def in_frame() -> bool:
 def is_consumer_read() -> bool:
     """True for a read from outside the graph: no frame and no settle (R19.1 "consumer read").
 
-    The development probe of #2159 adds its own depth to this check.
+    A probe frame is an evaluation frame.
     """
     state = _local
     return state.tracker is None and state.evaluation_depth == 0 and not _graph.settling
+
+
+def is_probing() -> bool:
+    """True inside a probe frame: a read then makes no node, and no edge (R19.1)."""
+    return _local.probe is not None
 
 
 def run_frame(
@@ -669,6 +704,59 @@ def as_evaluation(fn: Callable[[], T]) -> T:
         state.evaluation_depth -= 1
         if state.deferred_natives is not None:
             _left_evaluation()
+
+
+def probe(fn: Callable[[], Any]) -> Probe:
+    """Run *fn*, user code that a diagnostic calls, in a probe frame (R19.1, R19.2).
+
+    It is an evaluation frame that records reads and installs no edge. What *fn*
+    reads changes no node: one that is not up to date is evaluated for the probe
+    only, a native node that nobody read yet is not made, a command keeps its
+    dependency set, and a hierarchical node without children ends the probe
+    (:class:`ProbeStop`). Its errors are ignored.
+    """
+    state = _local
+    saved = (state.tracker, state.probe)
+    frame = Probe()
+    tracker = _Tracker(None)
+    state.tracker, state.probe = tracker, frame
+    try:
+        frame.result = as_evaluation(fn)
+    except (Exception, ProbeStop):
+        pass
+    finally:
+        state.tracker, state.probe = saved
+        frame.reads = tracker.recorded
+    return frame
+
+
+def outside_probe(fn: Callable[[], T]) -> T:
+    """Run *fn*, an activation that a probe causes: what it evaluates belongs to the graph."""
+    state = _local
+    saved, state.probe = state.probe, None
+    try:
+        return fn()
+    finally:
+        state.probe = saved
+
+
+def _read_in_probe(frame: Probe, node: DerivedNode, track_read: bool) -> Any:
+    """A read of *node* inside a probe: its value, or the one that its function gives the probe."""
+    if track_read:
+        track(node)
+    if is_memoized(node) or (node.evaluated and node.error is None and _owner_disposing(node)):
+        return node.value
+    if node in frame.values:
+        return frame.values[node]
+    if node in frame.evaluating:
+        raise ReactiveCycleError(f"{_describe(node)} was read during its own evaluation")
+    frame.evaluating.add(node)
+    try:
+        value = untracked(lambda: node.compute(node.value))
+    finally:
+        frame.evaluating.discard(node)
+    frame.values[node] = value
+    return value
 
 
 def assert_writable(what: str) -> None:
@@ -1002,6 +1090,9 @@ def read_derived(node: DerivedNode, track_read: bool = True) -> Any:
     frame records the version it read (R9.2). A node in error state raises its
     error (R16.1).
     """
+    probe_frame = _local.probe
+    if probe_frame is not None:
+        return _read_in_probe(probe_frame, node, track_read)
     if _owner_disposing(node):
         # R5.6: the last outcome, and nothing recorded. A node that was never evaluated has
         # no last value: the read calls its function directly, without memoizing.
@@ -1053,7 +1144,7 @@ def _call_directly(node: DerivedNode, track_read: bool) -> Any:
 
 
 def is_memoized(node: DerivedNode) -> bool:
-    """True when the node is clean and holds a memoized value (read by the R19.1 check)."""
+    """True when a read returns the value of *node* without calling its function (R3.9)."""
     return node.evaluated and node.error is None and node.color == _CLEAN
 
 

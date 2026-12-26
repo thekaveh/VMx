@@ -109,8 +109,11 @@ class CommandTracking:
 
         It is an evaluation frame, whose reads also count for the running frame.
         *check* turns an exception into False; the reads made before it stay
-        (R10.4). A library command's check runs untracked (R10.10).
+        (R10.4). A library command's check runs untracked (R10.10). A probe frame
+        runs it as its own code, and the command keeps its dependency set (R19.1).
         """
+        if graph.is_probing():
+            return check()
         frame = self.frame()
         if frame is None:
             return graph.untracked(check)
@@ -123,9 +126,9 @@ class CommandTracking:
         with _SLOTS:
             if self._released:
                 return
-            if self._node is None:
-                self._node = Node("native", None, "can_execute", 0)
-            node = self._node
+            node = self._node or Node("native", None, "can_execute", 0)
+            if not graph.is_probing():
+                self._node = node
         graph.track(node)
 
     def publish(self, send: Callable[[], None]) -> None:

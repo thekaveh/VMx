@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import weakref
 from collections.abc import Awaitable, Callable, Sequence
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 
 import reactivex as rx
 
 from vmx._reactive import command_tracking as _tracked
+from vmx._reactive import diagnostics
+from vmx._reactive.errors import ReactiveCycleError, ReactiveWriteError
 from vmx._reactive.graph import assert_writable, untracked
 from vmx._reactive.registration import state_of
 from vmx.commands.async_relay_command import AsyncRelayCommand
@@ -25,6 +27,7 @@ if TYPE_CHECKING:
     from vmx.components.base import ComponentVMBase
 
 T = TypeVar("T")
+_P = ParamSpec("_P")
 _CommandT = TypeVar("_CommandT", bound=RelayCommand | RelayCommandOf[Any] | AsyncRelayCommand)
 
 
@@ -37,7 +40,7 @@ def relay_command(
     def build() -> RelayCommand:
         builder = RelayCommand.builder().task(task)
         if can_execute is not None:
-            builder = builder.predicate(can_execute)
+            builder = builder.predicate(_reporting(vm, can_execute))
         for trigger in triggers:
             builder = builder.triggers(trigger)
         return builder.build()
@@ -54,7 +57,7 @@ def relay_command_of(
     def build() -> RelayCommandOf[T]:
         builder = RelayCommandOf[T].builder().task(task)
         if can_execute is not None:
-            builder = builder.predicate(can_execute)
+            builder = builder.predicate(_reporting(vm, can_execute))
         for trigger in triggers:
             builder = builder.triggers(trigger)
         return builder.build()
@@ -72,12 +75,28 @@ def async_relay_command(
     def build() -> AsyncRelayCommand:
         builder = AsyncRelayCommand.builder().task(task).throw_on_cancel(throw_on_cancel)
         if can_execute is not None:
-            builder = builder.predicate(can_execute)
+            builder = builder.predicate(_reporting(vm, can_execute))
         for trigger in triggers:
             builder = builder.triggers(trigger)
         return builder.build()
 
     return _create(vm, "_async_relay_command()", build)
+
+
+def _reporting(vm: ComponentVMBase, predicate: Callable[_P, bool]) -> Callable[_P, bool]:
+    """*predicate*, with a report of a write or a cycle in it (R19.6).
+
+    The command reads the raised error as false (R10.4).
+    """
+
+    def check(*args: _P.args, **kwargs: _P.kwargs) -> bool:
+        try:
+            return predicate(*args, **kwargs)
+        except (ReactiveWriteError, ReactiveCycleError) as error:
+            diagnostics.note_predicate_error(vm, error)
+            raise
+
+    return check
 
 
 def _create(vm: ComponentVMBase, what: str, build: Callable[[], _CommandT]) -> _CommandT:
