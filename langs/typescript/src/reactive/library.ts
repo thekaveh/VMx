@@ -1,6 +1,6 @@
 /**
- * What the VMx library classes declare for registered reactive state (internal): their member names (R3.3) and, for a
- * container, the reader of its materialized children (R4.1 step 2).
+ * What the VMx library classes declare for registered reactive state (internal): their member names (R3.3), the reader
+ * of a container's materialized children (R4.1 step 2) and the reader of a hierarchical node's parent (R11.3).
  *
  * Each library class marks its prototype once, from its constructor: a module flag skips the call after the first
  * instance. A `static {}` block would do it at class definition, but bundlers then keep every library class in every
@@ -17,6 +17,8 @@
 const LIBRARY_CLASS = Symbol("vmx.libraryClass");
 /** The reader of a container's materialized children, on the container's prototype (R4.1 step 2). */
 const CHILDREN = Symbol("vmx.containerChildren");
+/** The reader of a hierarchical node's parent, on the prototype of `HierarchicalVM`. */
+const TREE_PARENT = Symbol("vmx.hierarchicalParent");
 
 const NO_NAMES: ReadonlySet<string> = new Set();
 /** The members that `ComponentVMBase` declares abstract; no prototype of the chain holds them. */
@@ -28,12 +30,18 @@ type ChildrenReader = (container: object) => Iterable<object> | null;
 /**
  * Marks `prototype` as the prototype of a VMx library class. A container also passes the reader of its materialized
  * children, in container order, for the activation cascade; null stands for none. The reader must not materialize
- * anything: a hierarchical node reads its child cache and never its children factory. Returns true, so a constructor
- * marks its class once with `libraryClassMarked ||= markLibraryClass(Self.prototype)`.
+ * anything: a hierarchical node reads its child cache and never its children factory. `HierarchicalVM` also passes the
+ * reader of a node's parent, which is no container link. Returns true, so a constructor marks its class once with
+ * `libraryClassMarked ||= markLibraryClass(Self.prototype)`.
  */
-export function markLibraryClass(prototype: object, children?: (container: never) => Iterable<object> | null): true {
+export function markLibraryClass(
+  prototype: object,
+  children?: (container: never) => Iterable<object> | null,
+  parent?: (node: never) => object | null,
+): true {
   Object.defineProperty(prototype, LIBRARY_CLASS, { value: true });
   if (children !== undefined) Object.defineProperty(prototype, CHILDREN, { value: children });
+  if (parent !== undefined) Object.defineProperty(prototype, TREE_PARENT, { value: parent });
   return true;
 }
 
@@ -68,4 +76,10 @@ export function libraryNames(vm: object): ReadonlySet<string> {
 export function containerChildren(vm: object): Iterable<object> {
   const reader = (vm as { readonly [CHILDREN]?: ChildrenReader })[CHILDREN];
   return (reader === undefined ? null : reader(vm)) ?? NO_CHILDREN;
+}
+
+/** The parent of a hierarchical node, or null for a root and for any other view-model. It records no read. */
+export function hierarchicalParent<VM extends object>(vm: VM): VM | null {
+  const reader = (vm as { readonly [TREE_PARENT]?: (node: object) => VM | null })[TREE_PARENT];
+  return reader === undefined ? null : reader(vm);
 }

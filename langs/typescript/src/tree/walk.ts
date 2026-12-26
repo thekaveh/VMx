@@ -7,6 +7,7 @@
 import type { IExpandable } from "../capabilities/expansion.js";
 import { hasCapability } from "../capabilities/registry.js";
 import { ComponentVMBase } from "../components/componentVMBase.js";
+import { sequences } from "../reactive/sequenceSwitch.js";
 
 export function* walk(root: ComponentVMBase): Iterable<ComponentVMBase> {
   yield* _preOrder(root, () => true);
@@ -131,18 +132,25 @@ function _hasComponents(node: object): node is IAggregateComponents {
  * change to the children of `node`: `[...childrenOf(node)]`.
  */
 export function* childrenOf(node: ComponentVMBase): Iterable<ComponentVMBase> {
-  // Composites and groups expose Symbol.iterator yielding child VMs.
+  const yielded = sequences === null ? null : new Set<ComponentVMBase>();
   if (Symbol.iterator in node) {
+    // Composites and groups expose Symbol.iterator yielding child VMs.
     for (const child of node as unknown as Iterable<ComponentVMBase>) {
-      if (child instanceof ComponentVMBase) yield child;
+      if (!(child instanceof ComponentVMBase)) continue;
+      yielded?.add(child);
+      yield child;
     }
-    return;
-  }
-  // Aggregates expose a typed components() accessor (VMX-023) — no per-arity
-  // slot-name reflection, so AggregateVM7+ is traversed automatically.
-  if (_hasComponents(node)) {
+  } else if (_hasComponents(node)) {
+    // Aggregates expose a typed components() accessor (VMX-023) — no per-arity
+    // slot-name reflection, so AggregateVM7+ is traversed automatically.
     for (const slot of node.components()) {
-      if (slot instanceof ComponentVMBase) yield slot;
+      if (!(slot instanceof ComponentVMBase)) continue;
+      yielded?.add(slot);
+      yield slot;
     }
+  }
+  // The registered members follow (R11.6, internal until #669). One that the children yielded is not visited twice.
+  if (sequences !== null) {
+    for (const member of sequences.membersOf(node)) if (yielded?.has(member) !== true) yield member;
   }
 }
