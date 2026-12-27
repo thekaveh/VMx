@@ -609,3 +609,80 @@ describe("HUB-017", () => {
     expect(isRouteAttachedForTesting(hub)).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// HUB-018 — disposal during a delivery (spec 03 §3.8)
+// ---------------------------------------------------------------------------
+
+describe("HUB-018", () => {
+  function recorder(trace: string[], name: string) {
+    return {
+      next: (message: IMessage) => trace.push(`${name}:${message.senderName}`),
+      complete: () => trace.push(`${name}:completed`),
+    };
+  }
+
+  it("delivers the current message to every subscriber when a Messages subscriber disposes the hub", () => {
+    const hub = new MessageHub();
+    const sender = {};
+    const trace: string[] = [];
+    hub.messages.subscribe({
+      next: (message) => {
+        trace.push(`first:${message.senderName}`);
+        hub.dispose();
+        hub.send({ senderName: "C", sender });
+        hub.messages.subscribe(recorder(trace, "late"));
+        hub.messagesFrom(sender).subscribe(recorder(trace, "lateKeyed"));
+        trace.push("first:returned");
+      },
+      complete: () => trace.push("first:completed"),
+    });
+    hub.messages.subscribe(recorder(trace, "second"));
+    hub.messagesFrom(sender).subscribe(recorder(trace, "keyed"));
+
+    hub.batch(() => {
+      hub.send({ senderName: "A", sender });
+      hub.send({ senderName: "B", sender });
+    });
+    hub.dispose();
+
+    expect(trace).toEqual([
+      "first:A",
+      "lateKeyed:completed",
+      "first:returned",
+      "second:A",
+      "keyed:A",
+      "first:completed",
+      "second:completed",
+      "late:completed",
+      "keyed:completed",
+    ]);
+  });
+
+  it("delivers the current message to every keyed subscriber when the first of them disposes the hub", () => {
+    const hub = new MessageHub();
+    const sender = {};
+    const trace: string[] = [];
+    hub.messages.subscribe(recorder(trace, "messages"));
+    hub.messagesFrom(sender).subscribe({
+      next: (message) => {
+        trace.push(`firstKeyed:${message.senderName}`);
+        hub.dispose();
+      },
+      complete: () => trace.push("firstKeyed:completed"),
+    });
+    hub.messagesFrom(sender).subscribe(recorder(trace, "secondKeyed"));
+
+    hub.send({ senderName: "A", sender });
+
+    expect(trace).toEqual([
+      "messages:A",
+      "firstKeyed:A",
+      "secondKeyed:A",
+      "messages:completed",
+      "firstKeyed:completed",
+      "secondKeyed:completed",
+    ]);
+    expect(keyedSenderCountForTesting(hub)).toBe(0);
+  });
+});

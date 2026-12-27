@@ -2005,7 +2005,8 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// sets no parent link, adds no selection state, and does not construct
     /// it. Clones of the composite share the registrations, and the composite
     /// keeps a clone of `member` until it is disposed, so a member must not
-    /// hold the composite (#750).
+    /// hold the composite (#750). A composite dropped without `dispose()` frees
+    /// its members: another owner can take them.
     ///
     /// A member registered once the composite's disposal began is disposed now,
     /// and its disposal result is returned. Registering a member twice keeps
@@ -2015,14 +2016,13 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     ///
     /// [`VmxError::OwnershipCycle`] when `member` is this composite (the same
     /// identity) or an owner above it, reached through container parents,
-    /// hierarchy parents and member owners; [`VmxError::InconsistentParent`] when `member` has a
-    /// container parent or another view model registered it (ADR-0403); the
-    /// error of disposing a late member.
+    /// hierarchy parents and member owners;
+    /// [`VmxError::InconsistentParent`] when `member` has a container
+    /// parent or another view model registered it (ADR-0403);
+    /// [`VmxError::OwnershipTransactionInProgress`] when another ownership
+    /// transaction holds `member`; the error of disposing a late member.
     pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
-        let member = member.clone();
-        let has_parent = member.parent_handle().is_some();
-        self.core
-            .own_member(member.id(), has_parent, Box::new(move || member.dispose()))
+        self.core.own_member(member)
     }
 
     /// Returns the hot error stream for this container's deferred lifecycle
@@ -2167,7 +2167,7 @@ struct FilteredInner<T: VmNode, D: Dispatcher> {
     /// reference to this state, so the source never keeps the view alive.
     source_subscription: Mutex<Option<Subscription>>,
     /// `visible` and `current`, which announce on `visible_changed` and
-    /// `changed`: native nodes by R15.1, outside its table (#2168).
+    /// `changed`: native nodes (R15.1).
     natives: Natives,
 }
 
@@ -2379,12 +2379,11 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
         lock(&self.inner.visible).clone()
     }
 
-    /// Computes the projection from the source and the current predicate,
-    /// scorer and comparer. Only a recompute stores it.
-    fn compute_visible(&self) -> Vec<T> {
+    /// Computes the projection from the source, the current predicate and
+    /// scorer, and `order`. Only a recompute stores it.
+    fn compute_visible(&self, order: Option<&OrderFn<T>>) -> Vec<T> {
         let predicate = lock(&self.inner.predicate).clone();
         let scorer = lock(&self.inner.scorer).clone();
-        let order = lock(&self.inner.order).clone();
         let mut indexed = self
             .inner
             .source
@@ -2403,7 +2402,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
                 |(left_index, left_score, left_item), (right_index, right_score, right_item)| {
                     right_score
                         .cmp(left_score)
-                        .then_with(|| match &order {
+                        .then_with(|| match order {
                             Some(compare) => compare(left_item, right_item),
                             None => std::cmp::Ordering::Equal,
                         })
@@ -2511,13 +2510,24 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// Items that compare equal keep source order. On a scored view the order
     /// is descending score, then `compare`, then source order (ADR-0306). A
     /// disposed projection ignores the call.
+    ///
+    /// # Panics
+    ///
+    /// A panic of `compare` during this call resumes on the caller. The
+    /// projection keeps its previous comparer, visible items and current item,
+    /// and it sends nothing (ADR-0477).
     pub fn set_order<F>(&self, compare: F)
     where
         F: Fn(&T, &T) -> std::cmp::Ordering + Send + Sync + 'static,
     {
         self.mutation("FilteredCompositeVm::set_order", || {
-            replace_locked(&self.inner.order, Some(Arc::new(compare)));
-            self.recompute();
+            let compare: OrderFn<T> = Arc::new(compare);
+            let source_ids = self.source_member_ids();
+            // The comparer is stored only after it ordered the items.
+            let visible = self.compute_visible(Some(&compare));
+            replace_locked(&self.inner.order, Some(compare));
+            replace_locked(&self.inner.source_ids, source_ids);
+            self.publish_projection(self.install_projection(visible));
         });
     }
 
@@ -2701,14 +2711,20 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
         self.inner.changed.dispose();
     }
 
-    /// Reconciles the current item, publishes the paging-source stream, and
-    /// sends one change notification. `visible`, and `current` when the
-    /// reconciliation moved it, commit before both sends (R15.2).
+    /// Computes and stores the projection, reconciles the current item, and
+    /// publishes the change.
     fn recompute(&self) {
         if *lock(&self.inner.disposed) {
             return;
         }
-        let names = if self.reconcile_current() {
+        self.publish_projection(self.reconcile_current());
+    }
+
+    /// Publishes the paging-source stream and sends one change notification.
+    /// `visible`, and `current` when the reconciliation moved it, commit before
+    /// both sends (R15.2).
+    fn publish_projection(&self, current_moved: bool) {
+        let names = if current_moved {
             FILTERED_NATIVES
         } else {
             &FILTERED_NATIVES[..1]
@@ -2737,13 +2753,20 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     }
 
     /// Computes the projection once, stores it as the cached `visible`, and
-    /// reconciles `current` against it. Every recompute, the constructor,
-    /// `with_order` and an unseen source change reach this method. Returns
-    /// whether `current` changed.
-    #[allow(deprecated)] // PreserveIfVisible is a deprecated alias of Clear (ADR-0443).
+    /// reconciles `current` against it. The constructor, `with_order`, an
+    /// unseen source change and every recompute except `set_order` reach this
+    /// method. Returns whether `current` changed.
     fn reconcile_current(&self) -> bool {
         replace_locked(&self.inner.source_ids, self.source_member_ids());
-        let visible = self.compute_visible();
+        let order = lock(&self.inner.order).clone();
+        let visible = self.compute_visible(order.as_ref());
+        self.install_projection(visible)
+    }
+
+    /// Stores `visible` and reconciles `current` against it. Returns whether
+    /// `current` changed.
+    #[allow(deprecated)] // PreserveIfVisible is a deprecated alias of Clear (ADR-0443).
+    fn install_projection(&self, visible: Vec<T>) -> bool {
         replace_locked(&self.inner.visible, visible.clone());
         let previous = lock(&self.inner.current).clone();
         let current_is_visible = previous
@@ -2764,6 +2787,12 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
 
 impl<T: VmNode, D: Dispatcher> ReadSource for FilteredCompositeVm<T, D> {
     fn track_read(&self, name: &str) -> VmxResult<()> {
+        // `visible_count` reads the node of `visible`.
+        let name = if name == "visible_count" {
+            VISIBLE
+        } else {
+            name
+        };
         self.inner
             .natives
             .track_read("FilteredCompositeVm", FILTERED_NATIVES, name)
@@ -3476,9 +3505,11 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
     ///
     /// [`VmxError::OwnershipCycle`] when `member` is this composite (the same
     /// identity) or an owner above it, reached through container parents,
-    /// hierarchy parents and member owners; [`VmxError::InconsistentParent`] when `member` has a
-    /// container parent or another view model registered it (ADR-0403); the
-    /// error of disposing a late member.
+    /// hierarchy parents and member owners;
+    /// [`VmxError::InconsistentParent`] when `member` has a container
+    /// parent or another view model registered it (ADR-0403);
+    /// [`VmxError::OwnershipTransactionInProgress`] when another ownership
+    /// transaction holds `member`; the error of disposing a late member.
     pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
         self.inner.own_member(member)
     }

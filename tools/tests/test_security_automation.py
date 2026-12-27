@@ -25,6 +25,7 @@ def test_dependabot_covers_every_committed_dependency_ecosystem() -> None:
             "/langs/typescript",
             "/packages/react",
             "/packages/react-18-deps",
+            "/packages/vue",
             "/examples/typescript/console/hello-vmx",
             "/examples/typescript/react/notes-showcase",
             "/examples/typescript/integration-recipes",
@@ -81,6 +82,7 @@ def test_typescript_projects_track_the_latest_peer_supported_compiler() -> None:
     manifests = (
         REPO_ROOT / "langs/typescript/package.json",
         REPO_ROOT / "packages/react/package.json",
+        REPO_ROOT / "packages/vue/package.json",
         REPO_ROOT / "examples/typescript/console/hello-vmx/package.json",
         REPO_ROOT / "examples/typescript/react/notes-showcase/package.json",
     )
@@ -106,6 +108,7 @@ def test_typescript_dependency_graph_is_validated_with_scoped_security_override(
         REPO_ROOT / "packages/react/package.json",
         REPO_ROOT / "examples/typescript/console/hello-vmx/package.json",
         REPO_ROOT / "examples/typescript/react/notes-showcase/package.json",
+        REPO_ROOT / "packages/vue/package.json",
     )
     for path in manifests:
         manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -116,11 +119,12 @@ def test_typescript_dependency_graph_is_validated_with_scoped_security_override(
     # so no project overrides it any more.
     library_manifest = json.loads(manifests[0].read_text(encoding="utf-8"))
     assert library_manifest.get("overrides") == {"esbuild": "0.28.2"}
-    react_manifest = json.loads(manifests[1].read_text(encoding="utf-8"))
-    assert react_manifest.get("overrides") == {"esbuild": "0.28.2"}
+    for adapter in (manifests[1], manifests[4]):
+        adapter_manifest = json.loads(adapter.read_text(encoding="utf-8"))
+        assert adapter_manifest.get("overrides") == {"esbuild": "0.28.2"}
     showcase_manifest = json.loads(manifests[3].read_text(encoding="utf-8"))
     assert "overrides" not in showcase_manifest
-    for path in (manifests[0], manifests[1], manifests[3]):
+    for path in (manifests[0], manifests[1], manifests[3], manifests[4]):
         locked = json.loads(path.with_name("package-lock.json").read_text(encoding="utf-8"))
         version = locked["packages"]["node_modules/minimatch"]["version"]
         assert tuple(int(part) for part in version.split(".")) >= (11, 0, 10), path
@@ -220,8 +224,19 @@ def test_required_security_gate_scans_committed_secrets() -> None:
     assert re.search(r"gitleaks/gitleaks-action@[0-9a-f]{40}\b", workflow)
     assert 'GITLEAKS_VERSION: "8.30.1"' in workflow
     assert "needs: [secrets, codeql, npm, cargo, python, docs, nuget]" in workflow
-    assert "currently has no secret-scanner\nallowlist entries" in policy
-    assert "`.gitleaksignore`" in policy
+    assert "The secret-scanner allowlist is\n`.gitleaksignore`" in policy
+    assert "regular-expression exclusions are not accepted" in policy
+
+
+def test_gitleaks_allowlist_holds_only_explained_exact_fingerprints() -> None:
+    lines = (REPO_ROOT / ".gitleaksignore").read_text(encoding="utf-8").splitlines()
+    entries = [line for line in lines if line and not line.startswith("#")]
+
+    assert lines[0].startswith("#"), "explain the entries in a comment"
+    assert entries, "delete .gitleaksignore when it has no entry"
+    for entry in entries:
+        # commit:file:rule:line, as the gitleaks report prints it.
+        assert re.fullmatch(r"[0-9a-f]{40}:[^:\s]+:[a-z0-9-]+:[0-9]+", entry), entry
 
 
 def test_codeql_covers_every_implementation_language() -> None:

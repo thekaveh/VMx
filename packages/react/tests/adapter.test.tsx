@@ -72,6 +72,22 @@ function modeled(hub: IMessageHub, model = 0): ComponentVMOf<number> {
   });
 }
 
+/** Counts the live subscribers of a stream. */
+function counting<T>(source: Observable<T>): { readonly stream: Observable<T>; count: number } {
+  const counted = {
+    count: 0,
+    stream: new Observable<T>((subscriber) => {
+      counted.count += 1;
+      const inner = source.subscribe(subscriber);
+      return () => {
+        counted.count -= 1;
+        inner.unsubscribe();
+      };
+    }),
+  };
+  return counted;
+}
+
 describe("createVmxStore and useVmx", () => {
   it("updates snapshots synchronously, coalesces notification, and disposes idempotently", async () => {
     const hub = new MessageHub();
@@ -753,6 +769,34 @@ describe("command and collection hooks", () => {
     expect(renders.mock.calls.length).toBe(before);
   });
 
+  it("holds one canExecuteChanged subscription while mounted", () => {
+    const changed = counting(new Subject<void>());
+    const command: ICommand = {
+      canExecute: () => false,
+      blockedReason: () => "busy",
+      execute: () => {},
+      canExecuteChanged: changed.stream,
+    };
+    function Probe(): JSX.Element {
+      const binding = useCommand(command);
+      return <p>{`${binding.canExecute} ${binding.blockedReason}`}</p>;
+    }
+    const mounted = render(<Probe />);
+    expect(screen.getByText("false busy")).toBeTruthy();
+    expect(changed.count).toBe(1);
+    mounted.unmount();
+    expect(changed.count).toBe(0);
+  });
+
+  it("keeps an empty blocked reason apart from no reason", () => {
+    const command = RelayCommand.builder().blockedReason(() => "").task(() => {}).build();
+    function Probe(): JSX.Element {
+      return <p>{JSON.stringify(useCommand(command).blockedReason)}</p>;
+    }
+    render(<Probe />);
+    expect(screen.getByText('""')).toBeTruthy();
+  });
+
   it("gives a null blocked reason to a command without blockedReason", () => {
     const changes = new Subject<void>();
     const command: ICommand = {
@@ -1014,6 +1058,20 @@ describe("command and collection hooks", () => {
     expect(seen[0]).toEqual([]);
   });
 
+  it("returns the same frozen empty array for a null VM collection", () => {
+    const seen: (readonly ComponentVM[])[] = [];
+    function Probe(): JSX.Element {
+      seen.push(useVmCollection<ComponentVM>(null));
+      return <span data-testid="null-collection">{seen.length}</span>;
+    }
+    const mounted = render(<Probe />);
+    mounted.rerender(<Probe />);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toBe(seen[1]);
+    expect(Object.isFrozen(seen[0])).toBe(true);
+    expect(seen[0]).toEqual([]);
+  });
+
   it("re-renders useObservableState once per effective change of a hub-less state", () => {
     const state = new ExpandableState();
     const renders = vi.fn();
@@ -1125,6 +1183,25 @@ describe("parameterized command and tree children hooks", () => {
     expect(screen.getByText("open")).toBeTruthy();
     expect(seen).toContain("locked");
     expect(seen).toContain("beta");
+  });
+
+  it("holds one canExecuteChanged subscription for a parameterized command while mounted", () => {
+    const changed = counting(new Subject<void>());
+    const command: ICommandOf<string> = {
+      canExecute: () => false,
+      blockedReason: (tag) => `${tag} is busy`,
+      execute: () => {},
+      canExecuteChanged: changed.stream,
+    };
+    function Probe(): JSX.Element {
+      const binding = useParameterizedCommand(command, "a");
+      return <p>{`${binding.canExecute} ${binding.blockedReason}`}</p>;
+    }
+    const mounted = render(<Probe />);
+    expect(screen.getByText("false a is busy")).toBeTruthy();
+    expect(changed.count).toBe(1);
+    mounted.unmount();
+    expect(changed.count).toBe(0);
   });
 
   interface Note {

@@ -11,8 +11,8 @@
 //
 // Not ported: the throwing predicate of `commands.test.ts` (Swift predicates
 // cannot throw, §5.1) and the stream-fed checks of K1 (Swift has no such
-// route, §4.7). The trap of `execute()`, `cancel()` and `dispose()` inside a
-// frame cannot be tested; the refusal check that they call is.
+// route, §4.7). The trap of `execute()` and `cancel()` inside a frame cannot
+// be tested; the refusal check that they call is.
 //
 import Combine
 import XCTest
@@ -667,6 +667,68 @@ final class ReactiveCommandTests: ReactiveCommandTestCase {
         trigger.raiseCanExecuteChanged()
         XCTAssertEqual(readerCounter.count, 1)
         disposer.cancel()
+    }
+
+    // ── A disposal inside an evaluation frame (R5.7, R10.9) ─────────────
+
+    func testR5_7_eachCommandCanBeDisposedInsideAComputed() {
+        // R5.7: the disposal takes effect, and the final notification is sent
+        let relay = RelayCommand.builder().build()
+        let relayOf = RelayCommandOf<Int>.builder().build()
+        let async = AsyncRelayCommand.builder().task {}.build()
+        let composite = CompositeCommand(RelayCommand.builder().build())
+        let decorator = DecoratorCommand(RelayCommand.builder().build())
+        let confirmation = ConfirmationDecoratorCommand(
+            RelayCommand.builder().build(), confirm: { true })
+        typealias Case = (
+            changes: AnyPublisher<Void, Never>, allowed: () -> Bool, dispose: () -> Void
+        )
+        let cases: [String: Case] = [
+            "relay": (relay.canExecuteChanged, relay.canExecute, relay.dispose),
+            "relayOf": (relayOf.canExecuteChanged, { relayOf.canExecute(1) }, relayOf.dispose),
+            "async": (async.canExecuteChanged, async.canExecute, async.dispose),
+            "composite": (composite.canExecuteChanged, composite.canExecute, composite.dispose),
+            "decorator": (decorator.canExecuteChanged, decorator.canExecute, decorator.dispose),
+            "confirmation": (
+                confirmation.canExecuteChanged, confirmation.canExecute, confirmation.dispose
+            ),
+        ]
+        for (name, command) in cases {
+            var raises = 0
+            let sink = command.changes.sink { raises += 1 }
+            let probe = ReactiveTestVM("probe", hub: hub)
+            let computed = probe.computed("value") { () -> Bool in
+                command.dispose()
+                return command.allowed()
+            }
+            XCTAssertEqual(try? computed.read(), false, name)
+            XCTAssertEqual(raises, 1, name)
+            sink.cancel()
+        }
+    }
+
+    func testR10_9_aComputedFollowsADisposalThatThePredicateMakes() {
+        // R10.9: inside the frame the commit of the raise node waits until
+        // the evaluation returns, and it then reaches the computed; also
+        // with native tracking off
+        for native in [true, false] {
+            Reactive.nativeTracking = native
+            var armed = false
+            var command: RelayCommand!
+            command = RelayCommand.builder()
+                .predicate {
+                    if armed { command.dispose() }
+                    return true
+                }
+                .build()
+            let outer = RelayCommand.builder().predicate { command.canExecute() }.build()
+            let counter = RaiseCounter(outer)
+            XCTAssertTrue(outer.canExecute())
+            armed = true
+            XCTAssertFalse(command.canExecute())
+            XCTAssertEqual(counter.count, 1, "native tracking: \(native)")
+            XCTAssertFalse(outer.canExecute())
+        }
     }
 
     // ── Command executions (R5.7) ───────────────────────────────────────

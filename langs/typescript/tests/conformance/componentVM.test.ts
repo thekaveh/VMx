@@ -630,12 +630,15 @@ describe("VMX-006", () => {
 class PropertyStreamVM extends ComponentVMBase {
   #count = 0;
   #label = "";
+  /** How many times `count` was read. */
+  countReads = 0;
 
   get type(): ViewModelType {
     return ViewModelType.Component;
   }
 
   get count(): number {
+    this.countReads += 1;
     return this.#count;
   }
 
@@ -677,9 +680,11 @@ describe("CVM-014", () => {
     });
     subscribing = false;
     vm.count = 3;
+    const readsBefore = vm.countReads;
     vm.label = "changed";
 
     expect(events).toEqual(["during:2", "after:3"]);
+    expect(vm.countReads).toBe(readsBefore);
     subscription.unsubscribe();
   });
 });

@@ -1,6 +1,6 @@
 # ADR 0351 — Python ships a `vmx.testing` module; C#, Swift and Rust get no testkit until two consumers need one
 
-- **Status:** Accepted
+- **Status:** Accepted (extended by ADR-0475)
 - **Date:** 2026-12-16
 - **Spec version:** 3.30.0 (flavor decision; no spec chapter change)
 - **Related:** [ADR-0006](0006-idiomatic-api-per-language.md), #367, #323, #84.

@@ -315,6 +315,46 @@ public class HubConformanceTests
         delivered.Should().Be(10_001);
     }
 
+    [Fact, Trait("Conformance", "HUB-018")]
+    public void HUB_018_Dispose_During_A_Delivery_Delivers_The_Current_Message_First()
+    {
+        var hub = new MessageHub();
+        var sender = new object();
+        var trace = new List<string>();
+        var keyed = new List<string>();
+        PropertyChangedMessage<object> Note(string name) =>
+            PropertyChangedMessage<object>.Create(sender, "sender", name);
+        using var first = hub.Messages.OfType<PropertyChangedMessage<object>>().Subscribe(
+            message =>
+            {
+                trace.Add($"first:{message.PropertyName}");
+                hub.Dispose();
+                hub.Send(Note("C"));
+                trace.Add("first:returned");
+            },
+            () => trace.Add("first:completed"));
+        using var second = hub.Messages.OfType<PropertyChangedMessage<object>>().Subscribe(
+            message => trace.Add($"second:{message.PropertyName}"),
+            () => trace.Add("second:completed"));
+        using var keyedSubscription = hub.MessagesFrom(sender)
+            .OfType<PropertyChangedMessage<object>>()
+            .Subscribe(message => keyed.Add(message.PropertyName));
+
+        hub.Batch(() =>
+        {
+            hub.Send(Note("A"));
+            hub.Send(Note("B"));
+        });
+
+        trace.Should().Equal(
+            "first:A",
+            "first:returned",
+            "second:A",
+            "first:completed",
+            "second:completed");
+        keyed.Should().Equal("A");
+    }
+
     private sealed class OrderingFixture
     {
         public List<Scenario> Scenarios { get; init; } = new();

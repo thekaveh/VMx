@@ -51,7 +51,8 @@ the copies, so the field types themselves must change.
    follow-up pull request moves the baseline to this change's merge commit. No
    `rust-v*` tag exists, so no published user breaks. If a `rust-v0.37.0` tag
    exists when the pull request lands, the version moves to 0.38.0 instead. The
-   Rust CHANGELOG records each break under 0.37.0 `Changed`.
+   Rust CHANGELOG records each break under 0.37.0 `Changed`. The check passed on
+   the pull request and on its merge commit, so no bypass was needed.
 
 The decision was settled in the readiness revision of 2026-12-05. The owner
 confirms or changes it when reviewing this ADR in the pull request.

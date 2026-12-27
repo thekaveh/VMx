@@ -11,3 +11,4 @@ published:
   swift: "3.24.0"                    # SwiftPM tag v3.24.0
   rust: null                         # crates.io vmx-rs
   react: "0.1.1"                     # npm @thekaveh/vmx-react
+  vue: null                          # npm @thekaveh/vmx-vue

@@ -409,7 +409,10 @@ Reference code: `prototype/src/vmState.ts` (`activateState`,
   calls, and every reactive helper except `change()`. Inside an evaluation
   frame a library operation throws `ReactiveWriteError` before it changes
   anything (R16.7). Getters and queries (`canExecute`, `canSelect`, `count`,
-  item access, snapshots) stay transparent.
+  item access, snapshots) stay transparent. The disposal of a command is not
+  refused: it runs untracked and takes effect in every frame, also in the
+  command's own predicate, which then reads false (spec 04 §8.4, `CMDD-013`,
+  ADR-0479).
 - **R5.8 Deliveries run untracked.** A delivery runs untracked: a hub send, a
   VM-local emission, a status publication, a `CanExecuteChanged` raise and
   every drain entry. An observer never records into the frame of the code that
@@ -530,6 +533,9 @@ Reference code: `prototype/src/graph.ts` (`writeSources`, `settle`, `evaluate`,
   - Its dependents are still evaluated again. A computed that builds a new
     object each time is announced under identity equality; give it a shallow
     or domain equality.
+  - A view that read a value inside an open change scope or collection batch
+    must read it again after the outermost one closes. When a later write
+    brings the settled value back, nothing is announced (ADR-0485).
 - **R7.3 Throwing body.** When `fn` throws, the writes made before the throw
   stay, the settle and the drain run, and `fn`'s error is rethrown. An error
   raised while draining (the development bound, R9.6) does not replace it
@@ -603,6 +609,10 @@ Reference code: `prototype/src/graph.ts` (`change`).
 - **R9.4 Lossless per settle.** A name that an outer settle and a nested
   settle both change is announced by both. Observers read the state that is
   current at delivery.
+  - Inside an open collection batch, that state can still change without a
+    second announcement (R7.2). Open a hub batch outside a collection batch,
+    not inside it: the hub then delivers after the collection batch has closed
+    (ADR-0485).
 - **R9.5 Disposal.** Before a VM publishes Disposed, its queued announcement
   entries are delivered through the helper (a producer flush, R9.8), while the
   VM can still announce. After Disposed is published, nothing of the VM is
@@ -716,7 +726,9 @@ are not ordered against their queued announcements (its README, §1.5).
 - **R10.9 Release.** A helper command is disposed with the VM's `own()`
   resources (R13.3 step 8). A command's dependency set is released when the
   command is disposed and at its owner's graph release. A disposed command
-  raises nothing more.
+  raises nothing more. Its final notification commits the raise node, so a
+  frame that read `canExecute()` reads it again. Inside an evaluation frame
+  that commit waits until the outermost evaluation returns.
 - **R10.10 Library commands** *(new in this proposal; §6 question 17)*. Every
   command that a VMx library class or helper builds keeps the triggers and the
   raises that its chapter specifies, and tracks no predicate (ADR-0235 §2.2
@@ -1010,7 +1022,12 @@ Reference code: `prototype/src/reaction.ts`, `prototype/src/reactions.ts`
      drain raises while the starts run (the development bound, R9.6) fails the
      construct in the same way: the started reactions, the overflowing one
      included, stop in reverse order, and V rolls back to Destructed. Swift
-     reports the overflow instead (§4.5), so its construct completes.
+     reports the overflow instead (§4.5), so its construct completes. In a
+     container, this step comes before the commit step of the construct walk
+     (spec 06 §5.1), so a setup, a handler and a first run read Constructing.
+     The commit step can still join a late child, for example one that a
+     setup added; when that child fails, the started reactions stop in
+     reverse order before V rolls back (ADR-0484).
   1. V's queued announcements are delivered (R9.8). Constructed is published.
 
 - **R13.2 Destruct** (also the destruct phase of a reconstruct). It is the
@@ -1229,6 +1246,10 @@ intent on the stream-fed route.
 | `PagedComposition`                                                                                                         | `pageSize`, `currentPageIndex`, `pageCount`, `isPagingEnabled`, `items`, `count`                                                                               | its `propertyChanged` publications                                                                     |
 | `TokenPagedComposition`                                                                                                    | `items`, `currentToken`, `hasMore`                                                                                                                             | its `collectionChanged` and `propertyChanged` publications                                             |
 | `ServicedObservableCollection`, `KeyedServicedObservableCollection`, `ObservableList`, `ObservableDictionary` (chapter 21) | `length` (the dictionary: `size`), iteration and item access (`at()`, `get()`, `has()`, `toArray()`, `snapshot()`), the dictionary's `keys1` and `keys2` views | the local change emission                                                                              |
+| `FilteredCompositeVM`                                                                                                      | `visible` (also read by `visibleCount` and iteration), `current`                                                                                               | each recompute and cursor change, before `collectionChanged` and `changed` deliver                     |
+| `TreeSelection`                                                                                                            | `current`                                                                                                                                                      | where it stores `current`, before `currentChanged` delivers                                            |
+| `ModalVM`                                                                                                                  | `isDismissed` (also read by `result`)                                                                                                                          | the dismissal, before `dismissed` delivers (Rust: before the completion resolves)                      |
+| `NotificationVM`, `ConfirmationVM`                                                                                         | `isResolved`, `remainingMs` (also read by `opacity`)                                                                                                           | the resolution, before the hub resolves; each decay tick, before its `propertyChanged`                 |
 | `AsyncRelayCommand`                                                                                                        | `isExecuting`                                                                                                                                                  | the raise, before its listeners run                                                                    |
 | every command                                                                                                              | the result of `canExecute()`                                                                                                                                   | the raise, before its listeners run (R10.7)                                                            |
 
@@ -1248,6 +1269,10 @@ announces must be registered, because the exemption hides it from the probe.
     (R3.9).
   - A status transition commits `status`, and `isConstructed` when it changes,
     before the status is assigned and published; no user code runs in between.
+    The commit step of a container writes Constructed before it is published
+    (spec 06 §5.1), and it commits both nodes with that write. A computed that
+    is read between the two then agrees with the plain getter. The publication
+    commits nothing more and settles the two nodes (ADR-0484).
   - A library publication holds the drain. The entries that user code queues
     while the library delivers its own messages (an observer that writes) are
     delivered after the publication returns. Dependents are therefore announced
@@ -1270,11 +1295,20 @@ announces must be registered, because the exemption hides it from the probe.
   - when `source` publishes `name` (a state, computed or native node), on that
     node;
   - otherwise, when `source` is a VM, on the announcement node of (`source`,
-    `name`). Every emission of `name` on the VM's VM-local property-change
-    surface (spec 05 §2.1) bumps the node as one write. This includes the
-    graph's own announcement of a name that `source` registered after the
-    dependency was taken (§6, question 1);
+    `name`). Every emission of `name` that `source` makes on the VM-local
+    property-change surface (spec 05 §2.1) bumps the node as one write. This
+    includes the graph's own announcement of a name that `source` registered
+    after the dependency was taken (§6, question 1);
   - otherwise, for a plain object, `read` raises the usage error.
+
+  A forwarding decorator is a source of its own (ADR-0481). Its emissions go
+  through the VM that it wraps (R3.8), but they bump only the decorator's node:
+  the wrapped property did not change. A decorator can therefore register a
+  computed over the wrapped property of the same name. `read` of a decorator
+  records the announcement node of each decorator layer and the node of the
+  wrapped VM, down to the first layer that registered `name`. A decorator that
+  sends the name of a native node by hand overrides that property, so this send
+  also commits the native node.
 
   An announcement node is released when its stream completes (a disposed VM),
   so no frame keeps a disposed source reachable through it.
@@ -1312,7 +1346,9 @@ Reference code: `prototype/src/interop.ts` (`publication`, announcement nodes),
 - **R16.3 Reports.** Each change into error state, and each change to a
   different error, is reported once on the stream-fed route by the settle that
   finds it. A throw on a direct read outside a settle goes to the reader and is
-  not reported. A throwing baseline leaves an error node, with no report and no
+  not reported. A read inside a change scope is a direct read, so the settle at
+  the scope's exit announces an error that this read found and does not report
+  it. A throwing baseline leaves an error node, with no report and no
   announcement.
 - **R16.4 Predicates.** A throwing predicate makes `canExecute()` false and
   keeps the reads it made (spec 04 §2, R10.4).
@@ -1332,7 +1368,8 @@ Reference code: `prototype/src/interop.ts` (`publication`, announcement nodes),
   applies: a computed enters error state, and a predicate reads as false. A
   library publication inside an evaluation frame (a getter that calls the
   helper) still delivers its messages but commits no native node; the
-  `ReactiveWriteError` goes to the stream-fed route.
+  `ReactiveWriteError` goes to the stream-fed route. The disposal of a command
+  is no such case (R5.7, R10.9).
   - Rust *(new in this proposal)*. Several calls return plain values
     (`signal`, `memo`, `effect`, `reaction`, `while_constructed`,
     `relay_command`, `follow_key`), and a closure can ignore an `Err`. So a
@@ -1516,15 +1553,17 @@ R9.6.
   - C#: the same runtime type; then `IDictionary` by key, other `IEnumerable`
     item by item, then public fields and properties by reflection; delegates
     by `Method` and `Target`.
-  - Swift: the same type; `==` for `Equatable` leaves, and `Mirror` children
-    otherwise.
+  - Swift: no structural pass. `Mirror` reads every stored property, and a
+    read of an `unowned` reference to a released object ends the process.
+    R19.1 compares by the node's equality only, and R19.8 has no Swift case
+    (ADR-0009 §2.52).
   - Rust: no structural pass, because Rust has no reflection. R19.1 compares
     by the node's equality only. R19.8 applies only to a custom `equals`, and
     its structural check is `PartialEq`.
 
   Under Rust's default equality, `PartialEq`, a key difference is already a
   structural difference, so the default-equality case of R19.8 has no Rust
-  case, and `RSTATE-044` skips it in Rust.
+  case. `RSTATE-044` skips that case in Rust and the whole report in Swift.
 
 - **R19.2 Unpublished getters.** On the task after activation, each public
   getter of the VM's own classes (up to the first VMx library class) that is
@@ -1559,7 +1598,8 @@ R9.6.
   key is structurally equal to `startedKey`, is reported once per class: under
   the default equality with the advice to pass a shallow equality, and under a
   custom equality with the advice to compare the nested values. The equality
-  still decides.
+  still decides. Swift makes no such report (R19.1); its documentation of
+  `keyedResource` tells authors to use a value-type key.
 
 - **R19.9 Late state.** A state registration after activation (R3.13) is
   reported once per class.
@@ -1590,13 +1630,17 @@ R9.6.
   diagnostic that evaluates user code (R19.1, R19.2) runs on a later task,
   never inside a read or an activation. *(New in this proposal:)* a later task
   (R4.1 step 5, R19.1, R19.2, R19.7) is a zero-delay action on the process's
-  diagnostics scheduler, a scheduler of spec 11 §6.1 (§4.7). It defaults to the
-  flavor's real-time scheduler (TypeScript: one macrotask, `setTimeout` with no
-  delay). Tests set the flavor's virtual-time scheduler and advance it. In the
-  threaded flavors, the scheduled check acquires the reactive drain before it
-  evaluates (R18.1), so it never runs during a settle. The diagnostics
-  scheduler is a development setting, like the sink; the delayed-work
-  consumers of spec 11 §6 still take their scheduler at construction.
+  diagnostics scheduler, a scheduler of spec 11 §6.1 (§4.7), which a host or a
+  test can set. While none is set, the task runs on the flavor's default: C#,
+  Python and Rust, the real-time scheduler after 100 ms, because a timer
+  thread with no delay can run a check between two statements of the caller
+  (ADR-0480); Swift, the main queue; TypeScript, one macrotask (`setTimeout`
+  with no delay). Tests set the flavor's virtual-time scheduler and advance it.
+  In the threaded flavors, the scheduled check acquires the reactive drain
+  before it evaluates (R18.1), so it never runs during a settle. The
+  diagnostics scheduler is a development setting, like the sink; the
+  delayed-work consumers of spec 11 §6 still take their scheduler at
+  construction.
 
 - **R19.13 Test override** *(new in this proposal; §6 question 19)*. A
   process-wide override decides the switch for every VM and every drain when
@@ -2104,7 +2148,7 @@ extension ComponentVMBase {
 
 - `Equatable` values use `==` as their equality; other values need `equals`.
   The keys of `keyedResource` and `followKey` are `Equatable` and compare with
-  `==`, so the custom-equality branch of R19.8 has no Swift case.
+  `==`.
 
 - Errors. `change`, `invalidate` and `member` throw `ReactiveError`. A misuse
   in a call that cannot throw traps: a write through a wrapper's setter or a
@@ -2228,20 +2272,20 @@ diagnostics functions.
 
 ### 4.7 Flavor table
 
-| Concern                        | C#                                                                        | Python                                                    | TypeScript                                               | Swift                                                              | Rust                                                                                                                                   |
-| ------------------------------ | ------------------------------------------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Default equality               | `EqualityComparer<T>.Default`                                             | `==`                                                      | `Object.is`                                              | `==` (`Equatable`)                                                 | `PartialEq`                                                                                                                            |
-| Shallow equality               | `SequenceEqualityComparer<TItem>`                                         | none (`==` is item-wise)                                  | `shallowEqual`                                           | none (`==`)                                                        | none (`PartialEq`)                                                                                                                     |
-| Usage error                    | `InvalidOperationException` (`ArgumentException` for bad arguments)       | `RuntimeError`                                            | `Error`                                                  | `ReactiveError.usage` from a call that can throw; otherwise a trap | `VmxError::OwnershipCycle` for the owner itself and for an owner cycle (R11.3, as `own_member`); `VmxError::InvalidArgument` otherwise |
-| Reactive errors                | `Reactive*Exception`                                                      | `Reactive*Error` (`RuntimeError`)                         | `Reactive*Error`                                         | `ReactiveError` from a call that can throw; otherwise a trap       | `VmxError::Reactive*`                                                                                                                  |
-| Stream-fed route               | discarded                                                                 | `logger.exception`                                        | rxjs `config.onUnhandledError`                           | none (subscribers cannot fail)                                     | the panic is caught                                                                                                                    |
-| Report sink (R19.12)           | `ReactiveGraph.Report` event; default `Debug.WriteLine`                   | `set_report_sink`; default logger warning                 | `setReactiveReportSink`; default `console.warn`          | `Reactive.reportSink`; default `debugPrint`                        | `set_report_sink`; default `eprintln!` under `debug_assertions`                                                                        |
-| Frame storage (R18.7)          | `[ThreadStatic]`                                                          | `threading.local`                                         | module variable                                          | thread-local                                                       | `thread_local!`                                                                                                                        |
-| Reaction handle                | `IDisposable`                                                             | zero-argument callable                                    | `() => void`                                             | `ReactionHandle` (`Cancellable`; releasing it keeps the reaction)  | `ReactionHandle` (a guard; `Drop` and `dispose()` remove, `detach()` keeps)                                                            |
-| Weak-reference probe (R17.2)   | `WeakReference` after `GC.Collect()`                                      | `weakref.ref` after `gc.collect()`                        | `WeakRef` with `node --expose-gc`                        | `weak var`                                                         | `Weak` from the VM's handle                                                                                                            |
-| Development switch (R19.11)    | `DEBUG` build                                                             | `__debug__`                                               | `developmentDiagnostics`                                 | `DEBUG` build                                                      | `debug_assertions`                                                                                                                     |
-| Test override (R19.13)         | `ReactiveGraph.DevelopmentDiagnostics`                                    | `set_development_diagnostics`                             | `setReactiveDevelopmentDiagnostics`                      | `Reactive.developmentDiagnostics`                                  | `set_development_diagnostics`                                                                                                          |
-| Diagnostics scheduler (R19.12) | `ReactiveGraph.DiagnosticsScheduler`; default `DefaultScheduler.Instance` | `set_diagnostics_scheduler`; default `TimeoutScheduler()` | `setReactiveDiagnosticsScheduler`; default one macrotask | `Reactive.setDiagnosticsScheduler`; default `DispatchQueue.main`   | `set_diagnostics_scheduler`; default `SystemScheduler`                                                                                 |
+| Concern                        | C#                                                                                     | Python                                                                 | TypeScript                                               | Swift                                                              | Rust                                                                                                                                   |
+| ------------------------------ | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Default equality               | `EqualityComparer<T>.Default`                                                          | `==`                                                                   | `Object.is`                                              | `==` (`Equatable`)                                                 | `PartialEq`                                                                                                                            |
+| Shallow equality               | `SequenceEqualityComparer<TItem>`                                                      | none (`==` is item-wise)                                               | `shallowEqual`                                           | none (`==`)                                                        | none (`PartialEq`)                                                                                                                     |
+| Usage error                    | `InvalidOperationException` (`ArgumentException` for bad arguments)                    | `RuntimeError`                                                         | `Error`                                                  | `ReactiveError.usage` from a call that can throw; otherwise a trap | `VmxError::OwnershipCycle` for the owner itself and for an owner cycle (R11.3, as `own_member`); `VmxError::InvalidArgument` otherwise |
+| Reactive errors                | `Reactive*Exception`                                                                   | `Reactive*Error` (`RuntimeError`)                                      | `Reactive*Error`                                         | `ReactiveError` from a call that can throw; otherwise a trap       | `VmxError::Reactive*`                                                                                                                  |
+| Stream-fed route               | discarded                                                                              | `logger.exception`                                                     | rxjs `config.onUnhandledError`                           | none (subscribers cannot fail)                                     | the panic is caught                                                                                                                    |
+| Report sink (R19.12)           | `ReactiveGraph.Report` event; default `Debug.WriteLine`                                | `set_report_sink`; default logger warning                              | `setReactiveReportSink`; default `console.warn`          | `Reactive.reportSink`; default `debugPrint`                        | `set_report_sink`; default `eprintln!` under `debug_assertions`                                                                        |
+| Frame storage (R18.7)          | `[ThreadStatic]`                                                                       | `threading.local`                                                      | module variable                                          | thread-local                                                       | `thread_local!`                                                                                                                        |
+| Reaction handle                | `IDisposable`                                                                          | zero-argument callable                                                 | `() => void`                                             | `ReactionHandle` (`Cancellable`; releasing it keeps the reaction)  | `ReactionHandle` (a guard; `Drop` and `dispose()` remove, `detach()` keeps)                                                            |
+| Weak-reference probe (R17.2)   | `WeakReference` after `GC.Collect()`                                                   | `weakref.ref` after `gc.collect()`                                     | `WeakRef` with `node --expose-gc`                        | `weak var`                                                         | `Weak` from the VM's handle                                                                                                            |
+| Development switch (R19.11)    | `DEBUG` build                                                                          | `__debug__`                                                            | `developmentDiagnostics`                                 | `DEBUG` build                                                      | `debug_assertions`                                                                                                                     |
+| Test override (R19.13)         | `ReactiveGraph.DevelopmentDiagnostics`                                                 | `set_development_diagnostics`                                          | `setReactiveDevelopmentDiagnostics`                      | `Reactive.developmentDiagnostics`                                  | `set_development_diagnostics`                                                                                                          |
+| Diagnostics scheduler (R19.12) | `ReactiveGraph.DiagnosticsScheduler`; default `DefaultScheduler.Instance` after 100 ms | `set_diagnostics_scheduler`; default `TimeoutScheduler()` after 100 ms | `setReactiveDiagnosticsScheduler`; default one macrotask | `Reactive.setDiagnosticsScheduler`; default `DispatchQueue.main`   | `set_diagnostics_scheduler`; default `SystemScheduler` after 100 ms                                                                    |
 
 ### 4.8 Samples
 
@@ -3404,7 +3448,7 @@ a task passes without an activation
 **When** a keyed driver reloads for a key that is structurally equal to its
 started key
 **Then** one report names the class (Rust: only under a custom `equals`, R19.1;
-Swift: only under the default equality, §4.5)
+Swift: no report, R19.1)
 **When** state is registered after activation
 **Then** one report names the class
 **When** TypeScript: an effect returns a promise
@@ -3695,7 +3739,7 @@ prototype's design was silent or did not fit every flavor.
 
 | #   | Question                                                                                                                                                                                                              | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Rules          |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| 1   | A dependency taken through `read()` before the source registered the name stays on the announcement node, which the graph's own announcements did not bump. Bump it?                                                  | Bump. Every emission of the name, the graph's own announcement included, bumps an announcement node that exists. The cost is one extra evaluation per such frame: after it, the frame reads through the node.                                                                                                                                                                                                                                                                                                                                                                                                           | R15.3          |
+| 1   | A dependency taken through `read()` before the source registered the name stays on the announcement node, which the graph's own announcements did not bump. Bump it?                                                  | Bump. Every emission of the name by its source, the graph's own announcement included, bumps an announcement node that exists. The cost is one extra evaluation per such frame: after it, the frame reads through the node.                                                                                                                                                                                                                                                                                                                                                                                             | R15.3          |
 | 2   | Members dispose in registration order but destruct in reverse order. Dispose last in, first out too, with an order option?                                                                                            | Keep registration order for dispose, as spec 02 §7.1 and `LIFE-018` already require, and reverse order for destruct, the mirror of construct. No order option for members: an owner that wants another order registers in that order.                                                                                                                                                                                                                                                                                                                                                                                   | R13.2, R13.3   |
 | 3   | A destructed VM that something retains keeps computing. Pause it?                                                                                                                                                     | Keep computing, and document it. No pause option now. Work that must wait for the next construct belongs in a constructed-kind reaction.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | R4.6           |
 | 4   | The producer flush delivers announcements ahead of earlier command raises and reaction runs. Deliver the whole queue prefix instead?                                                                                  | Keep the flush to announcements. Delivering the prefix would run reactions nested inside a direct send, the recursion that R12.9 removes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | R9.8           |

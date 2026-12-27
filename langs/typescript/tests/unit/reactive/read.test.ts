@@ -17,12 +17,14 @@ import {
   DerivedProperty,
   DiscriminatorVM,
   ExpandableState,
+  FilteredCompositeVM,
   FormVM,
   ForwardingComponentVM,
   GroupVM,
   HierarchicalVM,
   KeyedServicedObservableCollection,
   MessageHub,
+  ModalVM,
   ObservableDictionary,
   ObservableList,
   PagedComposition,
@@ -32,6 +34,7 @@ import {
   SelectionSet,
   ServicedObservableCollection,
   TokenPagedComposition,
+  TreeSelection,
 } from "../../../src/index.js";
 import { ConfirmationVM, Notification, NotificationHub, NotificationType } from "../../../src/notifications/index.js";
 import { activate, viewModels } from "../../../src/reactive/activation.js";
@@ -1122,6 +1125,9 @@ describe("the names that read() takes (R15.3)", () => {
       [new ChoiceState(["a", "b"]), ["current", "options"]],
       [AsyncRelayCommand.builder().build(), ["isExecuting"]],
       [new ConfirmationVM(item, hub, new FakeScheduler()), ["isResolved", "remainingMs", "opacity"]],
+      [new FilteredCompositeVM(new CompositeVM(base(s, "source"))), ["visible", "visibleCount", "current"]],
+      [new TreeSelection(new Tree(s)), ["current"]],
+      [new ModalVM("cancelled"), ["isDismissed", "result"]],
     ];
     for (const [source, names] of rows) {
       for (const name of names) {

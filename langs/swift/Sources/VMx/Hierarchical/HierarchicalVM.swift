@@ -1,4 +1,3 @@
-import Combine
 //
 // HierarchicalVM<TModel, TVM> — first-class recursive tree ViewModel.
 //
@@ -31,6 +30,7 @@ import Combine
 //
 // See spec/18-hierarchical-vm.md and ADR-0028.
 //
+import Combine
 import Foundation
 
 /// Errors from `HierarchicalVM` structural changes.

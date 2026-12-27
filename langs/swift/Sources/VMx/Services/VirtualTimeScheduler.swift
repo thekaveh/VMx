@@ -1,4 +1,3 @@
-import Combine
 //
 // VirtualTimeScheduler — deterministic, time-advancing Combine `Scheduler`.
 //
@@ -20,6 +19,7 @@ import Combine
 // `5` yields opacity `0.5`. `SchedulerTimeIntervalConvertible.seconds(_:)`
 // therefore maps 1:1; `milliseconds`/`microseconds`/`nanoseconds` scale down.
 //
+import Combine
 import Foundation
 
 /// A Combine `Scheduler` with a virtual, advance-only clock. Scheduled work is

@@ -1,4 +1,3 @@
-import Combine
 //
 // TreeSelection<TModel, TVM> — opt-in "one current node per tree" helper.
 //
@@ -23,6 +22,7 @@ import Combine
 //
 // See spec/18-hierarchical-vm.md §10 and ADR-0164.
 //
+import Combine
 import Foundation
 
 /// Errors from `TreeSelection`.
@@ -99,6 +99,10 @@ public final class TreeSelection<TModel, TVM: AnyObject> {
     /// path cache so the helper never keeps an ancestor alive.
     private var watchedPath: [WeakPathNode<Node>] = []
     private var hubWatches: [HubWatch] = []
+    /// The native nodes (R15.1, ReactiveObjectNodes.swift). Each change is one
+    /// library publication that commits `current` where it stores it, before
+    /// `currentChanged` delivers (R15.2).
+    var _reactiveNatives = ReactiveObjectNatives()
 
     /// Creates a selection helper over the tree under `root`. Nothing is
     /// selected initially. `root` is normally a structural root, but any node
@@ -110,8 +114,8 @@ public final class TreeSelection<TModel, TVM: AnyObject> {
     }
 
     /// The current node, or `nil` when nothing is selected. Always `nil` after
-    /// `dispose()`.
-    public var current: TVM? { currentNode }
+    /// `dispose()`. A native node: a read inside a frame is tracked (R15.1).
+    public var current: TVM? { _tracked("current", currentNode) }
 
     /// Emits the new `current` (or `nil`) once for every effective change.
     /// Hot: it never replays a value to a new subscriber. Emitted after the
@@ -137,21 +141,26 @@ public final class TreeSelection<TModel, TVM: AnyObject> {
     /// - Throws: `TreeSelectionError.notInTree` when `canSelect(node)` is
     ///   `false`; `current` keeps its value and nothing is emitted.
     public func select(_ node: TVM) throws {
-        guard !disposed else { return }
-        guard let path = selectablePath(from: node) else {
-            throw TreeSelectionError.notInTree
+        try ReactiveLibrary.refusing("select(_:)", .publication) {
+            guard !disposed else { return }
+            guard let path = selectablePath(from: node) else {
+                throw TreeSelectionError.notInTree
+            }
+            if currentNode === node { return }
+            currentNode = node
+            _commitNative(["current"])
+            watch(path)
+            emit(node)
         }
-        if currentNode === node { return }
-        currentNode = node
-        watch(path)
-        emit(node)
     }
 
     /// Sets `current` to `nil` and emits `nil`. Does nothing when nothing is
     /// selected or after `dispose()`.
     public func clear() {
-        guard !disposed, currentNode != nil else { return }
-        clearSelection()
+        ReactiveLibrary.trapping("clear()", .publication) {
+            guard !disposed, currentNode != nil else { return }
+            clearSelection()
+        }
     }
 
     /// Releases every hub subscription, sets `current` to `nil` without
@@ -159,12 +168,18 @@ public final class TreeSelection<TModel, TVM: AnyObject> {
     /// and tree changes do nothing. Never disposes or detaches a node.
     /// Swift disposal does not throw, so every step runs. Idempotent.
     public func dispose() {
-        guard !disposed else { return }
-        disposed = true
-        currentNode = nil
-        pendingValues.removeAll()
-        releaseWatch()
-        currentSubject.send(completion: .finished)
+        ReactiveLibrary.trapping("dispose()", .mutation) {
+            guard !disposed else { return }
+            disposed = true
+            if currentNode != nil {
+                currentNode = nil
+                _commitNative(["current"])
+            }
+            pendingValues.removeAll()
+            releaseWatch()
+            currentSubject.send(completion: .finished)
+            _releaseNativeNodes()
+        }
     }
 
     // ── Private ─────────────────────────────────────────────────────────
@@ -236,6 +251,7 @@ public final class TreeSelection<TModel, TVM: AnyObject> {
 
     private func clearSelection() {
         currentNode = nil
+        _commitNative(["current"])
         releaseWatch()
         emit(nil)
     }
@@ -249,7 +265,11 @@ public final class TreeSelection<TModel, TVM: AnyObject> {
             // An intra-tree move changes the ancestors: watch the new path.
             watch(path)
         } else {
-            clearSelection()
+            ReactiveLibrary.run(.publication) { clearSelection() }
         }
     }
+}
+
+extension TreeSelection: ReactiveNamedNatives {
+    static var _reactiveNativeNames: [String: String] { ReactiveNatives.treeSelection }
 }

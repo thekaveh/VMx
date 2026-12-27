@@ -1,4 +1,3 @@
-import Combine
 //
 // DerivedProperty — a value derived from N source publishers via a pure
 // transform, recomputed whenever any source emits.
@@ -30,6 +29,7 @@ import Combine
 // array of erased publishers with a left-associative `combineLatest` so the
 // 5-source spec minimum and beyond are supported without per-arity operators.
 //
+import Combine
 import Foundation
 
 /// Errors raised by `DerivedProperty`.

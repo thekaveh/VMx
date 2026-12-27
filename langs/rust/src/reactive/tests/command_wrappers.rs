@@ -355,18 +355,11 @@ fn a_computed_over_the_update_command_follows_the_current_changed_trigger() {
 }
 
 #[test]
-fn disposing_modeled_crud_commands_inside_a_computed_is_refused_as_one() {
-    // R5.7, R16.7: nothing is half disposed; the trigger still raises
+fn disposing_modeled_crud_commands_inside_a_computed_takes_effect() {
+    // R5.7: it only disposes commands
     let _serial = serial();
     let hub = MessageHub::new();
-    let changed = MessageHub::new();
-    let crud = Arc::new(ModeledCrudCommands::with_current_changed(
-        || Some(1),
-        || {},
-        |_| {},
-        |_| {},
-        Some(changed.clone()),
-    ));
+    let crud = Arc::new(ModeledCrudCommands::new(|| Some(1), || {}, |_| {}, |_| {}));
     let watch = Watch::new(
         &hub,
         with!(crud => move || {
@@ -374,14 +367,10 @@ fn disposing_modeled_crud_commands_inside_a_computed_is_refused_as_one() {
             0
         }),
     );
-    assert!(super::support::is_write(&watch.c.try_get()));
-    crate::reactive::take_reports();
-    let update = crud.update_current_command();
-    assert!(update.can_execute());
-    let raises = Raises::on(update.can_execute_changed());
-    signal(&changed);
-    assert_eq!(raises.take(), 1);
-    assert!(crud.create_new_command().can_execute());
+    assert!(watch.c.try_get().is_ok());
+    assert!(!crud.create_new_command().can_execute());
+    assert!(!crud.update_current_command().can_execute());
+    assert!(!crud.delete_current_command().can_execute());
 }
 
 // ── R10.10: the library commands ─────────────────────────────────────────────

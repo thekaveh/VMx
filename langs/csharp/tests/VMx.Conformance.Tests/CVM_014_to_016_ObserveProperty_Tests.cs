@@ -26,9 +26,16 @@ public sealed class CVM_014_to_016_ObserveProperty_Tests
 
         public override ViewModelType Type => ViewModelType.Component;
 
+        /// <summary>How many times <see cref="Count"/> was read.</summary>
+        public int CountReads { get; private set; }
+
         public int Count
         {
-            get => _count;
+            get
+            {
+                CountReads++;
+                return _count;
+            }
             set
             {
                 if (_count == value) return;
@@ -109,9 +116,12 @@ public sealed class CVM_014_to_016_ObserveProperty_Tests
         var recorder = new Recorder<int>();
         using var subscription = vm.ObserveProperty(v => v.Count).Subscribe(recorder);
 
+        var readsAfterSubscribe = vm.CountReads;
+
         vm.Label = "other";
 
         recorder.Values.Should().Equal(0);
+        vm.CountReads.Should().Be(readsAfterSubscribe, because: "a change of another name does not read Count");
     }
 
     // ── CVM-015 — unchanged values are skipped; custom equality; own baseline per subscriber ──

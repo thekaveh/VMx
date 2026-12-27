@@ -97,6 +97,38 @@ def test_delayed_work_runs_on_flush() -> None:
     assert ran == ["late"]
 
 
+def test_queued_counts_include_delayed_items_and_exclude_cancelled_ones() -> None:
+    dispatcher = ManualDispatcher()
+    ran: list[str] = []
+    assert dispatcher.queued_count == 0
+
+    item = dispatcher.foreground.schedule(lambda _s, _st: _append(ran, "cancelled"))
+    assert dispatcher.foreground_queued_count == 1
+    dispatcher.foreground.schedule_relative(5.0, lambda _s, _st: _append(ran, "late"))
+    assert dispatcher.foreground_queued_count == 2
+    item.dispose()
+    assert dispatcher.foreground_queued_count == 1
+
+    dispatcher.flush_foreground()
+    assert ran == ["late"]
+    assert dispatcher.queued_count == 0
+
+
+def test_queued_count_is_the_sum_of_both_queues_and_zero_after_dispose() -> None:
+    dispatcher = ManualDispatcher()
+    for scheduler in (dispatcher.foreground, dispatcher.foreground, dispatcher.background):
+        scheduler.schedule(lambda _s, _st: None)
+
+    counts = (dispatcher.foreground_queued_count, dispatcher.background_queued_count)
+    assert counts == (2, 1)
+    assert dispatcher.queued_count == 3
+
+    dispatcher.dispose()
+    counts = (dispatcher.foreground_queued_count, dispatcher.background_queued_count)
+    assert counts == (0, 0)
+    assert dispatcher.queued_count == 0
+
+
 def test_dispose_stops_queued_work_and_is_idempotent() -> None:
     dispatcher = ManualDispatcher()
     ran: list[str] = []

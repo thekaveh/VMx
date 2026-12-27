@@ -9,7 +9,7 @@ use std::sync::Arc;
 use super::support::{is_write, panic_of, serial, Log};
 use crate::reactive::reactions::{Cleanup, ReactionHandle, ReactionOptions};
 use crate::reactive::{activate, take_reports, untracked, Reactive, State};
-use crate::{ComponentVm, CompositeVm, ConstructionStatus, Dispatcher, VmxError};
+use crate::{ComponentVm, CompositeVm, ConstructionStatus, Dispatcher, GroupVm, VmxError};
 
 /// A cleanup that logs `text`.
 pub(super) fn cleanup(log: &Log, text: impl Into<String>) -> Option<Cleanup> {
@@ -77,23 +77,61 @@ fn the_first_run_reads_constructing_and_false_and_a_second_constructed_and_true(
     assert_eq!(log.take(), ["Constructing:false", "Constructed:true"]);
 }
 
+/// A setup, an immediate handler and an effect of `$container` read its status
+/// at a construct and at a reconstruct: the first two read it untracked.
+macro_rules! starts_read_constructing {
+    ($container:expr) => {{
+        let log = Log::new();
+        let container = $container;
+        container.add(ComponentVm::new("child")).unwrap();
+        let read = with!(container => move || {
+            format!("{:?}:{}", container.status(), container.is_constructed())
+        });
+        let reactive = container.reactive();
+        reactive
+            .while_constructed(with!(read, log => move || {
+                log.push(format!("setup {}", read()));
+                None
+            }))
+            .detach();
+        let options = ReactionOptions {
+            immediate: true,
+            ..Default::default()
+        };
+        reactive
+            .reaction(
+                || 1,
+                with!(read, log => move |_, _| log.push(format!("handler {}", read()))),
+                options,
+            )
+            .detach();
+        reactive
+            .effect(with!(read, log => move || {
+                log.push(format!("effect {}", read()));
+                None
+            }))
+            .detach();
+        let expected = [
+            "setup Constructing:false",
+            "handler Constructing:false",
+            "effect Constructing:false",
+            "effect Constructed:true",
+        ];
+        container.construct().unwrap();
+        assert_eq!(log.take(), expected);
+        container.reconstruct().unwrap();
+        assert_eq!(log.take(), expected);
+        assert_eq!(container.status(), ConstructionStatus::Constructed);
+    }};
+}
+
 #[test]
-fn a_sealed_composite_also_reads_constructing_at_its_first_run() {
-    // R12.1: a composite's walk flips the status to Constructed before the
-    // publication (spec/06 §5.1); the first run reads the published status.
+fn the_reactions_of_a_container_start_before_its_commit_step() {
+    // R12.1, R13.1 step 5: the commit step of the child walk writes
+    // Constructed (spec/06 §5.1) after every start
     let _serial = serial();
-    let log = Log::new();
-    let list = CompositeVm::<ComponentVm>::new("list");
-    list.add(ComponentVm::new("child")).unwrap();
-    list.reactive()
-        .effect(with!(list, log => move || {
-            log.push(format!("{:?}:{}", list.status(), list.is_constructed()));
-            None
-        }))
-        .detach();
-    list.construct().unwrap();
-    assert_eq!(log.take(), ["Constructing:false", "Constructed:true"]);
-    assert_eq!(list.status(), ConstructionStatus::Constructed);
+    starts_read_constructing!(CompositeVm::<ComponentVm>::new("list"));
+    starts_read_constructing!(GroupVm::<ComponentVm>::new("group"));
 }
 
 #[test]

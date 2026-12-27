@@ -74,7 +74,7 @@ function checkName(vm: ComponentVMBase, name: string, seen: Set<string>): Proper
   if (libraryNames(vm).has(name)) {
     throw usageError(vm, name, "is a member of a VMx library class (a native node)");
   }
-  if (Object.prototype.hasOwnProperty.call(vm, name)) {
+  if (Object.hasOwn(vm, name)) {
     throw usageError(vm, name, "is already an own property of the instance; declare it with 'declare'");
   }
   seen.add(name);

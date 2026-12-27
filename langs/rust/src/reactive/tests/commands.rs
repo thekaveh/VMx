@@ -19,8 +19,8 @@ use crate::reactive::{
 };
 use crate::{
     AsyncRelayCommand, AsyncValue, Command, CommandExt, ComponentVm, CompositeCommand,
-    ConfirmationDecoratorCommand, Message, MessageHub, MessageStream, NullDispatcher, RelayCommand,
-    RelayCommandOf, Subscription, VmxError, NO_HOOK,
+    ConfirmationDecoratorCommand, DecoratorCommand, Message, MessageHub, MessageStream,
+    NullDispatcher, RelayCommand, RelayCommandOf, Subscription, VmxError, NO_HOOK,
 };
 
 const BOUND: Duration = Duration::from_secs(5);
@@ -1306,11 +1306,13 @@ fn relay_command_execute_inside_a_computed_is_refused() {
 }
 
 #[test]
-fn relay_command_dispose_inside_a_computed_is_refused() {
+fn relay_command_dispose_inside_a_computed_takes_effect() {
     let _serial = serial();
     let command = RelayCommand::noop();
-    assert!(refused(with!(command => move || command.dispose())));
-    assert!(command.can_execute());
+    let raises = Raises::on(command.can_execute_changed());
+    assert!(!refused(with!(command => move || command.dispose())));
+    assert!(!command.can_execute());
+    assert_eq!(raises.take(), 1, "the final notification");
 }
 
 #[test]
@@ -1324,11 +1326,13 @@ fn relay_command_of_execute_inside_a_computed_is_refused() {
 }
 
 #[test]
-fn relay_command_of_dispose_inside_a_computed_is_refused() {
+fn relay_command_of_dispose_inside_a_computed_takes_effect() {
     let _serial = serial();
     let command = RelayCommandOf::<i32>::noop();
-    assert!(refused(with!(command => move || command.dispose())));
-    assert!(command.can_execute(&1));
+    let raises = Raises::on(command.can_execute_changed());
+    assert!(!refused(with!(command => move || command.dispose())));
+    assert!(!command.can_execute(&1));
+    assert_eq!(raises.take(), 1, "the final notification");
 }
 
 #[test]
@@ -1404,11 +1408,13 @@ fn async_relay_command_cancel_inside_a_computed_is_refused() {
 }
 
 #[test]
-fn async_relay_command_dispose_inside_a_computed_is_refused() {
+fn async_relay_command_dispose_inside_a_computed_takes_effect() {
     let _serial = serial();
     let command = AsyncRelayCommand::noop();
-    assert!(refused(with!(command => move || command.dispose())));
-    assert!(command.can_execute());
+    let raises = Raises::on(command.can_execute_changed());
+    assert!(!refused(with!(command => move || command.dispose())));
+    assert!(!command.can_execute());
+    assert_eq!(raises.take(), 1, "the final notification");
 }
 
 #[test]
@@ -1421,11 +1427,13 @@ fn composite_command_execute_inside_a_computed_is_refused() {
 }
 
 #[test]
-fn composite_command_dispose_inside_a_computed_is_refused() {
+fn composite_command_dispose_inside_a_computed_takes_effect() {
     let _serial = serial();
     let composite = CompositeCommand::from_commands(vec![RelayCommand::noop()]);
-    assert!(refused(with!(composite => move || composite.dispose())));
-    assert!(composite.can_execute());
+    let raises = Raises::on(composite.can_execute_changed());
+    assert!(!refused(with!(composite => move || composite.dispose())));
+    assert!(!composite.can_execute());
+    assert_eq!(raises.take(), 1, "the final notification");
 }
 
 #[test]
@@ -1438,11 +1446,13 @@ fn decorator_command_execute_inside_a_computed_is_refused() {
 }
 
 #[test]
-fn decorator_command_dispose_inside_a_computed_is_refused() {
+fn decorator_command_dispose_inside_a_computed_takes_effect() {
     let _serial = serial();
     let decorator = RelayCommand::noop().wrap_with(Some(|| true), NO_HOOK, NO_HOOK);
-    assert!(refused(with!(decorator => move || decorator.dispose())));
-    assert!(decorator.can_execute());
+    let raises = Raises::on(decorator.can_execute_changed());
+    assert!(!refused(with!(decorator => move || decorator.dispose())));
+    assert!(!decorator.can_execute());
+    assert_eq!(raises.take(), 1, "the final notification");
 }
 
 #[test]
@@ -1486,31 +1496,107 @@ fn confirmation_command_execute_async_inside_a_computed_is_refused() {
 }
 
 #[test]
-fn confirmation_command_dispose_inside_a_computed_is_refused() {
+fn confirmation_command_dispose_inside_a_computed_takes_effect() {
     let _serial = serial();
     let confirmed =
         ConfirmationDecoratorCommand::new(RelayCommand::noop(), || AsyncValue::ready(true));
-    assert!(refused(with!(confirmed => move || confirmed.dispose())));
-    assert!(confirmed.can_execute());
+    let raises = Raises::on(confirmed.can_execute_changed());
+    assert!(!refused(with!(confirmed => move || confirmed.dispose())));
+    assert!(!confirmed.can_execute());
+    assert_eq!(raises.take(), 1, "the final notification");
 }
 
-#[test]
-fn a_predicate_that_disposes_its_own_command_reads_false_and_keeps_it() {
-    // R5.7, R16.7: the disposal is refused inside the predicate frame. This
-    // is the open conflict with spec 04 §8.4 and ADR-0068 ("a dispose during
-    // the predicate wins"), recorded and not resolved here.
-    let _serial = serial();
+/// A command whose predicate disposes that command and then allows it; the
+/// disposal waits until `armed` is set.
+fn disposing_itself(armed: &Arc<AtomicBool>) -> RelayCommand {
     let slot: Arc<OnceLock<RelayCommand>> = Arc::default();
-    let command = RelayCommand::noop().with_can_execute(with!(slot => move || {
-        slot.get().expect("the command").dispose();
+    let command = RelayCommand::noop().with_can_execute(with!(slot, armed => move || {
+        if armed.load(Ordering::SeqCst) {
+            slot.get().expect("the command").dispose();
+        }
         true
     }));
     assert!(slot.set(command.clone()).is_ok());
+    command
+}
+
+#[test]
+fn a_predicate_that_disposes_its_own_command_reads_false_and_disposes_it() {
+    // R5.7, R10.9, spec 04 §8.4: the disposal takes effect inside the
+    // predicate's own frame, and the command keeps nothing of that run
+    let _serial = serial();
+    let command = disposing_itself(&Arc::new(AtomicBool::new(true)));
     let raises = Raises::on(command.can_execute_changed());
     assert!(!command.can_execute());
-    take_reports();
+    assert_eq!(raises.take(), 1, "the final notification");
+    assert!(take_reports().is_empty());
     command.raise_can_execute_changed();
-    assert_eq!(raises.take(), 1, "the command is not disposed");
+    assert_eq!(raises.take(), 0, "the command is disposed");
+    assert!(!command.tracking().has_frame());
+}
+
+#[test]
+fn an_extra_predicate_that_disposes_its_decorator_disposes_it() {
+    // R5.7: `CMDD-013` with tracked predicates
+    let _serial = serial();
+    type Decorator = DecoratorCommand<RelayCommand>;
+    let slot: Arc<OnceLock<Decorator>> = Arc::default();
+    let runs = Arc::new(AtomicUsize::new(0));
+    let decorator = RelayCommand::new(counting(&runs)).wrap_with(
+        Some(with!(slot => move || {
+            slot.get().expect("the decorator").dispose();
+            true
+        })),
+        NO_HOOK,
+        NO_HOOK,
+    );
+    assert!(slot.set(decorator.clone()).is_ok());
+    let raises = Raises::on(decorator.can_execute_changed());
+    decorator.execute();
+    assert!(!decorator.can_execute());
+    assert_eq!(raises.take(), 1, "the final notification");
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_computed_over_a_command_follows_a_disposal_that_its_predicate_makes() {
+    // R10.9: inside the frame the commit of the raise node waits until the
+    // evaluation returns, and it then reaches the computed
+    let _serial = serial();
+    let hub = MessageHub::new();
+    let armed = Arc::new(AtomicBool::new(false));
+    let command = disposing_itself(&armed);
+    let watch = Watch::new(&hub, with!(command => move || command.can_execute()));
+    assert!(watch.c.get());
+    armed.store(true, Ordering::SeqCst);
+    assert!(!command.can_execute());
+    assert_eq!(watch.runs(), 1);
+    assert!(!watch.c.get());
+    assert!(take_reports().is_empty());
+}
+
+#[test]
+fn a_computed_that_disposes_the_command_it_reads_settles() {
+    // R10.9: a disposed command raises nothing more, so the commit causes
+    // one more evaluation and no loop
+    let _serial = serial();
+    let hub = MessageHub::new();
+    let armed = Arc::new(AtomicBool::new(false));
+    let command = RelayCommand::noop();
+    let watch = Watch::new(
+        &hub,
+        with!(command, armed => move || {
+            let allowed = command.can_execute();
+            if armed.load(Ordering::SeqCst) {
+                command.dispose();
+            }
+            allowed
+        }),
+    );
+    armed.store(true, Ordering::SeqCst);
+    command.raise_can_execute_changed();
+    assert_eq!(watch.runs(), 2);
+    assert!(!watch.c.get());
 }
 
 #[test]

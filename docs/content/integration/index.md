@@ -28,7 +28,7 @@ Each recipe summarizes the same adapter problem:
 ### 9.1.2.3. TypeScript
 
 - [React](react.md)
-- [Vue 3](vue.md)
+- [Vue 3](vue.md), with the `@thekaveh/vmx-vue` package
 - [Svelte](svelte.md)
 - [SolidJS](solid.md)
 - [XState workflows](xstate.md)
@@ -458,11 +458,12 @@ class NoteEditorVM extends ComponentVMBase {
 ```
 
 On the host side, in React: each field subscribes to `requested` in an effect
-and calls `element.focus()` when `consume(its key)` returns `true`. The form
-container subscribes in its own effect, which React runs after its children's
-effects, and calls `consumeAny()`. On unmount, the container calls `clear()`.
-That ordering is an inference from React's effect order, so check it in your
-own host.
+and calls `element.focus()` when `consume(its key)` returns `true`. When a field
+mounts, it also calls `consume(its key)` once, so a request that nobody took
+before it mounted is served. The form container subscribes in its own effect,
+which React runs after its children's effects, and calls `consumeAny()`. On
+unmount, the container calls `clear()`. That ordering is an inference from
+React's effect order, so check it in your own host.
 
 Announcements bind an `aria-live` region to persistent state, such as the
 error summary. File pickers and downloads run inside the user's event handler,

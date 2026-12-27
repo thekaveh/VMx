@@ -1,4 +1,3 @@
-import Combine
 //
 // MessageHub — Combine-backed pub/sub stream for hub envelopes.
 //
@@ -19,6 +18,7 @@ import Combine
 //      flavors), so they remain a process kill — by convention Swift
 //      subscribers guard their own preconditions. Documented divergence.
 //
+import Combine
 import Foundation
 
 /// Pub/sub hub protocol. Mirrors `IMessageHub` in the C# / Python / TS

@@ -9,7 +9,8 @@
 //! registration.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Barrier};
+use std::thread;
 use vmx::{ComponentVm, CompositeVm, ConstructionStatus, MessageHub, NullDispatcher, VmxError};
 
 fn leaf(name: &str, hub: &MessageHub) -> ComponentVm {
@@ -46,6 +47,10 @@ fn member_registration_refuses_a_view_model_that_has_an_owner() {
         child.own_member(&container),
         Err(VmxError::OwnershipCycle)
     ));
+    assert!(matches!(
+        shared.own_member(&other),
+        Err(VmxError::OwnershipCycle)
+    ));
 
     leaf_vm.dispose().unwrap();
     assert_eq!(child.status(), ConstructionStatus::Constructed);
@@ -57,6 +62,52 @@ fn member_registration_refuses_a_view_model_that_has_an_owner() {
 
     other.dispose().unwrap();
     assert_eq!(shared.status(), ConstructionStatus::Disposed);
+}
+
+/// LIFE-025 — two owners on two threads never both register one member.
+#[test]
+fn two_owners_on_two_threads_never_both_register_one_member() {
+    let hub = MessageHub::new();
+    for _ in 0..5_000 {
+        let member = leaf("member", &hub);
+        let owners = [leaf("first", &hub), leaf("second", &hub)];
+        let barrier = Barrier::new(2);
+        let registered = thread::scope(|scope| {
+            let calls = owners.each_ref().map(|owner| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    owner.own_member(&member).is_ok()
+                })
+            });
+            calls.map(|call| call.join().unwrap())
+        });
+        assert_eq!(
+            registered.iter().filter(|&&ok| ok).count(),
+            1,
+            "exactly one owner registers the member"
+        );
+    }
+}
+
+/// LIFE-025 — a member of an owner that was dropped without `dispose()` is
+/// free: another view model can register it, or a container can take it.
+#[test]
+fn a_dropped_owner_frees_its_members() {
+    let hub = MessageHub::new();
+    let registered = leaf("registered", &hub);
+    let contained = leaf("contained", &hub);
+    {
+        let owner = leaf("owner", &hub);
+        owner.own_member(&registered).unwrap();
+        owner.own_member(&contained).unwrap();
+    }
+    let other = leaf("other", &hub);
+
+    other.own_member(&registered).unwrap();
+    CompositeVm::new("container").add(contained).unwrap();
+
+    other.dispose().unwrap();
+    assert_eq!(registered.status(), ConstructionStatus::Disposed);
 }
 
 /// Sets its flag when the last model handle drops.

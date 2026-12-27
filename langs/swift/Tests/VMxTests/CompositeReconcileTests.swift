@@ -1,10 +1,10 @@
-import Combine
 //
 // CompositeReconcileTests.swift — COMP-067..COMP-069, and the edge cases of
 // the keyed reconcile that no conformance ID covers.
 //
 // See spec/06-composite-vm.md §4.5 and ADR-0451.
 //
+import Combine
 import XCTest
 
 @testable import VMx

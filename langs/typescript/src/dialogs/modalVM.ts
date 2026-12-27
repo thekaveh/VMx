@@ -1,5 +1,7 @@
 import { AsyncSubject, type Observable } from "rxjs";
-import { operate } from "../reactive/nativeSwitch.js";
+import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
+
+const IS_DISMISSED = ["isDismissed"] as const;
 
 /**
  * VM-backed modal result primitive.
@@ -24,13 +26,18 @@ export class ModalVM<T> {
     return this.#cancellationResult;
   }
 
+  // `isDismissed` is a native node (R15.1), and `result` reads it too, because both change in the one dismissal. The
+  // dismissal commits the node before `dismissed` delivers (R15.2), and nothing changes after it, so it drops the node.
+
   /** Dismissal result, or `null` before dismissal. */
   get result(): T | null {
+    nativeTracking?.track(this, "isDismissed");
     return this.#result;
   }
 
   /** True after dismissal or disposal. */
   get isDismissed(): boolean {
+    nativeTracking?.track(this, "isDismissed");
     return this.#isDismissed;
   }
 
@@ -59,6 +66,7 @@ export class ModalVM<T> {
     if (modal.#isDismissed) return;
     modal.#result = result;
     modal.#isDismissed = true;
+    nativeTracking?.release(modal, IS_DISMISSED);
     modal.#dismissed.next(result);
     modal.#dismissed.complete();
     modal.#resolve(result);

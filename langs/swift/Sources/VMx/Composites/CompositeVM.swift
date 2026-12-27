@@ -1,4 +1,3 @@
-import Combine
 //
 // CompositeVM<VM> — homogeneous-child container with a `current`
 // selection slot.
@@ -7,6 +6,7 @@ import Combine
 // of v3.1.0; this type covers child mutation, selection, lifecycle cascade,
 // batch updates, async selection, and CollectionChanged events.
 //
+import Combine
 import Foundation
 
 private let compositeCurrentChangeCoordinator = NSRecursiveLock()

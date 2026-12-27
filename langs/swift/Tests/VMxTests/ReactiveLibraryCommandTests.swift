@@ -246,13 +246,17 @@ final class TrackedRelayCommandTests: RelayCommandTests {
         super.tearDown()
         switches.restore()
     }
+}
 
-    /// The predicate disposes its own command. With native tracking on, that
-    /// `dispose()` traps inside the predicate's evaluation frame (R5.7), so
-    /// the case runs with tracked predicates only.
-    override func testPredicateDisposalInvalidatesAdmission() {
-        Reactive.nativeTracking = false
-        super.testPredicateDisposalInvalidatesAdmission()
+final class TrackedCommandWrapperDisposalTests: CommandWrapperDisposalTests {
+    private var switches = ReactiveSwitches()
+    override func setUp() {
+        super.setUp()
+        switches.turnOn()
+    }
+    override func tearDown() {
+        super.tearDown()
+        switches.restore()
     }
 }
 
@@ -265,14 +269,6 @@ final class TrackedRelayCommandOfTests: RelayCommandOfTests {
     override func tearDown() {
         super.tearDown()
         switches.restore()
-    }
-
-    /// The predicate disposes its own command. With native tracking on, that
-    /// `dispose()` traps inside the predicate's evaluation frame (R5.7), so
-    /// the case runs with tracked predicates only.
-    override func testPredicateDisposalInvalidatesAdmission() {
-        Reactive.nativeTracking = false
-        super.testPredicateDisposalInvalidatesAdmission()
     }
 }
 

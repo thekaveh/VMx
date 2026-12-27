@@ -111,10 +111,12 @@ Cross-cutting scripts that operate across `spec/` and `langs/`.
 - `check-swift-package-sync.py` — Verifies that the root and nested SwiftPM manifests stay equivalent.
 - `check-swift-subscript-chains.py` — Rejects `]?.` (optional chaining on a subscript result), also split over two lines, in the repository's Swift files; Swift 6.4 at `-Onone` can return a non-nil member for a missing dictionary key there (#1462).
 - `check-swift-forwarding-overrides.py` — Fails when a Swift base view-model member has no override in a forwarding decorator and no reviewed allowlist entry (#1933).
+- `check-swift-debug-seams.py` — Fails when a Swift member named `...ForTesting` is declared or used outside `#if DEBUG` in `langs/swift/Sources/VMx` (#1934).
 - `check-typescript-api.py` — Compares the built `@thekaveh/vmx` declarations, with chunk hashes and comments removed, with `langs/typescript/api/vmx.api.txt`; `--update` rewrites the baseline.
 - `check-typescript-package.py` — Verifies the exact allowlisted contents of the TypeScript npm package.
 - `check-typescript-schema-sync.py` — Asserts that TypeScript's tracked conformance schema copies match the spec.
 - `check-version-consistency.py` — Cross-checks manifest versions, the compatibility matrix, changelog sections, and git tags; `--release-tag` adds the release preflight.
+- `check-vue-package.py` — Checks the Vue adapter manifest name and peer dependencies, then fails on any missing or unexpected file in its npm payload (an exact allowlist).
 - `check-workflow-pins.py` — Verifies immutable GitHub Action pins and their maintenance-ledger inventory.
 - `compare-benchmarks.py` — Compares two benchmark reports and flags cases outside the noise band.
 - `compare-coverage-runs.py` — Compares llvm-cov exports of repeated runs and lists where their coverage differs.
@@ -134,6 +136,7 @@ Cross-cutting scripts that operate across `spec/` and `langs/`.
 - `smoke-react-consumer.py` — Packs core and the React adapter and verifies a fresh ESM/CJS SSR consumer.
 - `smoke-rust-consumer.py` — Builds and runs VMx from a local `.crate` or the public crates.io registry.
 - `smoke-swiftpm-consumer.py` — Resolves and runs VMx from a fresh public SwiftPM consumer package.
+- `smoke-vue-consumer.py` — Packs core and the Vue adapter, checks one installed copy of each peer, and verifies a fresh ESM/CJS SSR consumer.
 
 ## 2. Pure-VM contract checks (notes-showcase)
 

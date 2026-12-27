@@ -1,8 +1,8 @@
-// Conformance tests: COL-094 — a failed token-page fetch fails through the
-// command that triggered it, changes no state, and publishes nothing
-// (spec 21 §6.2).
+// Conformance tests: COL-094 and COL-102 — a failed token-page fetch fails
+// through the command that triggered it, changes no state, and publishes
+// nothing, also when a later run superseded it (spec 21 §6.2).
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { TokenPagedComposition } from "../../src/index.js";
 
 type Page<T> = { items: T[]; nextToken: string | null };
@@ -79,4 +79,42 @@ describe("COL-094", () => {
     expect(sut.items).toEqual([1, 2, 3, 4]);
     expect(sut.currentToken).toBe("t3");
   });
+});
+
+describe("COL-102", () => {
+  for (const [olderName, newerName, expected] of [
+    ["loadMoreCommand", "refreshCommand", { items: [7], currentToken: "t7", hasMore: true }],
+    ["refreshCommand", "loadMoreCommand", { items: [1, 2], currentToken: "t2", hasMore: true }],
+  ] as const) {
+    it(`a failed ${olderName} run that a ${newerName} run superseded reaches its own command`, async () => {
+      let fail!: (error: Error) => void;
+      let fetches = 0;
+      const sut = new TokenPagedComposition<number, string>((token) => {
+        fetches += 1;
+        if (fetches === 1) return new Promise<Page<number>>((_, reject) => { fail = reject; });
+        return Promise.resolve(token === null ? { items: [7], nextToken: "t7" } : { items: [2], nextToken: "t2" });
+      });
+      sut.restore([1], "t1");
+      const older = sut[olderName];
+      const newer = sut[newerName];
+      const errors: string[] = [];
+      older.errors.subscribe((error) => errors.push(`older:${(error as Error).message}`));
+      newer.errors.subscribe((error) => errors.push(`newer:${(error as Error).message}`));
+      older.execute();
+      await newer.executeAsync();
+      // VMx does not cancel the superseded run.
+      expect(older.isExecuting).toBe(true);
+      const trace = recordTrace(sut);
+      newer.canExecuteChanged.subscribe(() => trace.push("newer:canExecuteChanged"));
+
+      fail(new Error("offline"));
+      await vi.waitFor(() => {
+        expect(older.isExecuting).toBe(false);
+        expect(errors).toEqual(["older:offline"]);
+      });
+
+      expect({ items: sut.items, currentToken: sut.currentToken, hasMore: sut.hasMore }).toEqual(expected);
+      expect(trace).toEqual([]);
+    });
+  }
 });

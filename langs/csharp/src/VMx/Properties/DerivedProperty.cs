@@ -86,8 +86,22 @@ public sealed class DerivedProperty<TValue> : IDisposable, INativeNodeSource
         _values.Set(v);
         CommitValue();
         // The first value is not a ValueChanged emission (DPROP-009).
-        if (!first) _changes.OnNext(v);
+        if (!first) SendChange(v);
         _values.Deliver();
+    }
+
+    // Dispose() on another thread can dispose _changes while a value is on its way
+    // here, and a send then throws. The value is dropped, so the error does not
+    // reach the source. The subscribers are isolated, so only _changes throws here.
+    private void SendChange(TValue v)
+    {
+        try
+        {
+            _changes.OnNext(v);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     private void CommitValue()

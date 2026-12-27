@@ -1,8 +1,8 @@
-import Combine
 //
 // Null-object service variants — NULL-001..003 (spec/03-messages.md §6,
 // spec/11-threading.md §5). Ports langs/typescript/tests/conformance/nullServices.test.ts.
 //
+import Combine
 import XCTest
 
 @testable import VMx

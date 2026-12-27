@@ -43,6 +43,6 @@ public sealed class ScoredFilteredCompositeVM<VM> : FilteredCompositeVM<VM>
     }
 
     /// <summary>Recompute scores and ordering.</summary>
-    public void RefreshScores() => ReactiveGraph.LibraryOperation("RefreshScores()", LibraryOperationKind.Call,
+    public void RefreshScores() => ReactiveGraph.LibraryOperation("RefreshScores()", LibraryOperationKind.Publication,
             this, static self => self.Recompute());
 }

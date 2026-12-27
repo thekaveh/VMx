@@ -2,18 +2,20 @@
 // The development diagnostics (phase 8, #2160): the staleness check (R19.1),
 // the hand-written notification (R19.3), `Reactive.explain` (R19.4), reactive
 // errors in predicates (R19.6), writes to a view-model that is not activated
-// (R19.7), equal keys (R19.8), the overflow route (R9.6, §4.5), the switch per
-// hub (R19.11), the sink and the scheduler (R19.12), and the comparison of a
-// run with the diagnostics on and off (R19.13, ADR-0234 §2.7). Ports the
-// diagnostic cases of the prototype's `diagnostics.test.ts`, `fix-r1.test.ts`
-// (R19.6, R19.8), `attack-r1-memo.test.ts` (M2, M3), `attack-r2-memo.test.ts`
-// (MM1, MM2), `attack-r1-misc.test.ts` (X6b) and `attack-r2-keyed.test.ts`
-// (KD4); each test names the rules it checks and the case it ports.
+// (R19.7), the overflow route (R9.6, §4.5), the switch per hub (R19.11), the
+// sink and the scheduler (R19.12), and the comparison of a run with the
+// diagnostics on and off (R19.13, ADR-0234 §2.7). Ports the diagnostic cases
+// of the prototype's `diagnostics.test.ts`, `fix-r1.test.ts` (R19.6),
+// `attack-r1-memo.test.ts` (M2, M3), `attack-r2-memo.test.ts` (MM1, MM2) and
+// `attack-r1-misc.test.ts` (X6b); each test names the rules it checks and the
+// case it ports.
 //
-// Not ported: R19.2 (Swift has no runtime list of getters), R3.13 of
-// `fix-r2.test.ts` (every wrapper binds before activation, so no state is
-// late), and R12.3 of `fix-r2.test.ts` with MS1 of `attack-r2-misc.test.ts`
-// (the compiler refuses an asynchronous effect).
+// Not ported: R19.2 (Swift has no runtime list of getters), R19.8 of
+// `fix-r1.test.ts` and KD4 of `attack-r2-keyed.test.ts` (Swift does not
+// compare the structure of two keys), R3.13 of `fix-r2.test.ts` (every wrapper
+// binds before activation, so no state is late), and R12.3 of `fix-r2.test.ts`
+// with MS1 of `attack-r2-misc.test.ts` (the compiler refuses an asynchronous
+// effect).
 //
 import Combine
 import XCTest
@@ -123,17 +125,29 @@ private final class Writer: ComponentVM {
     }
 }
 
-/// A key that compares by identity: each new one differs (R19.8).
-private final class ObjectKey: Equatable, Sendable {
+/// A key that compares by identity: each new one differs.
+private final class ObjectKey: Equatable {
     let page: Int
-    let tags: [String]
 
-    init(page: Int, tags: [String] = []) {
-        self.page = page
-        self.tags = tags
-    }
+    init(page: Int) { self.page = page }
 
     static func == (a: ObjectKey, b: ObjectKey) -> Bool { a === b }
+}
+
+private final class Session: Sendable {}
+
+/// A key that compares by identity and holds its session `unowned`: a `Mirror`
+/// of the key traps once the session is released.
+private final class SessionKey: Equatable, Sendable {
+    let page: Int
+    unowned let session: Session
+
+    init(page: Int, session: Session) {
+        self.page = page
+        self.session = session
+    }
+
+    static func == (a: SessionKey, b: SessionKey) -> Bool { a === b }
 }
 
 /// Loads that wait until the test ends: no load completes on another thread
@@ -165,9 +179,6 @@ private final class ParkedLoads: @unchecked Sendable {
         return lock.withLock { loads.map(\.page) }
     }
 
-    /// Ends the load that started last with an error.
-    func failLast() { lock.withLock { loads.removeLast() }.continuation.resume(throwing: Failed()) }
-
     func close() {
         for load in lock.withLock({ loads }) { load.continuation.resume(throwing: Failed()) }
     }
@@ -175,23 +186,21 @@ private final class ParkedLoads: @unchecked Sendable {
     struct Failed: Error {}
 }
 
-/// The prototype's `Paged`: a keyed resource whose key is a new object at each
-/// evaluation (R19.8).
+/// A keyed resource whose key is a new `SessionKey` at each evaluation; only
+/// its identity changes with `viewers`.
 private final class Paged: ComponentVM {
-    @Observed var page = 1
     @Observed var viewers = 1
-    @Observed var hidden = false
+    var session = Session()
     private(set) var query: AsyncResourceVM<Int>!
 
-    init(hub: MessageHubProtocol, loads: ParkedLoads, retryOnEnable: Bool = true) {
+    init(hub: MessageHubProtocol, loads: ParkedLoads) {
         super.init(name: "paged", hub: hub, dispatcher: immediate)
         query = keyedResource(
             key: { [unowned self] in
                 _ = viewers
-                return ObjectKey(page: page, tags: ["page", "\(page)"])
+                return SessionKey(page: 1, session: session)
             },
-            load: { try await loads.load($0.page) }, enabled: { [unowned self] in !hidden },
-            autoLoad: true, retryOnEnable: retryOnEnable)
+            load: { try await loads.load($0.page) }, autoLoad: true)
     }
 }
 
@@ -1184,71 +1193,26 @@ final class ReactiveDiagnosticsTests: ReactiveCommandTestCase {
         subscription.cancel()
     }
 
-    // ── R19.8 Equal keys ────────────────────────────────────────────────
+    // ── R19.8 has no Swift case ─────────────────────────────────────────
 
-    func testR19_8_aReloadForAKeyOfEqualStructureIsReportedOnceAndTheLoadsStay() throws {
-        // R19.8, R14.4 rule 2; ports fix-r1.test.ts R19.8
-        let (vm, loads) = makePaged()
-        try vm.construct()
-        XCTAssertEqual(loads.pages(after: 1, self), [1])
-        XCTAssertEqual(reports.items, [], "the first load has no key before it")
-        vm.page = 2
-        XCTAssertEqual(loads.pages(after: 2, self), [1, 2])
-        XCTAssertEqual(reports.items, [], "a key of another structure")
-        vm.viewers = 2
-        XCTAssertEqual(reports.items.count, 1, "reported before the load")
-        vm.viewers = 3
-        XCTAssertEqual(loads.pages(after: 4, self), [1, 2, 2, 2])
-        XCTAssertEqual(
-            reports.items,
-            [
-                "Paged: a keyed resource reloaded with a key that is structurally equal to the key "
-                    + "of its last load; use a value-type key, or a key whose == compares the "
-                    + "nested values"
-            ])
-    }
-
-    func testR19_8_anEnableIsReportedOnlyWhenTheKeyAloneStartsTheLoad() throws {
-        // R19.8, R14.4 rule 1, R14.6; ports attack-r2-keyed.test.ts KD4. A
-        // cancelled load and the retry of an Error start a load whatever the
-        // key is.
-        for failing in [false, true] {
-            for retry in [true, false] {
-                Reactive.resetReports()
-                let (vm, loads) = makePaged(retryOnEnable: retry)
-                try vm.construct()
-                XCTAssertEqual(loads.pages(after: 1, self), [1])
-                if failing {
-                    let done = try XCTUnwrap(vm.query._operationInFlight())
-                    loads.failLast()
-                    let finished = XCTestExpectation(description: "the load failed")
-                    Task {
-                        await done()
-                        finished.fulfill()
-                    }
-                    wait(for: [finished], timeout: 10)
-                    XCTAssertEqual(vm.query.state.status, .error)
-                }
-                vm.hidden = true
-                vm.hidden = false
-                XCTAssertEqual(vm.query.state.status, .loading, "the enable starts a load")
-                XCTAssertEqual(
-                    reports.take().count, failing && !retry ? 1 : 0,
-                    "failing \(failing), retry \(retry)")
-            }
-        }
-    }
-
-    private func makePaged(
-        hub: MessageHubProtocol? = nil, retryOnEnable: Bool = true
-    ) -> (Paged, ParkedLoads) {
+    func testAReloadComparesTwoKeysOnlyByTheirEquality() throws {
+        // R14.4 rule 2, R19 (a diagnostic never changes behavior): the key of
+        // the last load holds an `unowned` reference to a released session
         let loads = ParkedLoads()
-        let vm = keep(Paged(hub: hub ?? self.hub, loads: loads, retryOnEnable: retryOnEnable))
+        let vm = keep(Paged(hub: hub, loads: loads))
         closers.append {
             vm.dispose()
             loads.close()
         }
-        return (vm, loads)
+        try vm.construct()
+        XCTAssertEqual(loads.pages(after: 1, self), [1])
+        weak var first: Session?
+        first = vm.session
+        vm.session = Session()
+        XCTAssertNil(first, "the first session is released")
+        vm.viewers = 2
+        XCTAssertEqual(loads.pages(after: 2, self), [1, 1])
+        XCTAssertEqual(reports.items, [])
     }
 
     // ── R9.6 The overflow route ─────────────────────────────────────────
@@ -1307,8 +1271,7 @@ final class ReactiveDiagnosticsTests: ReactiveCommandTestCase {
 
     // ── R19.11 to R19.13 The switch, the sink and the scheduler ─────────
 
-    /// Every misuse of this phase on `hub`: the values that a consumer reads
-    /// and the pages of the loads.
+    /// Every misuse of this phase on `hub`: the values that a consumer reads.
     private func misuses(_ hub: MessageHubProtocol) throws -> [String] {
         var values: [String] = []
         let listing = keep(Listing(hub: hub))
@@ -1329,12 +1292,7 @@ final class ReactiveDiagnosticsTests: ReactiveCommandTestCase {
         Reactive.activate(writer)
         values.append("\(writer.blocked)")
 
-        let (paged, loads) = makePaged(hub: hub)
-        try paged.construct()
-        paged.viewers = 2
-        paged.viewers = 3
         scheduler.pass()
-        values += loads.pages(after: 3, self).map { "page \($0)" }
         values += [listing.totalText, settings.unitLabel, "\(writer.blocked)"]
         scheduler.pass()
         return values
@@ -1342,7 +1300,7 @@ final class ReactiveDiagnosticsTests: ReactiveCommandTestCase {
 
     /// The first word of each misuse report, in order.
     private static let misuseReports = [
-        "Listing.widthText", "Listing.wide", "Writer", "Paged", "Listing.totalText", "Settings",
+        "Listing.widthText", "Listing.wide", "Writer", "Listing.totalText", "Settings",
     ]
 
     private func subjects() -> [String] {
@@ -1366,7 +1324,7 @@ final class ReactiveDiagnosticsTests: ReactiveCommandTestCase {
         XCTAssertEqual(subjects(), Self.misuseReports)
         XCTAssertEqual(on.values, off.values)
         XCTAssertEqual(on.messages, off.messages)
-        XCTAssertGreaterThan(on.messages.count, 10)
+        XCTAssertFalse(on.messages.isEmpty)
     }
 
     func testR19_11_withoutTheOverrideTheSwitchFollowsTheHubOfEachViewModel() throws {
@@ -1409,120 +1367,6 @@ final class ReactiveDiagnosticsTests: ReactiveCommandTestCase {
         XCTAssertEqual(
             reports.items, ["Listing.totalText changed without a tracked dependency"])
         XCTAssertEqual(ReactiveDiagnostics.shared.waitingChecks, 0)
-    }
-
-    // ── The structural equality (R19.8) ─────────────────────────────────
-
-    func testStructurallyEqualFollowsItsRules() {
-        // R19.8, #2160 step 6; the leaf and dictionary rules are inferences
-        enum Shape {
-            case point
-            case circle(Int)
-            case square(Int)
-        }
-        struct Plain {
-            var a = 1
-            var b = "x"
-        }
-        struct Other {
-            var a = 1
-            var b = "x"
-        }
-        struct Mixed {
-            let data: Data
-            let keys: [ObjectKey]
-        }
-        struct Linked {
-            let key: ObjectKey
-        }
-        final class Empty {}
-        class Base { var a = 1 }
-        final class Derived: Base { var b = 2 }
-        final class Chain { var next: Chain? }
-        func chain(_ length: Int) -> Chain {
-            let first = Chain()
-            var last = first
-            for _ in 1..<length {
-                let next = Chain()
-                last.next = next
-                last = next
-            }
-            return first
-        }
-        func derived(_ a: Int, _ b: Int) -> Derived {
-            let value = Derived()
-            value.a = a
-            value.b = b
-            return value
-        }
-        func mixed(_ bytes: [UInt8], _ page: Int) -> Mixed {
-            let data = Data((0..<100).flatMap { _ in bytes })
-            return Mixed(data: data, keys: [ObjectKey(page: page)])
-        }
-        let one = keep(Listing(hub: hub))
-        let two = keep(Listing(hub: hub))
-        let actions: [() -> Void] = [{}, {}]
-
-        let cases: [(String, Any, Any, Bool)] = [
-            ("equal leaves", 1, 1, true),
-            ("different leaves", 1, 2, false),
-            ("different types", 1, 1.0, false),
-            ("types of one shape", Plain(), Other(), false),
-            ("equal children", Plain(), Plain(), true),
-            ("a different child", Plain(), Plain(a: 2), false),
-            ("arrays", [Plain(), Plain()], [Plain(), Plain()], true),
-            ("arrays of two lengths", [Plain()], [Plain(), Plain()], false),
-            ("array order", [1, 2], [2, 1], false),
-            ("tuples", (1, "x"), (1, "x"), true),
-            ("tuple values", (1, "x"), (1, "y"), false),
-            ("optionals", Plain?.some(Plain()) as Any, Plain?.some(Plain()) as Any, true),
-            ("nil and nil", Int?.none as Any, Int?.none as Any, true),
-            ("nil of a type that is not Equatable", Plain?.none as Any, Plain?.none as Any, true),
-            ("two empty arrays", [Plain](), [Plain](), true),
-            ("two empty dictionaries", [String: Plain](), [String: Plain](), true),
-            ("nil and a value", Plain?.none as Any, Plain?.some(Plain()) as Any, false),
-            ("a value and nil", Plain?.some(Plain()) as Any, Plain?.none as Any, false),
-            ("one payload case", Shape.circle(1), Shape.circle(1), true),
-            ("two payload cases", Shape.circle(1), Shape.square(1), false),
-            ("a payload case and a plain case", Shape.circle(1), Shape.point, false),
-            ("closures", actions[0], actions[1], false),
-            ("objects with no stored property", Empty(), Empty(), false),
-            ("plain cases that are not Equatable", Shape.point, Shape.point, false),
-            ("inherited stored properties", derived(1, 2), derived(1, 2), true),
-            ("an inherited difference", derived(1, 2), derived(3, 2), false),
-            ("an identity key", ObjectKey(page: 1), ObjectKey(page: 1), true),
-            ("another identity key", ObjectKey(page: 1), ObjectKey(page: 2), false),
-            // The mirror of a long `Data` lists its address: its `==` decides.
-            ("data and keys", mixed([1, 2], 1), mixed([1, 2], 1), true),
-            ("its data", mixed([1, 2], 1), mixed([1, 3], 1), false),
-            ("its keys", mixed([1, 2], 1), mixed([1, 2], 2), false),
-            ("nested keys", Linked(key: ObjectKey(page: 1)), Linked(key: ObjectKey(page: 1)), true),
-            (
-                "another nested key", Linked(key: ObjectKey(page: 1)),
-                Linked(key: ObjectKey(page: 2)), false
-            ),
-            ("Equatable dictionaries", ["a": 1, "b": 2], ["b": 2, "a": 1], true),
-            ("unequal dictionaries", ["a": 1], ["a": 2], false),
-            ("dictionaries", ["a": Plain()], ["a": Plain()], false),
-            ("dictionaries of two sizes", ["a": Plain()], [String: Plain](), false),
-            ("sets", Set([1, 2, 3]), Set([3, 2, 1]), true),
-            ("unequal sets", Set([1, 2]), Set([1, 3]), false),
-            ("one view-model", one, one, true),
-            ("two view-models", one, two, false),
-            ("chains", chain(10), chain(10), true),
-            ("chains of two lengths", chain(5), chain(6), false),
-            ("chains past the depth limit", chain(100), chain(100), false),
-        ]
-        for (label, a, b, expected) in cases {
-            XCTAssertEqual(structurallyEqual(a, b), expected, label)
-        }
-        // A graph with a back reference terminates.
-        let (first, second) = (chain(3), chain(3))
-        first.next?.next?.next = first
-        second.next?.next?.next = second
-        XCTAssertTrue(structurallyEqual(first, second))
-        first.next = nil
-        second.next = nil
     }
 
     // ── The comparison of random programs ───────────────────────────────

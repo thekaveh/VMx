@@ -405,15 +405,22 @@ export class NotesViewVM extends ComponentVMBase {
   /**
    * Loads the notes of `notebookId` and replaces the inner items with them.
    * Resets `current` and the page. A newer bind supersedes an older load, so a
-   * stale bind changes nothing; a failed load leaves the items as they were and
-   * sets `notesLoadStatus` to `Error`. The notebook stays selectable: a later
-   * bind of it loads again.
+   * stale bind changes nothing; a failed load clears the items and
+   * `boundNotebookId` and sets `notesLoadStatus` to `Error`. The notebook stays
+   * selectable: a later bind of it loads again.
    */
   async bindToAsync(notebookId: string): Promise<void> {
     this.#requestedNotebookId = notebookId;
     await this.#notesLoad.refresh();
     if (this.status !== ConstructionStatus.Constructed) return;
     const state = this.#notesLoad.state;
+    if (state.status === AsyncResourceStatus.Error) {
+      if (this.#boundNotebookId === null && this.#inner.count === 0) return;
+      this.#replaceItems([]);
+      this.#boundNotebookId = null;
+      this.#appliedNotes = null;
+      return;
+    }
     if (state.status !== AsyncResourceStatus.Ready) return;
     const loaded = state.value;
     if (loaded.notebookId !== this.#requestedNotebookId || loaded === this.#appliedNotes) return;

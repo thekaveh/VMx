@@ -9,6 +9,7 @@ import reactivex as rx
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
+from vmx._disposal_scope import _DisposalScope
 from vmx._late_subscription import completes_after_dispose
 from vmx._reactive import native as _native
 from vmx._reactive.graph import ReactiveNode
@@ -16,7 +17,7 @@ from vmx._reactive.graph import ReactiveNode
 TKey = TypeVar("TKey")
 
 
-class DiscriminatorVM(Generic[TKey]):
+class DiscriminatorVM(_DisposalScope, Generic[TKey]):
     """Small state VM for a single active discriminator key."""
 
     # The native nodes that frames read, made on demand (vmx._reactive.native).

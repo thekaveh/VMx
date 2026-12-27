@@ -21,7 +21,7 @@ OTHER_REASONS: dict[str, str] = {
         "its tabs became a list (#1746); the page stays excluded and is formatted by hand"
     ),
 }
-CHANGELOGS = 6
+CHANGELOGS = 7
 
 
 def _hook_exclude() -> re.Pattern[str]:
@@ -42,11 +42,11 @@ def _ci_exclude() -> re.Pattern[str]:
 def _candidates() -> list[str]:
     """Every Markdown page the hook and the CI step can check (the spec/ and docs/ trees)."""
     pages = [p for folder in ("docs", "spec") for p in (ROOT / folder).rglob("*.md")]
-    pages += [*ROOT.glob("langs/*/CHANGELOG.md"), ROOT / "packages/react/CHANGELOG.md"]
+    pages += [*ROOT.glob("langs/*/CHANGELOG.md"), *ROOT.glob("packages/*/CHANGELOG.md")]
     return sorted(p.relative_to(ROOT).as_posix() for p in pages)
 
 
-def test_candidates_include_the_six_changelogs() -> None:
+def test_candidates_include_the_seven_changelogs() -> None:
     changelogs = [page for page in _candidates() if page.endswith("/CHANGELOG.md")]
     assert len(changelogs) == CHANGELOGS, changelogs
 
@@ -96,6 +96,7 @@ def test_hook_scope_is_spec_docs_and_changelogs_and_the_comment_says_so() -> Non
     assert files.match("docs/content/index.md")
     assert files.match("langs/csharp/CHANGELOG.md")
     assert files.match("packages/react/CHANGELOG.md")
+    assert files.match("packages/vue/CHANGELOG.md")
     for page in OUT_OF_SCOPE:
         assert not files.match(page), f"{page} is out of the hook's scope"
     text = PRE_COMMIT.read_text(encoding="utf-8")

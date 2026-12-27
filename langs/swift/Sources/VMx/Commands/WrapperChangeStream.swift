@@ -1,4 +1,3 @@
-import Combine
 //
 // WrapperChangeStream — the `canExecuteChanged` stream a command wrapper owns.
 //
@@ -15,6 +14,7 @@ import Combine
 // commits the wrapper's raise node first (R10.7, R15.1), and a decorator's
 // tracked extra predicate raises through `raise()` (R10.8).
 //
+import Combine
 import Foundation
 
 final class WrapperChangeStream: ReactiveTrackedCommand {

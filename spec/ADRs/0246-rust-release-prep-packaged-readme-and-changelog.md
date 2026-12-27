@@ -1,6 +1,6 @@
 # ADR 0246 — Rust release-prep corrects the packaged README and CHANGELOG before the tag
 
-- **Status:** Accepted
+- **Status:** Accepted (§2 decision 1 and §3 amended by ADR-0482)
 - **Date:** 2026-11-22
 - **Spec version:** 3.30.0 (no normative change; the `vmx-rs` release process in `langs/rust/RELEASING.md` §2 steps 3 and 4)
 - **Related:** [ADR-0080](0080-rust-flavor-feasibility.md) (the planned `rust-v<X.Y.Z>` tags and crates.io publication), issue #1443 (this change), issue #67 (the tag and publication), [CONTRIBUTING §4.3](../../CONTRIBUTING.md#43-release-invariants) (release invariants), #1560 (restored the source-only README).

@@ -1,4 +1,3 @@
-import Foundation
 //
 // ConstructWalkMembershipTests.swift — the construct walk of a composite or
 // group counts members only (spec/06 §5.1, spec/07 §1.1, ADR-0186, #1313).
@@ -12,6 +11,7 @@ import Foundation
 //
 // NOTE: `swift test` needs full Xcode (XCTest); CI runs it on macos-15.
 //
+import Foundation
 import XCTest
 
 @testable import VMx

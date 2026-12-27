@@ -1243,11 +1243,13 @@ Rust return normally (chapter 03 §3.6).
 Each load or refresh supersedes every operation started before it. An
 operation that completes after a later load or refresh started is stale: it
 MUST return without mutating state or publishing notifications, and it skips
-auto-construction when it detects that it is stale before constructing. A
-`LoadMoreCommand` run that finds `HasMore` false when its load starts, because a
-refresh or another load committed a terminal token after the command admitted
-the run, is not an operation start: it MUST NOT call `fetch_next`, mutate
-state, publish notifications, or supersede any operation.
+auto-construction when it detects that it is stale before constructing. VMx does
+not cancel a superseded run. Its command stays in flight until the fetch ends
+(chapter 04 §10.2), and a failed fetch still takes that command's failure route
+(`COL-102`, ADR-0476). A `LoadMoreCommand` run that finds `HasMore` false when its
+load starts, because a refresh or another load committed a terminal token after
+the command admitted the run, is not an operation start: it MUST NOT call
+`fetch_next`, mutate state, publish notifications, or supersede any operation.
 
 `Restore(items, nextToken)` replaces `Items` with a copy of `items` and
 `CurrentToken` with `nextToken` without calling `fetch_next`. The composition
@@ -1258,9 +1260,6 @@ first load (`COL-099`..`COL-101`, ADR-0454). These rules apply to both calls:
 
 - Each call is an operation start that supersedes every load and refresh in
   flight. It starts and commits in one step, so no other operation comes between.
-  VMx does not cancel a superseded run: its command stays in flight until the
-  fetch ends (chapter 04 §10.2), and a failed fetch still takes that command's
-  failure route.
 - Each call publishes the property and re-signal sequence above, also when the
   values are equal. One `Reset` comes first when the accumulator held an item
   before the call or holds one after it. The failing-subscriber rule above
@@ -1407,6 +1406,7 @@ behavior of each ID.
 | `COL-095`..`COL-097`                                                                              | §11 `SelectionSet<TKey>` (ADR-0324)                                                                            |
 | `COL-098`                                                                                         | §10.3 and §11.2 failing subscribers (ADR-0191, ADR-0398)                                                       |
 | `COL-099`..`COL-101`                                                                              | §6.2 `Restore` and `Reset` of `TokenPagedComposition<TVM, TToken>` (ADR-0454)                                  |
+| `COL-102`                                                                                         | §6.2 failure of a superseded load or refresh (ADR-0476)                                                        |
 | `AGCH-001`..`AGCH-012`                                                                            | §9 dynamic aggregate change stream (ADR-0098, ADR-0192, ADR-0214)                                              |
 | `DISP-006`                                                                                        | §2.6, §5.6 and §6 repeated disposal of the collection, paging, batch, aggregate and projection helpers         |
 

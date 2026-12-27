@@ -320,8 +320,11 @@ export class WorkspaceVM extends ComponentVMBase {
     this.#notesView.currentNotebookIsReadonly = nb.model.isReadonly ?? false;
     this.setFocus(nb);
     // A failed notes load is not a rejection: the notes view holds it as its
-    // `Error` status, and reselecting the notebook loads again.
-    void this.#notesView.bindToAsync(nb.model.id);
+    // `Error` status, and reselecting the notebook loads again. A bind that
+    // throws (a failed populate) is logged.
+    this.#notesView.bindToAsync(nb.model.id).catch((error: unknown) => {
+      console.error("notes bind failed", error);
+    });
   }
 
   // ── Component accessors ───────────────────────────────────────────────────

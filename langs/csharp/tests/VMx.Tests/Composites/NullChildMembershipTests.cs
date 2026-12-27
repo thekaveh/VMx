@@ -2,6 +2,7 @@ using FluentAssertions;
 using VMx.Components;
 using VMx.Composites;
 using VMx.Groups;
+using VMx.Lifecycle;
 using VMx.Services;
 using Xunit;
 using static VMx.Tests.Helpers.Liveness;
@@ -20,16 +21,17 @@ public class NullChildMembershipTests
         .Model(name)
         .Build();
 
-    private static IList<ComponentVM<string>> Container(string kind) => kind == "group"
+    private static IList<ComponentVM<string>> Container(
+        string kind, params ComponentVM<string>[] children) => kind == "group"
         ? GroupVM<ComponentVM<string>>.Builder()
             .Name("group")
             .Services(NullMessageHub.Instance, NullDispatcher.Instance)
-            .Children(() => Array.Empty<ComponentVM<string>>())
+            .Children(() => children)
             .Build()
         : CompositeVM<ComponentVM<string>>.Builder()
             .Name("composite")
             .Services(NullMessageHub.Instance, NullDispatcher.Instance)
-            .Children(() => Array.Empty<ComponentVM<string>>())
+            .Children(() => children)
             .Build();
 
     public static IEnumerable<object[]> Cases()
@@ -81,5 +83,26 @@ public class NullChildMembershipTests
         container.Should().Contain(sameThread).And.Contain(otherThread);
 
         await Task.Run(() => ((IDisposable)container).Dispose()).WaitAsync(HangGuard);
+    }
+
+    [Theory]
+    [InlineData("group", 1)]
+    [InlineData("group", 2)]
+    [InlineData("composite", 1)]
+    [InlineData("composite", 2)]
+    public void Null_Child_From_The_Children_Factory_Attaches_And_Disposes_Nothing(
+        string kind, int nullCount)
+    {
+        var other = Child("other");
+        var container = Container(kind, [other, .. new ComponentVM<string>[nullCount]]);
+        var vm = (IComponentVM)container;
+
+        vm.Invoking(target => target.Construct()).Should().Throw<ArgumentNullException>()
+            .WithParameterName("children");
+
+        container.Should().BeEmpty();
+        other.GetParent().Should().BeNull();
+        other.Status.Should().Be(ConstructionStatus.Destructed);
+        vm.Status.Should().Be(ConstructionStatus.Destructed);
     }
 }

@@ -102,6 +102,27 @@ public class HUB_016_017_SenderKeyedRoute_Tests
     }
 
     [Fact, Trait("Conformance", "HUB-016")]
+    public void HUB_016_Messages_Subscriber_Added_By_A_Keyed_Subscriber_Does_Not_Get_That_Message()
+    {
+        using var hub = new MessageHub();
+        var sender = new object();
+        var late = new List<IMessage>();
+        var first = new Note(sender);
+        var second = new Note(sender);
+        IDisposable? lateSubscription = null;
+        using var keyed = hub.MessagesFrom(sender).Subscribe(message =>
+        {
+            if (ReferenceEquals(message, first)) lateSubscription ??= hub.Messages.Subscribe(late.Add);
+        });
+
+        hub.Send(first);
+        hub.Send(second);
+        lateSubscription?.Dispose();
+
+        late.Should().ContainSingle().Which.Should().BeSameAs(second);
+    }
+
+    [Fact, Trait("Conformance", "HUB-016")]
     public void HUB_016_A_Thousand_Helper_Subscriptions_Deliver_Only_To_The_Sending_Sender()
     {
         using var hub = new MessageHub();

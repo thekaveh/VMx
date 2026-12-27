@@ -554,6 +554,130 @@ fn a_deferred_container_walk_whose_start_fails_rolls_back_and_reports() {
     );
 }
 
+/// A composite `list` that constructs added children, with the setup `first`
+/// and then a setup that adds the background child that it returns.
+fn list_with_a_late_child(
+    hub: &MessageHub,
+    manual: &ManualDispatcher,
+    log: &Log,
+) -> (
+    CompositeVm<ComponentVm<(), ManualDispatcher>, ManualDispatcher>,
+    ComponentVm<(), ManualDispatcher>,
+) {
+    let list = CompositeVm::with_services("list", hub.clone(), manual.clone());
+    list.set_auto_construct_on_add(true);
+    let late = background("late", hub, manual);
+    let reactive = list.reactive();
+    reactive
+        .while_constructed(with!(log => move || {
+            log.push("first.start");
+            cleanup(&log, "first.stop")
+        }))
+        .detach();
+    reactive
+        .while_constructed(with!(list, late, log => move || {
+            list.add(late.clone()).unwrap();
+            log.push("add.start");
+            cleanup(&log, "add.stop")
+        }))
+        .detach();
+    (list, late)
+}
+
+#[test]
+fn a_child_that_a_start_adds_joins_the_construct_of_its_container() {
+    // R13.1 step 5, spec/06 §5.1: the commit step follows the starts, so the
+    // container waits for the child as for any late child
+    let _serial = serial();
+    let log = Log::new();
+    let hub = MessageHub::new();
+    let manual = ManualDispatcher::new();
+    let _statuses = statuses(&hub, &["list", "late"], &log);
+    let (list, _late) = list_with_a_late_child(&hub, &manual, &log);
+    list.construct().unwrap();
+    assert_eq!(list.status(), ConstructionStatus::Constructing);
+    manual.drain();
+    assert_eq!(
+        log.take(),
+        [
+            "list:Constructing",
+            "first.start",
+            "late:Constructing",
+            "add.start",
+            "late:Constructed",
+            "list:Constructed"
+        ]
+    );
+}
+
+#[test]
+fn a_late_child_that_fails_after_the_starts_stops_them_and_rolls_the_container_back() {
+    // R12.7, R13.1 step 5, LIFE-014
+    let _serial = serial();
+    let log = Log::new();
+    let hub = MessageHub::new();
+    let manual = ManualDispatcher::new();
+    let _statuses = statuses(&hub, &["list", "late"], &log);
+    let (list, late) = list_with_a_late_child(&hub, &manual, &log);
+    late.on_construct(|| Err(VmxError::Other("late failed".to_string())));
+    let errors: Arc<Mutex<Vec<VmxError>>> = Arc::default();
+    let _errors = list
+        .background_errors()
+        .subscribe(with!(errors => move |error: VmxError| lock(&errors).push(error)));
+    list.construct().unwrap();
+    manual.drain();
+    assert_eq!(
+        log.take(),
+        [
+            "list:Constructing",
+            "first.start",
+            "late:Constructing",
+            "add.start",
+            "late:Destructed",
+            "add.stop",
+            "first.stop",
+            "list:Destructed"
+        ]
+    );
+    assert_eq!(lock(&errors).len(), 1);
+    // The next construct starts them again: the scope closed with the rollback.
+    late.on_construct(|| Ok(()));
+    list.remove(&late).unwrap();
+    list.construct().unwrap();
+    manual.drain();
+    assert_eq!(list.status(), ConstructionStatus::Constructed);
+}
+
+#[test]
+fn a_start_that_disposes_its_container_commits_nothing() {
+    // R13.3 step 1, LIFE-015: the commit step does not run after the disposal
+    let _serial = serial();
+    let log = Log::new();
+    let hub = MessageHub::new();
+    let _statuses = statuses(&hub, &["list"], &log);
+    let list =
+        CompositeVm::<ComponentVm>::with_services("list", hub.clone(), NullDispatcher::new());
+    list.add(leaf("child", &hub, &log)).unwrap();
+    list.reactive()
+        .while_constructed(with!(list, log => move || {
+            list.dispose().unwrap();
+            cleanup(&log, "stop")
+        }))
+        .detach();
+    list.construct().unwrap();
+    assert_eq!(list.status(), ConstructionStatus::Disposed);
+    assert_eq!(
+        log.take(),
+        [
+            "list:Constructing",
+            "construct:child",
+            "dispose:child",
+            "list:Disposed",
+            "stop"
+        ]
+    );
+}
+
 // ── Destruct (R13.2) ─────────────────────────────────────────────────────────
 
 #[test]

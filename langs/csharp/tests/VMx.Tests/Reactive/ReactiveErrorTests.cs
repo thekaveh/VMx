@@ -237,6 +237,31 @@ public sealed class ReactiveErrorTests
     }
 
     [Fact]
+    public void An_Error_That_A_Read_Inside_A_Change_Scope_Finds_Is_Announced_Once_And_Not_Reported()
+    {
+        // R16.3: that read is a direct read, so its error goes to its reader.
+        using var reports = new StreamFedReports();
+        var vm = new ReactiveTestVM("scope");
+        var level = vm.State("level", 1);
+        var reading = vm.ComputedNode("reading", () =>
+        {
+            var value = level.Read();
+            return value < 0 ? throw new InvalidOperationException($"bad level {value}") : value;
+        });
+        vm.Activate();
+        var names = vm.MessageHub.HubNames();
+
+        ReactiveGraph.Change(() =>
+        {
+            level.Write(-1);
+            var read = () => reading.Read();
+            read.Should().Throw<InvalidOperationException>().WithMessage("bad level -1");
+        });
+        names.Should().Equal("scope.level", "scope.reading");
+        reports.Errors.Should().BeEmpty();
+    }
+
+    [Fact]
     public void A_Failed_Node_Is_Evaluated_Again_At_Most_Once_Per_Settle()
     {
         // R3.9, R6.4: two readers in one settle do not evaluate it again.

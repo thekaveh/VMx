@@ -412,3 +412,75 @@ fn exp_010_set_expanded_sets_from_a_bool() {
     assert_eq!(hub.messages().len(), hub_at_dispose);
     assert_eq!(signals.messages().len(), signals_at_dispose);
 }
+
+/// EXP-011 — a change that a subscriber makes is delivered after the first value
+#[test]
+fn exp_011_a_nested_change_is_delivered_after_the_first_one() {
+    let state = ExpandableState::new();
+    let first = Arc::new(Mutex::new(Vec::new()));
+    let second = Arc::new(Mutex::new(Vec::new()));
+    let inside = Arc::new(Mutex::new(Vec::new()));
+    let _following = {
+        let (state, first) = (state.clone(), Arc::clone(&first));
+        let (second, inside) = (Arc::clone(&second), Arc::clone(&inside));
+        state
+            .clone()
+            .expansion_changes()
+            .subscribe(move |expanded| {
+                first.lock().unwrap().push(expanded);
+                if expanded {
+                    state.collapse();
+                    // The state changes at once; only the delivery waits.
+                    let delivered = [&first, &second]
+                        .iter()
+                        .any(|seen: &&Arc<Mutex<Vec<bool>>>| seen.lock().unwrap().contains(&false));
+                    inside
+                        .lock()
+                        .unwrap()
+                        .push((state.is_expanded(), delivered));
+                }
+            })
+    };
+    let _recording = {
+        let second = Arc::clone(&second);
+        state
+            .expansion_changes()
+            .subscribe(move |expanded| second.lock().unwrap().push(expanded))
+    };
+
+    state.expand();
+
+    assert_eq!(*first.lock().unwrap(), [true, false]);
+    assert_eq!(*second.lock().unwrap(), [true, false]);
+    assert_eq!(*inside.lock().unwrap(), [(false, false)]);
+    assert!(!state.is_expanded());
+}
+
+/// A disposal inside a delivery completes the stream once. A `ValueStream`
+/// delivers the values that it accepted before it completes.
+#[test]
+fn disposal_during_a_delivery_completes_once_after_the_waiting_change() {
+    let state = ExpandableState::new();
+    let trace = Arc::new(Mutex::new(Vec::<String>::new()));
+    let _subscriptions = [0, 1].map(|index| {
+        let (state, values) = (state.clone(), Arc::clone(&trace));
+        let completions = Arc::clone(&trace);
+        state.clone().expansion_changes().subscribe_with_completion(
+            move |expanded| {
+                values.lock().unwrap().push(format!("{index}:{expanded}"));
+                state.collapse();
+                state.dispose();
+            },
+            move || completions.lock().unwrap().push(format!("{index}:done")),
+        )
+    });
+
+    state.expand();
+    state.dispose();
+
+    assert_eq!(
+        *trace.lock().unwrap(),
+        ["0:true", "1:true", "0:false", "1:false", "0:done", "1:done"]
+    );
+    assert!(!state.is_expanded());
+}

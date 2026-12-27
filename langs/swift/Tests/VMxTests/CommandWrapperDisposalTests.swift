@@ -1,4 +1,3 @@
-import Combine
 //
 // CommandWrapperDisposalTests — conformance tests CMDD-011, CMDD-012, CMDD-013
 // and CMDD-019 (the wrapper disposal notification, #1459).
@@ -11,11 +10,12 @@ import Combine
 // clause does not apply to Swift (spec/04-commands.md §8.4, ADR-0184). The
 // post-action still runs from `DecoratorCommand`'s `defer` (ADR-0062 §2.5).
 //
+import Combine
 import XCTest
 
 @testable import VMx
 
-final class CommandWrapperDisposalTests: XCTestCase {
+class CommandWrapperDisposalTests: XCTestCase {
 
     // MARK: - Helpers
 
@@ -434,6 +434,33 @@ final class CommandWrapperDisposalTests: XCTestCase {
         let confirmation = ConfirmationDecoratorCommand(confirmationInner) { true }
         assertDisposalNotifiesOnce(confirmation, inner: confirmationInner) {
             confirmation.dispose()
+        }
+    }
+
+    /// CMDD-019 — Disposing an inner `AsyncRelayCommand` leaves the wrapper's
+    /// `canExecuteChanged` publisher open: it relays the inner disposal
+    /// notification and does not complete.
+    func testCmdd019InnerDisposalDoesNotCompleteTheWrapperPublisher() {
+        let wrappers: [(String, (AsyncRelayCommand) -> Command)] = [
+            ("composite", { CompositeCommand($0) }),
+            ("decorator", { DecoratorCommand($0) }),
+            ("confirmation", { ConfirmationDecoratorCommand($0) { true } }),
+        ]
+        for (name, wrap) in wrappers {
+            let inner = AsyncRelayCommand.builder().task {}.build()
+            let wrapper = wrap(inner)
+            var values = 0
+            var completions = 0
+            let subscription = wrapper.canExecuteChanged.sink(
+                receiveCompletion: { _ in completions += 1 },
+                receiveValue: { values += 1 }
+            )
+
+            inner.dispose()
+
+            XCTAssertEqual(values, 1, name)
+            XCTAssertEqual(completions, 0, name)
+            subscription.cancel()
         }
     }
 

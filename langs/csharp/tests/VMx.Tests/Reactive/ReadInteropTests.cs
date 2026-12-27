@@ -6,6 +6,8 @@ using VMx.Capabilities;
 using VMx.Collections;
 using VMx.Commands;
 using VMx.Components;
+using VMx.Composites;
+using VMx.Dialogs;
 using VMx.Forms;
 using VMx.Hierarchical;
 using VMx.Lifecycle;
@@ -355,6 +357,9 @@ public sealed class ReadInteropTests : NativeTrackingTests
             (new ChangeSet<string>(), ["Count", "IsEmpty"]),
             (new ChoiceState<string>(["a", "b"]), ["Current", "Options"]),
             (AsyncRelayCommand.Builder().Build(), ["IsExecuting"]),
+            (new FilteredCompositeVM<ComponentVM>(List(new MessageHub())), ["Visible", "VisibleCount", "Current"]),
+            (new TreeSelection<string, Node>(new Node(new MessageHub(), "root")), ["Current"]),
+            (new ModalVM<string>("cancelled"), ["IsDismissed", "Result"]),
         };
         var hub = new MessageHub();
         foreach (var (source, names) in rows)

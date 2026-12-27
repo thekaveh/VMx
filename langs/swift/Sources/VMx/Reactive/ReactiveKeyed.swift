@@ -25,6 +25,9 @@ extension ComponentVMBase {
     /// call traps (R12.10, §4.5); `_keyedResource` is the throwing form. The
     /// driver keeps `key` and `enabled`, and the resource keeps `load`, so a
     /// closure over this view-model captures `[unowned self]` (§4.5).
+    ///
+    /// Use a value type for the key. A class key whose `==` compares identity
+    /// makes each new key object start a load, and no diagnostic reports it.
     func keyedResource<Key: Equatable, Value>(
         name: String? = nil, key: @escaping () -> Key, load: @escaping (Key) async throws -> Value,
         enabled: (() -> Bool)? = nil, autoLoad: Bool = false, cancelWhenDisabled: Bool = true,

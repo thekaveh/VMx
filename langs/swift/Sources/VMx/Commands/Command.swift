@@ -1,9 +1,9 @@
-import Combine
 //
 // Command — protocol for the VMx command contract.
 //
 // See spec/04-commands.md.
 //
+import Combine
 import Foundation
 
 /// Non-parameterized command. Mirrors `ICommand` in the C# / Python / TS

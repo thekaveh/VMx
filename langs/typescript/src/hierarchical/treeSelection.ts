@@ -7,8 +7,11 @@ import { Subject, type Observable, type Subscription } from "rxjs";
 import { disposeBestEffort } from "../components/disposal.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
 import type { IMessage } from "../messages/types.js";
+import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
 import type { IMessageHub } from "../services/messageHub.js";
 import type { HierarchicalVM } from "./hierarchicalVM.js";
+
+const CURRENT = ["current"] as const;
 
 /**
  * Tracks one current node of the tree below a {@link HierarchicalVM} root
@@ -59,8 +62,12 @@ export class TreeSelection<TVM extends HierarchicalVM<unknown, TVM>> {
     this.#root = root;
   }
 
+  // `current` is a native node (R15.1). Each change is one library publication, which commits the node where it stores
+  // `current`, before `currentChanged` delivers (R15.2). Inside an evaluation frame each mutation throws (R5.7).
+
   /** The current node, or null when nothing is selected. */
   get current(): TVM | null {
+    nativeTracking?.track(this, "current");
     return this.#current;
   }
 
@@ -96,29 +103,39 @@ export class TreeSelection<TVM extends HierarchicalVM<unknown, TVM>> {
    *   value and nothing is emitted.
    */
   select(node: TVM): void {
-    if (this.#disposed) return;
+    operate("select()", this, Self.#select, node);
+  }
+
+  static #select<T extends HierarchicalVM<unknown, T>>(this: void, selection: TreeSelection<T>, node: T): void {
+    if (selection.#disposed) return;
     // Runtime guard: callers may pass null/undefined from untyped contexts.
     if ((node as unknown) == null) {
       throw new TypeError("node must not be null or undefined");
     }
-    if (!this.canSelect(node)) {
+    if (!selection.canSelect(node)) {
       throw new Error(
         `Cannot select '${node.name}': it is not a live member of the tree ` +
-          `rooted at '${this.#root.name}'.`,
+          `rooted at '${selection.#root.name}'.`,
       );
     }
-    if (node === this.#current) return;
-    this.#current = node;
-    this.#watch(node);
-    this.#emit(node);
+    if (node === selection.#current) return;
+    selection.#current = node;
+    nativeTracking?.commit(selection, CURRENT);
+    selection.#watch(node);
+    selection.#emit(node);
   }
 
   /** Sets `current` to null. Does nothing when it is already null or after `dispose()`. */
   clear(): void {
-    if (this.#disposed || this.#current === null) return;
-    this.#current = null;
-    this.#releaseWatch();
-    this.#emit(null);
+    operate("clear()", this, Self.#clear);
+  }
+
+  static #clear<T extends HierarchicalVM<unknown, T>>(this: void, selection: TreeSelection<T>): void {
+    if (selection.#disposed || selection.#current === null) return;
+    selection.#current = null;
+    nativeTracking?.commit(selection, CURRENT);
+    selection.#releaseWatch();
+    selection.#emit(null);
   }
 
   /**
@@ -127,16 +144,22 @@ export class TreeSelection<TVM extends HierarchicalVM<unknown, TVM>> {
    * is rethrown. Idempotent. Never disposes or detaches a node.
    */
   dispose(): void {
-    if (this.#disposed) return;
-    this.#disposed = true;
-    this.#current = null;
-    this.#pending = [];
-    this.#pathNodes = new Set<unknown>();
-    const subscriptions = [...this.#subscriptions.values()];
-    this.#subscriptions.clear();
+    operate("dispose()", this, Self.#dispose);
+  }
+
+  static #dispose<T extends HierarchicalVM<unknown, T>>(this: void, selection: TreeSelection<T>): void {
+    if (selection.#disposed) return;
+    selection.#disposed = true;
+    const selected = selection.#current !== null;
+    selection.#current = null;
+    nativeTracking?.release(selection, selected ? CURRENT : undefined);
+    selection.#pending = [];
+    selection.#pathNodes = new Set<unknown>();
+    const subscriptions = [...selection.#subscriptions.values()];
+    selection.#subscriptions.clear();
     disposeBestEffort([
       ...subscriptions.map((subscription) => () => subscription.unsubscribe()),
-      () => this.#changes.complete(),
+      () => selection.#changes.complete(),
     ]);
   }
 
@@ -203,8 +226,9 @@ export class TreeSelection<TVM extends HierarchicalVM<unknown, TVM>> {
       this.#watch(current);
       return;
     }
-    this.#current = null;
-    this.#releaseWatch();
-    this.#emit(null);
+    operate(null, this, Self.#clear);
   }
 }
+
+/** The class for its own body, which must not name it (see `reactive/library.ts`). */
+const Self: typeof TreeSelection = TreeSelection;

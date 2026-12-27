@@ -29,6 +29,10 @@ Two workflows compare the forms. Each line count is for the body of the code sho
 | Save, read the saved note, then summarize, inside an async command | Three statements in one task: `await api.save(...)`, `await api.read(...)`, `show(toSummary(note))` | `AsyncCommand.fromOperation(save(draft).flatMap((s) => read(s.id)).map(toSummary))` plus a subscriber that shows the result | About the same length, plus a new type, cold-start rules and one cancellation scope per run |
 | An `AsyncResourceVM` loader that reads and summarizes              | `loader: async (signal) => toSummary(await api.read(id, signal))`                                   | `AsyncResourceVM.fromOperation(read(id).map(toSummary))`                                                                    | 1 line each                                                                                 |
 
+> **Note (line counts since this ADR).** First row: the native form is three statements in
+> the task; the proposed form is one expression plus a result subscriber. The four rejected
+> forms stay under Decision, and §4 points to them.
+
 **Why:**
 
 - The existing contracts already give one error route. An awaited `executeAsync` rejects

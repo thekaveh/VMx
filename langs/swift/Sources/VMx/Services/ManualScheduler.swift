@@ -1,4 +1,3 @@
-import Combine
 //
 // ManualScheduler / ManualDispatcher — deterministic, manually-pumped
 // scheduling primitives for threading conformance (THR-001..004).
@@ -19,6 +18,7 @@ import Combine
 // the framework `TestScheduler` the other flavors reuse — captured in the
 // Swift threading decision at ADR-0061 §2.7.
 //
+import Combine
 import Foundation
 
 /// A Combine `Scheduler` that buffers every scheduled action and runs it

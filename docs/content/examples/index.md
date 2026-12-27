@@ -7,7 +7,7 @@ Workspace portfolio.
 ## 8.1.1. Start Here
 
 - [Example Diagram Gallery](example-diagram-gallery.md) for one generated VMx
-  architecture diagram per committed example app, except the NiceGUI page and the Swift console demo.
+  architecture diagram per committed example app, except the NiceGUI page.
 - [Notes Workspace](notes-workspace.md) for the full stable four-flavor scenario.
 - [VM Layer Map](notes-workspace-vm-layer.md) when you want the component-to-VM
   mapping first.

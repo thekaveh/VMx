@@ -50,6 +50,7 @@ describe("LIFE-025", () => {
     expect(() => leaf.register(child)).toThrow(/already owned/);
     expect(() => leaf.register(shared)).toThrow(/already owned/);
     expect(() => child.register(container)).toThrow(/cycle/);
+    expect(() => shared.register(other)).toThrow(/cycle/);
 
     leaf.dispose();
     expect(child.status).toBe(S.Constructed);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { captureRxUnhandledErrors } from "../../setup.js";
 import { ReactiveWriteError } from "../../../src/reactive/errors.js";
-import { bumpVersions } from "../../../src/reactive/graph.js";
+import { bumpVersions, change } from "../../../src/reactive/graph.js";
 import {
   activateForTest,
   computedNode,
@@ -129,6 +129,28 @@ describe("errors (R6.10, R16)", () => {
 
     await tick();
     expect(messages(reports)).toEqual(["bad level -1", "bad level -2", "bad level -4"]);
+  });
+
+  it("R16.3 an error that a read inside a change scope finds goes to that reader: it is announced once and not reported", async () => {
+    const reports = captureRxUnhandledErrors();
+    const vm = new TestVM("scope");
+    const level = stateNode(vm, "level", 1);
+    const reading = computedNode(vm, "reading", () => {
+      const value = read(level) as number;
+      if (value < 0) throw new Error(`bad level ${String(value)}`);
+      return value;
+    });
+    activateForTest(vm);
+    const names = hubNames(vm);
+
+    change(() => {
+      write(level, -1);
+      expect(() => read(reading.node)).toThrow("bad level -1");
+    });
+
+    expect(names).toEqual(["scope.level", "scope.reading"]);
+    await tick();
+    expect(reports).toHaveLength(0);
   });
 
   it("R16.7 a write inside an evaluation frame throws ReactiveWriteError and applies nothing", () => {

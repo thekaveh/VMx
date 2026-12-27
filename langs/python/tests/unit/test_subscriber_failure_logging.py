@@ -70,6 +70,22 @@ def test_derived_property_values_failure_logs_channel(caplog: pytest.LogCaptureF
     _assert_logged(caplog, "DerivedProperty.values")
 
 
+def test_derived_property_transform_failure_logs_channel(caplog: pytest.LogCaptureFixture) -> None:
+    source: Subject[int] = Subject()
+    from_one(source, _raise_runtime)
+    with caplog.at_level(logging.ERROR):
+        source.on_next(1)
+    _assert_logged(caplog, "DerivedProperty.transform")
+
+
+def test_derived_property_source_failure_logs_channel(caplog: pytest.LogCaptureFixture) -> None:
+    source: Subject[int] = Subject()
+    from_one(source, lambda x: x)
+    with caplog.at_level(logging.ERROR):
+        source.on_error(RuntimeError("source explodes"))
+    _assert_logged(caplog, "DerivedProperty.source")
+
+
 def test_searchable_state_filtered_failure_logs_channel(caplog: pytest.LogCaptureFixture) -> None:
     state = SearchableState(
         items=lambda: ["apple", "banana"],

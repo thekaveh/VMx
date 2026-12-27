@@ -7,7 +7,7 @@ namespace VMx.Tests.Components;
 
 /// <summary>
 /// Unit tests for <see cref="ObservePropertyExtensions.ObserveProperty{TSource, TProperty}"/>
-/// (spec/05 §2.4 rules 1 to 7).
+/// (spec/05 §2.4 rules 1 to 8).
 /// </summary>
 public sealed class ObservePropertyTests
 {
@@ -62,6 +62,32 @@ public sealed class ObservePropertyTests
         }
 
         public void Raise(string propertyName) => NotifyPropertyChanged(propertyName);
+
+        /// <summary>Changes the property and does not announce it.</summary>
+        public void SetCountQuietly(int value) => _count = value;
+
+        /// <summary>Runs inside each read of <see cref="Hooked"/>, after the value was read.</summary>
+        public Action? AfterRead { get; set; }
+
+        /// <summary>Runs inside each read of <see cref="Hooked"/>, before the value is read.</summary>
+        public Action? BeforeRead { get; set; }
+
+        public int Hooked
+        {
+            get
+            {
+                BeforeRead?.Invoke();
+                var value = Volatile.Read(ref _count);
+                AfterRead?.Invoke();
+                return value;
+            }
+        }
+
+        public void SetHooked(int value)
+        {
+            Volatile.Write(ref _count, value);
+            NotifyPropertyChanged(nameof(Hooked));
+        }
     }
 
     private sealed class Recorder<T> : IObserver<T>
@@ -204,6 +230,182 @@ public sealed class ObservePropertyTests
         recorder.Values.Should().Equal(0);
         recorder.Errors.Should().ContainSingle()
             .Which.Message.Should().Be("comparer");
+    }
+
+    // Rule 8: a change on another thread during the first read follows the baseline.
+    [Fact]
+    public void Rule8_A_Change_During_The_Baseline_Read_Is_Delivered_After_The_Baseline()
+    {
+        var vm = new PropertyVM();
+        vm.AfterRead = () =>
+        {
+            vm.AfterRead = null;
+            Task.Run(() => vm.SetHooked(5)).Wait(Liveness.HangGuard)
+                .Should().BeTrue("the change does not wait for the baseline read");
+        };
+        var recorder = new Recorder<int>();
+
+        using var subscription = vm.ObserveProperty(v => v.Hooked).Subscribe(recorder);
+
+        recorder.Values.Should().Equal(0, 5);
+        recorder.Errors.Should().BeEmpty();
+    }
+
+    // Rule 8: a read that a newer change overtook is not delivered.
+    [Fact]
+    public async Task Rule8_A_Read_That_A_Newer_Change_Overtook_Is_Not_Delivered()
+    {
+        var vm = new PropertyVM();
+        var recorder = new Recorder<int>();
+        using var subscription = vm.ObserveProperty(v => v.Hooked).Subscribe(recorder);
+        var slow = new AsyncLocal<bool>();
+        using var held = new ManualResetEventSlim();
+        using var hold = new ManualResetEventSlim();
+        vm.AfterRead = () =>
+        {
+            if (!slow.Value) return;
+            held.Set();
+            hold.Wait(Liveness.HangGuard).Should().BeTrue();
+        };
+
+        var slowChange = Task.Run(() =>
+        {
+            slow.Value = true;
+            vm.SetHooked(1);
+        });
+        try
+        {
+            held.Wait(Liveness.HangGuard).Should().BeTrue();
+            // The slow thread read 1 and has not stored it. This change overtakes it.
+            await Task.Run(() => vm.SetHooked(2)).WaitAsync(Liveness.HangGuard);
+        }
+        finally
+        {
+            hold.Set();
+        }
+
+        await slowChange.WaitAsync(Liveness.HangGuard);
+        recorder.Values.Should().Equal(0, 2);
+        recorder.Errors.Should().BeEmpty();
+    }
+
+    // Rule 8: of two overlapping reads, the one with the older value does not come last.
+    [Fact]
+    public async Task Rule8_Overlapping_Notifications_Deliver_No_Older_Value_Last()
+    {
+        var vm = new PropertyVM();
+        var recorder = new Recorder<int>();
+        using var subscription = vm.ObserveProperty(v => v.Hooked).Subscribe(recorder);
+        var role = new AsyncLocal<string?>();
+        using var firstHeld = new ManualResetEventSlim();
+        using var firstRelease = new ManualResetEventSlim();
+        using var secondRead = new ManualResetEventSlim();
+        using var secondRelease = new ManualResetEventSlim();
+        vm.BeforeRead = () =>
+        {
+            if (role.Value != "first") return;
+            firstHeld.Set();
+            firstRelease.Wait(Liveness.HangGuard).Should().BeTrue();
+        };
+        vm.AfterRead = () =>
+        {
+            if (role.Value != "second") return;
+            secondRead.Set();
+            secondRelease.Wait(Liveness.HangGuard).Should().BeTrue();
+        };
+        Task Announce(string name, int value) => Task.Run(() =>
+        {
+            role.Value = name;
+            vm.SetHooked(value);
+        });
+
+        var first = Announce("first", 1);
+        firstHeld.Wait(Liveness.HangGuard).Should().BeTrue();
+        var second = Announce("second", 1);
+        secondRead.Wait(Liveness.HangGuard).Should().BeTrue();
+        vm.SetCountQuietly(2); // changed, and not announced yet
+        firstRelease.Set();
+        await first.WaitAsync(Liveness.HangGuard);
+        secondRelease.Set();
+        await second.WaitAsync(Liveness.HangGuard);
+
+        recorder.Values.Should().Equal(0, 2);
+        recorder.Errors.Should().BeEmpty();
+    }
+
+    // Rule 8: the subscriber runs without a lock, so it can wait for a thread that changes the source.
+    [Fact]
+    public void Rule8_A_Subscriber_Can_Wait_For_Another_Thread_That_Changes_The_Property()
+    {
+        var vm = new PropertyVM();
+        var waited = false;
+        var recorder = new Recorder<int>
+        {
+            OnValue = value =>
+            {
+                if (value == 1) waited = Task.Run(() => vm.SetHooked(2)).Wait(Liveness.HangGuard);
+            },
+        };
+        using var subscription = vm.ObserveProperty(v => v.Hooked).Subscribe(recorder);
+
+        vm.SetHooked(1);
+
+        waited.Should().BeTrue();
+        recorder.Values.Should().Equal(0, 1, 2);
+    }
+
+    // Rule 8: changes that a subscriber makes are delivered in order, one at a time.
+    [Fact]
+    public void Rule8_Changes_That_A_Subscriber_Makes_Are_Delivered_One_At_A_Time()
+    {
+        var vm = new PropertyVM();
+        var trace = new List<string>();
+        using var subscription = vm.ObserveProperty(v => v.Count).Subscribe(value =>
+        {
+            trace.Add($"{value}:start");
+            if (value == 1)
+            {
+                vm.SetCount(2);
+                vm.SetCount(3);
+            }
+            trace.Add($"{value}:end");
+        });
+
+        vm.SetCount(1);
+
+        trace.Should().Equal("0:start", "0:end", "1:start", "1:end", "2:start", "2:end", "3:start", "3:end");
+    }
+
+    // Rules 5 and 8: a disposal on another thread during a read completes the stream after the value.
+    [Fact]
+    public async Task Rule8_A_Disposal_During_A_Read_Completes_After_The_Value()
+    {
+        var vm = new PropertyVM();
+        var trace = new List<string>();
+        using var subscription = vm.ObserveProperty(v => v.Hooked)
+            .Subscribe(value => trace.Add($"{value}"), () => trace.Add("completed"));
+        using var held = new ManualResetEventSlim();
+        using var hold = new ManualResetEventSlim();
+        vm.AfterRead = () =>
+        {
+            held.Set();
+            hold.Wait(Liveness.HangGuard).Should().BeTrue();
+        };
+
+        var change = Task.Run(() => vm.SetHooked(1));
+        held.Wait(Liveness.HangGuard).Should().BeTrue();
+        try
+        {
+            await Task.Run(vm.Dispose).WaitAsync(Liveness.HangGuard);
+        }
+        finally
+        {
+            hold.Set();
+        }
+
+        await change.WaitAsync(Liveness.HangGuard);
+
+        trace.Should().Equal("0", "1", "completed");
     }
 
     // A subscriber's failure in OnNext is discarded, and the subscription stays attached (as for the hub helpers).

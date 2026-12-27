@@ -296,8 +296,7 @@ impl<T: Clone + PartialEq + Debug + Send + 'static> ChoiceState<T> {
             .untracked_predicate()
             .build();
         if lock(&core.selection).disposed {
-            // The getter may run inside an evaluation frame (R5.7).
-            command.dispose_owned();
+            command.dispose();
         } else {
             // The triggers of a command are message hubs, so a subscription to
             // the value stream raises this one. It holds the command's hub and

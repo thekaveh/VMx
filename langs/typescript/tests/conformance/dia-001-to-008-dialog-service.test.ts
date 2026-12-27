@@ -75,6 +75,9 @@ describe("DIA-003", () => {
 // DIA-004 — Notify contract
 // ---------------------------------------------------------------------------
 
+// The default severity is an implementer contract in TypeScript: an implementer
+// reads severity ?? "info". The interface cannot carry a default value, so no
+// assertion checks it.
 describe("DIA-004", () => {
   it("Notify completes without error for all severities", async () => {
     const sut: IDialogService = NullDialogService.INSTANCE;

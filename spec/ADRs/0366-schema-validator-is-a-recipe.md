@@ -8,7 +8,7 @@
 ## 1. Context
 
 FormVM takes hand-written validators and no schema-derived field metadata. Standard Schema v1 is a
-small vendor-neutral TypeScript interface that schema libraries implement: `schema["~standard"] .validate(value)` returns a value or a list of issues, and each issue has a message and an optional
+small vendor-neutral TypeScript interface that schema libraries implement: `schema["~standard"].validate(value)` returns a value or a list of issues, and each issue has a message and an optional
 path. A schema library could serve as a FormVM model validator through that interface.
 
 Spec chapter 20 calls validation intentionally smaller than a persistence or schema framework.

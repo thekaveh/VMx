@@ -1,4 +1,4 @@
-"""Conformance tests: EXP-001..010 — expand / collapse.
+"""Conformance tests: EXP-001..011 — expand / collapse.
 
 Per spec/05-component-vm.md, spec/13-tree-utilities.md, ADR-0015, ADR-0159.
 """
@@ -282,3 +282,33 @@ def test_EXP_010_set_expanded_sets_value_and_skips_current_value() -> None:
     assert e.is_expanded is False
     assert observed == [True, False]
     assert len(expand_signals) == signals_after_dispose
+
+
+# ---------------------------------------------------------------------------
+# EXP-011 — a nested change is delivered after the first one
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("EXP-011")
+def test_EXP_011_a_nested_change_is_delivered_after_the_first_one() -> None:
+    e = ExpandableState()
+    first: list[bool] = []
+    second: list[bool] = []
+    inside: list[tuple[bool, bool]] = []
+
+    def follow(expanded: bool) -> None:
+        first.append(expanded)
+        if expanded:
+            e.collapse()
+            # The state changes at once; only the delivery waits.
+            inside.append((e.is_expanded, False in first + second))
+
+    e.is_expanded_changed.subscribe(follow)
+    e.is_expanded_changed.subscribe(second.append)
+
+    e.expand()
+
+    assert first == [True, False]
+    assert second == [True, False]
+    assert inside == [(False, False)]
+    assert e.is_expanded is False

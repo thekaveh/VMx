@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import type { ICommandOf } from "@thekaveh/vmx";
 
-import { useCanExecuteChanged, useCommandErrors, useCommandSnapshot } from "./internal/commandBinding.js";
+import { commandSnapshot, useCommandErrors, useCommandState } from "./internal/commandBinding.js";
 import type { UseCommandOptions, UseCommandResult } from "./useCommand.js";
 
 /**
@@ -22,10 +22,11 @@ export function useParameterizedCommand<T>(
   parameter: T,
   options?: UseCommandOptions,
 ): UseCommandResult {
-  const getSnapshot = useCallback(() => command.canExecute(parameter), [command, parameter]);
-  const canExecute = useCanExecuteChanged(command, getSnapshot);
-  const readReason = useCallback(() => command.blockedReason?.(parameter) ?? null, [command, parameter]);
-  const blockedReason = useCommandSnapshot(command, readReason);
+  const read = useCallback(
+    () => commandSnapshot(command.canExecute(parameter), command.blockedReason?.(parameter)),
+    [command, parameter],
+  );
+  const { canExecute, blockedReason } = useCommandState(command, read);
   const execute = useCallback(() => command.execute(parameter), [command, parameter]);
   useCommandErrors(command, options?.onError);
   return { canExecute, blockedReason, execute };

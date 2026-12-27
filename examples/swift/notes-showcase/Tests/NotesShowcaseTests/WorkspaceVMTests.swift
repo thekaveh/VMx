@@ -374,9 +374,11 @@ final class WorkspaceVMTests: XCTestCase {
 
         await repo.failNextNotesLoad()
         ws.notebooksRoot.current = other
-        await waitUntil { ws.notesView.notesLoadStatus == .error }
+        await waitUntil {
+            ws.notesView.notesLoadStatus == .error && ws.notesView.boundNotebookId == nil
+        }
         XCTAssertEqual(.error, ws.notesView.notesLoadStatus)
-        XCTAssertEqual(firstId, ws.notesView.boundNotebookId)
+        XCTAssertNil(ws.notesView.boundNotebookId)
 
         ws.notebooksRoot.current = first
         await waitUntil {

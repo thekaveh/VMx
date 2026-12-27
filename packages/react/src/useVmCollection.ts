@@ -14,9 +14,12 @@ function read<TVm extends ComponentVMBase>(collection: IVmCollection<TVm>): read
   return Array.from(collection);
 }
 
-/** Return a cached immutable snapshot of any common VMx child collection. */
+/**
+ * Return a cached immutable snapshot of any common VMx child collection. A
+ * `null` collection returns an empty array and subscribes to nothing.
+ */
 export function useVmCollection<TVm extends ComponentVMBase>(
-  collection: IVmCollection<TVm>,
+  collection: IVmCollection<TVm> | null,
   options?: UseCollectionOptions,
 ): readonly TVm[] {
   return useCollectionSnapshot(collection, listen, read, options);

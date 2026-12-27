@@ -5557,6 +5557,68 @@ def swift_notes_showcase() -> Diagram:
     )
 
 
+def swift_console_hello_vmx() -> Diagram:
+    return example_app_diagram(
+        diagram_id="swift-console-hello-vmx",
+        user_gestures=False,
+        arrows=RUST_CONSOLE_ARROWS,
+        title="Swift Console hello-vmx Example",
+        subtitle="SwiftPM console demo using ComponentVMOf, CompositeVM, FilteredCompositeVM, and RelayCommand",
+        host=("SwiftPM executable", ("HelloVMx/main.swift", "swift run", "stdout summary")),
+        adapter=(
+            "Console projection",
+            ("print current note", "print search count", "no UI state"),
+        ),
+        root=(
+            "CompositeVM rows",
+            ("modeled note rows", "initial current", "construct + dispose"),
+        ),
+        primary=(
+            "FilteredCompositeVM",
+            ("live search result", "rust query", "current note remains VM-owned"),
+        ),
+        support=(
+            "RelayCommand",
+            ("command execution", "VMx services", "hub + dispatcher"),
+        ),
+        model=(
+            "ComponentVMOf<Note>",
+            ("3 seeded notes", "name slug + model title", "fixed rust predicate"),
+        ),
+        verification=(
+            "CI run",
+            ("swift run", "expected four-line output", "builds local VMx package"),
+        ),
+        rule=(
+            "Best-fit use",
+            (
+                "Use this as the Swift stepping stone from modeled rows to filtered collections before the SwiftUI showcase.",
+            ),
+        ),
+        cards=(
+            (
+                "Swift primitives",
+                (
+                    "The example shows the Swift flavor beyond a single leaf VM.",
+                    "Composite and filtered projections stay VMx-owned.",
+                ),
+            ),
+            (
+                "Command path",
+                (
+                    "RelayCommand demonstrates executable VM behavior.",
+                    "Console output is only a projection.",
+                ),
+            ),
+            (
+                "Next step",
+                ("Move to the SwiftUI Notes Showcase for full MVVM app composition.",),
+            ),
+        ),
+        footer="",
+    )
+
+
 def rust_console_hello_vmx() -> Diagram:
     return example_app_diagram(
         diagram_id="rust-console-hello-vmx",
@@ -5645,6 +5707,7 @@ def build_diagrams() -> dict[str, Diagram]:
         "typescript-console-hello-vmx": typescript_console_hello_vmx(),
         "typescript-react-notes-showcase": typescript_react_notes_showcase(),
         "swift-notes-showcase": swift_notes_showcase(),
+        "swift-console-hello-vmx": swift_console_hello_vmx(),
         "rust-console-hello-vmx": rust_console_hello_vmx(),
         "rust-tui-notes-showcase": rust_tui_notes_showcase(),
     }

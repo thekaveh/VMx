@@ -1,9 +1,9 @@
-import Combine
 //
 // ChangeSetTests.swift — COL-088..COL-092.
 //
 // See spec/21-collections.md §10, spec/12-conformance.md and ADR-0309.
 //
+import Combine
 import XCTest
 
 @testable import VMx

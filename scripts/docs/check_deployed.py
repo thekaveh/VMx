@@ -6,6 +6,7 @@ import argparse
 import json
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 
 REPOSITORY = "thekaveh/VMx"
@@ -52,8 +53,18 @@ def main(argv: list[str] | None = None) -> int:
         print(expected)
         return 0
     request = urllib.request.Request(SITE_REVISION_URL, headers={"Cache-Control": "no-cache"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        served = response.read().decode("utf-8")
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            served = response.read().decode("utf-8")
+    except urllib.error.HTTPError as error:
+        print(
+            f"site serves no revision.txt (HTTP {error.code}), expected {expected}",
+            file=sys.stderr,
+        )
+        return 1
+    except OSError as error:  # URLError, or a timeout while the body is read
+        print(f"cannot read {SITE_REVISION_URL}: {error}", file=sys.stderr)
+        return 1
     if site_is_current(served, expected):
         print(f"site is current at {expected}")
         return 0

@@ -279,8 +279,8 @@ pub(crate) struct MemberOwner {
 }
 
 /// The owner of each member id, from registration until the owner takes its
-/// members for disposal, or until a `member()` registration's member reaches
-/// `Disposed` (spec/02 §7.1, ADR-0403, R11.5).
+/// members for disposal or is dropped, or until a `member()` registration's
+/// member reaches `Disposed` (spec/02 §7.1, ADR-0403, R11.5).
 pub(crate) fn member_owners() -> &'static Mutex<HashMap<usize, MemberOwner>> {
     static OWNERS: OnceLock<Mutex<HashMap<usize, MemberOwner>>> = OnceLock::new();
     OWNERS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -572,11 +572,15 @@ pub trait VmNode: Clone + PartialEq + Send + Sync + 'static {
 ///
 /// A container lists its members as type-erased [`TreeNodeRef`] handles, so
 /// a walk crosses containers whose children have other types: a
-/// [`CompositeVm`](crate::CompositeVm) or [`GroupVm`](crate::GroupVm) lists
-/// its children, an aggregate lists its present components in
-/// `component_1`, `component_2`, … order, and a
-/// [`HierarchicalVm`](crate::HierarchicalVm) lists its children. A leaf keeps
-/// the default, which lists no children.
+/// [`CompositeVm`](crate::CompositeVm),
+/// [`ModeledCompositeVm`](crate::ModeledCompositeVm),
+/// [`KeyedCompositeVm`](crate::KeyedCompositeVm) or
+/// [`GroupVm`](crate::GroupVm) lists its children, an aggregate lists its
+/// present components in `component_1`, `component_2`, … order, and a
+/// [`HierarchicalVm`](crate::HierarchicalVm) lists its children. A
+/// [`ForwardingCompositeVm`](crate::ForwardingCompositeVm) lists the children
+/// of the composite it wraps (ADR-0395). A leaf keeps the default, which lists
+/// no children.
 pub trait TreeNode: VmNode {
     /// Returns the node's children in traversal order, or the error that
     /// stops their materialization.

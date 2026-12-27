@@ -1,10 +1,10 @@
-import Combine
 //
 // RelayCommandOfBuilder<T> — immutable fluent builder for `RelayCommandOf<T>`.
 //
 // See spec/10-builders.md. Every setter copies the receiver into a new
 // builder; the original is untouched (BLD-001).
 //
+import Combine
 import Foundation
 
 public struct RelayCommandOfBuilder<T> {

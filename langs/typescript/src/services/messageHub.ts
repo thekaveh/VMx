@@ -201,19 +201,30 @@ export class MessageHub implements ITransactionalMessageHub {
         this.#pendingHead = 0;
       }
       this.#draining = false;
+      if (this.#disposed) this.#complete();
     }
   }
 
+  /**
+   * Drops the queued messages and completes the stream. A call from inside a
+   * delivery returns first: the current message reaches the remaining
+   * subscribers, and then the drain completes the stream (spec/03-messages.md
+   * §3.8 rule 2).
+   */
   dispose(): void {
-    if (!this.#disposed) {
-      this.#disposed = true;
-      this.#pending.length = 0;
-      this.#pendingHead = 0;
-      this.#subject.complete();
-      const routed = [...this.#route.values()];
-      this.#route.clear();
-      for (const entry of routed) entry.complete();
-    }
+    if (this.#disposed) return;
+    this.#disposed = true;
+    this.#pending.length = 0;
+    this.#pendingHead = 0;
+    if (!this.#draining) this.#complete();
+  }
+
+  /** Completes the `messages` stream and each keyed entry. Runs once per hub. */
+  #complete(): void {
+    this.#subject.complete();
+    const routed = [...this.#route.values()];
+    this.#route.clear();
+    for (const entry of routed) entry.complete();
   }
 }
 

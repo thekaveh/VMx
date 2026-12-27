@@ -51,6 +51,8 @@ public class LIFE_025_MemberRegistrationRefusals_Tests
             .Message.Should().Contain("already has an owner");
         Assert.Throws<InvalidOperationException>(() => child.Register(container))
             .Message.Should().Contain("cycle");
+        Assert.Throws<InvalidOperationException>(() => shared.Register(other))
+            .Message.Should().Contain("cycle");
 
         leaf.Dispose();
         child.Status.Should().Be(ConstructionStatus.Constructed);
@@ -62,5 +64,36 @@ public class LIFE_025_MemberRegistrationRefusals_Tests
 
         other.Dispose();
         shared.Status.Should().Be(ConstructionStatus.Disposed);
+    }
+
+    [Fact, Trait("Conformance", "LIFE-025")]
+    public void LIFE_025_Two_Owners_On_Two_Threads_Never_Both_Register_One_Member()
+    {
+        using var hub = new TestHub();
+        var dispatcher = NullDispatcher.Instance;
+        for (var round = 0; round < 2_000; round++)
+        {
+            var member = new LeafVM("member", hub, dispatcher);
+            LeafVM[] owners = [new("first", hub, dispatcher), new("second", hub, dispatcher)];
+            using var barrier = new Barrier(2);
+            var registered = 0;
+            var threads = owners.Select(owner => new Thread(() =>
+            {
+                barrier.SignalAndWait();
+                try
+                {
+                    owner.Register(member);
+                    Interlocked.Increment(ref registered);
+                }
+                catch (InvalidOperationException)
+                {
+                    // The other owner registered the member first.
+                }
+            })).ToList();
+            threads.ForEach(thread => thread.Start());
+            threads.ForEach(thread => thread.Join());
+
+            registered.Should().Be(1, "exactly one owner registers the member");
+        }
     }
 }

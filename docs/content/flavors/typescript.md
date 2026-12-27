@@ -6,13 +6,17 @@
 - Install and package status: see [Installation](../installation.md) and
   [Availability](../index.md#11-availability).
 - Reactive primitive: `rxjs`
-- Runtime floor: Node 20.5.0;
-  CI tests that exact floor plus Node 20, 22, 24, and 26
+- Runtime floor: Node 20.5.0; CI runs the built package on that exact version and
+  the tests on Node 22, 24, and 26
+- Browser and bundler floor: the published JavaScript uses ES2022 class syntax
+  (static blocks, private methods). A bundler must parse it. A browser that loads
+  it without a transpile step needs Chrome 94, Firefox 93 or Safari 16.4, or later
 - Package name: `@thekaveh/vmx`
 - Bundles: dual ESM + CJS, with `notifications`, `conformance`, `testing`, and
-  `devtools` subpaths
-- Bundle size (gzip, `rxjs` excluded, 3.31.0 from `npm run check:size`): root 35,990;
-  notifications 2,000; conformance 4,788; testing 7,844; devtools 3,301 bytes
+  `devtools` subpaths, and the spec fixtures as JSON under `fixtures/*`
+- Bundle size (gzip, `rxjs` excluded; upper bounds that `npm run check:size`
+  enforces): root 43,500; notifications 2,300; conformance 5,100; testing 8,300;
+  devtools 3,500 bytes
 - Naming idiom: camelCase
 
 ## 7.4.2. What To Reach For
@@ -261,9 +265,9 @@ tracker.dispose();
 
 - **One hub.** The tracker sees view-models on the hub it watches. Watch each
   hub of the application.
-- **Ownership is yours.** `walk` visits container children only. A view-model
-  that a component holds through `own()` is not a child; add it to the owned
-  set yourself.
+- **Ownership is yours.** `walk` visits container children only. A member
+  view-model registered with `ownMember()` is not a child: also walk from each
+  member, and add what that walk returns to the owned set.
 - **Start early.** Create the tracker before the view-models are constructed.
 
 This recipe runs as `langs/typescript/tests/unit/unownedViewModelsRecipe.test.ts`.
@@ -408,7 +412,13 @@ Implementing an abstract member does not need it. The
 [reserved-name pitfall](../primitives/viewmodel-families/component-family.md#62312-common-pitfalls)
 lists the members that the base class owns.
 
-## 7.4.10. Pointers
+## 7.4.10. Dialog Services
+
+An `IDialogService` implementer treats an omitted `severity` as `"info"`: it
+reads `severity ?? "info"`, because a TypeScript interface cannot carry a
+default value.
+
+## 7.4.11. Pointers
 
 - Flavor README:
   [langs/typescript/README.md](../../../langs/typescript/README.md)
@@ -421,7 +431,7 @@ lists the members that the base class owns.
 - React recipe:
   [React Integration](../integration/react.md)
 
-## 7.4.11. Current Example Coverage
+## 7.4.12. Current Example Coverage
 
 - Console: `examples/typescript/console/hello-vmx/`
 - React flagship: `examples/typescript/react/notes-showcase/`

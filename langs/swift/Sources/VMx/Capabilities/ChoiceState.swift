@@ -176,8 +176,7 @@ public final class ChoiceState<T: Equatable> {
             builder = builder.triggers(currentChanged.map { _ in () }.eraseToAnyPublisher())
         }
         let command = builder.build()
-        // The getter may run inside a computed, where `dispose()` traps (R5.7).
-        if disposed { command.disposeNow() }
+        if disposed { command.dispose() }
         builtSelectCommand = command
         return command
     }

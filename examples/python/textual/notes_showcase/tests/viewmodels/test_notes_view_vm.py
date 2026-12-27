@@ -162,7 +162,7 @@ async def test_notes_load_shows_loading_text_while_the_load_is_pending() -> None
         repo.release_all()
 
 
-async def test_failed_notes_load_ends_in_error_and_keeps_the_previous_notes() -> None:
+async def test_failed_notes_load_ends_in_error_and_clears_the_previous_notes() -> None:
     repo = InMemoryNoteRepository(
         build_seed(),
         load_all_delay=0.0,
@@ -178,8 +178,8 @@ async def test_failed_notes_load_ends_in_error_and_keeps_the_previous_notes() ->
 
     assert vm.notes_load_status is AsyncResourceStatus.ERROR
     assert vm.notes_status_text == "Could not load notes."
-    assert vm.bound_notebook_id == "nb-reviews"
-    assert vm.inner.count == 7
+    assert vm.bound_notebook_id is None
+    assert vm.inner.count == 0
 
     # The notebook whose load failed stays selectable and loads again.
     await vm.bind_to_async("nb-personal")

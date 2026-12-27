@@ -1,4 +1,3 @@
-import Combine
 //
 // NotificationHub.swift — async notification / confirmation hub.
 //
@@ -23,6 +22,7 @@ import Combine
 //   - post(_:) returns `.pending` immediately without storing a continuation.
 //   - resolve(_:_:) is a no-op.
 //
+import Combine
 import Foundation
 
 private enum NotificationDeliveryContext {

@@ -41,7 +41,9 @@ class NoteDraftVM extends ComponentVMBase {
   readonly #store: DraftStore<Note>;
   readonly #quiet: DelayedTask;
   readonly #maxWait: DelayedTask;
+  readonly #onStoreError: (error: unknown) => void;
   #revision = 0;
+  #storeCalls: Promise<void> = Promise.resolve();
 
   constructor(
     key: string,
@@ -51,10 +53,12 @@ class NoteDraftVM extends ComponentVMBase {
     hub: IMessageHub,
     dispatcher: IDispatcher,
     scheduler: SchedulerLike,
+    onStoreError: (error: unknown) => void,
   ) {
     super({ name: `note-draft:${key}`, hub, dispatcher });
     this.#key = key;
     this.#store = store;
+    this.#onStoreError = onStoreError;
     this.form = this.own(new FormVM<Note>({ initial, persister: save, hub }));
     this.#quiet = this.own(new DelayedTask(scheduler));
     this.#maxWait = this.own(new DelayedTask(scheduler));
@@ -83,29 +87,39 @@ class NoteDraftVM extends ComponentVMBase {
     return true;
   }
 
-  /** Writes a pending draft now, for example before the application closes. */
+  /** Writes a pending draft now and waits for every write and remove already made. */
   async flush(): Promise<void> {
-    if (this.#quiet.isPending || this.#maxWait.isPending) await this.#write();
+    if (this.#quiet.isPending || this.#maxWait.isPending) this.#write();
+    await this.#storeCalls;
   }
 
   #sync(edited: boolean): void {
     if (!this.form.isDirty) {
       // Approved, denied or edited back: a clean form keeps no draft.
       this.#cancel();
-      void this.#store.remove(this.#key, this.#revision);
+      const revision = this.#revision;
+      this.#enqueue(() => this.#store.remove(this.#key, revision));
       return;
     }
     if (!edited) return; // an edit made during the save stays pending
     this.#revision += 1;
     // Write 750 ms after the last edit, and at least every 5 s while edits go on.
-    this.#quiet.schedule(750, () => void this.#write());
-    if (!this.#maxWait.isPending) this.#maxWait.schedule(5_000, () => void this.#write());
+    this.#quiet.schedule(750, () => this.#write());
+    if (!this.#maxWait.isPending) this.#maxWait.schedule(5_000, () => this.#write());
   }
 
-  async #write(): Promise<void> {
+  #write(): void {
     this.#cancel();
     const draft = { key: this.#key, revision: this.#revision, model: this.form.model };
-    await this.#store.write(draft);
+    this.#enqueue(() => this.#store.write(draft));
+  }
+
+  /** Runs writes and removes one at a time, in the order they were made. */
+  #enqueue(call: () => Promise<unknown>): void {
+    this.#storeCalls = this.#storeCalls.then(call).then(
+      () => undefined,
+      (error: unknown) => this.#onStoreError(error),
+    );
   }
 
   #cancel(): void {
@@ -135,6 +149,17 @@ class MemoryStore implements DraftStore<Note> {
   }
 }
 
+/** A store whose writes wait until `release` runs them. */
+class SlowStore extends MemoryStore {
+  readonly #held: (() => void)[] = [];
+  override write(draft: Draft<Note>): Promise<boolean> {
+    return new Promise<boolean>((resolve) => this.#held.push(() => resolve(super.write(draft))));
+  }
+  release(): void {
+    for (const run of this.#held.splice(0)) run();
+  }
+}
+
 const tick = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 describe("draft-autosave recipe", () => {
@@ -146,8 +171,11 @@ describe("draft-autosave recipe", () => {
     vi.useRealTimers();
   });
 
-  const make = (save: (model: Note) => Promise<void> = () => Promise.resolve()) => {
-    const store = new MemoryStore();
+  const make = (
+    save: (model: Note) => Promise<void> = () => Promise.resolve(),
+    store: MemoryStore = new MemoryStore(),
+    onStoreError: (error: unknown) => void = () => undefined,
+  ) => {
     const vm = new NoteDraftVM(
       "note-1",
       { title: "a" },
@@ -156,6 +184,7 @@ describe("draft-autosave recipe", () => {
       new MessageHub(),
       NullDispatcher.INSTANCE,
       asyncScheduler,
+      onStoreError,
     );
     return { vm, store };
   };
@@ -248,5 +277,52 @@ describe("draft-autosave recipe", () => {
     expect(await store.write({ key: "k", revision: 2, model: { title: "new" } })).toBe(true);
     expect(await store.write({ key: "k", revision: 1, model: { title: "old" } })).toBe(false);
     expect(store.drafts.get("k")!.model).toEqual({ title: "new" });
+  });
+
+  it("a clean form keeps no draft while a write is in flight", async () => {
+    const store = new SlowStore();
+    const { vm } = make(undefined, store);
+    vm.form.setModel({ title: "ab" });
+    await tick(750); // the write starts and stays in flight
+    vm.form.setModel({ title: "a" }); // edited back: the form is clean
+    store.release();
+    await tick(0);
+    expect(store.writes).toHaveLength(1);
+    expect(store.drafts.size).toBe(0);
+    vm.dispose();
+  });
+
+  it("flush waits for a write already in flight", async () => {
+    const store = new SlowStore();
+    const { vm } = make(undefined, store);
+    vm.form.setModel({ title: "ab" });
+    await tick(750);
+    let done = false;
+    const flushed = vm.flush().then(() => {
+      done = true;
+    });
+    await tick(0);
+    expect(done).toBe(false);
+    store.release();
+    await flushed;
+    expect(store.drafts.get("note-1")?.model).toEqual({ title: "ab" });
+    vm.dispose();
+  });
+
+  it("reports a failed store write and keeps later calls running", async () => {
+    class FailingStore extends MemoryStore {
+      override write(): Promise<boolean> {
+        return Promise.reject(new Error("disk full"));
+      }
+    }
+    const errors: unknown[] = [];
+    const { vm } = make(undefined, new FailingStore(), (error) => errors.push(error));
+    vm.form.setModel({ title: "ab" });
+    await tick(750);
+    expect(errors).toEqual([new Error("disk full")]);
+    vm.form.setModel({ title: "abc" });
+    await vm.flush();
+    expect(errors).toHaveLength(2);
+    vm.dispose();
   });
 });

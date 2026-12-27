@@ -568,6 +568,8 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     ///
     /// Returns [`VmxError::Disposed`] when this node or the child's current
     /// parent is disposed, also when the call would do nothing (spec/18 §7.1).
+    /// Returns [`VmxError::InconsistentParent`] when a container holds `child`
+    /// (ADR-0009 §2.46).
     pub fn add_child(&self, child: Self) -> VmxResult<()> {
         mutation("HierarchicalVm::add_child()", || {
             self.reject_structural_reentry()?;
@@ -622,7 +624,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     /// # Errors
     ///
     /// Returns [`VmxError::Disposed`] when this node or the child's current
-    /// parent is disposed (spec/18 §7.1).
+    /// parent is disposed (spec/18 §7.1). Returns
+    /// [`VmxError::InconsistentParent`] when a container holds `child`
+    /// (ADR-0009 §2.46).
     pub fn reparent_child(&self, child: &Self) -> VmxResult<()> {
         mutation("HierarchicalVm::reparent_child()", || {
             self.reject_structural_reentry()?;
@@ -659,6 +663,11 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                     }
                     if old_parent.as_ref() == Some(self) {
                         return Ok(());
+                    }
+                    // A node that a container holds keeps that link: the tree
+                    // attach is refused (ADR-0470, ADR-0009 §2.46).
+                    if crate::VmNode::parent_handle(child).is_some() {
+                        return Err(VmxError::InconsistentParent);
                     }
                     let reparented = explicit_reparent || old_parent.is_some();
                     if let Some(parent) = &old_parent {
@@ -809,10 +818,11 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     /// # Panics
     ///
     /// Panics when the children factory returns structurally invalid output
-    /// (a duplicate child, this node or an ancestor, or an already-parented
-    /// child) or re-enters structural materialization on its receiver. It also
-    /// panics when the call would close a wait-for cycle by waiting for another
-    /// thread's materialization (ADR-0260); that panic names the refused wait.
+    /// (a duplicate child, this node or an ancestor, an already-parented child,
+    /// or a child that a container holds) or re-enters structural
+    /// materialization on its receiver. It also panics when the call would close
+    /// a wait-for cycle by waiting for another thread's materialization
+    /// (ADR-0260); that panic names the refused wait.
     /// This is the fail-fast accessor of spec/18 §4 and ADR-0127, matching
     /// Swift's `children`; use [`try_children`](Self::try_children) to receive
     /// the error instead.
@@ -1350,6 +1360,11 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                     "children factory returned an already-parented child".to_string(),
                 ));
             }
+            if crate::VmNode::parent_handle(child).is_some() {
+                return Err(VmxError::InvalidArgument(
+                    "children factory returned a child that a container holds".to_string(),
+                ));
+            }
             // R11.3: a hierarchy adopts no view-model that has an owner.
             let child_id = child.id();
             if crate::tree::has_member_owner(child_id) {
@@ -1449,8 +1464,13 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         }
     }
 
+    /// Detaches `child` when a failed attach left it under `parent`. A child
+    /// that the attach refused keeps its links.
     fn rollback_batch_attach(parent: &Self, child: &Self) {
         let _topology = lock(&HIERARCHY_TOPOLOGY_GATE);
+        if child.parent_unlocked().as_ref() != Some(parent) {
+            return;
+        }
         if let Some(children) = lock(&parent.inner.children).as_mut() {
             children.retain(|item| item.id() != child.id());
         }

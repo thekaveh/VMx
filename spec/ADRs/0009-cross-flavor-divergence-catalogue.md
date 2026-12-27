@@ -807,11 +807,16 @@ Rust give their containers none.
   `HierarchicalVM` node that has a tree parent. The composite becomes the
   node's only owner, the node can be its `Current`, and the tree link stays
   non-owning (chapter 18 §10, `HIER-052`).
-- **Rust**: `CompositeVm::add` refuses a node that has a tree parent with
+- **Rust**: a node has a tree parent or a container, never both.
+  `CompositeVm::add` refuses a node that has a tree parent with
   `Err(VmxError::InconsistentParent)`, and the node keeps its tree parent. The
   parent transfer (`begin_parent_transfer` in `langs/rust/src/tree.rs`) refuses
-  a child that has a parent id and no container handle. The Rust tests of
-  `HIER-052` and `UTIL-005` assert the refusal.
+  a child that has a parent id and no container handle. In the other order,
+  `add_child` and `reparent_child` refuse a node that a container holds with
+  `Err(VmxError::InconsistentParent)`, a children factory that returns it fails
+  with `VmxError::InvalidArgument`, and `attach_many` rejects it with
+  `AttachmentFailed`. The node keeps its container (ADR-0470). The Rust tests of
+  `HIER-052` and `UTIL-005` assert the refusals.
 - **Reason**: the owner chose to record the difference rather than change the
   Rust parent transfer first (ADR-0401, #1960). A later Rust issue can remove
   it.
@@ -877,16 +882,18 @@ both directions. C# cannot declare variance on a class.
   `type` as a property (TS2610). It waits for the TypeScript 4.0 major
   (ADR-0465, #1654, #2789).
 
-### 2.51 Hub disposal during a delivery (TypeScript)
+### 2.52 Equal-key report of registered reactive state (Swift)
 
-- **C#, Python, Swift and Rust**: a subscriber that disposes the hub during a
-  delivery ends the hub after that delivery. The remaining subscribers receive
-  the current message, and then the stream completes.
-- **TypeScript**: the stream completes at once. A subscriber that has not
-  received the current message receives completion and not the message.
-- **Reason**: an rxjs `Subject` stops its subscribers when it completes. ADR-0466
-  records the difference and changes no behavior. A later issue can align
-  TypeScript.
+- **C#, Python, Rust and TypeScript**: a development diagnostic reports a keyed
+  resource that reloads for a new key of equal structure
+  ([proposal](../proposals/2026-11-15-registered-reactive-state.md) R19.8). Rust
+  reports it only under a custom equality. The other three have no diagnostics
+  yet (#2157, #2158, #2159).
+- **Swift**: makes no such report. The documentation of `keyedResource` tells
+  authors to use a value-type key.
+- **Reason**: Swift can compare two class keys only through `Mirror`, which reads
+  every stored property. A read of an `unowned` reference to a released object
+  ends the process, and a diagnostic must not change behavior (#3102).
 
 ## 3. Rationale
 

@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using NotesShowcase.Models;
 using NotesShowcase.ViewModels;
 using VMx.Commands;
@@ -769,20 +771,25 @@ public sealed class WorkspaceVMTests
         }
     }
 
+    // The first load of failId throws, or returns brokenNotes when that is set.
     private sealed class FailingLoadRepository : INoteRepository
     {
         private readonly INoteRepository _inner;
         private readonly string _failId;
+        private readonly IReadOnlyList<NoteModel>? _brokenNotes;
         public int FailedLoads;
-        public FailingLoadRepository(INoteRepository inner, string failId)
-        { _inner = inner; _failId = failId; }
+        public FailingLoadRepository(
+            INoteRepository inner, string failId, IReadOnlyList<NoteModel>? brokenNotes = null)
+        { _inner = inner; _failId = failId; _brokenNotes = brokenNotes; }
         public Task<(IReadOnlyList<NotebookModel> Notebooks, IReadOnlyList<NoteModel> Notes)> LoadAllAsync(CancellationToken ct = default)
             => _inner.LoadAllAsync(ct);
         public Task<IReadOnlyList<NoteModel>> LoadNotesAsync(string notebookId, CancellationToken ct = default)
         {
             if (notebookId == _failId && FailedLoads++ == 0)
             {
-                throw new InvalidOperationException("transient repo failure");
+                return _brokenNotes is not null
+                    ? Task.FromResult(_brokenNotes)
+                    : throw new InvalidOperationException("transient repo failure");
             }
             return _inner.LoadNotesAsync(notebookId, ct);
         }
@@ -830,6 +837,51 @@ public sealed class WorkspaceVMTests
         }
         finally
         {
+            ws.Dispose();
+        }
+    }
+
+    private sealed class RecordingTraceListener : TraceListener
+    {
+        public ConcurrentQueue<string> Messages { get; } = new();
+        public override void Write(string? message) { }
+        public override void WriteLine(string? message) => Messages.Enqueue(message ?? string.Empty);
+    }
+
+    [Fact]
+    public async Task A_selection_bind_that_throws_is_logged()
+    {
+        // A list with no note model, so its populate throws.
+        var repo = new FailingLoadRepository(
+            new InMemoryNoteRepository(
+                SeedData.Build(), loadAllDelay: TimeSpan.Zero, loadNotesDelay: TimeSpan.Zero),
+            failId: "nb-personal",
+            brokenNotes: [null!]);
+        var ws = WorkspaceVM.Builder().Repository(repo).Build();
+        await ws.ConstructAndLoadAsync();
+        var listener = new RecordingTraceListener();
+        var unobserved = new ConcurrentQueue<Exception>();
+        void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs args)
+        {
+            if (args.Exception.InnerException is NullReferenceException) unobserved.Enqueue(args.Exception);
+        }
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        Trace.Listeners.Add(listener);
+        try
+        {
+            bool Logged() => listener.Messages.Any(message => message.StartsWith("Notes bind failed:", StringComparison.Ordinal));
+            ws.NotebooksRoot.Current = ws.NotebooksRoot.Roots.First(nb => nb.Model.Id == "nb-personal");
+            await TestWait.WaitUntilAsync(Logged);
+            Assert.True(Logged(), "the failed bind is logged");
+
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Assert.Empty(unobserved);
+        }
+        finally
+        {
+            Trace.Listeners.Remove(listener);
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
             ws.Dispose();
         }
     }

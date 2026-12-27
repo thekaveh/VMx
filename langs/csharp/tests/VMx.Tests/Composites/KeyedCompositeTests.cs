@@ -588,8 +588,10 @@ public sealed class KeyedCompositeTests : IDisposable
 
         await Task.WhenAll(Enumerable.Range(0, 4).Select(seed => Task.Run(() => Work(seed))));
 
+        // The composite can be empty: a Remove takes the last child while an Open still runs, and that
+        // Open refuses the other calls. OnlyContain would fail then.
         var members = pages.Snapshot();
-        members.Should().OnlyContain(child => child.Status == ConstructionStatus.Constructed);
+        members.Should().NotContain(child => child.Status != ConstructionStatus.Constructed);
         foreach (var key in keys)
         {
             if (pages.TryGet(key) is not { } child) continue;

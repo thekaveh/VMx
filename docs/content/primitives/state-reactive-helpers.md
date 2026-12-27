@@ -54,7 +54,16 @@ may supersede active work: the latest admitted start wins, so a loader that
 ignores cancellation cannot overwrite newer state. Loader faults become Error
 state and do not also escape through the async command error channel.
 
-Pass an initial value to start in `Ready` without loading; the first new value then comes from `reload`.
+Pass an initial value to start in `Ready` without loading: the `initialValue`
+option in TypeScript, the `initialValue` constructor argument in C# and Swift,
+the `initial_value=` keyword in Python, and `AsyncResourceVm::with_initial_value`
+in Rust. The first new value then comes from `reload`.
+
+In TypeScript, without the compiler option `exactOptionalPropertyTypes`,
+`initialValue: undefined` also compiles for a `T` that does not admit
+`undefined`, and the resource then starts in `Ready` with `undefined`. To seed
+only when a value exists, add the key conditionally:
+`...(value !== undefined ? { initialValue: value } : {})`.
 
 The `refresh` and `ensureLoaded` intents (`refresh_async` and
 `ensure_loaded_async` in Rust, `RefreshAsync` and `EnsureLoadedAsync` in C#,
@@ -1842,6 +1851,51 @@ A view renders `rangeOptions` and binds each row to `selectRange` with the row's
 [`SelectionSet`](builders-collections-tree-utilities.md). For one active key with
 modal frames, use
 [`DiscriminatorVM`](viewmodel-families/specialized/discriminator-vm.md).
+
+### 6.5.5.9. Reading Inside A Batch
+
+This section is about registered reactive state (ADR-0234), which lands with
+chapter 24. A registered computed is announced when its value at the close of
+the outermost batch differs from its last settled value. A value that changes
+and changes back inside the batch is not announced (ADR-0485). A view that read
+the value in between must read it again after the batch closes.
+
+**A hub batch inside a list batch.** `title` is a computed over `rows.length`
+and `filter`, `rows` has two items, and the view reads `title` when it is
+announced:
+
+```typescript
+rows.withBatch(() => {
+  hub.batch(() => {
+    vm.filter = "x";
+    rows.pop();
+  }); // the hub delivers here: the view shows "1 rows x"
+  rows.push("c"); // title is "2 rows x" again, and nothing is announced
+});
+```
+
+Open the hub batch outside the list batch. The hub then delivers after the list
+batch has closed, and the view shows `2 rows x`:
+
+```typescript
+hub.batch(() => {
+  rows.withBatch(() => {
+    vm.filter = "x";
+    rows.pop();
+    rows.push("c");
+  });
+});
+```
+
+**A direct read inside a list batch.** `contents` is a computed over `items`:
+
+```python
+with items.batch_update():
+    items.append("a")
+    shown = vm.contents  # ["a"]
+    items.clear()
+shown = vm.contents  # [], so read again after the batch
+```
 
 ## 6.5.6. Cross-Language Surface
 

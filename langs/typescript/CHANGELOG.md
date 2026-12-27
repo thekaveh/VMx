@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Conformance test `COL-102` for a failed token-pager load or refresh that a later run superseded (ADR-0476, #3152). No source change: TypeScript already sent the failure to the command of the superseded run.
+
 - `childrenOf(node)` yields the children that `walk`, `find` and `walkExpanded` visit below one node, in walk order. The walks read children only through it, so a custom tree view or parent map needs no copy of the child rule (spec/13 §2.1, ADR-0464, #1653, `UTIL-007`).
 
 - `DerivedProperty` gains `values`, a stream that replays the current value to each new subscriber and then delivers each later value, the first one included. Each value arrives after its `valueChanged` emission, in the order in which the property stored it, also when a subscriber changes a source during a delivery. The stream completes on `dispose()`, and a later subscriber receives completion only (spec/15 §4.3, ADR-0450, #364). `DPROP-018` to `DPROP-020` conformance tests cover it.
@@ -44,7 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `ComponentVMOf` takes an optional model equality (spec 05 §3.4, ADR-0338, #2183, `CVM-017`): the constructor input and `create()` options take `modelEquals`, and the builder has the step `modelEquals(fn)`. The setter calls `fn(current, candidate)` after the disposal guard and before it assigns. `true` makes the assignment silent, with no model or hint change, no notification and no `onModelChanged`. Without the option the comparison stays `===`. A throwing function reaches the caller with the model unchanged. Construction, `republishModel()` and the read-only variants never call it.
 
-- `HierarchicalVM` gains the getter `isChildrenMaterialized` and the method `materializedSubtree()` (spec 18 §4.1, ADR-0337, `HIER-050`, `HIER-051`). `isChildrenMaterialized` is true if and only if the node holds a child cache, so it is false before the first `children` read, after `invalidateChildren`, and after a rejected hydration. `materializedSubtree()` returns the node followed by its materialized descendants in pre-order, as a new array on each call. Neither read calls a children factory, constructs a node or publishes a message, and a disposed node answers both. Subclass conflict: `HierarchicalVM` is open to subclassing, so a subclass that already declares a member named `isChildrenMaterialized` or `materializedSubtree` collides with the base. An incompatible signature fails to compile, and a compatible one silently overrides the base member, which `attachMany` also calls through `materializedSubtree()`. Rename the subclass member to keep it.
+- `HierarchicalVM` gains the getter `isChildrenMaterialized` and the method `materializedSubtree()` (spec 18 §4.1, ADR-0337, `HIER-050`, `HIER-051`). `isChildrenMaterialized` is true if and only if the node holds a child cache, so it is false before the first `children` read, after `invalidateChildren`, and after a rejected hydration. `materializedSubtree()` returns the node followed by its materialized descendants in pre-order, as a new array on each call. Neither read calls a children factory, constructs a node or publishes a message, and a disposed node answers both. Subclass conflict: `HierarchicalVM` is open to subclassing, so a subclass that already declares a member named `isChildrenMaterialized` or `materializedSubtree` collides with the base. An incompatible signature fails to compile, and a compatible one silently overrides the base member. Rename the subclass member to keep it.
 
 - `observeProperty(source, propertyName, options?)` returns a typed rxjs `Observable` of one property of a view-model (spec 05 §2.4, ADR-0335, #2176, `CVM-014`..`CVM-016`). Each subscription emits the property's current value during the subscribe call, then each value that changes under `options.equality` (default `Object.is`). It reads the source's VM-local `propertyChanged` surface, not the message hub. It completes when the source is disposed, and a subscription made after disposal completes at once with no value. Unsubscribing registers nothing on the source. A throwing getter or equality ends that subscription with an error.
 
@@ -315,7 +317,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - The conformance subpath uses a validator compiled at build time; `ajv` is no longer a runtime dependency (ADR-0349, #1720).
 
-- The bundle targets ES2022: class private fields are native, with no `WeakMap` helpers. Public class fields keep assignment semantics (`useDefineForClassFields: false`). The Node floor stays 20.5.0 (#1885).
+- The bundle targets ES2022: class private fields are native, with no `WeakMap` helpers. Public class fields keep assignment semantics (`useDefineForClassFields: false`). The Node floor stays 20.5.0 (#1885). The published JavaScript uses ES2022 class syntax (static blocks, private methods). A bundler must parse it. A browser that loads it without a transpile step needs Chrome 94, Firefox 93 or Safari 16.4, or later.
 
 - Every index refusal of the collections and containers now reads `Index N out of range`. The six `ObservableList`, `ServicedObservableCollection` and `KeyedServicedObservableCollection` guards said `out of bounds`, and the two `move` guards said `Move index N out of range`. The error type stays `RangeError` (#1892).
 
@@ -470,6 +472,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A change that an `ExpandableState.isExpandedChanged` subscriber makes while it receives a value is delivered after that value has reached every subscriber. Before, a later subscriber received the new value first and the old value last. `isExpanded` still changes at once (spec 05 §8, ADR-0474, `EXP-011`, #3150).
+
+- A subscriber that disposes the `MessageHub` during a delivery no longer drops the current message for the other subscribers. The message reaches every `messages` and `messagesFrom` subscriber, and then the stream completes, so a `dispose()` call inside a delivery returns before the stream completes (spec 03 §3.8, ADR-0473, `HUB-018`, #3153).
+
 - An `AsyncRelayCommand` run goes on when a subclass's `raiseCanExecuteChanged` throws at its start. The error goes to rxjs `config.onUnhandledError`. Before, the task did not run, `isExecuting` stayed true and `whenIdle()` never resolved (spec/03 §3.6, ADR-0276, #3155).
 
 - A fixed aggregate slot refuses a view-model that another view-model registered with `ownMember`, with the `Error` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
@@ -481,6 +487,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The README states the `Observable<unknown>` return of `propertyValueChangedMessagesFor`.
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`). A null projected child fails with the null-child error. A null child from a plain `CompositeVM` children factory now fails with the same error, `Error("child must not be null")`, before anything attaches. Plain factories still dispose nothing.
+
+- A null child from a `GroupVM` children factory fails with the null-child error of a `CompositeVM`, `Error("child must not be null")`, before anything attaches (#3164). Before, the duplicate check failed with a raw `TypeError`.
 
 - A confirmed modeled-CRUD Update or Delete runs only on the item current when the prompt opened; a selection change while the prompt is open skips the action (ADR-0283, `COMP-056`, #1906).
 

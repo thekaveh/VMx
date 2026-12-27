@@ -1,6 +1,6 @@
 # ADR 0005 — Drop virtualization from the core library
 
-**Status:** Accepted (2026-05-19)
+**Status:** Accepted (2026-05-19; §4 amended by ADR-0375)
 **Spec version:** introduced in 1.0.0
 
 ## 1. Context

@@ -1420,3 +1420,37 @@ v3.30.0 also clarifies that the `IAsyncCommand` contract of chapter 04 §10.1 is
 v3.30.0 also adds one awaitable to `AsyncRelayCommand` that waits until the run in flight has settled, `WhenIdleAsync`, `when_idle` or `whenIdle`, in every flavor (chapter 04 §10.7, ADR-0468, #1617, `CMD-029`, `CMD-030`).
 
 In Python, a lifecycle call from another thread waits while the last transition publishes its settled status (chapters 02 §2.4 and 03 §4.1, ADR-0469, #2850).
+
+In Rust, a tree attach refuses a node that a container holds, and the node keeps its container (chapter 18 §10, ADR-0470, #2981).
+
+In Python, `ModalVM`, `FilteredCompositeVM`, `ScoredFilteredCompositeVM` and `DiscriminatorVM` support the `with` statement too (ADR-0471, #3001).
+
+In `@thekaveh/vmx-react`, `useVmCollection` accepts `null` too (ADR-0472, #2999).
+
+v3.30.0 also makes the TypeScript hub deliver the current message to every subscriber before a disposal inside a delivery completes the stream, as the other four flavors do (chapter 03 §3.8, ADR-0473, #3153, `HUB-018`).
+
+v3.30.0 also makes `ExpandableState` deliver a change that a subscriber makes after the value in progress has reached every subscriber, as `ChoiceState` does (chapter 05 §8, ADR-0474, #3150, `EXP-011`).
+
+v3.30.0 also records that the Python `ManualDispatcher` of `vmx.testing` reports `queued_count`, `foreground_queued_count` and `background_queued_count`, as the other manual dispatchers do (ADR-0475, #2996). No conformance ID is added.
+
+v3.30.0 also states that the failed fetch of a token-pager run that a later load or refresh superseded takes the failure route of its own command (chapter 21 §6.2, ADR-0476, #3152, `COL-102`). No library changes.
+
+v3.30.0 also makes a Rust filtered view keep its previous comparer when a comparer panics in `set_order`, as C#, Python and TypeScript do (chapter 06 §9, ADR-0477, #3149, `COMP-059`). Six catalog entries now mark the clauses that a flavor cannot test.
+
+v3.30.0 also gives the typed property stream a threading rule: a subscription delivers one value at a time and no older value after a newer one, and its last value equals the property when no notification is in progress (chapter 05 §2.4 rule 8, ADR-0478, #3025). No conformance ID is added.
+
+v3.30.0 also records that a command can be disposed inside an evaluation frame of registered reactive state, also from its own predicate, as chapter 04 §8.4 says (ADR-0479, #3098). No conformance ID is added.
+
+v3.30.0 also records that a later task of the development diagnostics waits 100 ms on the default scheduler of C#, Python and Rust, so a check does not run between two statements of the caller (ADR-0480, #3103). No conformance ID is added.
+
+v3.30.0 also records that a forwarding decorator is a source of its own for `read(source, name)`, so its announcement of a name does not count as a change of the wrapped property (ADR-0481, #3100). No conformance ID is added.
+
+v3.30.0 also records that the `vmx-rs` README names the crates.io install only from publish day on; the text that merged early is withdrawn (ADR-0482, #2979). No behavior changes, and no conformance ID is added.
+
+v3.30.0 also states in chapters 03, 04, 05 and 15 what ADR-0338, ADR-0358, ADR-0399 and ADR-0408 decided (ADR-0483, #3006). No conformance ID is added.
+
+v3.30.0 also records that the constructed-kind reactions of a container start before its construct commit step, and that this step commits the native nodes `status` and `isConstructed` (ADR-0484, #3099). No conformance ID is added.
+
+v3.30.0 also records that a value read inside an open batch or change scope can be stale after it, and that a hub batch goes outside a collection batch (ADR-0485, #3097). No conformance ID is added.
+
+v3.30.0 also records that the filtered view, the tree selection, the modal and the notification view-models have native nodes in all five flavors, and which VMx internals `VMx.Notifications` may call for them (ADR-0486, #3105). No conformance ID is added.

@@ -44,3 +44,17 @@ def test_no_other_workflow_mentions_docs_drift() -> None:
     for path in (REPO_ROOT / ".github" / "workflows").glob("*.yml"):
         if path.name != "docs-drift.yml":
             assert "docs-drift" not in path.read_text(encoding="utf-8"), path.name
+
+
+def test_docs_drift_fails_the_step_when_the_lookup_fails() -> None:
+    wiki = "\n".join(run_commands(workflow_job(_workflow("docs-drift.yml"), "wiki")))
+    assert 'sha="$(python -m scripts.docs.check_deployed expected --workflow wiki.yml)"' in wiki
+    assert 'echo "sha=$(' not in _workflow("docs-drift.yml")
+
+
+def test_docs_workflow_rebuilds_the_site_after_the_docs_gate() -> None:
+    build = "\n".join(run_commands(workflow_job(_workflow("docs.yml"), "build")))
+    gate = build.index("make docs-check")
+    rebuild = build.index("python -m scripts.docs.build_docs --site")
+    stamp = build.index('test "$(cat site/revision.txt)" = "$GITHUB_SHA"')
+    assert gate < rebuild < stamp

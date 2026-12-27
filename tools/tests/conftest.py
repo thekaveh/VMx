@@ -87,6 +87,7 @@ def _preload_scripts() -> None:
     _preload("check-swift-package-sync.py", "check_swift_package_sync")
     _preload("check-typescript-package.py", "check_typescript_package")
     _preload("check-react-package.py", "check_react_package")
+    _preload("check-vue-package.py", "check_vue_package")
     _preload("check-nuget-package.py", "check_nuget_package")
     _preload("check-dependency-locks.py", "check_dependency_locks")
     _preload("check-coverage-floor.py", "check_coverage_floor")
@@ -97,6 +98,7 @@ def _preload_scripts() -> None:
     _preload("create-starter.py", "create_starter")
     _preload("smoke-nuget-consumer.py", "smoke_nuget_consumer")
     _preload("smoke-rust-consumer.py", "smoke_rust_consumer")
+    _preload("smoke-vue-consumer.py", "smoke_vue_consumer")
     _preload("render-csharp-release-notes.py", "render_csharp_release_notes")
     _preload("select-csharp-release.py", "select_csharp_release")
     _preload("swift-test-watchdog.py", "swift_test_watchdog")
@@ -104,6 +106,7 @@ def _preload_scripts() -> None:
     _preload("check-typescript-api.py", "check_typescript_api")
     _preload("check-swift-subscript-chains.py", "check_swift_subscript_chains")
     _preload("check-swift-forwarding-overrides.py", "check_swift_forwarding_overrides")
+    _preload("check-swift-debug-seams.py", "check_swift_debug_seams")
     _preload("check-rust-api-baseline.py", "check_rust_api_baseline")
 
 

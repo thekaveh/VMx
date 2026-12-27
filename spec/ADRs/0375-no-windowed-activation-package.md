@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-17
 - **Spec version:** 3.30.0 (no normative change)
-- **Related:** [ADR-0005](0005-drop-virtualization-from-core.md), #391, #323, #2498.
+- **Amends:** [ADR-0005](0005-drop-virtualization-from-core.md) §4. Related: #391, #323, #2498.
 
 ## 1. Context
 

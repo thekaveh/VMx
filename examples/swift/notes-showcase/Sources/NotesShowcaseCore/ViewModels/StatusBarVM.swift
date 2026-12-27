@@ -1,4 +1,3 @@
-import Combine
 //
 // StatusBarVM — three DerivedProperty<String> slots for the status bar.
 //
@@ -21,6 +20,7 @@ import Combine
 // Cross-module subclassing enabled by ADR-0066: `hub`, `dispatcher`, and
 // `_notifyPropertyChanged` are `public` on `ComponentVMBase`.
 //
+import Combine
 import Foundation
 import VMx
 

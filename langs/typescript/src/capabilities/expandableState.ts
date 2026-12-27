@@ -31,6 +31,10 @@ export class ExpandableState
 {
   #expanded: boolean;
   readonly #changes = new Subject<boolean>();
+  // Changes made while a value is being delivered wait here, so every
+  // subscriber receives the changes in order (spec/05 §8).
+  #pending: boolean[] = [];
+  #emitting = false;
   #disposed = false;
   // Built on first read (ADR-0159), so a helper whose commands are never read
   // holds no trigger subscriptions and disposal creates none.
@@ -53,6 +57,11 @@ export class ExpandableState
     return this.#expanded;
   }
 
+  /**
+   * Emits the new `isExpanded` once per change. A change that a subscriber makes
+   * while it receives a value is delivered after that value has reached every
+   * subscriber (ADR-0474).
+   */
   get isExpandedChanged(): Observable<boolean> {
     return this.#changes.asObservable();
   }
@@ -112,8 +121,18 @@ export class ExpandableState
   static #setExpansion(this: void, state: ExpandableState, expanded: boolean): void {
     if (state.#disposed || state.#expanded === expanded) return;
     state.#expanded = expanded;
+    // R15.2: also a re-entrant change commits here, before its value waits.
     nativeTracking?.commit(state, IS_EXPANDED);
-    state.#changes.next(expanded);
+    state.#pending.push(expanded);
+    if (state.#emitting) return;
+    state.#emitting = true;
+    try {
+      while (state.#pending.length > 0) {
+        state.#changes.next(state.#pending.shift() as boolean);
+      }
+    } finally {
+      state.#emitting = false;
+    }
   }
 
   canToggleExpansion(): boolean {
@@ -149,6 +168,7 @@ export class ExpandableState
     if (state.#disposed) return;
     state.#disposed = true;
     nativeTracking?.release(state);
+    state.#pending = [];
     const commands = [
       state.#expandCommand,
       state.#collapseCommand,

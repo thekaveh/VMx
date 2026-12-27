@@ -199,7 +199,7 @@ def test_protected_branch_checks_are_always_present_and_aggregate_every_job() ->
         ),
         "typescript.yml": (
             "required: typescript",
-            "needs: [build, runtime-floor, react, react-runtime-floor, package, examples, "
+            "needs: [build, runtime-floor, react, react-runtime-floor, vue, package, examples, "
             "example-floor]",
         ),
         "docs.yml": ("required: docs", "needs: [build]"),
@@ -222,6 +222,24 @@ def test_protected_branch_checks_are_always_present_and_aggregate_every_job() ->
             assert needs in workflow
             assert "    if: always()" in workflow
             assert "RESULTS: ${{ toJSON(needs) }}" in workflow
+
+
+def test_pull_requests_run_one_windows_job_in_typescript_and_rust() -> None:
+    # #2980: a Windows-only failure blocks the pull request instead of develop.
+    typescript = (WORKFLOWS / "typescript.yml").read_text(encoding="utf-8")
+    build = workflow_job(typescript, "build")
+    assert "github.event_name == 'pull_request' && '[\"ubuntu-latest\"]' ||" in build
+    include = """        include:
+          - os: windows-latest
+            node-version: "26"
+    steps:
+"""
+    assert include in build
+
+    rust = workflow_job((WORKFLOWS / "rust.yml").read_text(encoding="utf-8"), "build")
+    assert (
+        "github.event_name == 'pull_request' && '[\"ubuntu-latest\",\"windows-latest\"]' ||" in rust
+    )
 
 
 def test_wpf_example_builds_on_windows_with_real_xaml_enabled() -> None:
@@ -498,6 +516,7 @@ def test_registry_publish_jobs_alone_hold_id_token_and_an_environment() -> None:
         "python-publish",
         "typescript-publish",
         "react-publish",
+        "vue-publish",
         "rust-publish",
     }
     assert oidc == environments == publishers
@@ -505,6 +524,7 @@ def test_registry_publish_jobs_alone_hold_id_token_and_an_environment() -> None:
         ("python", "python-dist-${{ github.run_id }}"),
         ("typescript", "typescript-release-${{ github.run_id }}"),
         ("react", "react-release-${{ github.run_id }}"),
+        ("vue", "vue-release-${{ github.run_id }}"),
     ):
         build = jobs[f"{flavor}-build"]
         publish = jobs[f"{flavor}-publish"]
@@ -514,7 +534,7 @@ def test_registry_publish_jobs_alone_hold_id_token_and_an_environment() -> None:
         assert f"name: {artifact}" in publish
         assert f"needs: [{flavor}-build, release-metadata]" in publish
         assert "actions/checkout@" not in publish
-    for flavor in ("typescript", "react"):
+    for flavor in ("typescript", "react", "vue"):
         publish = jobs[f"{flavor}-publish"]
         assert publish.count('npm publish "$TARBALL" --access public') == 2
     assert "smoke-rust-consumer.py" in jobs["rust-test"]
@@ -828,7 +848,8 @@ def test_github_glob_matches_the_way_github_path_filters_do() -> None:
 
 def test_python_free_threaded_job_is_advisory_and_asserts_the_gil() -> None:
     # #1867: the free-threaded job runs on 3.14t, asserts the GIL is off, and stays out
-    # of required.needs until the reconstruct race is fixed (#2850).
+    # of required.needs (#2850). #2976: its evidence and interleaving steps run after a
+    # pytest failure, but not when an earlier step fails.
     workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/python.yml").read_text(
         encoding="utf-8"
     )
@@ -839,6 +860,8 @@ def test_python_free_threaded_job_is_advisory_and_asserts_the_gil() -> None:
     assert "Py_GIL_DISABLED" in commands
     assert "check-conformance-execution.py" in commands
     assert "test_lifecycle_race.py" in commands
+    assert "id: pytest" in job
+    assert job.count("if: ${{ !cancelled() && steps.pytest.outcome != 'skipped' }}") == 2
     required = workflow_job(workflow, "required")
     assert "free-threaded" not in required
 

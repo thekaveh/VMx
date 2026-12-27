@@ -93,6 +93,7 @@ _BASE_RESERVED: dict[str, str] = {
     "ownMemberRefusal": _MEMBER_OWNER,
     "_memberOwner": _MEMBER_OWNER,
     "_setMemberOwner": _MEMBER_OWNER,
+    "_claimMemberOwner": _MEMBER_OWNER,
     "_abandonChildTransition": _SELF_ONLY,
     "_commitUnlessDisposalRequested": _AGGREGATE_OWNER,
     "_flipConstructedForSeal": (

@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
 
 use vmx::{ComponentVm, CompositeVm, FilteredCompositeVm, FilteredCursorPolicy};
@@ -585,6 +586,33 @@ fn comp_059_comparer_orders_visible_items_with_stable_ties() {
         "a disposed view sends nothing"
     );
     assert_eq!(visible_models(&filtered), vec![1, 2, 3, 4]);
+}
+
+/// COMP-059 — a comparer that panics reaches the caller and changes nothing: the
+/// order, the current item and the previous comparer stay (ADR-0477)
+#[test]
+fn comp_059_a_panicking_comparer_leaves_the_previous_order_in_place() {
+    let source = CompositeVm::new("source");
+    for (name, model) in [("b", 1), ("a", 2), ("b", 3), ("c", 4)] {
+        source.add(named_child(name, model)).unwrap();
+    }
+    let filtered = FilteredCompositeVm::new(source.clone(), |_| true);
+    filtered.set_order(by_name);
+    let (seen, _, _subscription) = record_changes(&filtered);
+
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        filtered.set_order(|_, _| panic!("comparer failed"));
+    }));
+
+    assert!(outcome.is_err());
+    assert_eq!(visible_models(&filtered), vec![2, 1, 3, 4]);
+    assert_eq!(filtered.current().map(|vm| vm.model()), Some(1));
+    assert!(seen.lock().unwrap().is_empty());
+
+    // The previous comparer is still in place.
+    filtered.refresh();
+    source.add(named_child("aa", 5)).unwrap();
+    assert_eq!(visible_models(&filtered), vec![2, 5, 1, 3, 4]);
 }
 
 /// COMP-060 — a comparer breaks score ties on a scored view

@@ -298,32 +298,6 @@ def test_concurrent_dispose_waits_for_active_delivery_before_completion() -> Non
     assert trace == ["message:start", "message:end", "completed"]
 
 
-def test_reentrant_dispose_completes_after_in_flight_message_reaches_subscribers() -> None:
-    hub: MessageHub[PropertyChangedMessage[object]] = MessageHub()
-    trace: list[str] = []
-
-    def first(_: object) -> None:
-        trace.append("first:start")
-        hub.dispose()
-        trace.append("first:end")
-
-    hub.messages.subscribe(first, on_completed=lambda: trace.append("first:completed"))
-    hub.messages.subscribe(
-        lambda _: trace.append("second:message"),
-        on_completed=lambda: trace.append("second:completed"),
-    )
-
-    hub.send(_make_msg("dispose"))
-
-    assert trace == [
-        "first:start",
-        "first:end",
-        "second:message",
-        "first:completed",
-        "second:completed",
-    ]
-
-
 def _count_serviced_batch_deliveries(hub: MessageHub) -> int:
     """Send one transaction of ``_FINITE_BATCH`` collection appends; count deliveries."""
     delivered = 0

@@ -128,9 +128,9 @@ swift format lint --strict --recursive --parallel .
 
 Swift requires the toolchain of a current Xcode (CI builds pull requests with
 the default Xcode of `macos-15` (Swift 6.1.2); pushes also build with Xcode 16.0
-(Swift 6.0) and the default Xcode of `macos-26`, the newest generally available
-image; the manifest declares tools version 5.9) and a macOS / iOS / tvOS / watchOS
-host — the flavor depends on Combine, which
+(Swift 6.0) and the default Xcode of `macos-26` (Swift 6.3.3 in December 2026),
+the newest generally available image; the manifest declares tools version 5.9)
+and a macOS / iOS / tvOS / watchOS host — the flavor depends on Combine, which
 is not available on Linux. See `langs/swift/README.md` §5 for the conformance
 summary and the Swift-specific divergences.
 
@@ -162,6 +162,8 @@ Bind the lookup first, with `if let value = dict[key] { ... }` or
 It fails on any `]?.`, also one split over two lines, in the root
 `Package.swift` and in the Swift files under `langs/swift`, `examples/swift`
 and `starters/swift-package`. The `swift` workflow also runs `python3 tools/check-swift-forwarding-overrides.py` (#1933).
+It also runs `python3 tools/check-swift-debug-seams.py`, which fails when a
+`...ForTesting` seam is outside `#if DEBUG` (#1934).
 
 ### 2.5 Rust
 
@@ -252,7 +254,7 @@ uv --project langs/python run python tools/check-python-interpreter.py --venv la
 uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-typescript-schema-sync.py
 # mdformat --check of the tracked spec/ and docs/ pages and the release CHANGELOGs, with CI's exclusions.
 git ls-files 'spec/*.md' 'docs/*.md' \
-  ':(glob)langs/*/CHANGELOG.md' 'packages/react/CHANGELOG.md' \
+  ':(glob)langs/*/CHANGELOG.md' 'packages/react/CHANGELOG.md' 'packages/vue/CHANGELOG.md' \
   | grep -Ev '^(docs/content/architecture/lifecycle-messaging\.md|docs/content/examples/rust-tui-notes-showcase\.md|docs/content/primitives/(command-families|services-messages-dispatching)\.md|docs/content/primitives/viewmodel-families/(composite-family|forwarding-wrapper-family|hierarchical-family)\.md|docs/content/primitives/viewmodel-families/specialized/(confirmation-vm|discriminator-vm|form-vm|modal-vm|notification-vm)\.md)$' \
   | xargs uv --project langs/python run \
       --with "mdformat==0.7.22" --with "mdformat-gfm==1.0.0" --with "mdformat-tables==1.0.0" \
@@ -306,6 +308,19 @@ npm run build
 python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-react.api.txt
 ```
 
+The Vue adapter (`packages/vue`) builds the same way, after the core:
+
+```bash
+cd packages/vue
+npm ci
+npm run typecheck
+npm run lint
+npm test
+npm run build
+python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-vue.api.txt
+python3 ../../tools/check-vue-package.py
+```
+
 ### 2.8 Public API baselines
 
 Each flavor's CI compares the public API of its packages with a recorded
@@ -326,6 +341,7 @@ revision and fail on a break.
 | Python | `langs/python/api/vmx.api.txt` | `tools/check-python-api.py` on Python 3.12 | In `langs/python`: `uv run --python 3.12 python ../../tools/check-python-api.py --update` |
 | TypeScript | `langs/typescript/api/vmx.api.txt` | `tools/check-typescript-api.py` after `npm run build` | In `langs/typescript`: `npm run build && python3 ../../tools/check-typescript-api.py --update` |
 | React adapter | `packages/react/api/vmx-react.api.txt` | `tools/check-typescript-api.py` after `npm run build`, in the `react` job of `typescript.yml` (React 19 on Node 26) | In `packages/react`: `npm run build && python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-react.api.txt --update` |
+| Vue adapter | `packages/vue/api/vmx-vue.api.txt` | `tools/check-typescript-api.py` after `npm run build`, in the `vue` job of `typescript.yml` (Node 26) | In `packages/vue`: `npm run build && python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-vue.api.txt --update` |
 | Rust | `langs/rust/api/baseline-revision` | `cargo semver-checks` 0.51.0 on Rust 1.99.1; in a pull request into `develop`, `tools/check-rust-api-baseline.py` first checks that the baseline revision declares the same `Cargo.toml` version as the pull request's base | Bump the `Cargo.toml` version as SemVer requires; the tool then accepts the break. Keep the baseline revision in that pull request. When the version is already bumped and not yet released, see the paragraph below the table. |
 | Swift | `langs/swift/api/baseline-revision` and `langs/swift/api/breakage-allowlist.txt` | `swift package diagnose-api-breaking-changes` on the root package's `VMx` product | Add each reported `API breakage: ...` line to the allowlist. A break that the allowlist does not suppress follows the paragraph below the table. |
 
@@ -347,7 +363,8 @@ Two cases need it:
 Commit the updated baseline in the same PR as the API change, so that the
 review shows it. A removed or changed public member is a breaking change: it
 needs a major version bump, or a minor bump while the version is 0.x (as for
-`vmx-rs` and `@thekaveh/vmx-react`). An added member needs a minor bump (SemVer).
+`vmx-rs`, `@thekaveh/vmx-react` and `@thekaveh/vmx-vue`). An added member needs a
+minor bump (SemVer).
 
 `cargo semver-checks` accepts any break once the `Cargo.toml` version has
 moved past the version at the Rust baseline revision. The first pull request
@@ -364,6 +381,7 @@ The local commands match CI:
 (cd langs/python && uv run --python 3.12 python ../../tools/check-python-api.py)
 (cd langs/typescript && npm run build && python3 ../../tools/check-typescript-api.py)
 (cd packages/react && npm run build && python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-react.api.txt)
+(cd packages/vue && npm run build && python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-vue.api.txt)
 cargo install cargo-semver-checks --version 0.51.0 --locked
 python3 tools/check-rust-api-baseline.py --base-rev origin/develop
 cargo semver-checks check-release --manifest-path langs/rust/Cargo.toml \
@@ -469,10 +487,10 @@ A change to behavior takes these steps. The pull request template has a matching
    ADR-0006 and the normative concepts aligned; new flavor differences require explicit spec
    or ADR support. Hub `PropertyChangedMessage` names follow the flavor idiom (`"IsValid"` /
    `"is_valid"` / `"isValid"`); the collections `"Count"` channel is a spec-literal exception.
-5. Update the public-API baseline of every flavor or the React adapter whose public surface
+5. Update the public-API baseline of every flavor or npm adapter whose public surface
    changes, in the same pull request (§2.8). The C#, Python and TypeScript checks, and the
-   React adapter check (`packages/react/api/vmx-react.api.txt`), fail on any API difference
-   that the baseline does not record.
+   adapter checks (`packages/react/api/vmx-react.api.txt`, `packages/vue/api/vmx-vue.api.txt`),
+   fail on any API difference that the baseline does not record.
 6. If the change touches `spec/fixtures/`, run `npm run sync-fixtures` in `langs/typescript`,
    and verify that Python, Rust, C# and Swift still load the file where applicable. Their
    tracked copies and embed paths are listed in §3.4, and each keeps the exact filename.
@@ -502,7 +520,7 @@ directory above, unless the script exempts it for that directory.
 
 Each flavor versions and releases independently. Most operational tags use
 `<lang>-vX.Y.Z`, where `<lang>` is `csharp`, `python`, `typescript`, `swift`,
-`rust`, or `react` (the React adapter). C# keeps that form for the core `VMx`
+`rust`, `react`, or `vue` (the npm adapters). C# keeps that form for the core `VMx`
 package and uses package-specific `csharp-notifications-vX.Y.Z` and
 `csharp-dependency-injection-vX.Y.Z` tags for its independently versioned
 companions. A spec tag uses `spec-vX.Y.Z`. Swift
@@ -524,6 +542,7 @@ version are unused, then follow the flavor-specific runbook:
 - [`langs/python/RELEASING.md`](langs/python/RELEASING.md)
 - [`langs/typescript/RELEASING.md`](langs/typescript/RELEASING.md)
 - [`packages/react/RELEASING.md`](packages/react/RELEASING.md) (React adapter)
+- [`packages/vue/RELEASING.md`](packages/vue/RELEASING.md) (Vue adapter)
 - [`langs/swift/RELEASING.md`](langs/swift/RELEASING.md)
 - [`langs/rust/RELEASING.md`](langs/rust/RELEASING.md)
 - [Spec releases](#45-spec-releases) (the `spec-vX.Y.Z` tag)
@@ -605,7 +624,7 @@ and a flavor's own source-breaking change requires a flavor major bump even
 under a spec minor bump (`README.md` §6.1).
 
 **Tag prefixes.** Every operational tag prefix (`csharp-*`, `python-v`,
-`typescript-v`, `react-v`, `rust-v`, `swift-v`) selects only its own release
+`typescript-v`, `react-v`, `vue-v`, `rust-v`, `swift-v`) selects only its own release
 jobs. Spec tags and Swift semantic tags trigger no release jobs. `release.yml`
 filters jobs by prefix, so one flavor's tag never publishes another package.
 
@@ -641,8 +660,8 @@ empty while its package's current section is an unreleased source version.
 `tools/check-version-consistency.py` rejects `[Unreleased]` notes for a package
 whose current section is an unreleased source version.
 
-The React adapter changelog, `packages/react/CHANGELOG.md`, follows the same rule; its headings
-use ` - ` as the separator, for example
+The adapter changelogs, `packages/react/CHANGELOG.md` and `packages/vue/CHANGELOG.md`, follow
+the same rule; their headings use ` - ` as the separator, for example
 `## [X.Y.Z] - unreleased source version` and
 `## [X.Y.Z] - source version of YYYY-MM-DD, not tagged`.
 
@@ -653,7 +672,7 @@ request every URL below for the package you release and expect HTTP 200:
 | Registry | File | Fields |
 | --- | --- | --- |
 | PyPI | `langs/python/pyproject.toml` | every entry of `[project.urls]` |
-| npm | `langs/typescript/package.json`, `packages/react/package.json` | `homepage`, `bugs.url`, and `repository.url` without its `git+` prefix and `.git` suffix |
+| npm | `langs/typescript/package.json`, `packages/react/package.json`, `packages/vue/package.json` | `homepage`, `bugs.url`, and `repository.url` without its `git+` prefix and `.git` suffix |
 | NuGet | `langs/csharp/Directory.Build.props` | `<PackageProjectUrl>`, `<RepositoryUrl>` |
 | crates.io | `langs/rust/Cargo.toml` | `homepage`, `repository`; `documentation` (docs.rs) answers only after the first publication |
 | SwiftPM | `README.md`, `langs/swift/README.md` | the URL in `.package(url:)`; SwiftPM has no manifest link field |
@@ -733,9 +752,9 @@ git push origin "spec-vX.Y.Z"
 
 The last job of each release creates the GitHub Release from the tagged
 CHANGELOG section: `csharp-release-notes`, `python-release-notes`,
-`typescript-release-notes`, `react-release-notes`, `rust-release-notes` or
-`swift-release`. It runs only after the package and its fresh consumers
-verify. When it fails:
+`typescript-release-notes`, `react-release-notes`, `vue-release-notes`,
+`rust-release-notes` or `swift-release`. It runs only after the package and its
+fresh consumers verify. When it fails:
 
 1. Keep the tag where it is, and do not publish the package again
    (**Immutability** in §4.3).
@@ -790,6 +809,7 @@ with it:
 | `swift` | `VMx` | `langs/swift/Sources/VMx/Version.swift` | SwiftPM (the `vX.Y.Z` tag) |
 | `rust` | `vmx-rs` | `langs/rust/Cargo.toml` | crates.io |
 | `react` | `@thekaveh/vmx-react` | `packages/react/package.json` | npm |
+| `vue` | `@thekaveh/vmx-vue` | `packages/vue/package.json` | npm |
 
 To change a version, edit its one source, run `make docs-check PYTHON=python3`
 (§5.1), and fix each page it names. Change a published version only after the

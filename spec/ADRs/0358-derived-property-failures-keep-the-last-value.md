@@ -1,6 +1,6 @@
 # ADR 0358 — Derived-property failures keep the last value; equality stays fixed, with a comparer recipe
 
-- **Status:** Accepted
+- **Status:** Accepted (clarified by ADR-0483)
 - **Date:** 2026-12-16
 - **Spec version:** 3.30.0 (chapter 15 §4.2 and §6; chapter 03 §3.6; `DPROP-015` to `DPROP-017`)
 - **Extends:** [ADR-0191](0191-subscriber-failures-do-not-stop-delivery-or-detach.md).

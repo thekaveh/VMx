@@ -78,16 +78,17 @@ surface.
 ## 2. Availability
 
 Python, TypeScript, and the React adapter install from PyPI and npm. Swift
-resolves through SwiftPM from the repository's Git tags. C# and Rust are
-complete in source but not yet published, so a project uses them from a VMx
-checkout until their first registry release.
+resolves through SwiftPM from the repository's Git tags. C#, Rust, and the Vue
+adapter are complete in source but not yet published, so a project uses them from
+a VMx checkout until their first registry release.
 
 | Flavor        | Public package                                                                                  | Source line |
 | ------------- | ----------------------------------------------------------------------------------------------- | ----------- |
 | Python        | [`vmx` 3.23.0](https://pypi.org/project/vmx/3.23.0/) on PyPI                                    | 3.30.0      |
 | Swift         | [`VMx` 3.24.0](https://github.com/thekaveh/VMx/releases/tag/swift-v3.24.0) via SwiftPM          | 4.0.0       |
 | TypeScript    | [`@thekaveh/vmx` 3.30.0](https://www.npmjs.com/package/@thekaveh/vmx/v/3.30.0) on npm           | 3.31.0      |
-| React adapter | [`@thekaveh/vmx-react` 0.1.1](https://www.npmjs.com/package/@thekaveh/vmx-react/v/0.1.1) on npm | 0.1.3       |
+| React adapter | [`@thekaveh/vmx-react` 0.1.1](https://www.npmjs.com/package/@thekaveh/vmx-react/v/0.1.1) on npm | 0.2.0       |
+| Vue adapter   | Not yet published to npm                                                                        | 0.1.0       |
 | C#            | Not yet published to NuGet                                                                      | 3.30.0      |
 | Rust          | Not yet published to crates.io                                                                  | 0.37.0      |
 
@@ -126,8 +127,8 @@ npm install @thekaveh/vmx rxjs
 npm install @thekaveh/vmx-react react use-sync-external-store
 ```
 
-To try an unreleased TypeScript source line, pack the sources as described in
-[Installation](docs/content/installation.md).
+To try an unreleased TypeScript source line, or the Vue 3 adapter, pack the
+sources as described in [Installation](docs/content/installation.md).
 
 C# and Rust install from a source checkout. Clone VMx beside your project
 first:
@@ -207,6 +208,8 @@ Smaller demos:
   NiceGUI web page over the Textual Notes-Showcase's view-models.
 - [`examples/typescript/console/hello-vmx/`](examples/typescript/console/hello-vmx/) — minimal
   Node script.
+- [`examples/swift/console/hello-vmx/`](examples/swift/console/hello-vmx/) —
+  minimal SwiftPM console demo using `CompositeVM` and `RelayCommand`.
 - [`examples/rust/console/hello-vmx/`](examples/rust/console/hello-vmx/) —
   minimal Cargo console demo using `ComponentVm` and `RelayCommand`.
 
@@ -253,7 +256,8 @@ walks the full diagram set.
 The normative conceptual shape and observable behavior are shared across
 flavors, with intentional flavor idioms documented by ADR. Each flavor guide
 covers its package, platform floors, and host-integration pointers; the React
-bindings ship as the `@thekaveh/vmx-react` adapter over the TypeScript flavor.
+and Vue bindings ship as the `@thekaveh/vmx-react` and `@thekaveh/vmx-vue`
+adapters over the TypeScript flavor.
 
 ## 6. Versioning and conformance
 
@@ -320,7 +324,8 @@ python3 tools/check-conformance-coverage.py
 ├── Package.swift          public SwiftPM entry point over langs/swift
 ├── packages/
 │   ├── react/             @thekaveh/vmx-react React adapter (npm)
-│   └── react-18-deps/     React 18 dependency lock for the adapter checks
+│   ├── react-18-deps/     React 18 dependency lock for the adapter checks
+│   └── vue/               @thekaveh/vmx-vue Vue 3 adapter (npm)
 ├── examples/              runnable example apps per flavor
 ├── starters/              application starter templates
 ├── benchmarks/            benchmark harnesses and committed baselines
@@ -361,6 +366,7 @@ package also has its own documents:
 | Swift         | [README](langs/swift/README.md)           | [CHANGELOG](langs/swift/CHANGELOG.md)           | [RELEASING](langs/swift/RELEASING.md)           |
 | Rust          | [README](langs/rust/README.md)            | [CHANGELOG](langs/rust/CHANGELOG.md)            | [RELEASING](langs/rust/RELEASING.md)            |
 | React adapter | [README](packages/react/README.md)        | [CHANGELOG](packages/react/CHANGELOG.md)        | [RELEASING](packages/react/RELEASING.md)        |
+| Vue adapter   | [README](packages/vue/README.md)          | [CHANGELOG](packages/vue/CHANGELOG.md)          | [RELEASING](packages/vue/RELEASING.md)          |
 
 [`SECURITY.md`](SECURITY.md) lists the supported versions and tells you how to
 report a vulnerability. [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) holds the

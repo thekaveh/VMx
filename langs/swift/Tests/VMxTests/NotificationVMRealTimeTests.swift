@@ -1,4 +1,3 @@
-import Combine
 //
 // NotificationVMRealTimeTests.swift — notification VMs on a real-time scheduler.
 //
@@ -11,6 +10,7 @@ import Combine
 // The tests run on the main actor, so the VM and its timers share the main
 // thread, as in an app.
 //
+import Combine
 import XCTest
 
 @testable import VMx

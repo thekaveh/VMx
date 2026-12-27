@@ -10,8 +10,9 @@ use super::{
 };
 use crate::async_value::SettledContinuations;
 use crate::reactive::{
-    execution, forwarded, note_caught_predicate, publish_raise, record_raise, Callback,
-    CommandTracking, Natives, OwnedCommand, PredicateTracking, ReadSource, CAN_EXECUTE,
+    disposal, execution, forwarded, note_caught_predicate, publish_final_raise, publish_raise,
+    record_raise, Callback, CommandTracking, Natives, OwnedCommand, PredicateTracking, ReadSource,
+    CAN_EXECUTE,
 };
 use crate::wait_for_graph::{waits, Resource};
 use crate::MessageStream;
@@ -570,17 +571,14 @@ impl RelayCore {
         };
         if should_dispose {
             // R10.9: the dependency set goes, so the command raises nothing
-            // more. The final message commits the raise node, which is then
-            // dropped with its edges kept: a commit that settles later, at
-            // the end of a change scope, still reaches its readers.
+            // more.
             self.tracking.release();
             let hub = self.can_execute_changed.get();
-            publish_raise(&self.natives, || {
+            publish_final_raise(&self.natives, || {
                 if let Some(hub) = hub {
                     hub.send(can_execute_changed_message(0, self.sender_name));
                 }
             });
-            self.natives.forget(&[CAN_EXECUTE]);
             // Release the trigger subscriptions outside the lock, so a
             // subscription's drop never runs while this mutex is held.
             let released = std::mem::take(&mut *lock(&self.trigger_subscriptions));
@@ -834,17 +832,11 @@ impl RelayCommand {
 
     /// Makes the command inert and disposes its eligibility-change hub.
     pub fn dispose(&self) {
-        // R5.7, R16.7: refused inside an evaluation frame.
-        let _refused = execution("RelayCommand::dispose", || self.dispose_now());
-    }
-
-    /// The disposal that a library operation makes: it already ran its own
-    /// refusal, or it is a getter that disposes a command it built after its
-    /// owner's disposal, which may run inside a frame (R5.7).
-    pub(crate) fn dispose_now(&self) {
-        if self.core.dispose() {
-            self.error_stream.dispose();
-        }
+        disposal(|| {
+            if self.core.dispose() {
+                self.error_stream.dispose();
+            }
+        });
     }
 
     /// False for a library command, whose predicate runs untracked
@@ -958,7 +950,7 @@ impl OwnedCommand for RelayCommand {
     }
 
     fn dispose_owned(&self) {
-        self.dispose_now();
+        self.dispose();
     }
 }
 
@@ -1068,8 +1060,7 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
 
     /// Makes the command inert and disposes its eligibility-change hub.
     pub fn dispose(&self) {
-        // R5.7, R16.7: refused inside an evaluation frame.
-        let _refused = execution("RelayCommandOf::dispose", || self.core.dispose());
+        disposal(|| self.core.dispose());
     }
 
     /// False for a library command, whose predicate runs untracked
@@ -1178,7 +1169,7 @@ impl<T: Clone + Send + 'static> OwnedCommand for RelayCommandOf<T> {
     }
 
     fn dispose_owned(&self) {
-        self.core.dispose();
+        self.dispose();
     }
 }
 
@@ -2123,13 +2114,10 @@ impl AsyncRelayCommand {
     /// Cancels active work, sends one final `can_execute_changed` message once the
     /// command is inert, and disposes command-owned notification hubs.
     pub fn dispose(&self) {
-        // R5.7, R16.7: refused inside an evaluation frame.
-        let _refused = execution("AsyncRelayCommand::dispose", || self.dispose_now());
+        disposal(|| self.dispose_once());
     }
 
-    /// The disposal that a library operation makes, which is not refused
-    /// (R5.7).
-    pub(crate) fn dispose_now(&self) {
+    fn dispose_once(&self) {
         if self.disposed.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -2139,13 +2127,10 @@ impl AsyncRelayCommand {
         let idle = !self.executing();
         // One final notification once the command is inert (spec/04 §10.2, CMD-025).
         // The completion notification of a run cancelled here is dropped by its guard.
-        // The raise node commits first and is then dropped with its edges
-        // kept, so a commit that settles later still reaches its readers.
-        publish_raise(&self.natives, || {
+        publish_final_raise(&self.natives, || {
             self.can_execute_changed
                 .send(can_execute_changed_message(0, "AsyncRelayCommand"));
         });
-        self.natives.forget(&[CAN_EXECUTE]);
         // R15.1: during an execution the table stays until the completion
         // commits `is_executing`; the completion releases it then.
         if idle {
@@ -2231,7 +2216,7 @@ impl OwnedCommand for AsyncRelayCommand {
     }
 
     fn dispose_owned(&self) {
-        self.dispose_now();
+        self.dispose();
     }
 }
 
@@ -2567,20 +2552,16 @@ impl CompositeCommand {
     /// creator; the composite releases its subscriptions to their change hubs,
     /// announces the change once, and completes its own hub.
     pub fn dispose(&self) {
-        // R5.7, R16.7: refused inside an evaluation frame.
-        let _refused = execution("CompositeCommand::dispose", || {
+        disposal(|| {
             if self.disposed.swap(true, Ordering::SeqCst) {
                 return;
             }
             let subscriptions = std::mem::take(&mut *lock(&self.subscriptions));
             drop(subscriptions);
-            // The final message commits the raise node, which is then dropped
-            // with its edges kept (R10.9).
-            publish_raise(&self.natives, || {
+            publish_final_raise(&self.natives, || {
                 self.can_execute_changed
                     .send(can_execute_changed_message(0, "CompositeCommand"));
             });
-            self.natives.forget(&[CAN_EXECUTE]);
             self.can_execute_changed.dispose();
         });
     }
@@ -2720,11 +2701,10 @@ impl RelayedChangeHub {
     fn close(&self) {
         let subscription = lock(&self.subscription).take();
         drop(subscription);
-        publish_raise(&self.natives, || {
+        publish_final_raise(&self.natives, || {
             self.hub
                 .send(can_execute_changed_message(0, self.sender_name));
         });
-        self.natives.forget(&[CAN_EXECUTE]);
         self.hub.dispose();
     }
 }
@@ -2808,8 +2788,7 @@ impl<C: Command + Clone> DecoratorCommand<C> {
     /// hub, announces the change once on its own hub, and completes that hub.
     /// Subscribers of the inner command receive nothing.
     pub fn dispose(&self) {
-        // R5.7, R16.7: refused inside an evaluation frame.
-        let _refused = execution("DecoratorCommand::dispose", || {
+        disposal(|| {
             if !self.disposed.swap(true, Ordering::SeqCst) {
                 // R10.9: the extra predicate's set goes first.
                 self.tracking.release();
@@ -3139,20 +3118,13 @@ impl<C: Command + Clone + 'static> ConfirmationDecoratorCommand<C> {
     /// announces the change once on its own hub, and completes that hub
     /// (spec §8.4). Subscribers of the inner command receive nothing.
     pub fn dispose(&self) {
-        // R5.7, R16.7: refused inside an evaluation frame.
-        let _refused = execution("ConfirmationDecoratorCommand::dispose", || {
-            self.dispose_now()
+        disposal(|| {
+            if !self.disposed.swap(true, Ordering::SeqCst) {
+                self.can_execute_changed.close();
+                self.errors.dispose();
+                self.error_stream.dispose();
+            }
         });
-    }
-
-    /// The disposal that a library operation makes, which is not refused
-    /// (R5.7).
-    pub(crate) fn dispose_now(&self) {
-        if !self.disposed.swap(true, Ordering::SeqCst) {
-            self.can_execute_changed.close();
-            self.errors.dispose();
-            self.error_stream.dispose();
-        }
     }
 
     fn execute_now(&self) {

@@ -1,9 +1,9 @@
-import Combine
 //
 // Command truth-table fixture conformance test.
 //
 // Claimed IDs: CMD-007 (command truth-table matches fixture).
 //
+import Combine
 import XCTest
 
 @testable import VMx

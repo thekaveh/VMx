@@ -1,4 +1,3 @@
-import Combine
 //
 // TokenRefreshCursorTests.swift — COL-065: a token-paged refresh keeps
 // `items` and `currentToken` describing one loaded prefix (spec 21 §6.2,
@@ -7,6 +6,7 @@ import Combine
 // NOTE: `swift test` cannot run on a CommandLineTools-only host (no XCTest
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
+import Combine
 import XCTest
 
 @testable import VMx

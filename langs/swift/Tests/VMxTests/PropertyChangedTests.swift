@@ -1,4 +1,3 @@
-import Combine
 //
 // PropertyChanged conformance tests.
 //
@@ -7,6 +6,7 @@ import Combine
 // publishes exactly one PropertyChangedMessage on the "model" channel;
 // setting it to an equal value publishes none.
 //
+import Combine
 import XCTest
 
 @testable import VMx

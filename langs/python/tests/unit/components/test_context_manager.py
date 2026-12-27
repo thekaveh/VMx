@@ -1,4 +1,4 @@
-"""Context-manager protocol of the Python view-models (ADR-0346).
+"""Context-manager protocol of the Python view-models (ADR-0346, ADR-0471).
 
 Leaving a ``with`` block disposes the view-model on every exit path, and the
 block never constructs it. The snippet between the docs-snippet markers is shown
@@ -16,7 +16,17 @@ from typing import Any
 import pytest
 from reactivex.testing import TestScheduler
 
-from vmx import NULL_DISPATCHER, ComponentVM, CompositeVM, FormVM, Message, MessageHub
+from vmx import (
+    NULL_DISPATCHER,
+    ComponentVM,
+    CompositeVM,
+    DiscriminatorVM,
+    FilteredCompositeVM,
+    FormVM,
+    Message,
+    MessageHub,
+    ModalVM,
+)
 from vmx.composites.builders import CompositeVMBuilder
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.notifications import ConfirmationVM, Notification, NotificationHub, NotificationType
@@ -82,8 +92,27 @@ async def _form_case() -> Case:
     return vm, lambda: bool(completed)
 
 
+async def _modal_case() -> Case:
+    vm = ModalVM(False)
+    return vm, lambda: vm.is_dismissed and vm.result is False
+
+
+async def _filtered_case() -> Case:
+    vm = FilteredCompositeVM(_composite())
+    completed: list[bool] = []
+    vm.on_changed.subscribe(on_completed=lambda: completed.append(True))
+    return vm, lambda: bool(completed)
+
+
+async def _discriminator_case() -> Case:
+    vm = DiscriminatorVM("a")
+    completed: list[bool] = []
+    vm.active_changed.subscribe(on_completed=lambda: completed.append(True))
+    return vm, lambda: bool(completed)
+
+
 def _start(vm: object) -> None:
-    """Construct a lifecycle VM; forms and notifications have no construct step."""
+    """Construct a lifecycle VM; the other view-models have no construct step."""
     if isinstance(vm, (ComponentVM, CompositeVM)):
         vm.construct()
 
@@ -93,6 +122,9 @@ CASES = [
     pytest.param(_composite_case, id="CompositeVM"),
     pytest.param(_confirmation_case, id="ConfirmationVM"),
     pytest.param(_form_case, id="FormVM"),
+    pytest.param(_modal_case, id="ModalVM"),
+    pytest.param(_filtered_case, id="FilteredCompositeVM"),
+    pytest.param(_discriminator_case, id="DiscriminatorVM"),
 ]
 
 

@@ -1,11 +1,14 @@
-"""Conformance tests: COL-094 — a failed token-page fetch fails through the
-command that triggered it, changes no state, and publishes nothing
-(spec 21 §6.2)."""
+"""Conformance tests: COL-094 and COL-102 — a failed token-page fetch fails through
+the command that triggered it, changes no state, and publishes nothing, also when
+a later run superseded it (spec 21 §6.2)."""
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
+from tests.liveness import HANG_GUARD
 from vmx.collections.token_paged_composition import TokenPagedComposition
 
 Page = tuple[list[int], str | None]
@@ -89,3 +92,45 @@ async def test_COL_094_load_after_a_failed_fetch_commits_normally() -> None:
 
     assert sut.items == [1, 2, 3, 4]
     assert sut.current_token == "t3"
+
+
+@pytest.mark.conformance("COL-102")
+@pytest.mark.parametrize("load_is_older", [True, False], ids=["load", "refresh"])
+async def test_COL_102_a_failed_superseded_run_reaches_its_own_command(load_is_older: bool) -> None:
+    started = asyncio.Event()
+    held: asyncio.Future[Page] = asyncio.get_running_loop().create_future()
+
+    async def fetch(token: str | None) -> Page:
+        if not started.is_set():
+            started.set()
+            return await held
+        return ([7], "t7") if token is None else ([2], "t2")
+
+    sut = TokenPagedComposition(fetch_next=fetch)
+    sut.restore([1], "t1")
+    older, newer = sut.load_more_command, sut.refresh_command
+    if not load_is_older:
+        older, newer = newer, older
+    errors: list[str] = []
+    older.errors.subscribe(lambda error: errors.append(f"older:{error}"))
+    newer.errors.subscribe(lambda error: errors.append(f"newer:{error}"))
+    older.execute()
+    await asyncio.wait_for(started.wait(), HANG_GUARD)
+    await newer.execute_async()
+    assert older.is_executing is True  # VMx does not cancel the superseded run
+    trace = _trace(sut)
+    newer.can_execute_changed.subscribe(lambda _: trace.append("newer:can_execute_changed"))
+
+    held.set_exception(RuntimeError("offline"))
+
+    async def ended() -> None:
+        while older.is_executing or not errors:
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(ended(), HANG_GUARD)
+
+    assert errors == ["older:offline"]
+    assert sut.items == ([7] if load_is_older else [1, 2])
+    assert sut.current_token == ("t7" if load_is_older else "t2")
+    assert sut.has_more is True
+    assert trace == []

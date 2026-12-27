@@ -1,4 +1,3 @@
-import Combine
 //
 // ChangeSet — keyed added, changed and removed marks that coalesce until taken.
 //
@@ -17,6 +16,7 @@ import Combine
 // after the lock is released and before `pending` delivers (R15.2); inside an
 // evaluation frame each one traps (R5.7).
 //
+import Combine
 import Foundation
 
 /// The changes taken from a `ChangeSet`, each list in the set's order.

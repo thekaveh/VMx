@@ -443,9 +443,9 @@ usage error, with `g` and `leaf` both `Destructed`
 
 **Given** a constructed composite `container` with a child `child`, and leaf VMs
 `leaf`, `other` and `shared`, where `other` registered `shared` twice
-**When** `leaf` registers `child`, `leaf` registers `shared`, and `child`
-registers `container`
-**Then** the first two raise the owned-member error and the third the
+**When** `leaf` registers `child`, `leaf` registers `shared`, `child` registers
+`container`, and `shared` registers `other`
+**Then** the first two raise the owned-member error and the last two the
 self-registration error (Swift: the refusal check reports each); none registers
 **And** after `leaf.dispose()`, `child` is `Constructed` in `container` and
 `shared` keeps its status; `child.dispose()` leaves `container` `Constructed`
@@ -611,6 +611,8 @@ message once
 **And** the keyed subscribers for B receive nothing
 **And** a keyed subscriber for A that throws does not stop a second keyed
 subscriber for A
+**And** a keyed subscriber added during a delivery, and a `Messages` subscriber
+that a keyed subscriber adds during a delivery, do not receive that message
 **And** the keyed subscriber of the `NullMessageHub` receives nothing
 
 ### HUB-017 — Keyed subscriptions release their entries and complete with the hub
@@ -625,6 +627,18 @@ Per spec/03-messages.md §3.7 and ADR-0323.
 **Then** no entry remains, and the router detaches from the hub
 **When** the hub is disposed while a keyed subscription is active
 **Then** each keyed subscriber completes, as a `Messages` subscriber does
+
+### HUB-018 — Disposing during a delivery delivers the current message first
+
+Per spec/03-messages.md §3.8 and ADR-0473.
+
+**Given** a library hub with two `Messages` subscribers and a keyed subscriber
+for sender S
+**And** the first `Messages` subscriber to receive a message disposes the hub and
+then sends `C`
+**When** S sends `A` and `B` in one transaction
+**Then** all three subscribers receive `A`, and none receives `B` or `C`
+**And** each `Messages` subscriber then completes once
 
 ______________________________________________________________________
 
@@ -928,8 +942,12 @@ form does not apply
 **When** `ExecuteAsync` is awaited
 **Then** the task ran once, the call completes without the observer's failure,
 `IsExecuting` is `false`, and a second observer saw both notifications
+(not Swift: its change publisher has the failure type `Never`, so no start observer
+can fail. The Swift test asserts that type, the one run and both notifications.)
 
 > Spec: `04-commands.md §10.2`, `03-messages.md §3.6`, ADR-0276.
+
+> Exemptions: Swift structural.
 
 ### CMD-024 — a raising predicate makes `CanExecute` return false
 
@@ -1694,6 +1712,11 @@ the VM class
 **And** the order matches insertion order (`o1` precedes `o2`)
 **And** other (non-additive) setters such as `Name` and `Task` continue to overwrite
 on repeated calls per BLD-001's standard semantics
+
+The order clause does not apply to Rust: the command builder keeps its trigger list
+private, and each trigger raises the same notification, so no member shows the order.
+
+> Exemptions: Rust not-applicable.
 
 ### BLD-006 — Common VM options factories match builder semantics
 
@@ -2549,9 +2572,14 @@ the inner command's `CanExecuteChanged`
 **Then** in Python and TypeScript, the wrapper's change stream completes once, because
 it passes the inner completion through
 **And** in Rust, a decorator's change hub completes when the inner hub completes
-**And** C# and Swift name no completion rule
+**And** in Swift, the wrapper's change publisher does not complete
 **And** whether the wrapper's own change stream completes when the wrapper is disposed
 is flavor-defined (spec/04 §8.4)
+
+The clauses on the inner disposal do not apply to C#: `CanExecuteChanged` is an event,
+and an event has no completion.
+
+> Exemptions: C# not-applicable.
 
 ### CMDD-020 — CompositeCommand stops at a child whose Execute throws
 
@@ -3525,9 +3553,9 @@ still the one named when the prompt opened.
 **When** the comparer is cleared
 **Then** `Visible` is `[b1, a, b2, c]`
 **And** after `Dispose()`, setting a comparer fires nothing
-**And** in C#, Python and TypeScript only, when a comparer that throws is set, the error propagates and `Visible` is unchanged
+**And** in C#, Python, TypeScript and Rust, when a comparer that throws (Rust: panics) is set, the error propagates and `Visible` is unchanged
 
-> Spec: `06-composite-vm.md` §9, ADR-0306.
+> Spec: `06-composite-vm.md` §9, ADR-0306, ADR-0477.
 
 > Exemptions: Swift structural.
 
@@ -4083,6 +4111,17 @@ subscribers cannot fail, so Swift attaches an ordinary first subscriber
 **When** the helper is disposed and `SetExpanded(true)` is called
 **Then** `IsExpanded` stays `false` and the subscriber observes no new value
 
+### EXP-011 — ExpandableState delivers a nested change after the first one
+
+**Given** a collapsed `ExpandableState` and two subscribers to `IsExpandedChanged`
+**When** `Expand()` is called, and the subscriber that receives `true` first calls
+`Collapse()` during that delivery
+**Then** `IsExpanded` is `false` as soon as the nested call returns, and no
+subscriber has received `false` by then
+**And** each subscriber received `true` and then `false`, and `IsExpanded` is `false`
+
+> Spec: `05-component-vm.md` §8, ADR-0474.
+
 ______________________________________________________________________
 
 ## 23. Localization (`LOC-NNN`) — spec v2.0
@@ -4166,6 +4205,11 @@ a legacy `index` or typed item payload
 **When** an item is added on thread T
 **Then** the hub message is received on thread T
 **And** no scheduler or dispatcher is involved in the delivery
+
+TypeScript runs on one thread, so its test checks that the hub message is received
+before `push()` returns.
+
+> Exemptions: TypeScript single-thread.
 
 ### COL-005 — `ObservableList<T>` `ItemAdded` payload shape
 
@@ -5330,6 +5374,19 @@ callback receives each item given to `Restore` once
 
 > Spec: `21-collections.md` §6.2 and §8, ADR-0454.
 
+### COL-102 — a superseded load or refresh that fails reaches its own command
+
+**Given** a token pager with one item and a token
+**And** a load in flight whose fetch is held, or in a second case a refresh
+**When** the other operation runs and commits, and then the held fetch fails
+**Then** the command of the superseded run is in flight until its fetch ends
+**And** its error route receives the failure once, and the error route of the other
+command receives nothing
+**And** `Items`, `CurrentToken` and `HasMore` keep the result of the newer run, and
+the pager publishes nothing for the older one
+
+> Spec: `21-collections.md` §6.2, ADR-0476.
+
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
 
 ### HIER-001 — Recursive generic constraint compiles
@@ -5822,8 +5879,8 @@ removed from the root
 **And** TypeScript reports it through rxjs, Rust catches the panic, and each
 call returns normally
 **And** the removal returns normally in every flavor
-**And** in C#, Python and TypeScript, a completion observer that fails does
-not stop a later one when the helper is disposed, and C# and Python rethrow
+**And** in C#, Python, TypeScript and Rust, a completion observer that fails
+does not stop a later one when the helper is disposed, and C# and Python rethrow
 that failure from `Dispose`
 **And** Swift, whose `CurrentChanged` has the failure type `Never`, asserts
 that structure and the delivery to both subscribers
@@ -6526,7 +6583,13 @@ run after construction, and again after earlier successful `SetModel` calls
 **When** `SetModel` is then called with a candidate the validator accepts
 **Then** the assignment settles and publishes as `FORM-030` requires
 
+(not Swift: a field validator returns `String?` and cannot throw. The Swift test
+rejects the marked candidate instead, and asserts that the validator runs before
+the form commits anything.)
+
 > Spec: `20-form-vm.md §5.2/§5.4`, ADR-0144.
+
+> Exemptions: Swift structural.
 
 ### FORM-036 — model-validator, equality, and deny failures are atomic
 
@@ -7343,6 +7406,12 @@ otherwise owned by the aggregate
 beyond only the host reactive primitive's documented subscriber behavior
 **And** message-hub subscriber isolation is not implied
 
+In Swift and Rust, a member cannot be null and a selected stream cannot fail
+(spec/21 §9.5), so their tests check disposal and ownership. A Swift subscriber
+cannot fail either; the Rust test checks one that panics.
+
+> Exemptions: Swift structural; Rust structural.
+
 ### AGCH-011 — the subscribers of one envelope receive it in subscription order
 
 **Given** an `AggregateChangeStream` and five output subscribers, labelled 0
@@ -7591,7 +7660,7 @@ loader, and observers of its ordinary local and hub property-change notification
 **When** (setup only)
 **Then** its state and its stable state are `Ready(v)`
 **And** no loader call and no notification occurred during construction
-**And** load is disabled while reload and cancel are enabled
+**And** load and cancel are disabled while reload is enabled
 **When** `EnsureLoaded` is called, and then `Refresh` is called and its loader
 returns `v2`
 **Then** `EnsureLoaded` starts no load, and `Refresh` calls the loader once and

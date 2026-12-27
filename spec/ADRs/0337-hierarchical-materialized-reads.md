@@ -65,19 +65,35 @@ The reads follow these rules. Chapter 18 §4.1 states the same rules:
 The private helper that `AttachMany` uses becomes the public subtree read in
 each flavor. Its callers keep their results.
 
+> **Note (#2180 follow-up).** The sentence "Its callers keep their results" is
+> not exact for C# and Python. Their helper was a lazy walk, so a `keyOf` or
+> `parentKeyOf` callback that materialized children during the walk extended
+> it. `AttachMany` now walks a list: the subtree that is materialized when the
+> walk starts. TypeScript, Swift and Rust already walked a snapshot. In
+> TypeScript and Python, `attachMany` calls a private walk, so a subclass
+> override of the public read does not change batch attachment.
+
 ## 3. Consequences
 
 - A consumer can dispose or inspect the loaded part of a tree without calling a
   children factory and without its own materialization flag or walk.
+
 - A member that a subclass declares with one of these names collides with the
   base member in TypeScript, C# and Swift. This risk is accepted. Chapter 18 §2
   already has base members of this kind (`AttachMany` and
   `ParkedAttachCount`), and Rust already has `is_children_materialized()`.
+
+  > **Note (#2180 follow-up).** The collision also exists in Python: a subclass
+  > member named `is_children_materialized` or `materialized_subtree` shadows
+  > the base member.
+
 - The reads publish no channel of their own. Tracking them as native nodes
   (proposal R15.1, #1580) belongs to later work on node-local structure
   notifications.
+
 - The new IDs are `HIER-050`, the check, and `HIER-051`, the subtree read. The
   existing `HIER` IDs keep their behavior.
+
 - This ADR does not bump the spec version. Version 3.30.0 is the current
   version in `spec/VERSION`.
 

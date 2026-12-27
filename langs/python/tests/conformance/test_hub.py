@@ -1,4 +1,4 @@
-"""Conformance tests for the message hub — HUB-001 through HUB-017.
+"""Conformance tests for the message hub — HUB-001 through HUB-018.
 
 HUB-006 is fixture-driven from spec/fixtures/message-ordering.json.
 All other tests are implemented directly.
@@ -1309,6 +1309,27 @@ def test_HUB_016_subscriber_added_during_a_delivery_misses_that_message() -> Non
 
 
 @pytest.mark.conformance("HUB-016")
+def test_HUB_016_messages_subscriber_added_by_a_keyed_subscriber_misses_that_message() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    sender = object()
+    late: list[str] = []
+    added: list[bool] = []
+
+    def join_on_first(_: Message) -> None:
+        if not added:
+            added.append(True)
+            hub.messages.subscribe(_name_recorder(late))
+
+    hub.messages_from(sender).subscribe(join_on_first)
+
+    hub.send(_sent_by(sender, "first"))
+    assert late == []
+    hub.send(_sent_by(sender, "second"))
+    assert late == ["second"]
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-016")
 def test_HUB_016_sender_subscriber_gets_no_replay() -> None:
     hub: MessageHub[Message] = MessageHub()
     sender = object()
@@ -1494,3 +1515,42 @@ def test_HUB_017_keyed_subscription_on_a_disposed_hub_completes_at_once() -> Non
     assert completed == [True]
     assert received == []
     assert not hub._is_route_attached_for_testing()
+
+
+# ---------------------------------------------------------------------------
+# HUB-018 — Disposing during a delivery delivers the current message first
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("HUB-018")
+def test_HUB_018_dispose_during_a_delivery_delivers_the_current_message_first() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    sender = object()
+    trace: list[str] = []
+    keyed: list[str] = []
+
+    def first(message: Message) -> None:
+        trace.append(f"first:{_property_name(message)}")
+        hub.dispose()
+        hub.send(_sent_by(sender, "C"))
+        trace.append("first:returned")
+
+    hub.messages.subscribe(first, on_completed=lambda: trace.append("first:completed"))
+    hub.messages.subscribe(
+        lambda message: trace.append(f"second:{_property_name(message)}"),
+        on_completed=lambda: trace.append("second:completed"),
+    )
+    hub.messages_from(sender).subscribe(_name_recorder(keyed))
+
+    with hub.batch():
+        hub.send(_sent_by(sender, "A"))
+        hub.send(_sent_by(sender, "B"))
+
+    assert trace == [
+        "first:A",
+        "first:returned",
+        "second:A",
+        "first:completed",
+        "second:completed",
+    ]
+    assert keyed == ["A"]

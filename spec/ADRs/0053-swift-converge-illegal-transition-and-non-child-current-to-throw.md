@@ -1,6 +1,6 @@
 # ADR 0053 — Swift converges illegal-transition and non-child-`current` handling from trap to throw
 
-**Status:** Accepted (2026-06-28)
+**Status:** Accepted (2026-06-28) (background-hook error limitation lifted by ADR-0409)
 **Spec version:** 3.0.0
 
 ## 1. Context

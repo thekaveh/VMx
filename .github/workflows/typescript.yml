@@ -12,6 +12,7 @@ on:
       - "packages/react/**"
       # The React 18 matrix cell copies these two files into packages/react (#1836).
       - "packages/react-18-deps/**"
+      - "packages/vue/**"
       - "examples/typescript/**"
       - "examples/notes-showcase-scenario.json"
       - "examples/notes-showcase-theme-scenario.json"
@@ -20,6 +21,8 @@ on:
       - "tools/smoke-npm-consumer.py"
       - "tools/check-react-package.py"
       - "tools/smoke-react-consumer.py"
+      - "tools/check-vue-package.py"
+      - "tools/smoke-vue-consumer.py"
       - ".github/workflows/typescript.yml"
       - "tools/check-conformance-coverage.py"
       - "tools/check-conformance-execution.py"
@@ -71,9 +74,15 @@ jobs:
       matrix:
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
         # Cover the latest patch on the retained Node 20 line and every current
-        # supported even-numbered line. The exact 20.5.0 floor has a separate
+        # supported even-numbered line. The tests run on Node 22 and later, because
+        # vitest 5 does not support Node 20. The exact 20.5.0 floor has a separate
         # built-artifact probe because repository dev tools require Node 20.19+.
         node-version: ["20", "22", "24", "26"]
+        # Adds one Windows job to a pull request, so a failure there blocks it, not
+        # develop (#2980). A push already has this combination, so it adds none there.
+        include:
+          - os: windows-latest
+            node-version: "26"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -129,13 +138,14 @@ jobs:
         run: npm run check:size
 
       - name: Test
+        if: matrix.node-version != '20'
         # On the matrix combination that uploads coverage, run with --coverage
         # so coverage-final.json is generated for codecov. Coverage runs on
         # Node 26 (the highest pinned node in the matrix).
         run: ${{ (matrix.os == 'ubuntu-latest' && matrix.node-version == '26') && 'npm run coverage' || 'npm test' }} -- --reporter=default --reporter=junit --outputFile.junit=conformance-results.xml
 
       - name: Check executed conformance evidence
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && matrix.node-version != '20'
         # Every library ID needs a passing executed case in Vitest's own report,
         # not just a marker in the sources (tools/check-conformance-coverage.py).
         shell: bash
@@ -146,7 +156,7 @@ jobs:
           --configuration "${{ matrix.os }} node${{ matrix.node-version }}"
 
       - name: Publish conformance evidence
-        if: ${{ runner.os != 'Windows' && !cancelled() }}
+        if: ${{ runner.os != 'Windows' && matrix.node-version != '20' && !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: conformance-evidence-typescript-${{ matrix.os }}-node${{ matrix.node-version }}
@@ -248,6 +258,8 @@ jobs:
         working-directory: packages/react
         run: python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-react.api.txt
       - name: Test
+        # vitest 5 does not support Node 20.
+        if: matrix.node-version != '20'
         run: npm test --prefix packages/react
       - name: Verify package and fresh consumer
         # The consumer smoke installs a separate, fresh consumer project in a
@@ -297,6 +309,61 @@ jobs:
           node-version: "20.5.0"
       - name: Load the ESM and CJS entry points at the runtime floor
         run: node packages/react/scripts/check-runtime-floor.mjs "${{ matrix.react }}"
+
+  vue:
+    needs: build
+    timeout-minutes: 25
+    name: vue adapter (node${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The Node lines match the core build job.
+        node-version: ["20", "22", "24", "26"]
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+          cache-dependency-path: |
+            langs/typescript/package-lock.json
+            packages/vue/package-lock.json
+      - name: Build VMx core
+        run: |
+          node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm ci --prefix langs/typescript
+          npm run build --prefix langs/typescript
+      - name: Install adapter dependencies
+        run: node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm ci --prefix packages/vue
+      - name: Validate dependency graph
+        run: npm run check:deps --prefix packages/vue
+      - name: Type-check
+        run: npm run typecheck --prefix packages/vue
+      - name: Lint
+        run: npm run lint --prefix packages/vue
+      - name: Build
+        run: npm run build --prefix packages/vue
+      - name: Compare public declarations with the API baseline
+        # One Node line is enough: the declarations come from the locked
+        # TypeScript and tsup versions. Update packages/vue/api/vmx-vue.api.txt
+        # for an intended change (CONTRIBUTING.md, "Public API baselines").
+        if: matrix.node-version == '26'
+        working-directory: packages/vue
+        run: python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-vue.api.txt
+      - name: Test
+        # vitest 5 does not support Node 20.
+        if: matrix.node-version != '20'
+        run: npm test --prefix packages/vue
+      - name: Verify package payload
+        run: python3 tools/check-vue-package.py
+      - name: Verify fresh consumers at the Vue floor and the tested Vue
+        run: |
+          python3 tools/smoke-vue-consumer.py --vue 3.5.0
+          python3 tools/smoke-vue-consumer.py --vue \
+            "$(node -p 'require("./packages/vue/node_modules/vue/package.json").version')"
 
   package:
     timeout-minutes: 15
@@ -482,21 +549,29 @@ jobs:
       - name: notes-showcase
         run: |
           node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm ci --prefix examples/typescript/react/notes-showcase
-          npm test --prefix examples/typescript/react/notes-showcase --ignore-scripts
           npm run typecheck --prefix examples/typescript/react/notes-showcase --ignore-scripts
           npm run build --prefix examples/typescript/react/notes-showcase --ignore-scripts
+
+      - name: notes-showcase tests
+        # vitest 5 does not support Node 20.
+        if: matrix.node-version != '20.19.0'
+        run: npm test --prefix examples/typescript/react/notes-showcase --ignore-scripts
 
       - name: integration recipes
         run: |
           node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm ci --prefix examples/typescript/integration-recipes
-          npm test --prefix examples/typescript/integration-recipes --ignore-scripts
           npm run typecheck --prefix examples/typescript/integration-recipes --ignore-scripts
+
+      - name: integration recipes tests
+        # vitest 5 does not support Node 20.
+        if: matrix.node-version != '20.19.0'
+        run: npm test --prefix examples/typescript/integration-recipes --ignore-scripts
 
   required:
     timeout-minutes: 5
     name: "required: typescript"
     if: always()
-    needs: [build, runtime-floor, react, react-runtime-floor, package, examples, example-floor]
+    needs: [build, runtime-floor, react, react-runtime-floor, vue, package, examples, example-floor]
     runs-on: ubuntu-latest
     # This aggregator job has no checkout, so override the workflow-level
     # `defaults.run.working-directory: langs/typescript` (which would not exist

@@ -1,6 +1,6 @@
 # ADR 0399 — Rust private change channels return subscribe-only handles
 
-- **Status:** Accepted
+- **Status:** Accepted (clarified by ADR-0483)
 - **Date:** 2026-12-17
 - **Spec version:** 3.30.0 (Rust mapping; no normative change)
 - **Clarifies:** [ADR-0141](0141-rust-opt-in-bounded-hub-recorder.md)

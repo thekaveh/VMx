@@ -5,8 +5,10 @@ Each test names the rule of spec chapter 05 §2.4 (ADR-0335) it covers.
 
 from __future__ import annotations
 
+from threading import Event, Thread, current_thread
 from typing import Any
 
+from tests.liveness import join_thread, wait_event
 from vmx import MessageHub, RxDispatcher, observe_property
 from vmx.components import ComponentVM
 from vmx.lifecycle.status import ConstructionStatus
@@ -296,4 +298,110 @@ def test_rule_7_failing_subscription_does_not_break_a_second_subscriber() -> Non
     assert failing.values == [0]
     assert len(failing.errors) == 1
     assert healthy.values == [0, 1, 2]
+    vm.dispose()
+
+
+def test_rule_8_a_change_during_the_baseline_read_is_delivered_after_the_baseline() -> None:
+    vm = _CounterVM()
+    calls = [0]
+
+    def getter(source: _CounterVM) -> int:
+        value = source.count
+        calls[0] += 1
+        if calls[0] == 1:
+            # Another thread changes the property while the baseline read runs.
+            other = Thread(target=lambda: setattr(source, "count", 5), daemon=True)
+            other.start()
+            join_thread(other)
+            assert not other.is_alive(), "the change does not wait for the baseline read"
+        return value
+
+    recorder = _Recorder()
+    recorder.subscribe(observe_property(vm, "count", getter))
+
+    assert recorder.values == [0, 5]
+    vm.dispose()
+
+
+def test_rule_8_a_read_that_a_newer_change_overtook_is_not_delivered() -> None:
+    vm = _CounterVM()
+    held = Event()
+    hold = Event()
+
+    def getter(source: _CounterVM) -> int:
+        value = source.count
+        if current_thread().name == "slow":
+            held.set()
+            assert wait_event(hold)
+        return value
+
+    recorder = _Recorder()
+    recorder.subscribe(observe_property(vm, "count", getter))
+    slow = Thread(target=lambda: setattr(vm, "count", 1), name="slow", daemon=True)
+    slow.start()
+    try:
+        assert wait_event(held)
+        # The slow thread read 1 and has not stored it. This change overtakes it.
+        vm.count = 2
+    finally:
+        hold.set()
+    join_thread(slow)
+
+    assert not slow.is_alive()
+    assert recorder.values == [0, 2]
+    vm.dispose()
+
+
+def test_rule_8_overlapping_notifications_deliver_no_older_value_last() -> None:
+    vm = _CounterVM()
+    first_held, first_release = Event(), Event()
+    second_ready, second_release = Event(), Event()
+
+    def getter(source: _CounterVM) -> int:
+        if current_thread().name == "first":
+            first_held.set()
+            assert wait_event(first_release)
+        value = source.count
+        if current_thread().name == "second":
+            second_ready.set()
+            assert wait_event(second_release)
+        return value
+
+    recorder = _Recorder()
+    recorder.subscribe(observe_property(vm, "count", getter))
+    first = Thread(target=lambda: setattr(vm, "count", 1), name="first", daemon=True)
+    second = Thread(target=vm.notify_count_without_change, name="second", daemon=True)
+    try:
+        first.start()
+        assert wait_event(first_held)
+        second.start()
+        assert wait_event(second_ready)
+        vm._count = 2  # changed, and not announced yet
+        first_release.set()
+        join_thread(first)
+    finally:
+        first_release.set()
+        second_release.set()
+    join_thread(second)
+
+    assert not first.is_alive() and not second.is_alive()
+    assert recorder.values == [0, 2]
+    vm.dispose()
+
+
+def test_rule_8_changes_that_a_subscriber_makes_are_delivered_one_at_a_time() -> None:
+    vm = _CounterVM()
+    trace: list[str] = []
+
+    def on_next(value: int) -> None:
+        trace.append(f"{value}:start")
+        if value == 1:
+            vm.count = 2
+            vm.count = 3
+        trace.append(f"{value}:end")
+
+    observe_property(vm, "count").subscribe(on_next)
+    vm.count = 1
+
+    assert trace == [f"{value}:{edge}" for value in range(4) for edge in ("start", "end")]
     vm.dispose()

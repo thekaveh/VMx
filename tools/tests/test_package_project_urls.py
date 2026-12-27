@@ -41,6 +41,11 @@ def _react() -> tuple[str, str]:
     return data["homepage"], data["repository"]["url"]
 
 
+def _vue() -> tuple[str, str]:
+    data = json.loads((REPO_ROOT / "packages/vue/package.json").read_text(encoding="utf-8"))
+    return data["homepage"], data["repository"]["url"]
+
+
 def _csharp() -> tuple[str, str]:
     root = ET.parse(REPO_ROOT / "langs/csharp/Directory.Build.props").getroot()
     site = root.findtext(".//PackageProjectUrl")
@@ -51,8 +56,8 @@ def _csharp() -> tuple[str, str]:
 
 @pytest.mark.parametrize(
     "reader",
-    [_python, _rust, _typescript, _react, _csharp],
-    ids=["python", "rust", "typescript", "react", "csharp"],
+    [_python, _rust, _typescript, _react, _vue, _csharp],
+    ids=["python", "rust", "typescript", "react", "vue", "csharp"],
 )
 def test_package_metadata_names_the_site_and_the_repository(
     reader: Callable[[], tuple[str, str]],

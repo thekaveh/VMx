@@ -8,7 +8,7 @@
 use crate::aggregate_change_stream::ObservablePropertySource;
 use crate::{
     catch_unwind, lock, resume_unwind, Arc, AssertUnwindSafe, AtomicBool, Mutex, Ordering,
-    PropertyChangedSubscription,
+    PropertyChangedSubscription, VecDeque,
 };
 
 type Getter<S, T> = Arc<dyn Fn(&S) -> T + Send + Sync + 'static>;
@@ -24,87 +24,277 @@ struct Definition<S, T> {
     equal: Equality<T>,
 }
 
-/// The baseline of one subscription.
-struct Baseline<T> {
-    /// The last value this subscription emitted, or `None` before its first read.
-    value: Option<T>,
+/// The state of one subscription.
+struct Progress<T> {
+    /// The value of the last accepted read that changed it, or `None` before
+    /// the first read.
+    baseline: Option<T>,
     /// Counts the baseline writes, so a failed delivery restores the earlier
     /// baseline only when no later write has replaced its own.
     generation: u64,
-    /// Set when the source's stream completes; a completed subscription reads
-    /// and emits nothing.
-    completed: bool,
+    /// Counts the accepted reads.
+    accepted: u64,
+    /// Notifications whose read is not finished.
+    reading: usize,
+    /// The property was announced before the first read finished.
+    announced_early: bool,
+    /// The accepted values that wait for delivery, in order.
+    queue: VecDeque<Queued<T>>,
+    delivering: bool,
+    /// The source completed during a read, so the subscription completes after
+    /// its value.
+    completing: bool,
+    /// Set when the subscription completes; it reads and accepts nothing more.
+    ended: bool,
+    /// The completion waits behind the queued values.
+    completion_due: bool,
 }
 
-/// One subscription: its handler, its completion and its own baseline.
+impl<T> Default for Progress<T> {
+    fn default() -> Self {
+        Self {
+            baseline: None,
+            generation: 0,
+            accepted: 0,
+            reading: 0,
+            announced_early: false,
+            queue: VecDeque::new(),
+            delivering: false,
+            completing: false,
+            ended: false,
+            completion_due: false,
+        }
+    }
+}
+
+impl<T: Clone> Progress<T> {
+    /// Makes `value` the baseline and queues it.
+    fn accept(&mut self, value: &mut Option<T>) {
+        let Some(value) = value.take() else { return };
+        self.generation += 1;
+        self.queue.push_back(Queued {
+            previous: self.baseline.replace(value.clone()),
+            value,
+            generation: self.generation,
+        });
+    }
+
+    /// Ends one read. The last one ends the subscription when the source
+    /// completed meanwhile.
+    fn finish_read(&mut self) {
+        self.reading -= 1;
+        if self.completing && self.reading == 0 {
+            self.ended = true;
+            self.completion_due = true;
+        }
+    }
+}
+
+/// An accepted value, with the baseline that it replaced.
+struct Queued<T> {
+    value: T,
+    previous: Option<T>,
+    generation: u64,
+}
+
+/// One subscription: its handler, its completion and its own state.
+///
+/// A read is accepted only if no other read was accepted since it began; else
+/// the property is read again. Each accepted read therefore began after the one
+/// before it ended, so the values are queued in the order in which the property
+/// had them. One thread at a time delivers the queue. `progress` is not locked
+/// while the getter or a handler runs; the equality runs under it.
 struct Delivery<S, T> {
     definition: Arc<Definition<S, T>>,
     handler: Handler<T>,
     completion: Completion,
     /// Cleared by [`PropertyValueSubscription::dispose`].
     active: Arc<AtomicBool>,
-    baseline: Mutex<Baseline<T>>,
+    progress: Mutex<Progress<T>>,
 }
+
+type Panic = Box<dyn std::any::Any + Send>;
+
+/// The generation of the first value of a subscription.
+const BASELINE: u64 = 1;
 
 impl<S, T> Delivery<S, T>
 where
     S: Send + Sync + 'static,
     T: Clone + Send + 'static,
 {
-    fn property_changed(&self, property_name: &str) {
-        if property_name == self.definition.property_name.as_str() {
-            self.read_and_deliver();
-        }
-    }
-
-    fn read_and_deliver(&self) {
-        if !self.is_open() {
+    /// Reads the property and delivers it as the baseline. A panic of the
+    /// getter or of the handler resumes here.
+    fn deliver_baseline(&self) {
+        if !self.is_active() || lock(&self.progress).ended {
             return;
         }
-        // A panic here leaves the baseline untouched. During a notification the
-        // stream isolates it; from `subscribe` it propagates after detaching.
-        let value = (self.definition.get)(&self.definition.source);
-        self.deliver(value);
-    }
-
-    fn is_open(&self) -> bool {
-        self.active.load(Ordering::SeqCst) && !lock(&self.baseline).completed
-    }
-
-    /// Emits `value` when it differs from the baseline and makes it the new
-    /// baseline. A handler that panics restores the earlier baseline and
-    /// resumes the panic.
-    fn deliver(&self, value: T) {
-        let (previous, generation) = {
-            let mut baseline = lock(&self.baseline);
-            if baseline.completed || !self.active.load(Ordering::SeqCst) {
+        let mut value = Some(self.read());
+        let announced_early = {
+            let mut progress = lock(&self.progress);
+            if progress.ended {
                 return;
             }
-            if baseline
-                .value
-                .as_ref()
-                .is_some_and(|current| (self.definition.equal)(current, &value))
-            {
-                return;
+            progress.accept(&mut value);
+            progress.delivering = true;
+            if progress.announced_early {
+                progress.reading += 1;
             }
-            baseline.generation += 1;
-            let previous = baseline.value.replace(value.clone());
-            (previous, baseline.generation)
+            progress.announced_early
         };
-        let result = catch_unwind(AssertUnwindSafe(|| (self.handler)(value)));
-        if let Err(payload) = result {
-            let mut baseline = lock(&self.baseline);
-            if baseline.generation == generation {
-                baseline.value = previous;
+        if let Err((BASELINE, payload)) = self.deliver() {
+            resume_unwind(payload);
+        }
+        if announced_early {
+            self.read_change();
+        }
+    }
+
+    fn property_changed(&self, property_name: &str) {
+        if property_name != self.definition.property_name.as_str() {
+            return;
+        }
+        {
+            let mut progress = lock(&self.progress);
+            if progress.generation < BASELINE {
+                progress.announced_early = true;
+                return;
             }
-            drop(baseline);
+            progress.reading += 1;
+        }
+        self.read_change();
+    }
+
+    /// Reads the property for one notification, which `reading` counts already.
+    /// A panic of the getter or of the equality keeps the baseline and resumes,
+    /// and the property-change stream isolates it.
+    fn read_change(&self) {
+        let mut panic = None;
+        loop {
+            let accepted = {
+                let progress = lock(&self.progress);
+                if progress.ended || !self.is_active() {
+                    return;
+                }
+                progress.accepted
+            };
+            let mut value = match catch_unwind(AssertUnwindSafe(|| self.read())) {
+                Ok(value) => Some(value),
+                Err(payload) => {
+                    panic = Some(payload);
+                    None
+                }
+            };
+            // Declared after `value`, so a value that is not accepted drops
+            // after the lock is released.
+            let mut progress = lock(&self.progress);
+            if progress.ended {
+                return;
+            }
+            if let Some(next) = value.as_ref() {
+                if progress.accepted != accepted {
+                    continue;
+                }
+                progress.accepted += 1;
+                let equal = &self.definition.equal;
+                match catch_unwind(AssertUnwindSafe(|| {
+                    let baseline = progress.baseline.as_ref();
+                    baseline.is_some_and(|baseline| equal(baseline, next))
+                })) {
+                    Ok(true) => {}
+                    Ok(false) => progress.accept(&mut value),
+                    Err(payload) => panic = Some(payload),
+                }
+            }
+            progress.finish_read();
+            let claimed = !std::mem::replace(&mut progress.delivering, true);
+            drop(progress);
+            if claimed {
+                if let Err((_, payload)) = self.deliver() {
+                    panic.get_or_insert(payload);
+                }
+            }
+            break;
+        }
+        if let Some(payload) = panic {
             resume_unwind(payload);
         }
     }
 
+    fn read(&self) -> T {
+        (self.definition.get)(&self.definition.source)
+    }
+
+    fn is_active(&self) -> bool {
+        self.active.load(Ordering::SeqCst)
+    }
+
+    /// Delivers the queued values and then the completion. The caller claimed
+    /// `delivering`. A handler that panics restores the earlier baseline when
+    /// no later value was accepted. The first panic is returned with the
+    /// generation of its value. A panic on the baseline ends the subscription.
+    fn deliver(&self) -> Result<(), (u64, Panic)> {
+        let mut outcome = Ok(());
+        loop {
+            let next = {
+                let mut progress = lock(&self.progress);
+                match progress.queue.pop_front() {
+                    Some(next) => Some(next),
+                    None if progress.completion_due => {
+                        progress.completion_due = false;
+                        None
+                    }
+                    None => {
+                        progress.delivering = false;
+                        return outcome;
+                    }
+                }
+            };
+            if !self.is_active() {
+                continue;
+            }
+            let Some(next) = next else {
+                (self.completion)();
+                continue;
+            };
+            let Queued {
+                value,
+                mut previous,
+                generation,
+            } = next;
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| (self.handler)(value))) {
+                let mut progress = lock(&self.progress);
+                if generation == BASELINE {
+                    progress.ended = true;
+                    return Err((generation, payload));
+                }
+                if progress.generation == generation {
+                    std::mem::swap(&mut progress.baseline, &mut previous);
+                }
+                drop(progress);
+                if outcome.is_ok() {
+                    outcome = Err((generation, payload));
+                }
+            }
+        }
+    }
+
     fn complete(&self) {
-        lock(&self.baseline).completed = true;
-        (self.completion)();
+        {
+            let mut progress = lock(&self.progress);
+            if progress.reading > 0 {
+                progress.completing = true;
+                return;
+            }
+            progress.ended = true;
+            progress.completion_due = true;
+            if std::mem::replace(&mut progress.delivering, true) {
+                return;
+            }
+        }
+        if let Err((_, payload)) = self.deliver() {
+            resume_unwind(payload);
+        }
     }
 }
 
@@ -122,8 +312,12 @@ where
     T: Clone + Send + 'static,
 {
     /// Subscribes to the property's values. The current value is emitted
-    /// before this returns; later changes are emitted on the thread that
-    /// publishes them.
+    /// before this returns; later changes are emitted on a thread that
+    /// publishes one.
+    ///
+    /// The property can change on more than one thread. A subscription calls
+    /// `handler` for one value at a time and never with an older value after a
+    /// newer one. It can skip a value that a newer one replaced (ADR-0478).
     pub fn subscribe<F>(&self, handler: F) -> PropertyValueSubscription
     where
         F: Fn(T) + Send + Sync + 'static,
@@ -149,11 +343,7 @@ where
             handler: Arc::new(handler),
             completion: Arc::new(completion),
             active: Arc::clone(&active),
-            baseline: Mutex::new(Baseline {
-                value: None,
-                generation: 0,
-                completed: false,
-            }),
+            progress: Mutex::default(),
         });
         let on_change = Arc::clone(&delivery);
         let on_complete = Arc::clone(&delivery);
@@ -169,7 +359,7 @@ where
             registration: Some(registration),
             active,
         };
-        let initial = catch_unwind(AssertUnwindSafe(|| delivery.read_and_deliver()));
+        let initial = catch_unwind(AssertUnwindSafe(|| delivery.deliver_baseline()));
         if let Err(payload) = initial {
             drop(subscription);
             resume_unwind(payload);

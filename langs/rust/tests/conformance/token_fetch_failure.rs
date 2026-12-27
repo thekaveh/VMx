@@ -1,6 +1,7 @@
-//! COL-094 — a failed token-page fetch changes nothing and reaches the caller:
-//! the command's error route, the join result, or the blocking call's `Err`.
-//! A panicking loader resumes on the blocking caller (spec 21 §6.2).
+//! COL-094 and COL-102 — a failed token-page fetch changes nothing and reaches
+//! the caller: the command's error route, the join result, or the blocking
+//! call's `Err`, also when a later run superseded it. A panicking loader
+//! resumes on the blocking caller (spec 21 §6.2).
 
 use super::support::eventually;
 use std::{
@@ -298,4 +299,59 @@ fn failed_refresh_supersedes_an_operation_in_flight_and_a_later_load_commits() {
         fail.store(true, Ordering::SeqCst);
         pages.refresh()
     });
+}
+
+/// COL-102 — a superseded load or refresh that fails reaches its own command
+#[test]
+fn failed_superseded_run_reaches_its_own_command() {
+    let load: fn(&Pager) -> AsyncRelayCommand = Pager::load_more_command;
+    let refresh: fn(&Pager) -> AsyncRelayCommand = Pager::refresh_command;
+    for (older, newer, items, token) in [
+        (load, refresh, vec![7], Some(7)),
+        (refresh, load, vec![1, 2], Some(2)),
+    ] {
+        let calls = AtomicUsize::new(0);
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let release_rx = Mutex::new(release_rx);
+        // The first fetch waits and then fails. The next one succeeds at once.
+        let pages = Pager::with_loader(None, move |token| {
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                started_tx.send(()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+                return Err(offline());
+            }
+            Ok(match token {
+                None => (vec![7], Some(7)),
+                Some(_) => (vec![2], Some(2)),
+            })
+        });
+        pages.restore(vec![1], Some(1));
+        let (older, newer) = (older(&pages), newer(&pages));
+        let (errors, _errors_subscription) = record_errors(&older);
+        let (newer_errors, _newer_errors_subscription) = record_errors(&newer);
+        older.execute();
+        started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the older run reached its loader");
+        newer.execute_async().join().unwrap().unwrap();
+        // VMx does not cancel the superseded run.
+        assert!(older.is_executing());
+        let (messages, _hub) = count_hub_messages(&pages);
+
+        release_tx.send(()).unwrap();
+        assert!(
+            eventually(Duration::from_secs(5), || !older.is_executing()
+                && !errors.lock().unwrap().is_empty()),
+            "the superseded run reached error_stream()"
+        );
+        thread::sleep(Duration::from_millis(50));
+
+        assert_eq!(*errors.lock().unwrap(), vec![offline()]);
+        assert!(newer_errors.lock().unwrap().is_empty());
+        assert_eq!(pages.items(), items);
+        assert_eq!(pages.current_token(), token);
+        assert!(pages.has_more());
+        assert_eq!(messages.load(Ordering::SeqCst), 0);
+    }
 }

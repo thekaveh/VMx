@@ -196,6 +196,31 @@ def test_r16_3_each_change_into_error_or_to_another_error_is_reported_by_its_set
     assert _reports(caplog) == ["bad level -1", "bad level -2", "bad level -4"]
 
 
+def test_r16_3_an_error_that_a_read_inside_a_change_scope_finds_is_announced_not_reported(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """R16.3: that read is a direct read, so its error goes to its reader."""
+    vm = GraphVM("scope")
+    level = state_node(vm, "level", 1)
+
+    def reading() -> Any:
+        if read(level) < 0:
+            raise ValueError(f"bad level {read(level)}")
+        return read(level)
+
+    reading_node = computed_node(vm, "reading", reading)
+    activate_for_test(vm)
+    names = hub_names(vm.message_hub)
+
+    with caplog.at_level(logging.ERROR, logger=_LOGGER), change():
+        write(level, -1)
+        with pytest.raises(ValueError, match="bad level -1"):
+            read(reading_node.node)
+
+    assert names == ["scope.level", "scope.reading"]
+    assert _reports(caplog) == []
+
+
 def test_r16_1_a_repeated_rethrow_of_one_stored_error_keeps_its_traceback_length() -> None:
     """R16.1, R5.6: each rethrow of a stored error starts from the traceback it was caught with."""
     vm = GraphVM("traceback")

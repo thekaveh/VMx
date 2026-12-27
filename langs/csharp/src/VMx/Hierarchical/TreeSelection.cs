@@ -4,6 +4,7 @@ using System.Runtime.ExceptionServices;
 using VMx.Internal;
 using VMx.Lifecycle;
 using VMx.Messages;
+using VMx.Reactive;
 using VMx.Services;
 
 namespace VMx.Hierarchical;
@@ -42,7 +43,7 @@ namespace VMx.Hierarchical;
 /// </remarks>
 /// <typeparam name="TModel">Domain model carried by each tree node.</typeparam>
 /// <typeparam name="TVM">Concrete tree node type.</typeparam>
-public sealed class TreeSelection<TModel, TVM> : IDisposable
+public sealed class TreeSelection<TModel, TVM> : IDisposable, INativeNodeSource
     where TVM : HierarchicalVM<TModel, TVM>
 {
     private readonly TVM _root;
@@ -77,10 +78,39 @@ public sealed class TreeSelection<TModel, TVM> : IDisposable
             _changes.CompletesAfterDispose(), captureCompletionFailures: true, captureNextFailures: true);
     }
 
+    // Current is a native node of registered reactive state (R15.1). Each
+    // change is one library publication, which commits the node where it
+    // stores Current, before CurrentChanged delivers (R15.2). Inside an
+    // evaluation frame each mutation is refused (R5.7).
+
+    private void TrackCurrent()
+    {
+        if (ReactiveGraph.NativeTracking && !_disposed) NativeNodes.Track(this, nameof(Current));
+    }
+
+    private void CommitCurrent()
+    {
+        if (ReactiveGraph.NativeTracking) NativeNodes.Commit(this, nameof(Current));
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        if (name is not nameof(Current)) return false;
+        TrackCurrent();
+        return true;
+    }
+
     /// <summary>
     /// The current node, or <see langword="null"/> when nothing is selected.
     /// </summary>
-    public TVM? Current => _current;
+    public TVM? Current
+    {
+        get
+        {
+            TrackCurrent();
+            return _current;
+        }
+    }
 
     /// <summary>
     /// Emits the new <see cref="Current"/> value, or <see langword="null"/>,
@@ -127,6 +157,10 @@ public sealed class TreeSelection<TModel, TVM> : IDisposable
     /// <see cref="Current"/> keeps its value and nothing is emitted.
     /// </exception>
     public void Select(TVM node)
+        => ReactiveGraph.LibraryOperation("Select()", LibraryOperationKind.Publication, (Self: this, Node: node),
+            static s => s.Self.SelectCore(s.Node));
+
+    private void SelectCore(TVM node)
     {
         if (_disposed) return;
         ThrowHelper.ThrowIfNull(node, nameof(node));
@@ -138,6 +172,7 @@ public sealed class TreeSelection<TModel, TVM> : IDisposable
         // Watch first: a failed subscription leaves the previous state intact.
         Watch(node);
         _current = node;
+        CommitCurrent();
         Emit(node)?.Throw();
     }
 
@@ -147,11 +182,17 @@ public sealed class TreeSelection<TModel, TVM> : IDisposable
     /// when nothing is selected or after <see cref="Dispose"/>.
     /// </summary>
     public void Clear()
+        => ReactiveGraph.LibraryOperation("Clear()", LibraryOperationKind.Publication, this,
+            static self => self.ClearCore()?.Throw());
+
+    // Returns the first failure of a subscriber.
+    private ExceptionDispatchInfo? ClearCore()
     {
-        if (_disposed || _current is null) return;
+        if (_disposed || _current is null) return null;
         _current = null;
+        CommitCurrent();
         Unwatch();
-        Emit(null)?.Throw();
+        return Emit(null);
     }
 
     /// <summary>
@@ -162,10 +203,19 @@ public sealed class TreeSelection<TModel, TVM> : IDisposable
     /// disposes or detaches a node.
     /// </summary>
     public void Dispose()
+        => ReactiveGraph.LibraryOperation("Dispose()", LibraryOperationKind.Publication, this,
+            static self => self.DisposeCore());
+
+    private void DisposeCore()
     {
         if (_disposed) return;
         _disposed = true;
-        _current = null;
+        if (_current is not null)
+        {
+            _current = null;
+            CommitCurrent();
+        }
+        if (ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
         _path = [];
         _pending.Clear();
 
@@ -227,11 +277,10 @@ public sealed class TreeSelection<TModel, TVM> : IDisposable
             return;
         }
 
-        _current = null;
-        Unwatch();
         // Stream-fed: a clear that a hub message causes discards the failure
         // (spec/03 §3.6 rule 4, ADR-0277).
-        _ = Emit(null);
+        ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Publication, this,
+            static self => _ = self.ClearCore(), streamFed: true);
     }
 
     private bool PathContains(object sender)

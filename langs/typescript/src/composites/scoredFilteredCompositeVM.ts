@@ -4,7 +4,7 @@ import {
   FilteredCompositeVM,
   type FilteredCompositeOptions,
 } from "./filteredCompositeVM.js";
-import { nativeTracking } from "../reactive/nativeSwitch.js";
+import { operate } from "../reactive/nativeSwitch.js";
 
 export interface ScoredFilteredCompositeOptions<VM extends ComponentVMBase>
   extends Omit<FilteredCompositeOptions<VM>, "predicate" | "comparer"> {
@@ -52,11 +52,9 @@ export class ScoredFilteredCompositeVM<VM extends ComponentVMBase> extends Filte
   }
 
   refreshScores(): void {
-    const native = nativeTracking;
-    if (native === null) this._recompute();
     // R5.7: a library operation, as the other projection changes are.
-    else native.run("refreshScores()", "call", () => {
-      this._recompute();
+    operate("refreshScores()", this, (view) => {
+      view._recompute();
     });
   }
 }

@@ -1,4 +1,3 @@
-import Combine
 //
 // ObservableDictionary<TKey1, TKey2, TValue> — two-key observable dictionary.
 //
@@ -42,6 +41,7 @@ import Combine
 // producer flush (R15.2, R9.8). Inside an evaluation frame `add` throws
 // `ReactiveError.write` and the other mutations trap (R5.7).
 //
+import Combine
 import Foundation
 
 // MARK: — Event payload shapes

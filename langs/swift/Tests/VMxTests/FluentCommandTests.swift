@@ -1,4 +1,3 @@
-import Combine
 //
 // FluentCommand conformance tests — CMD-008, CMD-009, CMD-010, CMD-011.
 //
@@ -8,6 +7,7 @@ import Combine
 // entries appended inside @escaping closures are visible at the call site.
 // Async paths use XCTestExpectation to drain Swift Tasks deterministically.
 //
+import Combine
 import XCTest
 
 @testable import VMx

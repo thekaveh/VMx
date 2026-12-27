@@ -199,8 +199,8 @@ enum ReactiveLibrary {
     /// Inside an evaluation frame a `publication` (an explicit republish or a
     /// helper call) commits nothing (R16.7; Swift has no stream-fed route to
     /// report on, §4.7). Any other library change that runs there, such as a
-    /// lazy children factory, is marked when the outermost evaluation
-    /// returns.
+    /// lazy children factory or the disposal of a command, is marked when the
+    /// outermost evaluation returns.
     static func commitNative(_ nodes: [ReactiveVersion], publication: Bool = false) {
         guard !nodes.isEmpty else { return }
         guard ReactiveTracking.isEvaluating else {
@@ -234,7 +234,9 @@ enum ReactiveLibrary {
         else { return }
         let nodes = thread.deferredNative
         thread.deferredNative = []
-        run(.mutation) { ReactiveSettle.markNative(nodes) }
+        // Also with native tracking off: the raise node of a command follows
+        // the switch of the tracked predicates.
+        run(.mutation, tracking: true) { ReactiveSettle.markNative(nodes) }
     }
 
     /// Throws the refusal of `operation` inside an evaluation frame, before

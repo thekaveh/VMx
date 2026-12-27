@@ -2,8 +2,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use vmx::{
-    CompositeVm, ConstructionStatus, HierarchicalVm, MessageHub, NullDispatcher,
-    ReadOnlyValueStream, TreeSelection, ValueSubscription, VmNode, VmxError,
+    BatchAttachRejectionReason, CompositeVm, ConstructionStatus, HierarchicalVm, MessageHub,
+    MissingParentPolicy, NullDispatcher, ReadOnlyValueStream, TreeSelection, ValueSubscription,
+    VmNode, VmxError,
 };
 
 fn leaf(name: &str) -> HierarchicalVm<String> {
@@ -397,6 +398,30 @@ fn panicking_current_changed_subscriber_reaches_every_subscriber() {
     assert_eq!(*seen.lock().unwrap(), expected);
 }
 
+/// HIER-046 — a panicking completion observer stops no later one, and `dispose`
+/// returns normally (ADR-0277).
+#[test]
+fn panicking_completion_observer_stops_no_later_one() {
+    let [root, ..] = tree();
+    let selection = TreeSelection::new(&root);
+    let completed = Arc::new(Mutex::new(Vec::new()));
+    let (first, second) = (Arc::clone(&completed), Arc::clone(&completed));
+    let _panicking = selection.current_changed().subscribe_with_completion(
+        |_| {},
+        move || {
+            first.lock().unwrap().push("first");
+            panic!("completion observer failed");
+        },
+    );
+    let _later = selection
+        .current_changed()
+        .subscribe_with_completion(|_| {}, move || second.lock().unwrap().push("second"));
+
+    selection.dispose();
+
+    assert_eq!(*completed.lock().unwrap(), ["first", "second"]);
+}
+
 /// HIER-052 — a tree node can also be a composite child in the other flavors.
 /// Rust refuses the add of a node that has a tree parent with
 /// `InconsistentParent`, and the node keeps its tree parent and stays
@@ -420,4 +445,78 @@ fn a_composite_refuses_a_tree_node_that_has_a_tree_parent() {
     assert!(!a.is_current());
     assert_eq!(a.parent().map(|parent| parent.id()), Some(root.id()));
     assert!(root.children().iter().any(|child| child.id() == a.id()));
+}
+
+/// A node `n` that the constructed composite `favorites` holds.
+fn held_node() -> (HierarchicalVm<String>, CompositeVm<HierarchicalVm<String>>) {
+    let n = leaf("n");
+    let favorites = CompositeVm::new("favorites");
+    favorites.add(n.clone()).unwrap();
+    favorites.construct().unwrap();
+    assert!(n.can_select());
+    (n, favorites)
+}
+
+/// HIER-052 — Rust refuses a tree attach of a node that a container holds, and
+/// the node keeps its container (ADR-0470, ADR-0009 §2.46).
+#[test]
+fn a_tree_attach_refuses_a_node_that_a_container_holds() {
+    let root = leaf("root");
+    let (n, favorites) = held_node();
+
+    assert!(matches!(
+        root.add_child(n.clone()),
+        Err(VmxError::InconsistentParent)
+    ));
+    assert!(matches!(
+        root.reparent_child(&n),
+        Err(VmxError::InconsistentParent)
+    ));
+    let batch = root.attach_many(
+        vec![n.clone()],
+        |node| Ok(node.model()),
+        |_| Ok(None),
+        MissingParentPolicy::Park,
+    );
+    assert!(batch.added.is_empty());
+    assert_eq!(batch.rejections.len(), 1);
+    assert_eq!(
+        batch.rejections[0].reason,
+        BatchAttachRejectionReason::AttachmentFailed
+    );
+    let held = n.clone();
+    let lazy = HierarchicalVm::with_children_factory(
+        "lazy",
+        "lazy".to_string(),
+        move |_| vec![held.clone()],
+        false,
+        MessageHub::new(),
+    );
+    assert!(matches!(
+        lazy.try_children(),
+        Err(VmxError::InvalidArgument(_))
+    ));
+
+    assert!(n.parent().is_none());
+    assert!(root.children().is_empty());
+    assert!(favorites.items().iter().any(|item| item.id() == n.id()));
+    n.select();
+    assert!(n.is_current());
+}
+
+/// HIER-052 — a node that no container holds any more can join a tree.
+#[test]
+fn a_tree_attach_accepts_a_node_that_left_its_container() {
+    let root = leaf("root");
+    let (removed, favorites) = held_node();
+    favorites.remove(&removed).unwrap();
+    let (orphaned, dropped) = held_node();
+    drop(dropped);
+
+    root.add_child(removed.clone()).unwrap();
+    root.add_child(orphaned.clone()).unwrap();
+
+    assert_eq!(root.children().len(), 2);
+    assert!(!removed.can_select());
+    assert!(!orphaned.can_select());
 }

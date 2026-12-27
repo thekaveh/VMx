@@ -1,6 +1,6 @@
 # ADR 0346 — Python view-models are context managers
 
-- **Status:** Accepted
+- **Status:** Accepted (§2 rule 1 extended by ADR-0471)
 - **Date:** 2026-12-14
 - **Spec version:** 3.30.0 (Python flavor only; no chapter changes)
 - **Related:** [ADR-0006](0006-idiomatic-api-per-language.md) (idiomatic API per language), [ADR-0060](0060-swift-collections-divergences.md), [ADR-0084](0084-cross-cutting-disposal-invariant.md) (repeated `dispose()` is safe), [ADR-0108](0108-best-effort-terminal-disposal.md) (best-effort terminal disposal), #1615.

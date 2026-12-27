@@ -1,4 +1,3 @@
-import Combine
 //
 // DelayedTaskConformanceTests.swift — DLY-001..DLY-005.
 //
@@ -6,6 +5,7 @@ import Combine
 // Each test drives a `DelayedTask` over a `VirtualTimeScheduler` and moves
 // time with `advance(by:)`.
 //
+import Combine
 import XCTest
 
 @testable import VMx

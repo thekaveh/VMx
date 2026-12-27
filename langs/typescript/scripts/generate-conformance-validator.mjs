@@ -1,5 +1,5 @@
 // Compiles the consumer-conformance schema into a standalone validator, so the
-// published package needs no Ajv at run time (ADR-NNNN). `--check` fails when
+// published package needs no Ajv at run time (ADR-0349). `--check` fails when
 // the committed file differs from a fresh generation.
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";

@@ -1,13 +1,14 @@
 using FluentAssertions;
 using VMx.Collections;
 using Xunit;
+using static VMx.Tests.Helpers.Liveness;
 
 namespace VMx.Conformance.Tests;
 
 /// <summary>
-/// Conformance tests: COL-094 — a failed token-page fetch fails through the
-/// command that triggered it, changes no state, and publishes nothing
-/// (spec 21 §6.2).
+/// Conformance tests: COL-094 and COL-102 — a failed token-page fetch fails
+/// through the command that triggered it, changes no state, and publishes
+/// nothing, also when a later run superseded it (spec 21 §6.2).
 /// </summary>
 public class COL_094_TokenFetchFailureTests
 {
@@ -94,5 +95,48 @@ public class COL_094_TokenFetchFailureTests
 
         sut.Items.Should().Equal(1, 2, 3, 4);
         sut.CurrentToken.Should().Be("t3");
+    }
+
+    [Theory, Trait("Conformance", "COL-102")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task COL_102_AFailedSupersededRunReachesItsOwnCommand(bool loadIsOlder)
+    {
+        var held = new TaskCompletionSource<TokenPage<int, string>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fetches = 0;
+        using var sut = new TokenPagedComposition<int, string>(token =>
+        {
+            if (++fetches == 1) return held.Task;
+            return Task.FromResult(token is null
+                ? new TokenPage<int, string>([7], "t7")
+                : new TokenPage<int, string>([2], "t2"));
+        });
+        sut.Restore([1], "t1");
+        var (older, newer) = loadIsOlder
+            ? (sut.LoadMoreCommand, sut.RefreshCommand)
+            : (sut.RefreshCommand, sut.LoadMoreCommand);
+        var errors = new List<string>();
+        var reported = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var olderErrors = older.Errors.Subscribe(error =>
+        {
+            errors.Add($"older:{error.Message}");
+            reported.TrySetResult();
+        });
+        using var newerErrors = newer.Errors.Subscribe(error => errors.Add($"newer:{error.Message}"));
+        older.Execute(null);
+        await newer.ExecuteAsync();
+        older.IsExecuting.Should().BeTrue("VMx does not cancel the superseded run");
+        var trace = Trace(sut);
+        newer.CanExecuteChanged += (_, _) => trace.Add("newer:CanExecuteChanged");
+
+        held.SetException(new InvalidOperationException("offline"));
+        await reported.Task.WaitAsync(HangGuard);
+        await older.WhenIdleAsync().WaitAsync(HangGuard);
+
+        errors.Should().Equal("older:offline");
+        sut.Items.Should().Equal(loadIsOlder ? [7] : [1, 2]);
+        sut.CurrentToken.Should().Be(loadIsOlder ? "t7" : "t2");
+        sut.HasMore.Should().BeTrue();
+        trace.Should().BeEmpty();
     }
 }

@@ -14,8 +14,11 @@ import {
   DerivedProperty,
   DiscriminatorVM,
   ExpandableState,
+  FilteredCompositeVM,
   fromOne,
+  HierarchicalVM,
   KeyedServicedObservableCollection,
+  type MessageHub,
   ModalVM,
   ObservableDictionary,
   ObservableList,
@@ -25,6 +28,7 @@ import {
   ServicedObservableCollection,
   type TokenPage,
   TokenPagedComposition,
+  TreeSelection,
 } from "../../../src/index.js";
 import { NotificationHub } from "../../../src/notifications/index.js";
 import { ConfirmationVM } from "../../../src/notifications/confirmationVM.js";
@@ -39,7 +43,7 @@ import { read } from "../../../src/reactive/read.js";
 import { withUnhandledErrors } from "../../support/helpers.js";
 import { FakeScheduler } from "../notifications/fakeScheduler.js";
 import { tick } from "./support.js";
-import { base, hubLog, Recorder, services, Source, useNativeTracking, type Watch, watch } from "./vmSupport.js";
+import { base, hubLog, Recorder, type Services, services, Source, useNativeTracking, type Watch, watch } from "./vmSupport.js";
 
 useNativeTracking();
 
@@ -107,7 +111,102 @@ function pager(): PagedComposition<string> {
   return new PagedComposition<string>(["a", "b", "c", "d", "e"], 2);
 }
 
+/** A view over rows "a" and "b", and `add`, which adds a row to its source. */
+function filtered(): { list: CompositeVM<ComponentVM>; view: FilteredCompositeVM<ComponentVM>; add: (name: string) => void } {
+  const s = services();
+  const list = new CompositeVM<ComponentVM>(base(s, "list"));
+  const add = (name: string): void => list.add(new ComponentVM(base(s, name)));
+  add("a");
+  add("b");
+  return { list, view: new FilteredCompositeVM(list), add };
+}
+
+function names(rows: Iterable<ComponentVM>): string {
+  return text([...rows].map(({ name }) => name));
+}
+
+class Tree extends HierarchicalVM<string, Tree> {
+  constructor(s: Services, name: string) {
+    super({ ...base(s, name), model: name, childrenFactory: () => [] });
+  }
+}
+
+/** A selection over a root with one child, both on `hub`. */
+function treeSelection(): { hub: MessageHub; root: Tree; child: Tree; selection: TreeSelection<Tree> } {
+  const s = services();
+  const root = new Tree(s, "root");
+  const child = new Tree(s, "child");
+  root.addChild(child);
+  return { hub: s.hub, root, child, selection: new TreeSelection(root) };
+}
+
 const ROWS: Readonly<Record<string, () => Followed>> = {
+  "FilteredCompositeVM.visible": () => {
+    const { list, view, add } = filtered();
+    let hidden = "a";
+    return {
+      read: () => names(view.visible),
+      stream: view.collectionChanged,
+      steps: [
+        () => add("c"),
+        () => view.setPredicate((row) => row.name !== hidden),
+        () => view.setComparer((x, y) => y.name.localeCompare(x.name)),
+        () => {
+          hidden = "b";
+          view.refresh();
+        },
+        () => list.removeAt(0),
+      ],
+      values: ["a,b,c", "b,c", "c,b", "c,a", "c"],
+    };
+  },
+  "FilteredCompositeVM.visibleCount": () => {
+    const { view, add } = filtered();
+    return { read: () => view.visibleCount, stream: view.changed, steps: [() => add("c"), () => view.setPredicate(() => false)], values: [3, 0] };
+  },
+  "FilteredCompositeVM iteration": () => {
+    const { view, add } = filtered();
+    return { read: () => names(view), stream: view.changed, steps: [() => add("c"), () => view.setPredicate(() => false)], values: ["a,b,c", ""] };
+  },
+  "FilteredCompositeVM.current": () => {
+    const { list, view } = filtered();
+    return {
+      read: () => view.current?.name ?? null,
+      stream: view.changed,
+      steps: [
+        () => view.moveToNextVisible(),
+        () => view.setCurrent(null),
+        () => view.refresh(), // snaps to the first item
+        () => view.moveToLastVisible(),
+        () => view.moveToPreviousVisible(),
+        () => list.removeAt(0),
+      ],
+      values: ["b", null, "a", "b", "a", "b"],
+    };
+  },
+  "TreeSelection.current": () => {
+    const { root, child, selection } = treeSelection();
+    return {
+      read: () => selection.current?.name ?? null,
+      stream: selection.currentChanged,
+      steps: [
+        () => selection.select(child),
+        () => selection.select(root),
+        () => selection.clear(),
+        () => selection.select(child),
+        () => child.dispose(), // the node leaves the tree
+      ],
+      values: ["child", "root", null, "child", null],
+    };
+  },
+  "ModalVM.isDismissed": () => {
+    const modal = new ModalVM("cancelled");
+    return { read: () => modal.isDismissed, stream: modal.dismissed, steps: [() => modal.dismiss("ok")], values: [true] };
+  },
+  "ModalVM.result": () => {
+    const modal = new ModalVM("cancelled");
+    return { read: () => modal.result, stream: modal.dismissed, steps: [() => modal.dispose()], values: ["cancelled"] };
+  },
   "ExpandableState.isExpanded": () => {
     const { state, steps } = expansion();
     return { read: () => state.isExpanded, stream: state.isExpandedChanged, steps, values: [true, false, true, false] };
@@ -782,6 +881,38 @@ describe("class-specific commits (R15.2)", () => {
     expect(items.announced).toEqual(["b,c"]);
   });
 
+  // The view reads the title only when the hub delivers its announcement. A value that is back at its settled value when
+  // the outermost batch closes is not announced again.
+  it.each([
+    ["inside the list batch, keeps the value it read there", false, "1 rows 2"],
+    ["outside the list batch, shows the current value", true, "2 rows 2"],
+  ])("R7.2, R9.4 a view that an announcement of a hub batch reaches %s", (_, outside, expected) => {
+    const s = services();
+    const rows = observableList();
+    const filter = new Source(s, "filter");
+    const title = watch(s, () => `${String(rows.length)} rows ${String(filter.n)}`);
+    const first = (): void => {
+      filter.n = 2;
+      rows.pop();
+    };
+
+    if (outside) {
+      s.hub.batch(() =>
+        rows.withBatch(() => {
+          first();
+          rows.push("c");
+        }),
+      );
+    } else {
+      rows.withBatch(() => {
+        s.hub.batch(first);
+        rows.push("c");
+      });
+    }
+    expect(title.announced.at(-1)).toBe(expected);
+    expect(title.vm.value).toBe("2 rows 2");
+  });
+
   it("R15.2 a write inside a list batch delivers as it happens, and settles the batch's commits with it", () => {
     const s = services();
     const list = observableList();
@@ -1315,6 +1446,32 @@ describe("NotificationVM and ConfirmationVM (R15.1, R15.2)", () => {
   });
 });
 
+describe("FilteredCompositeVM and TreeSelection (R15.1, R15.2)", () => {
+  it("R5.7 a frame that builds a view does not depend on the view's source or predicate", () => {
+    const s = services();
+    const { list, add } = filtered();
+    const other = new Source(s, "other");
+    const built = watch(s, () => new FilteredCompositeVM(list, { predicate: () => other.n > 0 }).wrap);
+
+    add("c");
+    other.n = 2;
+    expect(built.vm.evaluations).toBe(1);
+  });
+
+  it("R15.2 a node that leaves the tree inside a hub batch clears the selection when the hub delivers", () => {
+    const s = services();
+    const { hub, child, selection } = treeSelection();
+    selection.select(child);
+    const current = watch(s, () => selection.current);
+
+    hub.batch(() => {
+      child.dispose();
+      expect(current.vm.value).toBe(child);
+    });
+    expect(current.announced).toEqual([null]);
+  });
+});
+
 describe("disposal of a library object (R15.1)", () => {
   it("R15.1 dispose() commits a value that it changes, drops the nodes, and a later read records nothing", () => {
     const tabs = new DiscriminatorVM("a");
@@ -1326,6 +1483,9 @@ describe("disposal of a library object (R15.1)", () => {
     const changes = new ChangeSet<string>();
     changes.markAdded("a");
     const choice = new ChoiceState(["a", "b"]);
+    const { child, selection: nodes } = treeSelection();
+    nodes.select(child);
+    const modal = new ModalVM("cancelled");
     const scheduler = new FakeScheduler();
     const cases: [object: { dispose(): void }, read: () => unknown, announced: unknown[]][] = [
       [tabs, () => tabs.modalDepth, [0]],
@@ -1333,6 +1493,8 @@ describe("disposal of a library object (R15.1)", () => {
       [selection, () => selection.count, [0]],
       [changes, () => changes.isEmpty, [true]],
       [choice, () => text(choice.options.map(({ isEnabled }) => isEnabled)), ["false,false"]],
+      [nodes, () => nodes.current?.name ?? null, [null]],
+      [modal, () => modal.isDismissed, [true]],
     ];
     const unchanged: [object: { dispose(): void }, read: (object: never) => unknown][] = [
       [new ExpandableState(), (object: ExpandableState) => object.isExpanded],
@@ -1347,6 +1509,8 @@ describe("disposal of a library object (R15.1)", () => {
       [new DerivedProperty(new Subject<number>()), (object: DerivedProperty<number>) => object.value],
       [new NotificationVM(notification(), new NotificationHub(), scheduler), (object: NotificationVM) => object.isResolved],
       [new ConfirmationVM(notification(), new NotificationHub(), scheduler), (object: ConfirmationVM) => object.remainingMs],
+      [filtered().view, (object: FilteredCompositeVM<ComponentVM>) => object.visibleCount],
+      [treeSelection().selection, (object: TreeSelection<Tree>) => object.current],
     ];
     for (const [object, read] of unchanged) cases.push([object, () => read(object as never), []]);
 

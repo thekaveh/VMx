@@ -11,10 +11,9 @@ use crate::reactive::{library_operation, mutation_or, Natives, OperationKind, Re
 use crate::{ReadOnlyValueStream, VmxResult};
 use std::time::Duration;
 
-/// The native nodes of the notification view-models: the names that
-/// `property_changes` announces, so R15.1 makes them nodes (outside its
-/// table; #2168). The clock moves `remaining_time_ms` and `opacity` between
-/// announcements, so their nodes follow the announcements (each decay tick
+/// The native nodes of the notification view-models (R15.1): the names that
+/// `property_changes` announces. The clock moves `remaining_time_ms` and
+/// `opacity` between announcements, so their nodes follow the announcements (each decay tick
 /// and the first resolution), not the clock.
 const IS_RESOLVED: &str = "is_resolved";
 const REMAINING_TIME_MS: &str = "remaining_time_ms";

@@ -1,4 +1,3 @@
-import Combine
 //
 // DelayedTaskCancelReleaseTests.swift — a cancelled delayed action releases its
 // captures before its due time (SW-3, issue #2324).
@@ -6,6 +5,7 @@ import Combine
 // See spec/11-threading.md §6.3 and ADR-0219. Cancelling changes when captures
 // are released, never whether the action runs.
 //
+import Combine
 import XCTest
 
 @testable import VMx

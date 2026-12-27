@@ -50,7 +50,7 @@ declare function useObservableList<T>(list: ListSource<T> | null, options?: UseC
 declare function useObservableState<TSource extends object, T>(source: TSource, changed: (source: TSource) => Observable<unknown>, read: (source: TSource) => T, equality?: Equality<T>): T;
 declare function useObservableState<TSource extends object, T>(source: TSource | null, changed: (source: TSource) => Observable<unknown>, read: (source: TSource) => T, equality?: Equality<T>): T | null;
 
-declare function useVmCollection<TVm extends ComponentVMBase>(collection: IVmCollection<TVm>, options?: UseCollectionOptions): readonly TVm[];
+declare function useVmCollection<TVm extends ComponentVMBase>(collection: IVmCollection<TVm> | null, options?: UseCollectionOptions): readonly TVm[];
 
 declare function useVmChildren<TVm extends object>(node: {
     readonly hub: IMessageHub;

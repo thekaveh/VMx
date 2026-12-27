@@ -23,7 +23,7 @@
 - [ ] Each new or changed **Then** or **And** clause in `spec/12-conformance.md` has a test that asserts it in every flavor
 - [ ] ADR added for any change to a non-exempt `spec/` path, or the `no-adr-needed` label for a change with no semantic effect (CONTRIBUTING.md §3)
 - [ ] Public API baseline updated for each changed public surface (CONTRIBUTING.md §2.8)
-- [ ] CHANGELOG entry under the relevant `langs/<lang>/CHANGELOG.md` or `packages/react/CHANGELOG.md`
+- [ ] CHANGELOG entry under the relevant `langs/<lang>/CHANGELOG.md` or `packages/<adapter>/CHANGELOG.md`
 
 ## 4. How to test
 

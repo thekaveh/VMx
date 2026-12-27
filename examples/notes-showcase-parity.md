@@ -108,7 +108,7 @@ integration to cover the feature. The values are:
 | 17  | `TokenPagedComposition` (ch. 21) — global all-notes search with forward tokens | Library | Library | Library | Library |
 | 18  | `DiscriminatorVM` (ch. 22) — edit/preview note editor mode | Library | Library | Library | Library |
 | 19  | `SearchableState<string>` — workspace tag autocomplete in `NoteFormVM` | Library | Library | Library | Library |
-| 20  | `AsyncResourceVM` (ch. 23) — notes load with loading and error states | Library | Library | Library | Library |
+| 20  | `AsyncResourceVM` (ch. 23) — notes load with loading and error states[^bind] | Library | Library | Library | Library |
 
 Row 17 has an explicit item-lifetime boundary. Each `GlobalSearchVM` releases every
 constructed `NoteVM` through the pager's `cleanupItem` callback (ADR-0301). This covers
@@ -143,6 +143,9 @@ with their search term. Thus it owns no lifecycle-bearing search results.
     `langs/<flavor>/tests/conformance/` do not. The `SCENARIO_PREFIXES` set in
     `tools/conformance_markers.py` exempts these IDs from the library-coverage
     gate.
+
+[^bind]: The C# flagship also numbers its binds and commits only the newest
+    one, because its test dispatcher is not serial.
 
 [^readonly]: The capability action bar is app code in all four UI-backed
     examples: a `CapabilityActionsVM` and its view. It dispatches the CRUD

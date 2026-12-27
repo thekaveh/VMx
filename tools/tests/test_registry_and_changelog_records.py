@@ -21,6 +21,7 @@ REGISTRY = ADR_DIR / "README.md"
 CHANGELOGS = (
     *sorted((ROOT / "langs").glob("*/CHANGELOG.md")),
     ROOT / "packages/react/CHANGELOG.md",
+    ROOT / "packages/vue/CHANGELOG.md",
 )
 
 _REGISTRY_ROW_RE = re.compile(r"^\| \[(\d{4})\]\(([^)]+)\)\s*\|")

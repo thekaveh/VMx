@@ -1,9 +1,9 @@
-import Combine
 //
 // RelayCommandOf<T> conformance tests.
 //
 // Claimed IDs: CMD-005, CMD-016, CMD-017, CMD-027, CMD-028.
 //
+import Combine
 import XCTest
 
 @testable import VMx

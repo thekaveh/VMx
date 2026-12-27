@@ -36,8 +36,8 @@ use crate::reactive::{
 use crate::services::{Dispatcher, LifecycleErrorStream, NullDispatcher};
 use crate::sync_support::{lock, next_id, wait_for_owner};
 use crate::tree::{
-    closes_owner_cycle, member_owner_of, member_owners, walk_child_result, MemberCheck, MemberNode,
-    MemberOwner, OwnerLink, ParentHandle, VmNode,
+    begin_ownership_claim, closes_owner_cycle, member_owner_of, member_owners, walk_child_result,
+    MemberCheck, MemberNode, MemberOwner, OwnerLink, ParentHandle, VmNode,
 };
 use crate::wait_for_graph::{waits, Resource};
 use std::sync::atomic::AtomicU8;
@@ -125,10 +125,6 @@ impl<D: Dispatcher> OwnerLink for WeakComponentCore<D> {
 pub(crate) enum MemberAdmission {
     /// The owner's disposal started: the member is disposed at once.
     DisposeNow,
-    /// Another owner registered the member meanwhile (R11.3).
-    Owned,
-    /// This owner registered the member meanwhile (R11.1).
-    Repeated,
     /// The member is registered; a Constructed owner, or a Constructing one
     /// whose member walk is over, constructs it at once.
     Registered { construct_now: bool },
@@ -189,6 +185,25 @@ struct ComponentCoreInner<D: Dispatcher> {
     reactive: CoreReactive,
 }
 
+impl<D: Dispatcher> Drop for ComponentCoreInner<D> {
+    /// The members of an owner that is dropped without `dispose()` have no
+    /// owner any more.
+    fn drop(&mut self) {
+        if self.members.is_empty() {
+            return;
+        }
+        let mut owners = lock(member_owners());
+        for (member_id, _) in &self.members {
+            if owners
+                .get(member_id)
+                .is_some_and(|owner| owner.owner_id == self.id)
+            {
+                owners.remove(member_id);
+            }
+        }
+    }
+}
+
 impl<D: Dispatcher> ComponentCoreInner<D> {
     fn hook_waiters(&mut self) -> &mut usize {
         &mut self.hook_waiters
@@ -231,6 +246,18 @@ fn observed_status<D: Dispatcher>(inner: &ComponentCoreInner<D>) -> Construction
         ConstructionStatus::Constructing
     } else {
         inner.status
+    }
+}
+
+/// The native nodes that a change from `before` to `after` commits (R15.2).
+fn status_nodes(before: ConstructionStatus, after: ConstructionStatus) -> &'static [&'static str] {
+    let constructed = ConstructionStatus::Constructed;
+    if before == after {
+        &[]
+    } else if (before == constructed) == (after == constructed) {
+        &["status"]
+    } else {
+        &["status", "is_constructed"]
     }
 }
 
@@ -365,14 +392,9 @@ impl<D: Dispatcher> ComponentCore<D> {
         lock(&self.inner).background = background;
     }
 
-    /// The status, a native node (R15.1): a read inside a frame is tracked,
-    /// and reads the status that the node published, so a sealed construct
-    /// that flipped the status is still Constructing there (R12.1; spec/06
-    /// §5.1 keeps the plain read at Constructed).
+    /// The status, a native node (R15.1): a read inside a frame is tracked.
     pub(crate) fn status(&self) -> ConstructionStatus {
-        if crate::reactive::track_native(self, "status") {
-            return observed_status(&lock(&self.inner));
-        }
+        crate::reactive::track_native(self, "status");
         self.peek_status()
     }
 
@@ -385,9 +407,7 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// (R15.1): a read inside a frame records it, not `status`, so a change
     /// that keeps it changes nothing for its readers.
     pub(crate) fn is_constructed(&self) -> bool {
-        if crate::reactive::track_native(self, "is_constructed") {
-            return observed_status(&lock(&self.inner)) == ConstructionStatus::Constructed;
-        }
+        crate::reactive::track_native(self, "is_constructed");
         self.peek_status() == ConstructionStatus::Constructed
     }
 
@@ -574,22 +594,14 @@ impl<D: Dispatcher> ComponentCore<D> {
         let mut published = false;
         let mut transition = None;
         let result = hub.send_prepared(|| {
-            // A sealed construct that flipped the status is still
-            // Constructing to its readers, so `is_constructed` commits when
-            // the flip is published.
-            let before = commit.then(|| observed_status(&lock(&self.inner)));
+            let before = commit.then(|| self.peek_status());
             let (result, message) = prepare();
             published = message.is_some();
             if let (Some(before), Some(Message::ConstructionStatusChanged(changed))) =
                 (before, &message)
             {
-                let constructed = |status| status == ConstructionStatus::Constructed;
-                let names: &[&'static str] = if constructed(before) == constructed(changed.status) {
-                    &["status"]
-                } else {
-                    &["status", "is_constructed"]
-                };
-                crate::reactive::commit_native(self, names);
+                // A container's commit step committed the change already.
+                crate::reactive::commit_native(self, status_nodes(before, changed.status));
                 // R13.2 step 2: the publication itself runs no effect.
                 if changed.status == ConstructionStatus::Destructing {
                     crate::reactive::pause_reactions(self);
@@ -786,11 +798,7 @@ impl<D: Dispatcher> ComponentCore<D> {
                     false,
                     false,
                 );
-                match started {
-                    Ok(()) => Ok(()),
-                    Err(StartFailure::Panic(payload)) => resume_unwind(payload),
-                    Err(StartFailure::Overflow(error)) => Err(crate::reactive::vmx_error(error)),
-                }
+                started.or_else(StartFailure::into_result)
             }
             Ok(Err(error)) => {
                 self.publish_reconstruct_status(
@@ -1472,17 +1480,17 @@ impl<D: Dispatcher> ComponentCore<D> {
         if self.defer_until_children_settle(generation) {
             return Ok(());
         }
-        // R13.1 step 5: the reactions start before Constructed is published.
-        // A start that fails, or whose drain overflows, rolls the construct
+        // R13.1 step 5: the reactions start before Constructed is published,
+        // and before a container's commit step. A failure rolls the construct
         // back (LIFE-014): a panic resumes after the rollback, as a panicking
         // hook's does.
         if operation == LifecycleOperation::Construct {
-            if let Err(failure) = self.start_reactions(generation) {
+            if let Err(failure) = self.start_reactions_then_commit(generation) {
                 self.publish_rollback(&hub, generation, sender_id, &sender_name, operation);
-                return match failure {
-                    StartFailure::Panic(payload) => resume_unwind(payload),
-                    StartFailure::Overflow(error) => Err(crate::reactive::vmx_error(error)),
-                };
+                return failure.into_result();
+            }
+            if self.defer_until_children_settle(generation) {
+                return Ok(());
             }
         }
         // Dispose returned above, so `target` is Constructed or Destructed.
@@ -1570,7 +1578,7 @@ impl<D: Dispatcher> ComponentCore<D> {
                 || !inner.transitioning
                 || inner.hook_admission_closed
                 || inner.reactive.disposal_started()
-                || observed_status(&inner) != ConstructionStatus::Constructing
+                || inner.status != ConstructionStatus::Constructing
             {
                 return Ok(());
             }
@@ -1579,14 +1587,51 @@ impl<D: Dispatcher> ComponentCore<D> {
         crate::reactive::start_constructed_reactions(self)
     }
 
+    /// [`Self::start_reactions`], then the commit step that the construct
+    /// walk held (R12.1). The step can find a late child that is still in
+    /// flight: the settle then waits, and the caller publishes nothing yet.
+    /// When the step fails, the started reactions stop before the caller
+    /// rolls the construct back.
+    fn start_reactions_then_commit(&self, generation: u64) -> Result<(), StartFailure> {
+        self.start_reactions(generation)?;
+        let step = lock(&self.inner)
+            .child_settle
+            .as_mut()
+            .filter(|settle| settle.generation == generation)
+            .and_then(|settle| settle.commit.take());
+        let Some(step) = step else {
+            return Ok(());
+        };
+        let failure = match catch_unwind(AssertUnwindSafe(step)) {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(error)) => StartFailure::Walk(error),
+            Err(payload) => StartFailure::Panic(payload),
+        };
+        crate::reactive::stop_constructed_reactions(self);
+        Err(failure)
+    }
+
     /// R13.1 step 5 on a background or deferred path, which has no caller to
-    /// fail: a start that fails turns into the error that rolls the construct
-    /// back and reaches `background_errors` (inference: a panic becomes a
-    /// fixed message, as a panicking background hook does).
+    /// fail: a failure turns into the error that rolls the construct back and
+    /// reaches `background_errors` (inference: a panic becomes a fixed
+    /// message, as a panicking background hook does).
     fn start_reactions_or_fail(&self, generation: u64) -> Option<VmxError> {
-        self.start_reactions(generation)
+        self.start_reactions_then_commit(generation)
             .err()
             .map(StartFailure::into_error)
+    }
+
+    /// R13.1 step 5: the construct `generation` rolls back after its reactions
+    /// started; they stop, last in first out, before Destructed is published.
+    fn stop_reactions_of_construct(&self, generation: u64) {
+        let constructing = {
+            let inner = lock(&self.inner);
+            inner.transition_generation == generation
+                && inner.status == ConstructionStatus::Constructing
+        };
+        if constructing {
+            crate::reactive::stop_constructed_reactions(self);
+        }
     }
 
     /// Whether the destruct `generation` ended while its reactions stopped
@@ -1605,7 +1650,7 @@ impl<D: Dispatcher> ComponentCore<D> {
         ReactionWindow {
             scope_open: inner.reactive.reaction_scope(),
             activated: inner.reactive.activated(),
-            constructing: observed_status(&inner) == ConstructionStatus::Constructing,
+            constructing: inner.status == ConstructionStatus::Constructing,
         }
     }
 
@@ -2118,24 +2163,30 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// `OwnershipCycle`; a member with a container parent or another member
     /// owner is rejected with `InconsistentParent` (ADR-0403). A member
     /// already registered is kept once. The member records this component as
-    /// its owner until this component takes its members for disposal.
-    pub(crate) fn own_member(
-        &self,
-        member_id: usize,
-        member_has_parent: bool,
-        dispose: MemberDisposal,
-    ) -> VmxResult<()> {
+    /// its owner until this component takes its members for disposal or is
+    /// dropped. The call holds the member's ownership claim from the checks to
+    /// the registration, so two owners never both register one member; it
+    /// returns `OwnershipTransactionInProgress` while another transaction
+    /// holds the claim.
+    pub(crate) fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
         let own_id = self.id();
-        if member_id == own_id || self.closes_owner_cycle(member_id) {
+        let member_id = member.id();
+        if member_id == own_id {
+            return Err(VmxError::OwnershipCycle);
+        }
+        let claim = begin_ownership_claim(member_id)?;
+        if self.closes_owner_cycle(member_id) {
             return Err(VmxError::OwnershipCycle);
         }
         let registered_by = lock(member_owners()).get(&member_id).map(|o| o.owner_id);
         if registered_by == Some(own_id) {
             return Ok(());
         }
-        if member_has_parent || registered_by.is_some() {
+        if member.parent_handle().is_some() || registered_by.is_some() {
             return Err(VmxError::InconsistentParent);
         }
+        let member = member.clone();
+        let dispose: MemberDisposal = Box::new(move || member.dispose());
         let owner: Arc<dyn OwnerLink> = Arc::new(self.downgrade());
         let (now, duplicate) = {
             let mut inner = lock(&self.inner);
@@ -2158,6 +2209,8 @@ impl<D: Dispatcher> ComponentCore<D> {
                 (None, None)
             }
         };
+        // A late member is disposed outside its claim.
+        drop(claim);
         // A member handle can be the last one; drop it outside the guard.
         drop(duplicate);
         now.map_or(Ok(()), |dispose| dispose())
@@ -2182,7 +2235,8 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// member list and its disposal list, and reads whether it is
     /// constructed at once. A member that `own_member` registered keeps its
     /// disposal position. The caller made the registrations, so the member
-    /// list exists.
+    /// list exists. It checked the member's owner and still holds the
+    /// member's ownership claim, so no other registration comes between.
     pub(crate) fn admit_member(
         &self,
         member: MemberNode,
@@ -2196,21 +2250,12 @@ impl<D: Dispatcher> ComponentCore<D> {
             let mut inner = lock(&self.inner);
             let own_id = inner.id;
             let mut owners = lock(member_owners());
-            let refused = if inner.member_phase != MemberPhase::Open
+            let disposal_started = inner.member_phase != MemberPhase::Open
                 || inner.status == ConstructionStatus::Disposed
-                || inner.reactive.disposal_started()
-            {
-                Some(MemberAdmission::DisposeNow)
-            } else {
-                match owners.get(&member_id) {
-                    Some(entry) if entry.owner_id != own_id => Some(MemberAdmission::Owned),
-                    Some(entry) if entry.lifecycle => Some(MemberAdmission::Repeated),
-                    _ => None,
-                }
-            };
-            if let Some(refused) = refused {
+                || inner.reactive.disposal_started();
+            if disposal_started {
                 unused = (Some(member), Some(dispose));
-                (refused, None)
+                (MemberAdmission::DisposeNow, None)
             } else {
                 match owners.get_mut(&member_id) {
                     // `own_member` registered it: it keeps its place.
@@ -2234,8 +2279,8 @@ impl<D: Dispatcher> ComponentCore<D> {
                 let (walk_over, listed) = inner.reactive.list_member(member);
                 let construct_now = match (inner.status, inner.transitioning) {
                     (ConstructionStatus::Constructed, false) => true,
-                    // A sealed container construct flips to Constructed
-                    // before its member walk runs.
+                    // With native tracking off, a sealed container construct
+                    // flips to Constructed before its member walk runs.
                     (ConstructionStatus::Constructing | ConstructionStatus::Constructed, true) => {
                         walk_over
                     }
@@ -2438,7 +2483,9 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// Scans for the next late member under the container's membership
     /// gate, so it never sees a member whose add has not yet registered its
     /// start record. `then` and every child step run outside the gate. When
-    /// no late member remains, the walk runs `then` once, then seals.
+    /// no late member remains, the walk runs `then` once, then seals. With
+    /// native tracking on, the seal waits until the member walk is over and
+    /// the reactions started, so they still see Constructing (R12.1).
     fn join_late_children<N: VmNode>(
         &self,
         mut visited: HashSet<usize>,
@@ -2454,7 +2501,13 @@ impl<D: Dispatcher> ComponentCore<D> {
         let Some((child, record)) = next else {
             walk.starts.run_last_scan_probe();
             then(self)?;
-            return self.seal_late_children(visited, members, member, walk);
+            if !native_tracking_enabled() {
+                return self.seal_late_children(visited, members, member, walk);
+            }
+            let generation = walk.generation;
+            let seal = move |core: &Self| core.seal_late_children(visited, members, member, walk);
+            self.hold_commit_step(generation, self.weak_step(seal));
+            return Ok(());
         };
         let awaited = Arc::clone(&member);
         self.child_step(
@@ -2506,18 +2559,52 @@ impl<D: Dispatcher> ComponentCore<D> {
         )
     }
 
+    /// Keeps the commit step `step` of the construct `generation` until
+    /// [`Self::start_reactions_then_commit`] runs it. Any end of the construct
+    /// before that drops it, and a disposal that started stops the walk here
+    /// (LIFE-015).
+    fn hold_commit_step(&self, generation: u64, step: ChildStep) {
+        let unused = {
+            let mut inner = lock(&self.inner);
+            if inner.transition_generation == generation
+                && inner.transitioning
+                && !inner.hook_admission_closed
+            {
+                let stale = Self::open_settle(&mut inner, generation);
+                if let Some(settle) = inner.child_settle.as_mut() {
+                    settle.commit = Some(step);
+                }
+                (stale, None)
+            } else {
+                (None, Some(step))
+            }
+        };
+        drop(unused);
+    }
+
     /// Flips a sealed construct walk's container to Constructed without
     /// publishing; the transition publishes it when it completes. Called
-    /// under the container's membership gate.
+    /// under the container's membership gate. `status` and `is_constructed`
+    /// commit with the flip, so a computed that is read before the
+    /// publication agrees with the getter; the publication settles them
+    /// (R15.2).
     fn flip_constructed(&self, generation: u64) {
-        let mut inner = lock(&self.inner);
-        if inner.transition_generation == generation
-            && inner.transitioning
-            && inner.status == ConstructionStatus::Constructing
-            && !inner.hook_admission_closed
         {
+            let mut inner = lock(&self.inner);
+            if inner.transition_generation != generation
+                || !inner.transitioning
+                || inner.status != ConstructionStatus::Constructing
+                || inner.hook_admission_closed
+            {
+                return;
+            }
             inner.status = ConstructionStatus::Constructed;
         }
+        let nodes = status_nodes(
+            ConstructionStatus::Constructing,
+            ConstructionStatus::Constructed,
+        );
+        crate::reactive::commit_ahead(self, nodes);
     }
 
     /// Holds the container transition until the add attempt behind `record`
@@ -2578,13 +2665,24 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// stale settle of an older transition. Returns the stale settle, so the
     /// caller drops its queued steps after releasing the core guard.
     fn begin_child_wait(inner: &mut ComponentCoreInner<D>, generation: u64) -> Option<ChildSettle> {
-        let settle = inner
-            .child_settle
-            .get_or_insert_with(|| ChildSettle::new(generation));
-        let stale = (settle.generation != generation)
-            .then(|| std::mem::replace(settle, ChildSettle::new(generation)));
-        settle.waiting = true;
+        let stale = Self::open_settle(inner, generation);
+        if let Some(settle) = inner.child_settle.as_mut() {
+            settle.waiting = true;
+        }
         stale
+    }
+
+    /// Makes the settle of the transition `generation` unless there is one, and
+    /// returns a stale settle of an older transition that it replaced.
+    fn open_settle(inner: &mut ComponentCoreInner<D>, generation: u64) -> Option<ChildSettle> {
+        let current = inner
+            .child_settle
+            .as_ref()
+            .is_some_and(|settle| settle.generation == generation);
+        if current {
+            return None;
+        }
+        inner.child_settle.replace(ChildSettle::new(generation))
     }
 
     /// Continues a walk that waited for an add: joins `child`, keeping the
@@ -3095,6 +3193,10 @@ impl<D: Dispatcher> ComponentCore<D> {
                     .take()
                     .map_or(ChildWalkOutcome::Deferred, ChildWalkOutcome::Failed)
             }
+            // The commit step that the walk held stays for the caller.
+            Some(settle) if settle.generation == generation && settle.commit.is_some() => {
+                ChildWalkOutcome::Settled
+            }
             _ => {
                 let cleared = inner.child_settle.take();
                 drop(inner);
@@ -3118,9 +3220,19 @@ impl<D: Dispatcher> ComponentCore<D> {
             )
         };
         // R13.1 step 5: a construct that settles starts its reactions before
-        // Constructed is published; a failing start rolls it back.
+        // its commit step and before Constructed is published; a failure
+        // rolls it back.
         if error.is_none() && current {
             error = self.start_reactions_or_fail(generation);
+            let inner = lock(&self.inner);
+            let waits = inner.child_settle.as_ref().is_some_and(ChildSettle::busy);
+            if error.is_none() && waits && self.settle_is_current(&inner, generation) {
+                // The commit step joined a late child: its settle returns here.
+                return;
+            }
+        } else if current {
+            // A late child failed after the reactions started.
+            self.stop_reactions_of_construct(generation);
         }
         let emission = error.as_ref().and_then(|_| errors.begin_emission());
         // A queued step can own the last handle to a view-model, whose drop
@@ -3542,20 +3654,31 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// development it reports a registered name (R19.3); inside an evaluation
     /// frame it still delivers and reports the write error (R16.7).
     pub(crate) fn notify_property_changed(&self, property_name: impl Into<Cow<'static, str>>) {
+        self.notify_property_changed_by(0, property_name);
+    }
+
+    /// The helper, called by the decorator of layer `layer` around this
+    /// view-model, or by the view-model itself with 0 (R15.3).
+    pub(crate) fn notify_property_changed_by(
+        &self,
+        layer: usize,
+        property_name: impl Into<Cow<'static, str>>,
+    ) {
         let property_name = property_name.into();
         if !native_tracking_enabled() {
             return self.notify_now(property_name);
         }
         // The graph's own announcement is neither a direct send nor a
         // publication of user code, so it flushes and reports nothing.
-        if !crate::reactive::take_graph_emission(self.identity(), &property_name) {
+        let by_graph = crate::reactive::take_graph_emission(self.identity(), &property_name);
+        if !by_graph {
             crate::reactive::report_publication_in_frame(|| self.name());
             crate::reactive::before_helper_call(self, &property_name);
         }
         library_operation(OperationKind::Publication, || {
             // R15.3: an announcement node of the name is one write of this
             // publication, also for the graph's own announcement.
-            crate::reactive::commit_announcement(self, &property_name);
+            crate::reactive::commit_emission(self, &property_name, (!by_graph).then_some(layer));
             self.notify_now(property_name);
         });
     }

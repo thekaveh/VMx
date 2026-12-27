@@ -1,4 +1,3 @@
-import Combine
 //
 // MessageHubConformanceTests.swift — HUB-001..006 conformance.
 //
@@ -15,6 +14,7 @@ import Combine
 // Combine sink closure uses a reference-type Recorder (final class) to avoid
 // value-capture semantics on var arrays.
 //
+import Combine
 import XCTest
 
 @testable import VMx
@@ -563,6 +563,33 @@ final class MessageHubConformanceTests: XCTestCase {
         lateSubscription?.cancel()
     }
 
+    /// HUB-016 — A `messages` subscriber added by a keyed subscriber during a
+    /// delivery does not get the message being delivered, and gets the next one
+    /// (spec/03 §3.7 rule 4).
+    func testHub016MessagesSubscriberAddedByKeyedSubscriberMissesThatMessage() {
+        let hub = MessageHub()
+        let alpha = NSObject()
+        let late = Recorder()
+        var lateSubscription: AnyCancellable?
+        let first = hub.messages(from: alpha).sink { message in
+            guard let pc = message as? PropertyChangedMessage, pc.propertyName == "a1" else {
+                return
+            }
+            lateSubscription = hub.messages.sink { message in
+                guard let pc = message as? PropertyChangedMessage else { return }
+                late.entries.append(pc.propertyName)
+            }
+        }
+
+        hub.send(PropertyChangedMessage(sender: alpha, senderName: "alpha", propertyName: "a1"))
+        hub.send(PropertyChangedMessage(sender: alpha, senderName: "alpha", propertyName: "a2"))
+
+        XCTAssertEqual(late.entries, ["a2"])
+        XCTAssertNotNil(lateSubscription)
+        first.cancel()
+        lateSubscription?.cancel()
+    }
+
     /// HUB-016 — A `messages` subscriber that adds a sender-keyed subscriber during
     /// a delivery does not add it to that message (spec/03 §3.7 rule 4).
     func testHub016KeyedSubscriberAddedByMessagesSubscriberMissesTheCurrentMessage() {
@@ -760,5 +787,41 @@ final class MessageHubConformanceTests: XCTestCase {
         }
         XCTAssertEqual(hub.keyedSenderCountForTesting, 0)
         XCTAssertFalse(hub.isRouteAttachedForTesting)
+    }
+
+    /// HUB-018 — Disposing during a delivery delivers the current message first.
+    /// Combine fixes no subscriber order, so each `messages` subscriber disposes.
+    func testHub018DisposeDuringDeliveryDeliversTheCurrentMessageFirst() throws {
+        let hub = MessageHub()
+        let sender = NSObject()
+        let trace = Recorder()
+        let keyed = Recorder()
+        func note(_ name: String) -> PropertyChangedMessage {
+            PropertyChangedMessage(sender: sender, senderName: "sender", propertyName: name)
+        }
+        var cancellables = Set<AnyCancellable>()
+        for _ in 0..<2 {
+            hub.messages.sink(
+                receiveCompletion: { _ in trace.entries.append("completed") },
+                receiveValue: { message in
+                    guard let change = message as? PropertyChangedMessage else { return }
+                    trace.entries.append(change.propertyName)
+                    hub.dispose()
+                    hub.send(note("C"))
+                }
+            ).store(in: &cancellables)
+        }
+        hub.messages(from: sender).sink { message in
+            guard let change = message as? PropertyChangedMessage else { return }
+            keyed.entries.append(change.propertyName)
+        }.store(in: &cancellables)
+
+        try hub.batch {
+            hub.send(note("A"))
+            hub.send(note("B"))
+        }
+
+        XCTAssertEqual(trace.entries, ["A", "A", "completed", "completed"])
+        XCTAssertEqual(keyed.entries, ["A"])
     }
 }

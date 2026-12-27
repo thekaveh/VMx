@@ -1,4 +1,3 @@
-import Combine
 //
 // NotificationHubTests.swift — NOTIF-001..008 conformance.
 //
@@ -17,6 +16,7 @@ import Combine
 // Reference-type recorders are used for all snapshot captures in @escaping
 // Combine sink closures to avoid value-copy semantics on var arrays.
 //
+import Combine
 import Foundation
 import XCTest
 

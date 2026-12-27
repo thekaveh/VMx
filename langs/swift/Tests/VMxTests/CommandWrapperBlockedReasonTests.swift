@@ -1,4 +1,3 @@
-import Combine
 //
 // CommandWrapperBlockedReasonTests — conformance tests CMDD-021 and CMDD-022.
 //
@@ -7,6 +6,7 @@ import Combine
 // reports its inner command's reason, a composite reports one only while every child is
 // blocked, and a disposed wrapper reports none.
 //
+import Combine
 import XCTest
 
 @testable import VMx

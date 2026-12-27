@@ -306,9 +306,8 @@ impl<VM: Clone + PartialEq + Send + 'static> ModeledCrudCommands<VM> {
     /// create, update and delete relays, which makes them inert. This matches
     /// the helper's `Dispose` in the other flavors (ADR-0210).
     pub fn dispose(&self) {
-        // R5.7, R16.7: the commands' disposal, refused as one inside an
-        // evaluation frame, so that nothing is half disposed.
-        let _refused = crate::reactive::execution("ModeledCrudCommands::dispose", || {
+        // It only disposes commands, so no frame refuses it (R5.7).
+        crate::reactive::disposal(|| {
             if let Some(subscription) = &self.current_changed_subscription {
                 subscription.dispose();
             }
@@ -316,14 +315,14 @@ impl<VM: Clone + PartialEq + Send + 'static> ModeledCrudCommands<VM> {
                 .into_iter()
                 .flatten()
             {
-                confirmation.dispose_now();
+                confirmation.dispose();
             }
             for relay in [
                 &self.create_new_command,
                 &self.update_relay,
                 &self.delete_relay,
             ] {
-                relay.dispose_now();
+                relay.dispose();
             }
         });
     }

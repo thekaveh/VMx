@@ -188,6 +188,67 @@ public sealed class NativeNodeCollectionTests : NativeTrackingTests
         count.Announced.Should().Equal(2);
     }
 
+    [Theory]
+    [InlineData(false, "1 rows 2")]
+    [InlineData(true, "2 rows 2")]
+    public void A_View_That_A_Hub_Batch_Reaches_Inside_A_List_Batch_Keeps_What_It_Read(bool hubBatchOutside, string expected)
+    {
+        // R7.2, R9.4: the view reads the title only when the hub delivers its
+        // announcement. A value that is back at its settled value when the
+        // outermost batch closes is not announced again. With the hub batch
+        // outside, the view reads after it.
+        var hub = new MessageHub();
+        var rows = List("a", "b");
+        var filter = new SourceVM(hub, "filter");
+        var title = new Watch<string>(hub, () => $"{rows.Count} rows {filter.N}", "title");
+        var shown = "";
+        hub.OnHub(title, nameof(title.Value), () => shown = title.Value);
+
+        void First()
+        {
+            filter.N = 2;
+            rows.RemoveAt(1);
+        }
+
+        if (hubBatchOutside)
+        {
+            hub.Batch(() => InBatch(rows, () =>
+            {
+                First();
+                rows.Add("c");
+            }));
+        }
+        else
+        {
+            InBatch(rows, () =>
+            {
+                hub.Batch(First);
+                rows.Add("c");
+            });
+        }
+        shown.Should().Be(expected);
+        title.Value.Should().Be("2 rows 2");
+    }
+
+    [Fact]
+    public void A_View_That_Reads_Inside_A_List_Batch_Must_Read_Again_When_The_Batch_Undoes_The_Change()
+    {
+        // R7.2.
+        var list = List();
+        var items = new Watch<string>(new MessageHub(), () => Text(list));
+        var shown = "";
+
+        InBatch(list, () =>
+        {
+            list.Add("a");
+            shown = items.Value;
+            list.Clear();
+        });
+        shown.Should().Be("a");
+        items.Value.Should().Be("");
+        items.Announced.Should().BeEmpty();
+    }
+
     // ── ObservableDictionary ─────────────────────────────────────────────────
 
     private static ObservableDictionary<string, int, string> Dictionary()

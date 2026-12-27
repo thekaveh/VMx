@@ -1199,6 +1199,51 @@ fn hub_drops_a_handler_detached_by_a_later_handler_before_the_next_subscriber_ru
     assert_eq!(*log.lock().unwrap(), ["A:1", "B:1", "B:2"]);
 }
 
+/// #766 — a keyed handler that a later keyed handler detaches drops before
+/// the next keyed subscriber runs, so a subscription it owns is skipped.
+#[test]
+fn hub_drops_a_keyed_handler_detached_by_a_later_keyed_handler_before_the_next_runs() {
+    let hub = MessageHub::new();
+    let log = Arc::new(Mutex::new(Vec::<String>::new()));
+    let owned_c = Arc::new(Mutex::new(None::<vmx::Subscription>));
+    let a_slot = Arc::new(Mutex::new(None::<vmx::Subscription>));
+    let a = hub.subscribe_sender(1, {
+        let log = Arc::clone(&log);
+        let owned_c = Arc::clone(&owned_c);
+        move |message| {
+            let _ = &owned_c;
+            if let Message::Custom { name, .. } = message {
+                log.lock().unwrap().push(format!("A:{name}"));
+            }
+        }
+    });
+    let _b = hub.subscribe_sender(1, {
+        let log = Arc::clone(&log);
+        let a_slot = Arc::clone(&a_slot);
+        move |message| {
+            if let Message::Custom { name, .. } = message {
+                log.lock().unwrap().push(format!("B:{name}"));
+            }
+            let taken = a_slot.lock().unwrap().take();
+            drop(taken);
+        }
+    });
+    let c = hub.subscribe_sender(1, {
+        let log = Arc::clone(&log);
+        move |message| {
+            if let Message::Custom { name, .. } = message {
+                log.lock().unwrap().push(format!("C:{name}"));
+            }
+        }
+    });
+    *a_slot.lock().unwrap() = Some(a);
+    *owned_c.lock().unwrap() = Some(c);
+    drop(owned_c);
+    hub.send(custom("1"));
+    hub.send(custom("2"));
+    assert_eq!(*log.lock().unwrap(), ["A:1", "B:1", "B:2"]);
+}
+
 /// Records the action of every collection-changed message on `hub`.
 fn record_actions(hub: &vmx::MessageStream) -> (Arc<Mutex<Vec<String>>>, vmx::Subscription) {
     let actions = Arc::new(Mutex::new(Vec::new()));

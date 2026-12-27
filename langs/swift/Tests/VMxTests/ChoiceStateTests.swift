@@ -1,10 +1,10 @@
-import Combine
 //
 // ChoiceStateTests.swift — CHOICE-001..CHOICE-005, and the edge cases of
 // spec/14-capabilities.md §5 that no conformance ID covers.
 //
 // See spec/12-conformance.md §34 and ADR-0449.
 //
+import Combine
 import XCTest
 
 @testable import VMx

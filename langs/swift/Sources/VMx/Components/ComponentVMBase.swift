@@ -1,4 +1,3 @@
-import Combine
 //
 // ComponentVMBase — open base class for every VMx viewmodel.
 //
@@ -14,6 +13,7 @@ import Combine
 //
 // See spec/05-component-vm.md and spec/02-lifecycle.md.
 //
+import Combine
 import Foundation
 
 open class ComponentVMBase {
@@ -102,6 +102,18 @@ open class ComponentVMBase {
         parentLinkLock.withLock { memberOwnerStorage = owner }
     }
 
+    /// Makes `owner` the member owner when this view-model has none, and
+    /// returns the owner that it already had. The check and the write are one
+    /// step, so two owners on two threads never both register one member
+    /// (ADR-0403). The caller releases the returned reference after the lock.
+    func _claimMemberOwner(_ owner: ComponentVMBase) -> ComponentVMBase? {
+        parentLinkLock.withLock {
+            let current = memberOwnerStorage
+            if current == nil { memberOwnerStorage = owner }
+            return current
+        }
+    }
+
     /// Makes `parent` both the selection parent and the ownership parent, as
     /// one step under the link lock.
     func _linkParent(_ parent: ParentVM & OwnershipParentVM) {
@@ -161,6 +173,10 @@ open class ComponentVMBase {
     }
 
     var _ownershipIdentity: ComponentVMBase { self }
+
+    /// The view-model that this forwarding decorator wraps, which can be a
+    /// decorator too; `nil` for any other view-model.
+    var _wrappedLayer: ComponentVMBase? { nil }
 
     var _transferOwnershipParent: OwnershipParentVM? {
         if let direct = _ownershipParent { return direct }
@@ -423,10 +439,7 @@ open class ComponentVMBase {
         let builtAfterDisposal = triggersDisposed
         self[keyPath: slot] = command
         lifecycleLock.unlock()
-        if builtAfterDisposal {
-            // The getter may run inside a computed, where `dispose()` traps (R5.7).
-            command.disposeNow()
-        }
+        if builtAfterDisposal { command.dispose() }
         return command
     }
 
@@ -476,7 +489,8 @@ open class ComponentVMBase {
     /// Delivers one notification reserved by `_commitIsCurrent`, then re-raises
     /// the selection commands (ADR-0242).
     func _publishIsCurrent() {
-        _publishAdmittedPropertyChanged("isCurrent")
+        _publishAdmittedPropertyChanged(
+            ReactiveSend(name: "isCurrent", tracking: Reactive.nativeTracking), flushing: true)
         _raiseSelectionInputsChanged()
     }
 
@@ -541,11 +555,11 @@ open class ComponentVMBase {
     public func _raisePropertyChanged(_ propertyName: String) {
         // R9.8, R19.3: the queued announcements are delivered before the send
         // is admitted.
-        let tracking = _prepareSend(of: propertyName, byHelper: false)
+        let send = _prepareSend(of: propertyName, byHelper: false)
         guard _beginPropertyPublication() else { return }
         defer { _endPropertyPublication() }
         // R15.3: the name's announcement node commits before the emission.
-        _libraryPublication(tracking: tracking, flushing: false, announcing: propertyName) {
+        _libraryPublication(flushing: false, announcing: send) {
             propertyChangedSubject.send(propertyName)
         }
     }
@@ -555,7 +569,7 @@ open class ComponentVMBase {
     public func _notifyPropertyChanged(_ propertyName: String) {
         // R9.8, R19.3: unless the graph makes this call, the queued
         // announcements are delivered before the call is admitted.
-        let tracking = _prepareSend(of: propertyName, byHelper: true)
+        let send = _prepareSend(of: propertyName, byHelper: true)
         lifecycleLock.lock()
         guard !disposalRequested,
             _status != .disposed,
@@ -567,27 +581,25 @@ open class ComponentVMBase {
         activePropertyNotifications += 1
         lifecycleLock.unlock()
 
-        _publishAdmittedPropertyChanged(propertyName, tracking: tracking, flushing: false)
+        _publishAdmittedPropertyChanged(send, flushing: false)
     }
 
     /// The helper's publication, and `isCurrent`'s. With `flushing`, the
     /// queued announcements come first (R9.8). The name's announcement node
     /// commits before anything is delivered, also for the graph's own
     /// announcement (R15.3, §6 question 1).
-    private func _publishAdmittedPropertyChanged(
-        _ propertyName: String, tracking: Bool? = nil, flushing: Bool = true
-    ) {
+    private func _publishAdmittedPropertyChanged(_ send: ReactiveSend, flushing: Bool) {
         defer {
             _endPropertyPublication()
         }
 
-        _libraryPublication(tracking: tracking, flushing: flushing, announcing: propertyName) {
+        _libraryPublication(flushing: flushing, announcing: send) {
             hub.send(
                 PropertyChangedMessage(
-                    sender: self, senderName: name, propertyName: propertyName
+                    sender: self, senderName: name, propertyName: send.name
                 ))
             // Complete the admitted pair even when a hub observer disposes this VM.
-            propertyChangedSubject.send(propertyName)
+            propertyChangedSubject.send(send.name)
         }
     }
 
@@ -1827,9 +1839,13 @@ open class ComponentVMBase {
         let registeredBy = identity._memberOwner
         if registeredBy === owner { return nil }
         if member._transferOwnershipParent != nil || registeredBy != nil {
-            return "ownMember: '\(member.name)' already has an owner"
+            return Self.ownedMemberRefusal(member)
         }
         return nil
+    }
+
+    private static func ownedMemberRefusal(_ member: ComponentVMBase) -> String {
+        "ownMember: '\(member.name)' already has an owner"
     }
 
     /// Registers `member` for depth-first disposal and returns it
@@ -1879,11 +1895,16 @@ open class ComponentVMBase {
         }
         lifecycleLock.lock()
         let disposeNow = baseDisposeStarted || disposalRequested || _status == .disposed
-        if !disposeNow && member._ownershipIdentity._memberOwner !== self {
-            ownedMembers.append(member)
-            member._ownershipIdentity._setMemberOwner(self)
+        var registeredBy: ComponentVMBase?
+        if !disposeNow {
+            registeredBy = member._ownershipIdentity._claimMemberOwner(self)
+            if registeredBy == nil { ownedMembers.append(member) }
         }
         lifecycleLock.unlock()
+        if let registeredBy, registeredBy !== self {
+            // Another thread registered the member after the refusal check.
+            preconditionFailure(Self.ownedMemberRefusal(member))
+        }
         if disposeNow {
             member.dispose()
         }
@@ -2024,15 +2045,12 @@ open class ComponentVMBase {
             if baseDisposeStarted || disposalRequested || _status == .disposed {
                 return .disposeNow
             }
-            let registeredBy = identity._memberOwner
+            let registeredBy = identity._claimMemberOwner(self)
             if registeredBy != nil, registeredBy !== self { return .ownedElsewhere }
             guard lifecycleMemberIDs.insert(ObjectIdentifier(identity)).inserted else {
                 return .repeated
             }
-            if registeredBy == nil {
-                ownedMembers.append(member)
-                identity._setMemberOwner(self)
-            }
+            if registeredBy == nil { ownedMembers.append(member) }
             let walkOver = _status == .constructing && memberWalkGeneration == transitionGeneration
             return .registered(constructNow: _status == .constructed || walkOver)
         }

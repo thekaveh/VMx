@@ -606,6 +606,7 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     private void AttachPopulationNow(IEnumerable<VM> children, Action? onCommitted)
     {
         var candidates = children.ToArray();
+        foreach (var candidate in candidates) ThrowHelper.ThrowIfNull(candidate, nameof(children));
         // One identity set keeps the duplicate check linear (#2743).
         var seen = new HashSet<IComponentVM>(ChildReferenceComparer.Instance);
         foreach (var candidate in candidates)

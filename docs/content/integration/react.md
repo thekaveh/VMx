@@ -19,17 +19,17 @@ default or an explicit equality function such as `shallowEqual`.
 | React binding                           | VMx source                                                                                                                                                      |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `createVmxStore` / `useVmx`             | one shared `IMessageHub` selector boundary                                                                                                                      |
-| `useVm`                                 | every hub message sent by one VM, or by the VM a forwarding decorator wraps (needs 0.1.3; 0.1.1 re-renders on property changes only)                            |
-| `useCommand`                            | `ICommand.canExecuteChanged`, the blocked reason, stable execution, and an optional `errors` hook (needs 0.1.3)                                                 |
-| `useParameterizedCommand`               | `canExecuteChanged` and the blocked reason for the parameter, an `execute` that changes when the parameter changes, and an optional `errors` hook (needs 0.1.3) |
-| `useVmChildren`                         | `HierarchicalVM` children snapshot, refreshed on add, remove, and reparent (needs 0.1.3)                                                                        |
+| `useVm`                                 | every hub message sent by one VM, or by the VM a forwarding decorator wraps (needs 0.2.0; 0.1.1 re-renders on property changes only)                            |
+| `useCommand`                            | `ICommand.canExecuteChanged`, the blocked reason, stable execution, and an optional `errors` hook (needs 0.2.0)                                                 |
+| `useParameterizedCommand`               | `canExecuteChanged` and the blocked reason for the parameter, an `execute` that changes when the parameter changes, and an optional `errors` hook (needs 0.2.0) |
+| `useVmChildren`                         | `HierarchicalVM` children snapshot, refreshed on add, remove, and reparent (needs 0.2.0)                                                                        |
 | `useObservableList` / `useVmCollection` | identity-preserving collection snapshots                                                                                                                        |
-| `useObservableState`                    | change stream of a hub-less VMx object, with its read value (needs 0.1.3)                                                                                       |
-| `useFormVm`                             | `FormVM` model, snapshot, dirty and validity state, validation errors and the last `approveCommand` failure; the store must wrap the form's hub (needs 0.1.3)   |
+| `useObservableState`                    | change stream of a hub-less VMx object, with its read value (needs 0.2.0)                                                                                       |
+| `useFormVm`                             | `FormVM` model, snapshot, dirty and validity state, validation errors and the last `approveCommand` failure; the store must wrap the form's hub (needs 0.2.0)   |
 | `useDerivedProperty`                    | first and later derived values; unseeded state                                                                                                                  |
 | `useAsyncResource`                      | discriminated async-resource state                                                                                                                              |
 
-Text marked *needs 0.1.3* describes the unreleased `@thekaveh/vmx-react` 0.1.3
+Text marked *needs 0.2.0* describes the unreleased `@thekaveh/vmx-react` 0.2.0
 source line. npm serves 0.1.1, so that text does not apply to the published
 package.
 
@@ -98,7 +98,7 @@ stable callback returned by the binding; the equivalent direct VMx intent is
 
 `execute()` of an `AsyncRelayCommand` returns before its task settles, so a
 rejected task goes to the command's `errors` channel, not to the caller. Pass
-`onError` (needs 0.1.3) to observe each failure while the component is
+`onError` (needs 0.2.0) to observe each failure while the component is
 mounted:
 
 <!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-command-errors -->
@@ -109,7 +109,7 @@ const save = useCommand(noteVm.saveCommand, {
 });
 ```
 
-The `onError` option needs 0.1.3. The hook subscribes to `errors` only when the
+The `onError` option needs 0.2.0. The hook subscribes to `errors` only when the
 command has that channel and an
 `onError` is given, and it unsubscribes on unmount. A command with no `errors`
 channel, such as `RelayCommand`, binds as before. The hook always calls the
@@ -117,7 +117,7 @@ latest `onError`, so the function does not need to be memoized.
 
 `useParameterizedCommand` binds a parameterized command to the parameter it runs
 with, and `useVmChildren` returns a snapshot of a `HierarchicalVM`'s children. Both hooks
-need 0.1.3:
+need 0.2.0:
 
 <!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-parameterized-children -->
 
@@ -131,7 +131,7 @@ has no `errors` channel: its `execute` throws, so handle that error at the call
 site. `onError` applies only to a custom command that exposes `errors`.
 
 `useVm` also re-renders a component bound to a forwarding decorator (needs
-0.1.3). The
+0.2.0). The
 wrapped VM sends every hub message the decorator causes, so the hook matches
 the senders that the decorator's `wrappedBase` chain reaches (ADR-0213).
 `ForwardingComponentVM` works with every supported `@thekaveh/vmx`.
@@ -164,8 +164,9 @@ property.
 
 Do not call a hook conditionally. A hook may take `null`: `useVm`,
 `useObservableState` and `useFormVm` then return `null` without calling a
-selector or subscribing, and `useObservableList` returns an empty array. When a
-VM is optional, mount a child which owns one unconditional binding:
+selector or subscribing, and `useObservableList` and `useVmCollection` return an
+empty array. When a VM is optional, mount a child which owns one unconditional
+binding:
 
 <!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-optional-vm -->
 

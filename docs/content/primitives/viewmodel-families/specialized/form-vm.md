@@ -916,8 +916,11 @@ application
 The view-model writes a draft 750 ms after the last edit and at least
 every 5 s, with two `DelayedTask`s. The store refuses a revision that is
 not newer, so a slow write never replaces a newer draft. A clean form
-keeps no draft. Call `flush()` before closing: disposal drops a pending
-write.
+keeps no draft. The view-model runs its writes and removes one at a
+time, in call order. Call `flush()` before closing: it writes a pending
+draft and waits for the writes and removes already made. Disposal drops
+a pending write. A failed write or remove goes to `onStoreError`, which
+must not throw.
 
 <!-- checked-snippet: langs/typescript/tests/unit/forms/draftAutosaveRecipe.test.ts#draft-autosave -->
 
@@ -942,7 +945,9 @@ class NoteDraftVM extends ComponentVMBase {
   readonly #store: DraftStore<Note>;
   readonly #quiet: DelayedTask;
   readonly #maxWait: DelayedTask;
+  readonly #onStoreError: (error: unknown) => void;
   #revision = 0;
+  #storeCalls: Promise<void> = Promise.resolve();
 
   constructor(
     key: string,
@@ -952,10 +957,12 @@ class NoteDraftVM extends ComponentVMBase {
     hub: IMessageHub,
     dispatcher: IDispatcher,
     scheduler: SchedulerLike,
+    onStoreError: (error: unknown) => void,
   ) {
     super({ name: `note-draft:${key}`, hub, dispatcher });
     this.#key = key;
     this.#store = store;
+    this.#onStoreError = onStoreError;
     this.form = this.own(new FormVM<Note>({ initial, persister: save, hub }));
     this.#quiet = this.own(new DelayedTask(scheduler));
     this.#maxWait = this.own(new DelayedTask(scheduler));
@@ -984,29 +991,39 @@ class NoteDraftVM extends ComponentVMBase {
     return true;
   }
 
-  /** Writes a pending draft now, for example before the application closes. */
+  /** Writes a pending draft now and waits for every write and remove already made. */
   async flush(): Promise<void> {
-    if (this.#quiet.isPending || this.#maxWait.isPending) await this.#write();
+    if (this.#quiet.isPending || this.#maxWait.isPending) this.#write();
+    await this.#storeCalls;
   }
 
   #sync(edited: boolean): void {
     if (!this.form.isDirty) {
       // Approved, denied or edited back: a clean form keeps no draft.
       this.#cancel();
-      void this.#store.remove(this.#key, this.#revision);
+      const revision = this.#revision;
+      this.#enqueue(() => this.#store.remove(this.#key, revision));
       return;
     }
     if (!edited) return; // an edit made during the save stays pending
     this.#revision += 1;
     // Write 750 ms after the last edit, and at least every 5 s while edits go on.
-    this.#quiet.schedule(750, () => void this.#write());
-    if (!this.#maxWait.isPending) this.#maxWait.schedule(5_000, () => void this.#write());
+    this.#quiet.schedule(750, () => this.#write());
+    if (!this.#maxWait.isPending) this.#maxWait.schedule(5_000, () => this.#write());
   }
 
-  async #write(): Promise<void> {
+  #write(): void {
     this.#cancel();
     const draft = { key: this.#key, revision: this.#revision, model: this.form.model };
-    await this.#store.write(draft);
+    this.#enqueue(() => this.#store.write(draft));
+  }
+
+  /** Runs writes and removes one at a time, in the order they were made. */
+  #enqueue(call: () => Promise<unknown>): void {
+    this.#storeCalls = this.#storeCalls.then(call).then(
+      () => undefined,
+      (error: unknown) => this.#onStoreError(error),
+    );
   }
 
   #cancel(): void {

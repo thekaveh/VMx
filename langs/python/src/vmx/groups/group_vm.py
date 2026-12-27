@@ -726,6 +726,8 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         if self._populated or self._children_factory is None:
             return
         children = list(self._children_factory())
+        if any(child is None for child in children):
+            raise child_is_none()
         if len({id(child._ownership_identity) for child in children}) != len(children):
             raise ValueError(
                 "factory population contains a duplicate child identity "

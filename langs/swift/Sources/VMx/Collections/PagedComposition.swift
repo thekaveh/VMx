@@ -318,8 +318,7 @@ public final class PagedComposition<TVM>: Pageable {
             builder = builder.triggers(pageStateChanged)
         }
         let command = builder.build()
-        // The getter may run inside a computed, where `dispose()` traps (R5.7).
-        if _disposed { command.disposeNow() }
+        if _disposed { command.dispose() }
         return command
     }
 

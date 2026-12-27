@@ -21,6 +21,10 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+- Conformance test `COL-102` for a failed token-pager load or refresh that a later run superseded (ADR-0476, #3152). No source change: C# already sent the failure to the command of the superseded run.
+
+- Conformance test `HUB-018` for a hub that a subscriber disposes during a delivery (ADR-0473, #3153). No source change: C# already delivered the current message first.
+
 - `Tree.ChildrenOf(node)` lists the children that `Walk`, `Find` and `WalkExpanded` visit below one node, in walk order, as a lazy sequence. The walks read children only through it, so a custom tree view or parent map needs no copy of the child rule (spec/13 §2.1, ADR-0464, #1653, `UTIL-007`).
 
 - `DerivedProperty<TValue>` gains `Values`, a stream that replays the current value to each new subscriber and then delivers each later value, the first one included. Each value arrives after its `ValueChanged` emission, in the order in which the property stored it, also when a subscriber changes a source during a delivery. The stream completes on `Dispose()`, and a later subscriber receives completion only (spec/15 §4.3, ADR-0450, #364). `DPROP-018` to `DPROP-020` conformance tests cover it.
@@ -277,6 +281,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Changed
 
+- `AttachMany` walks a snapshot of the materialized subtree. A key selector that materializes children during the walk no longer extends the walk (ADR-0337).
+
 - `ComponentVMBase.Type` is virtual and returns `ViewModelType.Component`; a subclass no longer needs to override it (spec/01 §1.3, ADR-0465, #1654). It was abstract, and every existing override still compiles and wins. `HIER-053` and `ARES-022` conformance tests: a `HierarchicalVM` node and an `AsyncResourceVM` report `Component`.
 
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). C# already discards the `Reset` failure on that path, its stream-fed route; no source change.
@@ -457,6 +463,14 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Fixed
 
+- Two owners on two threads no longer both register one member. `OwnMember` checks the member's owner and records the registration as one step, under a lock that all owners share (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
+
+- A subscription of `ObserveProperty` delivers one value at a time and no older value after a newer one when the property changes on more than one thread, and its last value equals the property when no notification is in progress. Before, it called the getter and the subscriber under a lock, so a subscriber that waited for a thread which changed the property blocked forever. A change that a subscriber makes is delivered after the value that it handles (spec 05 §2.4 rule 8, ADR-0478, #3025).
+
+- A change that an `ExpandableState.IsExpandedChanged` subscriber makes while it receives a value is delivered after that value has reached every subscriber. Before, a later subscriber received the new value first and the old value last. `IsExpanded` still changes at once (spec 05 §8, ADR-0474, `EXP-011`, #3150).
+
+- A value that reaches a `DerivedProperty` while another thread disposes it is dropped, as in Swift and Rust. Before, the call that made the source emit could throw `ObjectDisposedException`, and the later subscribers of that source missed the value (#3151).
+
 - `ChangeSet.Pending` reaches every subscriber when one throws, and a failing subscriber stays attached. The mark or `Dispose` call rethrows the first failure after every subscriber ran, as `SelectionSet` already did. Before, the first failure stopped the later subscribers, detached the failing one, and left a host's flush unscheduled (spec/03 §3.6, ADR-0398, `COL-098`, #2783).
 
 - A fixed aggregate slot refuses a view-model that another view-model registered with `OwnMember`, with the `InvalidOperationException` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
@@ -473,6 +487,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).
 
 - A null projected child fails with the null-child error. A null child from a plain `CompositeVM` children factory now fails with the same error, `ArgumentNullException`, before anything attaches. Plain factories still dispose nothing.
+
+- A null child from a `GroupVM` children factory fails with the null-child error of a `CompositeVM`, `ArgumentNullException`, before anything attaches (#3164). Before, the error named an internal parameter, and two null children failed with the duplicate-child error.
 
 - A confirmed modeled-CRUD Update or Delete runs only on the item current when the prompt opened; a selection change while the prompt is open skips the action (ADR-0283, `COMP-056`, #1906).
 

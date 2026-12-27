@@ -1,4 +1,3 @@
-import Combine
 //
 // NotificationScheduler — the Combine schedulers that drive notification VMs.
 //
@@ -11,6 +10,7 @@ import Combine
 // schedulers `DispatchQueue`, `RunLoop` and `OperationQueue` (apps). A custom
 // scheduler conforms by implementing `seconds(from:to:)`.
 //
+import Combine
 import Foundation
 
 /// A Combine `Scheduler` that can measure the interval between two of its

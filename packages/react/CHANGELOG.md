@@ -5,7 +5,7 @@ uses independent [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.1.3] - unreleased source version
+## [0.2.0] - unreleased source version
 
 First npm release since 0.1.1. The `react-v0.1.2` tag never reached npm, so
 this package also contains the changes in the 0.1.2 section of
@@ -37,8 +37,8 @@ this package also contains the changes in the 0.1.2 section of
 - `useObservableState(source, changed, read, equality?)` binds a VMx object
   without a hub (#1663).
 
-- `useVm`, `useObservableList`, `useObservableState` and `useFormVm` accept a
-  `null` source (#1663, #1651).
+- `useVm`, `useObservableList`, `useVmCollection`, `useObservableState` and
+  `useFormVm` accept a `null` source (#1663, #1651, #2999).
 
 ### Changed
 

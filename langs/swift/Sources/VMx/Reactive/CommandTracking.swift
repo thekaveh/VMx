@@ -86,10 +86,12 @@ final class ReactiveCommandTracking {
     /// One send on `canExecuteChanged` as a library publication (R15.2): the
     /// raise node, when there is one, commits before the send, and the send
     /// runs untracked and holds the drain, so the entries that its listeners
-    /// queue are delivered after it (R5.8, R9.3).
-    static func publish(_ node: ReactiveVersion?, _ send: () -> Void) {
+    /// queue are delivered after it (R5.8, R9.3). Inside an evaluation frame
+    /// a raise commits nothing (R16.7); the final notification of a disposal,
+    /// `isFinal`, commits when the outermost evaluation returns (R10.9).
+    static func publish(_ node: ReactiveVersion?, isFinal: Bool = false, _ send: () -> Void) {
         ReactiveLibrary.run(.publication, tracking: true) {
-            if let node { ReactiveLibrary.commitNative([node], publication: true) }
+            if let node { ReactiveLibrary.commitNative([node], publication: !isFinal) }
             send()
         }
     }
@@ -178,9 +180,9 @@ extension ReactiveTrackedCommand {
     /// R10.9: the disposal releases the dependency set and drops the raise
     /// node, and the command records and raises nothing more. `send` is the
     /// final notification; with the switch on it commits the node first, so
-    /// a frame over the command reads it again (an inference from R10.9). The
-    /// node keeps its edges to the frames that read it: inside a change scope
-    /// or another publication the commit settles later, and that settle must
+    /// a frame over the command reads it again. The node keeps its edges to
+    /// the frames that read it: inside a change scope, another publication or
+    /// an evaluation frame the commit settles later, and that settle must
     /// still find them. Each of them drops the node when it runs again. A
     /// tracking made before the switch was turned off is released too.
     func _releaseTracking(sendingFinal send: () -> Void) {
@@ -191,7 +193,7 @@ extension ReactiveTrackedCommand {
         }
         taken?.frame?.release()
         if Reactive.trackedPredicates {
-            ReactiveCommandTracking.publish(taken?.raiseNode, send)
+            ReactiveCommandTracking.publish(taken?.raiseNode, isFinal: true, send)
         } else {
             send()
         }

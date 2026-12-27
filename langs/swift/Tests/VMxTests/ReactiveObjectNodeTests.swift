@@ -490,6 +490,74 @@ final class ReactiveObjectNodeTests: ReactiveNativeTestCase {
         XCTAssertEqual(viewed.peek(), 0)
     }
 
+    func testAViewThatAHubBatchReachesInsideAContainerBatchKeepsWhatItRead() throws {
+        // R7.2, R9.4: the view reads the title only when the hub delivers its
+        // announcement. A value that is back at its settled value when the
+        // outermost batch closes is not announced again. With the hub batch
+        // outside, the view reads after it.
+        for hubBatchOutside in [false, true] {
+            let hub = MessageHub()
+            func row(_ name: String) -> ComponentVM {
+                ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.shared)
+            }
+            let rows = CompositeVM<ComponentVM>(
+                name: "rows", hub: hub, dispatcher: ImmediateDispatcher.shared)
+            rows.add(row("a"))
+            rows.add(row("b"))
+            let view = ReactiveTestVM("v", hub: hub)
+            let filter = view.state("filter", 1)
+            let title = view.computed("title") { "\(rows.count) rows \(filter.read())" }
+            view.activate()
+            var shown = ""
+            let sink = hub.messages.sink { message in
+                guard let change = message as? PropertyChangedMessage,
+                    change.propertyName == "title"
+                else { return }
+                shown = title.peek()
+            }
+            func first() throws {
+                try filter.write(2)
+                rows.removeAt(1)
+            }
+
+            if hubBatchOutside {
+                try hub.batch {
+                    let batch = rows.batchUpdate()
+                    try first()
+                    rows.add(row("c"))
+                    batch.dispose()
+                }
+            } else {
+                let batch = rows.batchUpdate()
+                try hub.batch { try first() }
+                rows.add(row("c"))
+                batch.dispose()
+            }
+            XCTAssertEqual(shown, hubBatchOutside ? "2 rows 2" : "1 rows 2")
+            XCTAssertEqual(title.peek(), "2 rows 2")
+            sink.cancel()
+        }
+    }
+
+    func testAViewThatReadsInsideAListBatchMustReadAgainWhenTheBatchUndoesTheChange() {
+        // R7.2
+        let list = ObservableList<Int>()
+        let watcher = ReactiveTestVM("w", hub: hub)
+        let items = watcher.computed("items") { list.toArray() }
+        watcher.activate()
+        let log = reactiveMessageLog(hub)
+        var shown: [Int] = []
+
+        list.withBatch {
+            list.append(1)
+            shown = items.peek()
+            list.clear()
+        }
+        XCTAssertEqual(shown, [1])
+        XCTAssertEqual(items.peek(), [])
+        XCTAssertEqual(log.take(), [])
+    }
+
     // ── SelectionSet ────────────────────────────────────────────────────
 
     func testComputedsOverASelectionAreAnnouncedOnceAfterChanged() {

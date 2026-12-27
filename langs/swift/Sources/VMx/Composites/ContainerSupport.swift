@@ -1,4 +1,3 @@
-import Combine
 //
 // ContainerSupport — the collection-change delivery, late-child source and
 // auto-construct-on-add helpers shared by `CompositeVM` and `GroupVM`
@@ -7,6 +6,7 @@ import Combine
 // attach bodies (`MembershipTransaction`). Each container passes its own state;
 // its members only forward here.
 //
+import Combine
 import Foundation
 
 /// Helpers shared by composites and groups. Each container passes the

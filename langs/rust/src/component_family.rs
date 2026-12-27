@@ -74,7 +74,10 @@ macro_rules! impl_component_family {
                 &self,
                 property_name: impl Into<::std::borrow::Cow<'static, str>>,
             ) {
-                self.node_core().notify_property_changed(property_name);
+                self.node_core().notify_property_changed_by(
+                    crate::reactive::VmClass::layer(self),
+                    property_name,
+                );
             }
 
             /// The handle of this view model's registered reactive state
@@ -83,7 +86,7 @@ macro_rules! impl_component_family {
             pub(crate) fn reactive(
                 &self,
             ) -> crate::reactive::Reactive<<Self as crate::reactive::VmClass>::Dispatcher> {
-                crate::reactive::Reactive::new::<Self>(self.node_core())
+                crate::reactive::Reactive::new(self, self.node_core())
             }
         }
     };
@@ -93,20 +96,21 @@ macro_rules! impl_component_family {
             ///
             /// The member is disposed before this view model publishes `Disposed`,
             /// except during a foreign dispose (ADR-0179). A member is not a
-            /// container child, and registration sets no parent link.
+            /// container child, and registration sets no parent link. A view model
+            /// dropped without `dispose()` frees its members: another owner can take
+            /// them.
             ///
             /// # Errors
             ///
             /// [`crate::VmxError::OwnershipCycle`] when `member` is this view model (the same
             /// identity) or an owner above it, reached through container parents,
-            /// hierarchy parents and member owners; [`crate::VmxError::InconsistentParent`] when `member` has a
-            /// container parent or another view model registered it (ADR-0403); the
-            /// error of disposing a late member.
+            /// hierarchy parents and member owners;
+            /// [`crate::VmxError::InconsistentParent`] when `member` has a container
+            /// parent or another view model registered it (ADR-0403);
+            /// [`crate::VmxError::OwnershipTransactionInProgress`] when another ownership
+            /// transaction holds `member`; the error of disposing a late member.
             pub fn own_member<Member: VmNode>(&self, member: &Member) -> crate::VmxResult<()> {
-                let member = member.clone();
-                let has_parent = crate::VmNode::parent_handle(&member).is_some();
-                self.node_core()
-                    .own_member(member.id(), has_parent, Box::new(move || member.dispose()))
+                self.node_core().own_member(member)
             }
         }
     };

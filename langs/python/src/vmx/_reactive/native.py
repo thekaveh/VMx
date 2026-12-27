@@ -607,34 +607,34 @@ def _send(vm: ComponentVMBase, name: str, deliver: Callable[[], None], *, dispos
         deliver()
 
 
+def commit_status(vm: ComponentVMBase, status: ConstructionStatus) -> None:
+    """Commit ``status`` of *vm*, and ``is_constructed`` when it changes (R15.2).
+
+    Call it under the lifecycle lock, right before *status* is assigned. A
+    status that is assigned already commits nothing. It only marks dependents:
+    a container's commit step calls it alone, and the publication of
+    Constructed that follows settles them.
+    """
+    stored = vm._status
+    if stored is status:
+        return
+    constructed = ConstructionStatus.CONSTRUCTED
+    changes = (stored is constructed) != (status is constructed)
+    _commit(vm, ("status", "is_constructed") if changes else ("status",), False)
+
+
 def begin_status(vm: ComponentVMBase, status: ConstructionStatus) -> LibraryOperation:
     """Open the status transition of *vm* to *status* (R15.2): one write that holds the drain.
 
-    Call it under the lifecycle lock, right before the status is assigned. It
-    commits ``status``, and ``is_constructed`` when it changes. A container's
-    commit step assigns Constructed before it is published and commits nothing
-    there, so a change from either the stored or the published status counts:
-    a computed may have read either. :func:`end_status` closes the transition
-    after the lock is released and the status is published, and settles. A
-    failure of that drain goes to the stream-fed route, so an observer of a
-    dependent neither fails nor rolls back the transition.
+    Call it under the lifecycle lock, right before the status is assigned: it
+    commits the change (:func:`commit_status`). :func:`end_status` closes the
+    transition after the lock is released and the status is published, and
+    settles. A failure of that drain goes to the stream-fed route, so an
+    observer of a dependent neither fails nor rolls back the transition.
     """
     operation = LibraryOperation(hold=True, stream_fed=True)
     operation.__enter__()
-    constructed = ConstructionStatus.CONSTRUCTED
-    stored = vm._status
-    before = (
-        (ConstructionStatus.CONSTRUCTING, stored)
-        if vm._construct_publication_pending
-        else (stored,)
-    )
-    names: list[str] = []
-    if any(old is not status for old in before):
-        names.append("status")
-    if any((old is constructed) != (status is constructed) for old in before):
-        names.append("is_constructed")
-    if names:
-        _commit(vm, tuple(names), False)
+    commit_status(vm, status)
     return operation
 
 

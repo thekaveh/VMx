@@ -10,7 +10,10 @@ When an ADR closes an item, remove the item from its section and add a row to
 §6 that names the ADR and the pull request. A closed item keeps no stub, and
 its number is not used again, so an ADR that cites the number still finds it in
 §6. A section without numbered items, such as §3, closes as a whole. It keeps
-its heading and says "None open", and its §6 row names the section.
+its heading and says "None open", and its §6 row names the section. When an ADR
+closes part of a section or item that stays open, the section or item keeps its
+open text and says in one sentence which part closed. Its §6 row names the item
+`§N (part)`, the closed part, the ADR and the pull request.
 
 Paths are relative to the repository root. Line numbers are those of the
 recording date.

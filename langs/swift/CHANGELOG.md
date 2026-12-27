@@ -18,6 +18,10 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- Conformance test `COL-102` for a failed token-pager load or refresh that a later run superseded (ADR-0476, #3152). No source change: Swift already sent the failure to the command of the superseded run.
+
+- Conformance test `HUB-018` for a hub that a subscriber disposes during a delivery (ADR-0473, #3153). No source change: Swift already delivered the current message first.
+
 - `childrenOf(_:)` returns the children that `walk`, `find` and `walkExpanded` visit below one node, in walk order, and throws what the walks throw. The walks read children only through it, so a custom tree view or parent map needs no copy of the child rule (spec/13 §2.1, ADR-0464, #1653, `UTIL-007`).
 
 - `DerivedProperty` gains `values`, a stream that replays the current value to each new subscriber and then delivers each later value, the first one included. Each value arrives after its `valueChanged` emission, in the order in which the property stored it, also when a subscriber changes a source during a delivery. The stream completes on `dispose()`, and a later subscriber receives completion only (spec/15 §4.3, ADR-0450, #364). A Combine subscriber that has not asked for more values keeps only the newest one. `DPROP-018` to `DPROP-020` conformance tests cover it.
@@ -68,7 +72,7 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 - `COL-094` conformance tests cover a failed token-page fetch: a failed load or refresh fails through its command, leaves `items`, `currentToken` and `hasMore` unchanged, and publishes nothing (spec 21 §6.2, #1894).
 
-- `NotificationVM.withoutExpiry(notification:hub:scheduler:)` builds a notification that never auto-dismisses. It arms no lifespan timer and no decay tick, and its `remaining` stays at the 60 s lifespan and its `opacity` at 1.0 until the notification is resolved or the VM is disposed. The `NOTIF-026` conformance test covers it (spec/16 §6, ADR-0320, #1640).
+- `NotificationVM.withoutExpiry(notification:hub:scheduler:)` builds a notification that never auto-dismisses. It arms no lifespan timer and no decay tick, and its `remaining` stays at the 60 s lifespan and its `opacity` at 1.0 at every read, also after the notification is resolved or the VM is disposed. The `NOTIF-026` conformance test covers it (spec/16 §6, ADR-0320, #1640).
 
 - `DismissalNotifyingModalVM` is a refining protocol of `ModalVM` with `dismissed: AnyPublisher<Result, Never>`, and `BasicModalVM` conforms. The signal emits the accepted result once inside `dismiss(_:)` and `dispose()`, before they return, then completes; a subscriber that joins after the dismissal receives the stored result at once. `ModalVM` gains no requirement, so existing implementers stay source-compatible. The `DIA-014` and `DIA-015` conformance tests cover it (ADR-0319, #1638).
 
@@ -489,7 +493,7 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 - Internal: the 13 view-model builders share one internal core for the name, hint, hub and dispatcher settings and their checks, and `ReadonlyComponentVMOfBuilder` reuses the writable builder's state. No public member changes (#1931).
 
-- Internal: the test-only seams compile only in debug builds (`#if DEBUG`), so a release build stores no seam state and takes no lock to read one (#1934).
+- Internal: the test-only seams named `...ForTesting` compile only in debug builds (`#if DEBUG`), so a release build stores none of them and takes no lock to read one (#1934).
 
 - Internal: `ComponentVMBase.swift` is split into the base class, container
   ownership, the child walk, `ViewModelType` and `VMxConcurrentSubject`, and the
@@ -511,6 +515,12 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 - `FilteredCursorPolicy.preserveIfVisible` is deprecated: it behaves exactly like `clear`, so use `clear`. `COMP-033` now covers all three policies (ADR-0443, #1764).
 
 ### Fixed
+
+- Two owners on two threads no longer both register one member. `ownMember(_:)` checks the member's owner and records the new owner as one step, and traps when another view-model registered the member first (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
+
+- A subscription of `observeProperty` delivers one value at a time and no older value after a newer one when the property changes on more than one thread, and its last value equals the property when no notification is in progress. Before, it could deliver an older value last, and a change during the first read waited for that read. A change that a subscriber makes is delivered after the value that it handles (spec 05 §2.4 rule 8, ADR-0478, #3025).
+
+- A change that an `ExpandableState.isExpandedChanged` subscriber makes while it receives a value is delivered after that value has reached every subscriber. Before, a later subscriber received the new value first and the old value last. `isExpanded` still changes at once (spec 05 §8, ADR-0474, `EXP-011`, #3150).
 
 - A container now waits for a forwarding-decorator child whose wrapped view-model runs its hooks in the background. Before, the container failed with `ChildTransitionError` (#2992).
 

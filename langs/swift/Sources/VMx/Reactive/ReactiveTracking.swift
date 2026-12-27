@@ -26,6 +26,10 @@ final class ReactiveThread {
     /// the ownership identity of its view-model and its name. The helper skips
     /// the producer flush for it (R9.8).
     var graphEmission: (identity: ObjectIdentifier, name: String)?
+    /// The send that a forwarding decorator passes on to the view-model it
+    /// wraps now: the ownership identity, the name and the decorator, which is
+    /// the source of the emission (R15.3).
+    var passedSend: (identity: ObjectIdentifier, name: String, decorator: ComponentVMBase)?
     /// Native nodes that a library change committed inside an evaluation
     /// frame (a lazy children factory that a getter runs). They are marked
     /// when the outermost evaluation returns (`ReactiveLibrary`).

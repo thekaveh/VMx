@@ -99,6 +99,25 @@ describe("focus request recipe", () => {
     expect(focus.consume("title")).toBe(false);
   });
 
+  it("serves a request made before its field mounted, once", () => {
+    const focus = new FocusRequests<string>();
+    const focused: string[] = [];
+    // The mount effect of a field: subscribe, then ask once.
+    const mountField = (key: string): void => {
+      const take = (): void => {
+        if (focus.consume(key)) focused.push(key);
+      };
+      focus.requested.subscribe(take);
+      take();
+    };
+    focus.request("title");
+    mountField("body");
+    expect(focused).toEqual([]);
+    mountField("title");
+    mountField("title");
+    expect(focused).toEqual(["title"]);
+  });
+
   it("notifies once per request", () => {
     const focus = new FocusRequests<string>();
     let notified = 0;

@@ -16,6 +16,12 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Added
 
+- Conformance test `COL-102` for a failed token-pager load or refresh that a later run superseded (ADR-0476, #3152). No source change: Rust already sent the failure to the command of the superseded run.
+
+- Conformance test `EXP-011` for a change that an `expansion_changes()` subscriber makes during a delivery (ADR-0474, #3150). No source change: Rust already delivered the changes in order.
+
+- Conformance test `HUB-018` for a hub that a subscriber disposes during a delivery (ADR-0473, #3153). No source change: Rust already delivered the current message first.
+
 - `UTIL-007` conformance test: `TreeNodeRef::try_children_nodes` is the tree child accessor, which lists the children that `walk`, `find` and `walk_expanded` visit below one node. Its signature and results do not change (spec/13 §2.1, ADR-0464, #1653).
 
 - `DerivedProperty` gains `values()`, a stream that replays the current value to each new subscriber and then delivers each later value. Each value arrives after its `value_changes()` emission, in the order in which the property stored it, also when a subscriber changes a source during a delivery. The stream completes on `dispose()`, and a later subscriber receives completion only (spec/15 §4.3, ADR-0450, #364). It is a replaying view of the `value_changes()` stream. A subscriber that changes the value several times while it handles its replayed value receives only the last of those values. `DPROP-018` to `DPROP-020` conformance tests cover it.
@@ -60,7 +66,7 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 - `COL-094` conformance tests: a failed token-page fetch through each command, through `load_more`, `load_next` and `refresh`, changes nothing and publishes nothing; a panicking loader resumes on the blocking caller; a failed fetch supersedes an operation in flight (ADR-0321, #1894).
 
-- `NotificationVm::without_expiry(notification, hub, scheduler)` builds a notification that never auto-dismisses. It arms no lifespan timer and no decay tick, so `with_tick_interval` arms none either. Its `remaining_time_ms()` stays at the 60 000 ms lifespan and its `opacity()` at `1.0` until the notification is resolved or the VM is disposed. The `NOTIF-026` conformance test covers it (spec/16 §6, ADR-0320, #1640).
+- `NotificationVm::without_expiry(notification, hub, scheduler)` builds a notification that never auto-dismisses. It arms no lifespan timer and no decay tick, so `with_tick_interval` arms none either. Its `remaining_time_ms()` stays at the 60 000 ms lifespan and its `opacity()` at `1.0` at every read, also after the notification is resolved or the VM is disposed. The `NOTIF-026` conformance test covers it (spec/16 §6, ADR-0320, #1640).
 
 - The `DIA-014` and `DIA-015` conformance tests cover the modal dismissal signal (ADR-0319, #1638). Rust adds no API: `ModalVm::completion().map` is its form, and it runs inside `dismiss`, once, after the result is stored.
 
@@ -232,6 +238,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Changed
 
+- **Breaking:** a tree attach refuses a node that a container holds, and the node keeps its container. `HierarchicalVm::add_child` and `reparent_child` return `VmxError::InconsistentParent`, a children factory that returns such a node fails with `VmxError::InvalidArgument`, and `attach_many` rejects it with `AttachmentFailed`. Before, the attach returned `Ok` and the node could no longer be selected in its container (ADR-0470, #2981).
+
 - Internal: `runtime.rs` is split into per-area modules (errors, lifecycle, messages, services, tree, membership, child walks, component core), the crate root re-exports each public item by name instead of a glob, the `FormVm` engine types moved to `forms/engine.rs`, the notification view-models to `notification_vms.rs` and `Localizer` to `localization.rs`. Public paths are unchanged (#1950).
 
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). Rust already re-raises the deferred publication's panic after the transaction window closes; no source change.
@@ -349,6 +357,12 @@ moves past 0.36.0 because 0.37.0 removes public API
   a `VirtualTimeScheduler` instead (ADR-0219, #1265).
 
 ### Fixed
+
+- Two owners on two threads no longer both register one member. `own_member` holds the member's ownership claim, and returns `VmxError::OwnershipTransactionInProgress` when another ownership transaction holds it. The members of an owner that is dropped without `dispose()` are free again, so another owner or a container can take them. Before, such a member stayed owned for the life of the process (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
+
+- A subscription of `observe_property` delivers one value at a time and no older value after a newer one when the property changes on more than one thread, and its last value equals the property when no notification is in progress. Before, it could deliver an older value last, or call the handler on two threads at once. A change that a subscriber makes is delivered after the value that it handles (spec 05 §2.4 rule 8, ADR-0478, #3025).
+
+- `FilteredCompositeVm::set_order` keeps the previous comparer, the visible items and the current item when the new comparer panics. The panic still resumes on the caller. Before, the view kept the new comparer, so a later `refresh()` panicked again (spec/06 §9, ADR-0477, `COMP-059`, #3149).
 
 - A fixed aggregate slot refuses a view model that another view model registered with `own_member`, with `VmxError::InconsistentParent`, before it changes any slot. A refused population, a panicking slot factory, and a refused or panicking `ModeledCompositeVm` projection no longer dispose such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
 
@@ -612,8 +626,8 @@ moves past 0.36.0 because 0.37.0 removes public API
     under `RetainPrevious`, by the rollback of a panicked loader, and by the
     cancellation restore. A `Clone` that calls back into the VM on one of those
     paths, for example `resource_status()`, may deadlock (derived from the code,
-    not probed). The rustdoc of the type lists these paths. #1925 stays open for
-    these paths.
+    not probed). The rustdoc of the type lists these paths.
+    They are documented limits.
 
 - A built-in reconstruct command no longer drops a failure of its `reconstruct()`.
   The component, composite, group, aggregate and hierarchical node commands

@@ -1,6 +1,6 @@
 # ADR 0338 — Optional model equality for writable modeled leaves
 
-- **Status:** Accepted
+- **Status:** Accepted (clarified by ADR-0483)
 - **Date:** 2026-12-14
 - **Spec version:** 3.30.0 (chapter 05 §3, §3.4 and §9; chapter 10 §4; `CVM-017`)
 - **Related:** [ADR-0006](0006-idiomatic-api-per-language.md),

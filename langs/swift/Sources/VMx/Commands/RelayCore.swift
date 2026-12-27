@@ -1,4 +1,3 @@
-import Combine
 //
 // RelayCore — the state that `RelayCommand` and `RelayCommandOf<T>` share (#1932).
 //
@@ -14,6 +13,7 @@ import Combine
 // `blockedReason()` inside a frame record the raise node (R10.7), and every send on
 // `canExecuteChanged` commits that node first (R15.1). The core keeps the command's slot.
 //
+import Combine
 import Foundation
 
 final class RelayCore<Parameter>: ReactiveTrackedCommand {

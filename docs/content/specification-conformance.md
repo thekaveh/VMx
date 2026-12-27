@@ -84,13 +84,13 @@ artifact with the runner report and a JSON file that maps every library ID to
 its executed cases and outcomes, stamped with the commit, toolchain, and
 configuration:
 
-| Flavor     | Report                                              | Evidenced cells                  |
-| ---------- | --------------------------------------------------- | -------------------------------- |
-| C#         | TRX from `dotnet test --logger trx`, all frameworks | Linux and macOS                  |
-| Python     | JUnit XML from `pytest --junitxml`                  | every OS and Python version      |
-| TypeScript | JUnit XML from Vitest's `junit` reporter            | Linux and macOS, every Node line |
-| Swift      | xUnit XML from `swift test --xunit-output`          | both Xcode cells                 |
-| Rust       | libtest output from `cargo test`                    | Linux and macOS                  |
+| Flavor     | Report                                              | Evidenced cells                     |
+| ---------- | --------------------------------------------------- | ----------------------------------- |
+| C#         | TRX from `dotnet test --logger trx`, all frameworks | Linux and macOS                     |
+| Python     | JUnit XML from `pytest --junitxml`                  | every OS and Python version         |
+| TypeScript | JUnit XML from Vitest's `junit` reporter            | Linux and macOS, Node 22, 24 and 26 |
+| Swift      | xUnit XML from `swift test --xunit-output`          | both Xcode cells                    |
+| Rust       | libtest output from `cargo test`                    | Linux and macOS                     |
 
 Windows cells run the same tests, but the C#, TypeScript, and Rust jobs have no
 reliable `python3` there, so they publish no separate evidence. SwiftPM's xUnit

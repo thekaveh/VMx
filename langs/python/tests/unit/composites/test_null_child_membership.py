@@ -15,6 +15,7 @@ from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
 from vmx.composites.builders import CompositeVMBuilder
 from vmx.groups.builders import GroupVMBuilder
+from vmx.lifecycle.status import ConstructionStatus
 from vmx.services.dispatcher import RxDispatcher
 from vmx.services.message_hub import MessageHub
 
@@ -26,12 +27,12 @@ def _child(name: str) -> ComponentVM:
     return ComponentVMBuilder().name(name).services(MessageHub(), RxDispatcher.immediate()).build()
 
 
-def _container(kind: str) -> Any:
+def _container(kind: str, children: tuple[ComponentVM | None, ...] = ()) -> Any:
     builder: Any = GroupVMBuilder() if kind == "group" else CompositeVMBuilder()
     return (
         builder.name(kind)
         .services(MessageHub(), RxDispatcher.immediate())
-        .children(lambda: ())
+        .children(lambda: children)
         .build()
     )
 
@@ -98,6 +99,20 @@ def test_none_child_leaves_no_open_membership_transaction(kind: str, mutation: s
     join_thread(disposer)
     assert not disposer.is_alive()
     assert errors == []
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+def test_none_child_from_the_children_factory_attaches_and_disposes_nothing(kind: str) -> None:
+    other = _child("other")
+    container = _container(kind, (other, None))
+
+    with pytest.raises(ValueError, match="child must not be None"):
+        container.construct()
+
+    assert list(container) == []
+    assert other._parent is None
+    assert other.status is ConstructionStatus.DESTRUCTED
+    assert container.status is ConstructionStatus.DESTRUCTED
 
 
 def _mutate_with_invalid(container: Any, mutation: str, seed: ComponentVM) -> None:

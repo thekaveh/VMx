@@ -1057,10 +1057,10 @@ TypeScript compare function, Swift `areInIncreasingOrder`, or a Rust closure
 that returns `Ordering`. The comparer orders the items that pass the predicate,
 and equal items keep source order. A scored view orders by descending score,
 then by the comparer, then by source order. Setting or clearing the comparer is
-a projection recompute, and it changes nothing after `Dispose()`. In C#, Python
-and TypeScript, a comparer that throws in the setter leaves the previous
-comparer, `Visible` and `Current` in place, and the error propagates
-(`COMP-059`, `COMP-060`, ADR-0306).
+a projection recompute, and it changes nothing after `Dispose()`. In C#, Python,
+TypeScript and Rust, a comparer that throws (Rust: panics) in the setter leaves the
+previous comparer, `Visible` and `Current` in place, and the error propagates
+(`COMP-059`, `COMP-060`, ADR-0306, ADR-0477). A Swift comparer cannot throw.
 
 The moves `MoveToNextVisible()`, `MoveToPreviousVisible()`, `MoveToFirstVisible()`
 and `MoveToLastVisible()` select a visible item through `SetCurrent`, and they

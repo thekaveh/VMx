@@ -57,10 +57,10 @@ The main local check families are:
   `cargo clippy --locked --all-targets --all-features -- -D warnings`, and
   `cargo test --locked --all-features`
 - Public API baselines: each flavor's CI compares its public API with a recorded
-  baseline. The C#, Python, and TypeScript checks, and the React adapter check
-  (`packages/react/api/vmx-react.api.txt`), fail on any change. The Rust and
-  Swift checks fail on a breaking change. Commit the updated baseline in the
-  same pull request as the API change.
+  baseline. The C#, Python, and TypeScript checks, and the adapter checks
+  (`packages/react/api/vmx-react.api.txt`, `packages/vue/api/vmx-vue.api.txt`),
+  fail on any change. The Rust and Swift checks fail on a breaking change. Commit
+  the updated baseline in the same pull request as the API change.
 - Repo-wide coverage and example-contract tools
 
 The full commands for each flavor are in [CONTRIBUTING.md](../../CONTRIBUTING.md)

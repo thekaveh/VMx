@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import type { ICommand } from "@thekaveh/vmx";
 
-import { useCanExecuteChanged, useCommandErrors, useCommandSnapshot } from "./internal/commandBinding.js";
+import { commandSnapshot, useCommandErrors, useCommandState } from "./internal/commandBinding.js";
 
 export interface UseCommandResult {
   readonly canExecute: boolean;
@@ -22,10 +22,11 @@ export interface UseCommandOptions {
 
 /** Bind a parameterless VMx command to React state and a stable callback. */
 export function useCommand(command: ICommand, options?: UseCommandOptions): UseCommandResult {
-  const getSnapshot = useCallback(() => command.canExecute(), [command]);
-  const canExecute = useCanExecuteChanged(command, getSnapshot);
-  const readReason = useCallback(() => command.blockedReason?.() ?? null, [command]);
-  const blockedReason = useCommandSnapshot(command, readReason);
+  const read = useCallback(
+    () => commandSnapshot(command.canExecute(), command.blockedReason?.()),
+    [command],
+  );
+  const { canExecute, blockedReason } = useCommandState(command, read);
   const execute = useCallback(() => command.execute(), [command]);
   useCommandErrors(command, options?.onError);
   return { canExecute, blockedReason, execute };

@@ -18,6 +18,10 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- Conformance test `COL-102` for a failed token-pager load or refresh that a later run superseded (ADR-0476, #3152). No source change: Python already sent the failure to the command of the superseded run.
+
+- Conformance test `HUB-018` for a hub that a subscriber disposes during a delivery (ADR-0473, #3153). No source change: Python already delivered the current message first.
+
 - `children_of(node)` (in `vmx.tree` and `vmx`) yields the children that `walk`, `find` and `walk_expanded` visit below one node, in walk order. The walks read children only through it, so a custom tree view or parent map needs no copy of the child rule (spec/13 §2.1, ADR-0464, #1653, `UTIL-007`).
 
 - `DerivedProperty` gains `values`, a stream that replays the current value to each new subscriber and then delivers each later value, the first one included. Each value arrives after its `value_changed` emission, in the order in which the property stored it, also when a subscriber changes a source during a delivery. The stream completes on `dispose()`, and a later subscriber receives completion only (spec/15 §4.3, ADR-0450, #364). Failures of its subscribers are logged on the channel `DerivedProperty.values`. `DPROP-018` to `DPROP-020` conformance tests cover it.
@@ -42,7 +46,7 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592).
 
-- `vmx.testing`: `ManualDispatcher`, `create_test_services()`, and property and collection change recorders (ADR-0351, #367).
+- `vmx.testing`: `ManualDispatcher`, `create_test_services()`, and property and collection change recorders (ADR-0351, #367). `ManualDispatcher` reports the items that still wait with `queued_count`, `foreground_queued_count` and `background_queued_count` (ADR-0475, #2996).
 
 - `messages_of(hub, message_type)` in `vmx.messages` and `vmx`: the hub messages of one class as a typed `Observable` (spec 03 §7.5, informative, ADR-0347, #1582).
 
@@ -270,7 +274,7 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
   `can_execute_changed`, and a call after `dispose()` changes nothing. `is_expanded` stays
   read-only (spec chapter 05 §8, ADR-0339, `EXP-010`).
 
-- Python view-models support the `with` statement. `ComponentVM`, `ComponentVMOf`, `CompositeVM`, `GroupVM`, the aggregates, `HierarchicalVM`, `AsyncResourceVM`, the forwarding VMs, `NotificationVM`, `ConfirmationVM` and `FormVM` gain `__enter__` and `__exit__`. Entering returns the view-model and does not construct it. Leaving the block on any path, including an exception or `asyncio.CancelledError`, calls `dispose()`, and the exception is not suppressed (ADR-0346).
+- Python view-models support the `with` statement. `ComponentVM`, `ComponentVMOf`, `CompositeVM`, `GroupVM`, the aggregates, `HierarchicalVM`, `AsyncResourceVM`, the forwarding VMs, `NotificationVM`, `ConfirmationVM`, `FormVM`, `ModalVM`, `FilteredCompositeVM`, `ScoredFilteredCompositeVM` and `DiscriminatorVM` gain `__enter__` and `__exit__`. Entering returns the view-model and does not construct it. Leaving the block on any path, including an exception or `asyncio.CancelledError`, calls `dispose()`, and the exception is not suppressed (ADR-0346, ADR-0471).
 
 - `value_or(fallback)` on each async resource state class returns the carried value or the fallback (spec/23 §2, ADR-0362, `ARES-020`, #378).
 
@@ -286,6 +290,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Changed
 
+- `attach_many` walks a snapshot of the materialized subtree. A key selector that materializes children during the walk no longer extends the walk (ADR-0337).
+
 - **BREAKING:** the tree walks read `components()` only from VMx aggregates; define `__iter__` to list a view-model's children (ADR-0402, #1612). Before, `walk`, `walk_expanded` and `find` also read a `components()` method from any view-model without `__iter__`; such a view-model that is not an aggregate is now a leaf (spec/13 §2).
 
 - **BREAKING:** `HierarchicalVMBuilder.build()` requires `vm_factory`, as C#, TypeScript and Swift do (ADR-0404, #1592). Before, it fell back to `HierarchicalVM` and returned that object typed as the builder's node type, so a subclass builder without a factory returned the wrong class. Migration: add `.vm_factory(HierarchicalVM)` for plain nodes.
@@ -293,6 +299,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 - **BREAKING:** `RelayCommandOf[T]`, its builder and `ParameterizedCommand[T]` type the parameter as `T`, and `execute`, `can_execute` and `blocked_reason` require an argument (ADR-0405, #1594). Migration: declare `RelayCommandOf[T | None]` when `None` is valid, and pass the argument. A parameterized command no longer matches the `Command` protocol statically, so wrapping one in a command wrapper takes a cast.
 
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
+
+- `ServicedObservableCollection` and `KeyedServicedObservableCollection` declare their own `pop()`, and `ServicedObservableCollection` also `extend()` and `+=` (#3101). Results, errors and messages stay those of the inherited methods, except that `pop(True)` on an empty collection now raises the `TypeError` of a `bool` index and not `IndexError`.
 
 - The package publishes no extras. The maintainer dependencies `test`, `typing`, `lint`, `tools` and `dev` are now dependency groups (PEP 735), which are not part of the wheel or sdist metadata (#1869). `pip install "vmx[tools]"` and the other four forms now install `vmx` alone, with a pip warning. From a source checkout or sdist, install them with `uv sync --all-groups` or `uv sync --group <name>`, or with `pip install --group <name>` (pip 25.1+).
 
@@ -399,7 +407,7 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - Internal: `ForwardingComponentVM` and `ForwardingCompositeVM` share one set of component-surface forwarders in `_ForwardingMembership`, and the new `_is_disposed` forwarder reads the wrapped VM's state instead of raising `AttributeError` on a decorator. A test fails when a base member has neither a decorator override nor an allowlist entry (#1933).
 
-- Internal: the container ownership code and child walk moved from `components/base.py` into private modules, builder and view-model modules follow one import rule, and batch-named unit tests moved to their area folders. Public API and behavior are unchanged (#1942).
+- Internal: the container ownership code and child walk moved from `components/base.py` into private modules, builder and view-model modules follow one import rule, and batch-named unit tests moved to their area folders. The public API listing is unchanged (#1942). Runtime `typing.get_type_hints()` no longer resolves the builder return types of `builder()` or the view-model return types of `build()`; those names are imported for type checking only.
 
 - **BREAKING:** `NotificationHub.post`, `NullNotificationHub.post` and
   `INotificationHub.post` return `NotificationFuture`, a thread-safe
@@ -424,6 +432,14 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Fixed
 
+- Two owners on two threads no longer both register one member, and a concurrent repeat by one owner no longer registers it twice or raises a false owned-member error. `_own_member` checks the member's owner and records the registration as one step, under a lock that all owners share (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
+
+- A subscription of `observe_property` delivers one value at a time and no older value after a newer one when the property changes on more than one thread, and its last value equals the property when no notification is in progress. Before, it dropped a change made during the first read, and it could deliver an older value last. A change that a subscriber makes is delivered after the value that it handles (spec 05 §2.4 rule 8, ADR-0478, #3025).
+
+- A change that an `ExpandableState.is_expanded_changed` subscriber makes while it receives a value is delivered after that value has reached every subscriber. Before, a later subscriber received the new value first and the old value last. `is_expanded` still changes at once (spec 05 §8, ADR-0474, `EXP-011`, #3150).
+
+- A value that reaches a `DerivedProperty` while another thread disposes it is dropped, as in Swift and Rust. Before, the call that made the source emit could raise reactivex's `DisposedException`, and the later subscribers of that source missed the value (#3151).
+
 - A lifecycle call from another thread waits while the VM still publishes the settled status of its last transition, and the state after that transition decides it. Before, a thread that saw `Constructed` could get `StatusTransitionError` from its next `destruct()` or `reconstruct()`, because the in-flight guard clears only after the delivery. A call on the delivering thread, and a call whose wait would close a wait-for cycle, are still refused at once (spec 02 §2.4, #2850).
 
 - A fixed aggregate slot refuses a view-model that another view-model registered with `_own_member`, with the `ValueError` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
@@ -435,6 +451,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).
 
 - A null projected child fails with the null-child error. A null child from a plain `CompositeVM` children factory now fails with the same error, `ValueError`, before anything attaches. Plain factories still dispose nothing.
+
+- A null child from a `GroupVM` children factory fails with the null-child error of a `CompositeVM`, `ValueError`, before anything attaches (#3164). Before, the duplicate check failed with a raw `AttributeError`.
 
 - A confirmed modeled-CRUD Update or Delete runs only on the item current when the prompt opened; a selection change while the prompt is open skips the action (ADR-0283, `COMP-056`, #1906).
 
