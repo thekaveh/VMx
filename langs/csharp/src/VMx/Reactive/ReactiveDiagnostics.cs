@@ -109,17 +109,21 @@ internal static class ReactiveDiagnostics
             s_waiting = [];
             s_scheduled = false;
         }
-        foreach (var check in checks)
+        // No check runs during a settle of another thread (R18.1).
+        ReactiveGraph.WithDrain(() =>
         {
-            try
+            foreach (var check in checks)
             {
-                check();
+                try
+                {
+                    check();
+                }
+                catch (Exception)
+                {
+                    // A diagnostic does not fail its scheduler.
+                }
             }
-            catch (Exception)
-            {
-                // A diagnostic does not fail its scheduler.
-            }
-        }
+        });
     }
 
     // ── R19.1 Staleness ─────────────────────────────────────────────────────

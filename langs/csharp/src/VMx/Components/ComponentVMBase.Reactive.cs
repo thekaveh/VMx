@@ -257,11 +257,12 @@ public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
     /// forwarding decorators that send through it (R3.8), before it sends
     /// outside the graph. With nothing queued it costs one lookup.
     /// </summary>
-    internal void FlushAnnouncements()
+    /// <returns>False when a wait for another thread's drain is refused (R18.8): an announcement stays queued.</returns>
+    internal bool FlushAnnouncements()
     {
-        if (!ReactiveGraph.HasQueuedAnnouncements) return;
-        ReactiveGraph.FlushProducer(this);
-        Volatile.Read(ref _reactiveRegistry)?.FlushDecorators();
+        if (!ReactiveGraph.HasQueuedAnnouncements) return true;
+        var flushed = ReactiveGraph.FlushProducer(this);
+        return (Volatile.Read(ref _reactiveRegistry)?.FlushDecorators() ?? true) && flushed;
     }
 
     /// <summary>
@@ -276,8 +277,10 @@ public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
     {
         if (commit is not null && NativeNodes.Find(this, commit) is { } node)
             ReactiveGraph.CommitNative(node, publication: true);
-        FlushAnnouncements();
-        ReactiveGraph.RunOperation(null, LibraryOperationKind.Publication, state, deliver);
+        void Publish() => ReactiveGraph.RunOperation(null, LibraryOperationKind.Publication, state, deliver);
+        // Refused the drain, the send goes behind the queued announcements (R18.8).
+        if (!FlushAnnouncements() && ReactiveGraph.TryAppend(this, $"{((INodeOwner)this).Label}:send", Publish)) return;
+        Publish();
     }
 
     /// <summary>

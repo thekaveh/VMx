@@ -6,8 +6,8 @@ namespace VMx.Internal;
 /// transactions (#718), child ownership gates (#1047), message-hub batch,
 /// drain and borrowed-scope ownership (spec/03 §4 and §4.2, #1055, #1159),
 /// lifecycle deliveries (spec/02 §2.4, ADR-0117), admitted hook leases
-/// (ADR-0126, #1156) and form publication scopes (spec/20 §5.5, ADR-0176,
-/// #1170). Each wait is recorded before it blocks, so a cycle that
+/// (ADR-0126, #1156), form publication scopes (spec/20 §5.5, ADR-0176,
+/// #1170) and the drain of the reactive graph (ADR-0234 §2.6). Each wait is recorded before it blocks, so a cycle that
 /// crosses any mix of them is visible. The wait that would close a cycle is
 /// refused, and the caller takes its own escape instead of waiting. No other
 /// C# wait-for graph exists.
@@ -46,8 +46,13 @@ namespace VMx.Internal;
 /// then wakes its waiters, which record their wait again if they must.
 /// </para>
 /// <para>
+/// A wait for the reactive drain names the graph's gate and the thread that holds
+/// the drain. That thread calls <see cref="ReleaseWaiters"/> when it releases the
+/// drain, before it wakes the waiters.
+/// </para>
+/// <para>
 /// Callers may hold container gates, ownership gates, the ownership
-/// coordinator, a hub gate, a lifecycle resource's lock, a form's state lock,
+/// coordinator, a hub gate, the reactive gate, a lifecycle resource's lock, a form's state lock,
 /// or no lock at all when they call in. This class never takes another lock,
 /// so its lock is always the last one taken.
 /// </para>

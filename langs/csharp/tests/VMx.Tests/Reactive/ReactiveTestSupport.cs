@@ -113,7 +113,7 @@ internal sealed class ReactiveTestVM : ComponentVMBase, INodeOwner
             var name = node.Name;
             node.Publish = () => Announce(name);
             node.EagerPublished = true;
-            ReactiveGraph.Baseline(node);
+            ReactiveGraph.Baselines([node]);
         }
     }
 

@@ -63,7 +63,7 @@ internal abstract class Reaction : ReactionFrame
         if (t_running is { IsRemoved: false } run && ReferenceEquals(run._host, _host))
         {
             _parent = run;
-            (run._children ??= []).Add(this);
+            lock (ReactiveGraph.Gate) (run._children ??= []).Add(this);
         }
         else
         {
@@ -121,16 +121,43 @@ internal abstract class Reaction : ReactionFrame
     /// <summary>
     /// Stops the reaction: the reactions of its runs are removed, its cleanup or
     /// resource release runs once, isolated (R12.8), and it forgets its reads,
-    /// also those of a run in progress (R12.4). It can start again.
+    /// also those of a run in progress (R12.4). It can start again. A run in
+    /// progress on another thread hands over what it returns: it finds that the
+    /// reaction was stopped, and releases it at once.
     /// </summary>
     internal void Stop()
     {
-        if (!IsStarted) return;
-        IsStarted = false;
-        Dirty = false;
+        lock (ReactiveGraph.Gate)
+        {
+            if (!IsStarted) return;
+            IsStarted = false;
+            Dirty = false;
+            Forget();
+        }
         RemoveChildren();
         Teardown();
-        Forget();
+    }
+
+    /// <summary>Stores what a run returned, unless the reaction was stopped since the run began at <paramref name="generation"/>.</summary>
+    private protected bool TryKeep<TResult>(ref TResult slot, TResult result, int generation)
+    {
+        lock (ReactiveGraph.Gate)
+        {
+            if (generation != Generation) return false;
+            slot = result;
+            return true;
+        }
+    }
+
+    /// <summary>Empties <paramref name="slot"/> and returns what it held, so that it is released once.</summary>
+    private protected static TResult? Take<TResult>(ref TResult? slot) where TResult : class
+    {
+        lock (ReactiveGraph.Gate)
+        {
+            var taken = slot;
+            slot = null;
+            return taken;
+        }
     }
 
     /// <summary>Removes the reaction for good (R12.10). Idempotent.</summary>
@@ -139,7 +166,7 @@ internal abstract class Reaction : ReactionFrame
         if (IsRemoved) return;
         IsRemoved = true;
         ReleaseNow();
-        _parent?._children?.Remove(this);
+        lock (ReactiveGraph.Gate) _parent?._children?.Remove(this);
         _parent = null;
         _host.ForgetReaction(this);
     }
@@ -161,11 +188,16 @@ internal abstract class Reaction : ReactionFrame
     /// <summary>Removes the reactions that the runs of this one registered, last in first out (R12.10).</summary>
     private void RemoveChildren()
     {
-        // Taken off the list first, because its cleanup can remove this reaction.
-        while (_children is { Count: > 0 } children)
+        while (true)
         {
-            var last = children[children.Count - 1];
-            children.RemoveAt(children.Count - 1);
+            Reaction last;
+            lock (ReactiveGraph.Gate)
+            {
+                if (_children is not { Count: > 0 } children) return;
+                // Taken off the list first, because its cleanup can remove this reaction.
+                last = children[children.Count - 1];
+                children.RemoveAt(children.Count - 1);
+            }
             last.Remove();
         }
     }
@@ -228,15 +260,12 @@ internal sealed class EffectReaction(ComponentVMBase host, Func<Action?> run) : 
         var generation = Generation;
         var cleanup = ReactiveGraph.RunFrame(this, evaluation: false, _run!);
         // A run that stopped or removed its own reaction has its cleanup run at once.
-        if (generation == Generation) _cleanup = cleanup;
-        else Isolate(cleanup);
+        if (!TryKeep(ref _cleanup, cleanup, generation)) Isolate(cleanup);
     }
 
     private protected override void Teardown()
     {
-        var cleanup = _cleanup;
-        _cleanup = null;
-        Isolate(cleanup);
+        Isolate(Take(ref _cleanup));
     }
 
     private protected override void DropFunctions() => _run = null;
@@ -347,15 +376,12 @@ internal sealed class SetupReaction(ComponentVMBase host, Func<IDisposable?> set
         var generation = Generation;
         var resource = _setup!();
         // A setup that stopped or removed its own reaction has its resource released at once.
-        if (generation == Generation) _resource = resource;
-        else if (resource is not null) Isolate(resource.Dispose);
+        if (!TryKeep(ref _resource, resource, generation) && resource is not null) Isolate(resource.Dispose);
     }
 
     private protected override void Teardown()
     {
-        var resource = _resource;
-        _resource = null;
-        if (resource is not null) Isolate(resource.Dispose);
+        if (Take(ref _resource) is { } resource) Isolate(resource.Dispose);
     }
 
     private protected override void DropFunctions() => _setup = null;

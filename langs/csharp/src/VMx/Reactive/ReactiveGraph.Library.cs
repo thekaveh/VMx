@@ -109,7 +109,10 @@ internal static partial class ReactiveGraph
     internal static bool InEvaluation => t_evaluationDepth > 0;
 
     /// <summary>True when any announcement is queued: a producer flush has something to look up (R9.8).</summary>
-    internal static bool HasQueuedAnnouncements => s_queuedAnnouncements.Count > 0;
+    internal static bool HasQueuedAnnouncements
+    {
+        get { lock (s_gate) return s_queuedAnnouncements.Count > 0; }
+    }
 
     /// <summary>Records a read of a native node in the running frame (R15.1, R5.1). The caller checked the owner's disposal (R5.6).</summary>
     internal static void TrackNative(VersionNode node) => Track(node);
@@ -136,7 +139,13 @@ internal static partial class ReactiveGraph
     /// </summary>
     private static void LeftEvaluation()
     {
-        if (t_evaluationDepth != 0 || t_deferredNatives is not { Count: > 0 } deferred) return;
+        if (t_evaluationDepth != 0) return;
+        if (t_deferredNatives is not { Count: > 0 } deferred)
+        {
+            // An evaluation that held the drain delivers nothing, so what another thread appended then goes now.
+            if (s_head < s_queue.Count && t_tracker is null && !HoldsDrain && TryEnterDrain()) ExitDrain();
+            return;
+        }
         var nodes = deferred.ToArray();
         deferred.Clear();
         try
@@ -220,6 +229,9 @@ internal static partial class ReactiveGraph
     /// With <paramref name="streamFed"/>, an operation that does not throw (or
     /// that reports through its task) sends a failure of its drain to the
     /// stream-fed route instead; its refusal still throws.
+    /// A mutation and a publication hold the drain when it is free (R18.8). They
+    /// never wait for it here: while another thread holds it, their commits are
+    /// settled by that thread.
     /// </summary>
     internal static TResult RunOperation<TState, TResult>(
         string? operation, LibraryOperationKind kind, TState state, Func<TState, TResult> body,
@@ -239,6 +251,7 @@ internal static partial class ReactiveGraph
                 t_tracker = saved;
             }
         }
+        var held = TryEnterDrain();
         t_operationDepth++;
         if (kind == LibraryOperationKind.Publication) t_holdDepth++;
         var result = default(TResult)!;
@@ -254,22 +267,36 @@ internal static partial class ReactiveGraph
         t_operationDepth--;
         if (kind == LibraryOperationKind.Publication) t_holdDepth--;
         t_tracker = saved;
-        if (DeliversAtReturn)
+        try
         {
-            try
-            {
-                if (t_operationDepth == 0 && kind != LibraryOperationKind.Batched) Settle();
-                if (t_holdDepth == 0 && (s_head < s_queue.Count || s_drainOwner is not null || s_drainCountsOpen))
-                    Drain();
-            }
-            catch (Exception error) when (failure is not null || streamFed)
-            {
-                // The operation's error wins over an overflow and a delivery failure (R7.3).
-                if (failure is null) DiscardStreamFed(error);
-            }
+            if (DeliversAtReturn) DeliverOperation(kind, held);
+        }
+        catch (Exception error) when (failure is not null || streamFed)
+        {
+            // The operation's error wins over an overflow and a delivery failure (R7.3).
+            if (failure is null) DiscardStreamFed(error);
+        }
+        finally
+        {
+            if (held) ExitDrain();
         }
         failure?.Throw();
         return result;
+    }
+
+    /// <summary>Settles the commits of an operation that returns, and delivers unless a publication around it holds the drain.</summary>
+    private static void DeliverOperation(LibraryOperationKind kind, bool held)
+    {
+        var settles = t_operationDepth == 0 && kind != LibraryOperationKind.Batched;
+        if (!held)
+        {
+            bool requested;
+            lock (s_gate) requested = s_requests.Count > 0;
+            if (settles && requested) SettleOrRequest();
+            return;
+        }
+        if (settles) Settle();
+        if (t_holdDepth == 0 && (s_head < s_queue.Count || s_drainOwner is not null || s_drainCountsOpen)) Drain();
     }
 
     /// <summary>Runs <paramref name="body"/> without recording its reads in the running frame (R5.5, R5.8).</summary>
