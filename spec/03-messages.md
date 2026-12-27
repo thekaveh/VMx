@@ -564,20 +564,22 @@ The null variant is conformance-tested by `NULL-001`.
 
 ## 7. Subscription helpers
 
-Each flavor ships two small helpers over the hub for the single most common cross-VM
-subscription pattern — observing one property of one *specific* sender. Both are
-**informative**: neither carries a conformance ID for its behavior, because the
-underlying `Messages` stream (§3) is the conformance-tested contract (ADR-0032). The
-one exception is the sender rule of §7.1 and §7.2, which `FWD-007` tests (ADR-0233).
-They differ only in what they emit — the property *value* versus the matching
-*message*. The helpers of §7.1, §7.2 and §7.4 subscribe through the sender-keyed
-route of §3.7 (ADR-0323). For a value stream of one VM's property that does not use
-the hub, see chapter 05 §2.4.
+C#, Python, TypeScript and Swift ship two small helpers over the hub for the most
+common cross-VM subscription pattern: observing one property of one *specific*
+sender. §7.1 emits the property *value*, and §7.2 the matching *message*. The
+helpers of §7.1, §7.2 and §7.4 subscribe through the sender-keyed route of §3.7
+(ADR-0323). §7.3 adds raw-message predicates in TypeScript only, and §7.5 a filter
+by message class in Python only. For a value stream of one VM's property that does
+not use the hub, see chapter 05 §2.4.
 
-Sections 7.1–7.3 and 7.5 are informative convenience APIs, apart from the sender
-rule that §7.1 and §7.2 state. Section 7.4 defines the normative cross-flavor
-`subscribeValue` behavior. Section 7.5 filters the hub by message class instead of
-by sender and property.
+Sections 7.1 to 7.3 and 7.5 are **informative**: they carry no conformance ID for
+their behavior, because the underlying `Messages` stream (§3) is the
+conformance-tested contract (ADR-0032). The one exception is the sender rule of
+§7.1 and §7.2, which `FWD-007` tests (ADR-0233). Section 7.4 defines the normative
+`subscribeValue` behavior (`SUBV-001` to `SUBV-004`), which all five flavors ship.
+Rust ships no helper of §7.1 to §7.3 or §7.5. Rust consumers use
+`MessageHub::subscribe_sender`, `MessageHub::subscribe_value` or
+`MessageHub::subscribe`.
 
 ### 7.1 `PropertyValueChangedMessagesFor` — project the value (spec v2.1)
 
@@ -610,7 +612,7 @@ for a cross-VM subscription**. It returns the stream of `PropertyChangedMessage`
 events published to `hub` by a *specific* `sender` for a *specific* property,
 replacing the hand-wired filter —
 `Messages.OfType<PropertyChangedMessage<…>>().Where(m => ReferenceEquals(m.SenderObject, sender) && m.PropertyName == p)`
-— that flagship apps otherwise copy-paste into every binding (VMX-017). The helper:
+— that flagship apps otherwise copy-paste into every binding (ADR-0050). The helper:
 
 1. Filters `Messages` to `PropertyChangedMessage` instances whose runtime sender is
    reference-equal (identity) to the canonical ownership identity of `sender`

@@ -809,8 +809,9 @@ The helper takes:
 - A `delete_current` action (a callable taking the current VM).
 - Optional `confirm_update` / `confirm_delete` async delegates that gate
   execution via `ConfirmationDecoratorCommand` (see chapter 04 §8.3).
-- An optional `current_changed` trigger (`Observable<Unit>`) — typically the
-  owning composite's current-child-changed stream — that raises the
+- An optional `current_changed` trigger (`Observable<Unit>`) — typically derived
+  from the `PropertyChangedMessage("Current")` that the owning composite sends on
+  the hub (chapter 04 §4.2) — that raises the
   Update/Delete `CanExecuteChanged` when the selection changes, so consumers
   re-read `CanExecute` (spec v3, ADR-0049).
 
@@ -836,7 +837,7 @@ Behavior:
   RECOMMENDED whenever the commands are bound to UI; omitting it leaves
   `CanExecute` correct on demand but non-reactive. Exposing the optional
   `current_changed` parameter is, per ADR-0049, a clarification first realized in
-  C# (VMX-011). All five flavors accept the trigger: C# (`currentChanged`),
+  C#. All five flavors accept the trigger: C# (`currentChanged`),
   Python (`current_changed`), TypeScript (the `currentChanged` option field),
   Swift (`currentChanged`), and Rust (`ModeledCrudCommands::with_options`, which
   also takes the confirm gates, and `ModeledCrudCommands::with_current_changed`).

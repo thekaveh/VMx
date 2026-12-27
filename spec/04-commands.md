@@ -50,8 +50,16 @@ consumer-facing event/observable). The command does not evaluate its predicate
 itself; consumers re-read `CanExecute` when they receive the event.
 
 Triggers do NOT carry data — only the fact that re-evaluation should happen. The
-typical pattern: derive a trigger from a property's change stream
-(`vm.Status.Where(s => s == Constructed).Select(_ => Unit.Default)`).
+typical pattern: derive a trigger from the VM's messages on the hub, for example
+its construction status (chapter 03 §2.2, and the sender-keyed route of chapter 03
+§3.7):
+
+```
+hub.MessagesFrom(vm)
+    .OfType<ConstructionStatusChangedMessage>()
+    .Where(m => m.Status == ConstructionStatus.Constructed)
+    .Select(_ => Unit.Default)
+```
 
 **Failing handlers (spec v3.30, ADR-0191).** `CanExecuteChanged` follows
 chapter 03 §3.6. Each notification reaches every handler, even when an earlier
@@ -116,14 +124,15 @@ when it does not.
 
 The canonical case is `ModeledCrudCommands` (chapter 06 §7): its
 `UpdateCurrentCommand` / `DeleteCurrentCommand` predicates read `current != null`,
-so a reactive binding needs a current-changed trigger derived from the owning
-composite's current-selection stream. Chapter 06 §7 makes the trigger
+so a reactive binding needs a current-changed trigger derived from the
+`PropertyChangedMessage("Current")` that the owning composite sends on the hub
+(chapter 06 §3). Chapter 06 §7 makes the trigger
 RECOMMENDED, not required, and the helper accepts it in all five flavors. The
 helper wires it as a hand-built command would:
 
 ```
-# the composite's current-changed stream, projected to Unit, becomes the trigger
-currentChanged = composite.OnCurrentChanged.Select(_ => Unit.Default)
+# the composite's PropertyChangedMessage("Current"), projected to Unit, becomes the trigger
+currentChanged = hub.WhenPropertyChanged(composite, nameof(composite.Current)).Select(_ => Unit.Default)
 update = RelayCommand.Builder()
     .Task(() => update(current()))
     .Predicate(() => current() != null)

@@ -155,7 +155,7 @@ counterpart in flavors with field-specific service errors; flavors whose builder
 uses one combined `services` error retain that combined diagnostic. Validation
 order remains identical to `Build()` / `build()` (ADR-0112).
 
-This is a public-surface addition only (ADR-0055 / VMX-020). No behaviour of the
+This is a public-surface addition only (ADR-0055). No behaviour of the
 existing builders changes, and the equivalence above is pinned by the `BLD-006`
 conformance ID (added in ADR-0079; it was originally left to per-flavor
 construction-equivalence tests before Swift parity required an explicit catalog ID).
