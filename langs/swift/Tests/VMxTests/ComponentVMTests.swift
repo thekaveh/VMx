@@ -93,7 +93,38 @@ private final class NotificationProbeVM: ComponentVMBase {
     }
 }
 
+/// Records when its dispose hook runs and the status that the hook reads.
+private final class LoggingDisposeVM: ComponentVMBase {
+    var events: [String] = []
+    var statusInHook: ConstructionStatus?
+
+    override var type: ViewModelType { .component }
+
+    init(hub: MessageHubProtocol) {
+        super.init(name: "logging", hub: hub, dispatcher: ImmediateDispatcher.shared)
+    }
+
+    override func _onDispose() {
+        events.append("hook")
+        statusInHook = status
+    }
+}
+
 final class ComponentVMTests: XCTestCase {
+    func testDisposeHookRunsAfterTheDisposedPublication() throws {
+        let hub = MessageHub()
+        let vm = LoggingDisposeVM(hub: hub)
+        let cancel = hub.messages
+            .compactMap { ($0 as? ConstructionStatusChangedMessage)?.status }
+            .sink { if $0 == .disposed { vm.events.append("disposed message") } }
+        try vm.construct()
+
+        vm.dispose()
+
+        XCTAssertEqual(vm.events, ["disposed message", "hook"])
+        XCTAssertEqual(vm.statusInHook, .disposed)
+        cancel.cancel()
+    }
 
     /// CVM-001 — Construct emits ConstructionStatusChangedMessage(Constructed).
     func testCvm001ConstructEmitsStatusMessage() throws {

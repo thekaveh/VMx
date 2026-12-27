@@ -723,3 +723,27 @@ class TestComponentVMOfModelEquality:
         assert vm.modeled_hint == "hint:old"
         assert messages == []
         assert callbacks == []
+
+
+class _LoggingDisposeVM(ComponentVM):
+    log: list[str]
+
+    def _on_dispose(self) -> None:
+        self.log.append(f"hook:{self.status.name}")
+
+
+class TestDisposeHookOrder:
+    def test_dispose_hook_runs_after_the_disposed_publication(self) -> None:
+        hub = make_hub()
+        vm = _LoggingDisposeVM(name="logging", hint="", hub=hub, dispatcher=make_dispatcher())
+        vm.log = []
+
+        def on_message(message: object) -> None:
+            if isinstance(message, ConstructionStatusChangedMessage):
+                vm.log.append(f"message:{message.status.name}")
+
+        hub.messages.subscribe(on_message)
+        vm.construct()
+        vm.log.clear()
+        vm.dispose()
+        assert vm.log == ["message:DISPOSED", "hook:DISPOSED"]

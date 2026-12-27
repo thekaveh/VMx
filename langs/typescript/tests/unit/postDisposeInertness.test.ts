@@ -4,14 +4,50 @@ import { BehaviorSubject } from "rxjs";
 import { describe, expect, it } from "vitest";
 import {
   ComponentVM,
+  ComponentVMBase,
   CompositeVM,
+  ConstructionStatus,
+  ConstructionStatusChangedMessage,
   DerivedProperty,
   GroupVM,
   MessageHub,
   RxDispatcher,
+  ViewModelType,
 } from "../../src/index.js";
 
+class LoggingDisposeVM extends ComponentVMBase {
+  readonly log: string[] = [];
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+  protected override _onDispose(): void {
+    this.log.push(`hook:${this.status}`);
+  }
+}
+
 describe("post-dispose inertness", () => {
+  it("runs the dispose hook after the Disposed publication", () => {
+    const hub = new MessageHub();
+    const vm = new LoggingDisposeVM({
+      name: "logging",
+      hint: "",
+      hub,
+      dispatcher: RxDispatcher.immediate(),
+    });
+    hub.messages.subscribe((message) => {
+      if (message instanceof ConstructionStatusChangedMessage) {
+        vm.log.push(`message:${message.status}`);
+      }
+    });
+    vm.construct();
+    vm.log.length = 0;
+    vm.dispose();
+    expect(vm.log).toEqual([
+      `message:${ConstructionStatus.Disposed}`,
+      `hook:${ConstructionStatus.Disposed}`,
+    ]);
+  });
+
   it("a disposed child does not change its parent's selection", () => {
     const hub = new MessageHub();
     const kids = ["a", "b"].map((name) =>

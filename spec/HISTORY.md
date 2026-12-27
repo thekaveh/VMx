@@ -1456,3 +1456,5 @@ v3.30.0 also records that a value read inside an open batch or change scope can 
 v3.30.0 also records that the filtered view, the tree selection, the modal and the notification view-models have native nodes in all five flavors, and which VMx internals `VMx.Notifications` may call for them (ADR-0486, #3105). No conformance ID is added.
 
 v3.30.0 also gives every flavor one rule for a lifecycle call while a settled status is delivered: an observer cannot start the next transition from inside the delivery, and a call from another thread waits until the transition has ended (chapter 02 §2.4, ADR-0487, #3162, `LIFE-026`).
+
+v3.30.0 also states the full dispose order in chapter 02 §7, places the dispose hook after the `Disposed` publication in §2.2, and names the exceptions to the §2.1 predicate rule and to invariant 4 (ADR-0488, #1754). No conformance ID is added.

@@ -1718,10 +1718,10 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
                 firstError ??= cascade();
 
             // Subclass cleanup hook, matching Python `_on_dispose` (base.py) and
-            // TS `_onDispose` (componentVMBase.ts). Runs immediately after the
-            // status reaches Disposed and *before* the status trigger is
-            // completed, so a subclass override can still publish a final
-            // status value or touch hub-published subjects during cleanup.
+            // TS `_onDispose` (componentVMBase.ts). Runs after the Disposed
+            // publication and before the status trigger is completed. Status
+            // already reads Disposed, so the property notification helpers are
+            // inert here (spec/05 §2.3).
             FirstFailure.Capture(ref firstError, OnDispose);
             // R13.3 step 7.
             ReleaseReactiveGraph();
