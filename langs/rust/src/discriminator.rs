@@ -221,9 +221,9 @@ impl<K: Clone + PartialEq + Send + 'static> DiscriminatorVm<K> {
         if !should_dispose {
             return;
         }
+        // R15.1: the emptied stack commits before the nodes are released.
+        self.take_modals();
         self.natives.release();
-        let frames = std::mem::take(&mut *lock(&self.modal_stack));
-        drop(frames);
         self.active_changed.dispose();
         self.active_key_changes.dispose();
     }
