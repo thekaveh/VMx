@@ -1,6 +1,6 @@
 # ADR 0128 — Release DiscriminatorVM modal history on non-modal transitions
 
-- **Status:** Accepted
+- **Status:** Accepted (clarified by ADR-0498)
 - **Date:** 2026-07-25
 - **Spec version:** 3.23.0
 

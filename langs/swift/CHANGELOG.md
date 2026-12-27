@@ -18,6 +18,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- Conformance test `DISC-010`: the modal calls of the discriminator emit only key changes, the stream does not replay, and disposal completes it once (ADR-0498, #1774). No source change.
+
 - Conformance test `AGG-010`: a `construct()` after `destruct()` disposes the slot instances it replaces (ADR-0493, #1766). No source change.
 
 - Conformance test `COL-102` for a failed token-pager load or refresh that a later run superseded (ADR-0476, #3152). No source change: Swift already sent the failure to the command of the superseded run.

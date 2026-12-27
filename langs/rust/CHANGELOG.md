@@ -16,6 +16,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Added
 
+- Conformance test `DISC-010`: the modal calls of the discriminator emit only key changes, the stream does not replay, and disposal completes it once (ADR-0498, #1774). No source change.
+
 - Conformance test `AGG-010`: a `construct()` after `destruct()` disposes the slot instances it replaces (lazy slots) (ADR-0493, #1766). No source change.
 
 - Conformance test `COL-102` for a failed token-pager load or refresh that a later run superseded (ADR-0476, #3152). No source change: Rust already sent the failure to the command of the superseded run.

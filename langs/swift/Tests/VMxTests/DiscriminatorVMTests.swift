@@ -117,4 +117,35 @@ final class DiscriminatorVMTests: XCTestCase {
         XCTAssertEqual(sut.modalDepth, 0)
         XCTAssertEqual(seen.count, changeCount)
     }
+
+    /// DISC-010 — modal calls emit only key changes, without replay, and
+    /// dispose completes the stream once.
+    func testDisc010ModalCallsEmitKeyChangesWithoutReplayAndCompleteOnce() {
+        let sut = DiscriminatorVM(initial: "k0")
+        var seen: [String] = []
+        var completions = 0
+        sut.activeChanged
+            .sink(
+                receiveCompletion: { _ in completions += 1 },
+                receiveValue: { seen.append($0) }
+            )
+            .store(in: &cancellables)
+
+        sut.modalOpen("m")
+        sut.modalOpen("m")
+        sut.modalClose()
+        sut.modalClose()
+
+        XCTAssertEqual(seen, ["m", "k0"])
+
+        var late: [String] = []
+        sut.activeChanged.sink { late.append($0) }.store(in: &cancellables)
+        XCTAssertTrue(late.isEmpty)
+        sut.setActiveKey("k1")
+        XCTAssertEqual(late, ["k1"])
+
+        sut.dispose()
+        sut.dispose()
+        XCTAssertEqual(completions, 1)
+    }
 }

@@ -116,3 +116,32 @@ describe("DISC-009", () => {
     expect(seen).toHaveLength(changeCount);
   });
 });
+
+describe("DISC-010", () => {
+  it("modal calls emit key changes without replay and dispose completes once", () => {
+    const sut = new DiscriminatorVM("k0");
+    const seen: string[] = [];
+    let completions = 0;
+    sut.activeChanged.subscribe({
+      next: (key) => seen.push(key),
+      complete: () => { completions += 1; },
+    });
+
+    sut.modalOpen("m");
+    sut.modalOpen("m");
+    sut.modalClose();
+    sut.modalClose();
+
+    expect(seen).toEqual(["m", "k0"]);
+
+    const late: string[] = [];
+    sut.activeChanged.subscribe((key) => late.push(key));
+    expect(late).toEqual([]);
+    sut.setActiveKey("k1");
+    expect(late).toEqual(["k1"]);
+
+    sut.dispose();
+    sut.dispose();
+    expect(completions).toBe(1);
+  });
+});
