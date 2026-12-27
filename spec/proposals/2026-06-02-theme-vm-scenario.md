@@ -41,7 +41,7 @@ ThemeModel {
   accentColor:        # color in the flavor's idiomatic Color representation (hex string is the lingua franca)
   fontScaleFactor:    Double  # 1.0 = baseline; clamp [0.75 .. 1.75]
   highContrast:       Bool
-  followSystem:       Bool    # when true, name is the system-derived value; setThemeCommand transitions to followSystem=false
+  followsSystem:      Bool    # when true, name is the system-derived value; setThemeCommand transitions to followsSystem=false
 }
 ```
 
@@ -59,14 +59,14 @@ ThemeVM : ComponentVM<ThemeModel>
   # state:
   currentTheme : DerivedProperty<ThemeModel>      # mirrors .model; conformance: every consumer subscribes via this, not via .model directly
   presets      : ReadonlyList<ThemeModel>          # the known named presets
-  followsSystem: DerivedProperty<bool>             # mirrors model.followSystem
+  followsSystem: DerivedProperty<bool>             # mirrors model.followsSystem
 
   # commands:
   setThemeCommand     : RelayCommand<string>       # arg is preset name; raises on unknown
   toggleHighContrast  : RelayCommand               # flips model.highContrast; non-destructive over current accent + scale
   setAccentColor      : RelayCommand<string>       # accepts only #RGB or #RRGGBB; rejects any other value like an unknown preset (ADR-0201 §2.5)
   setFontScale        : RelayCommand<Double>       # clamps to [0.75..1.75]
-  followSystemCommand : RelayCommand               # sets followSystem=true and re-reads the host's current theme; with no host provider, keeps the theme (ADR-0201 §2.6)
+  followSystemCommand : RelayCommand               # sets followsSystem=true and re-reads the host's current theme; with no host provider, keeps the theme (ADR-0201 §2.6)
 
   # events (via hub):
   ThemeChangedMessage(prev: ThemeModel, curr: ThemeModel)  # published after every effective change
@@ -85,8 +85,8 @@ model unchanged.
 
 **Follow-system with no provider (ADR-0201 §2.6).** With no host theme
 provider, `followSystemCommand` keeps the name, accent, font scale and
-high-contrast values and sets `followSystem` to true. It publishes one
-`ThemeChangedMessage` only when `followSystem` was false. A provider that
+high-contrast values and sets `followsSystem` to true. It publishes one
+`ThemeChangedMessage` only when `followsSystem` was false. A provider that
 reports a name that is not a preset has the same result.
 
 Every command MUST be `cancelable` (`CanExecute == false` while the dispatcher is mid-transition; this avoids the case where a user toggles theme 5 times in 50 ms during a SwiftUI animation and the adapter ends up in an intermediate state).
@@ -107,10 +107,10 @@ Each adapter MUST be a single file under the flavor's `views/adapter/` directory
 Define five new conformance IDs under a new `THEME-NNN` family. Add to `spec/12-conformance.md` in PR #N.
 
 - **THEME-001** — `setThemeCommand.execute("dark")` publishes `ThemeChangedMessage` exactly once; `currentTheme.value.name == "dark"`; `currentTheme.value.accentColor` equals the "dark" preset's accent.
-- **THEME-002** — `setThemeCommand.execute("unknown-preset")` raises `BuilderValidationError` (or flavor-idiomatic exception) without publishing a message.
+- **THEME-002** — `setThemeCommand.execute("unknown-preset")` raises a flavor-idiomatic argument error without publishing a message.
 - **THEME-003** — `toggleHighContrast` toggles `currentTheme.value.highContrast` without changing accent or scale.
 - **THEME-004** — `setFontScale(value)` clamps to `[0.75..1.75]` and publishes a single `ThemeChangedMessage`; values outside the range result in clamped emission, not rejection.
-- **THEME-005** — `followSystemCommand.execute()` sets `followSystem=true` and re-reads the host's current theme; calling `setThemeCommand.execute("dark")` afterward sets `followSystem=false` automatically.
+- **THEME-005** — `followSystemCommand.execute()` sets `followsSystem=true` and re-reads the host's current theme; calling `setThemeCommand.execute("dark")` afterward sets `followsSystem=false` automatically.
 
 Each scenario MUST be tested in every flavor that implements the contract.
 

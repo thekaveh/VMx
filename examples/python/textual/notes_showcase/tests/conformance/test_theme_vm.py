@@ -3,10 +3,10 @@
 Mirrors ``spec/proposals/2026-06-02-theme-vm-scenario.md`` §6. Each scenario
 maps one-to-one to the canonical wording in the contract — they exist as the
 cross-language fixture row that the C# / TypeScript flavors must satisfy in
-identical form. ``BuilderValidationError`` is the C# / TS idiom for unknown-
-preset rejection; the Python flavor raises a plain ``ValueError`` (flavor-
-idiomatic, see scenario §6 THEME-002 wording: "``BuilderValidationError`` (or
-flavor-idiomatic exception)").
+identical form. Each flavor rejects an unknown preset with its own argument
+error (THEME-002): C# raises ``ArgumentException``, TypeScript ``Error`` and
+Python ``ValueError``. The Swift command discards the rejection, so the Swift
+test calls ``applyPreset(_:)``.
 """
 
 from __future__ import annotations
@@ -77,8 +77,8 @@ def test_THEME_001_set_theme_dark_publishes_one_message() -> None:
 
 
 # ---------------------------------------------------------------------------
-# THEME-002 — setThemeCommand("unknown-preset") raises (BuilderValidationError
-# in C# / TS; flavor-idiomatic ValueError in Python) without publishing.
+# THEME-002 — setThemeCommand("unknown-preset") raises the flavor's argument
+# error (``ValueError`` in Python) without publishing.
 # ---------------------------------------------------------------------------
 
 
