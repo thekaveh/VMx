@@ -270,15 +270,16 @@ rules (chapter 03).
 A failing subscriber also does not skip a later notification step of the same
 committed change (ADR-0220).
 
-The steps are the granular or `Reset` event, the
-C# `CollectionChanged` event, the `Count` and `Item[]` property notifications,
-the key-view notifications (§4.2), the dictionary's own events and the hub
-message. C# and Python rethrow the first failure after the last step.
+The steps of one change run in this order:
 
-In C#,
-`ObservableCollection<T>` raises `PropertyChanged("Count")` and
-`PropertyChanged("Item[]")` before `CollectionChanged`. During a mutation, a
-throwing handler of one of these properties therefore waits until
+| Type                                   | Order of the notification steps                                                                                                                                                                                                                                |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Serviced and keyed serviced collection | C#: `PropertyChanged("Count")` and `PropertyChanged("Item[]")`, then `CollectionChanged`, then the hub message. Other flavors: the local collection-change event, then the hub message.                                                                        |
+| `ObservableList<T>`                    | The granular or `Reset` event, then the collection-changed stream of §3.1, then `PropertyChanged("Count")`. A Rust list made with `with_hub` sends the hub `CollectionChangedMessage` after the collection-changed stream, and the hub `"Count"` message last. |
+| `ObservableDictionary`                 | The key-view notifications (§4.2), then the dictionary's local events (§4.1), then the hub message (§4.6).                                                                                                                                                     |
+
+C# and Python rethrow the first failure after the last step. During a C#
+serviced mutation, a throwing `Count` or `Item[]` handler therefore waits until
 `CollectionChanged` and the hub send have run.
 
 A `PropertyChanged` that is
@@ -661,6 +662,11 @@ normally. Swift subscribers cannot fail. The rule covers every mutation in
 the dictionary's key views (§4.2), which are `ObservableList` instances behind
 a read-only facade (`COL-072`).
 
+`"Count"` is the one spec-literal notification name: every flavor emits it
+unchanged, also where the member is named `count` (ADR-0060). Every other
+notification name of this chapter follows the flavor idiom of ADR-0006, for
+example `CurrentToken`, `current_token` and `currentToken`.
+
 ### 3.4 Platform compatibility
 
 Where the host platform defines `INotifyCollectionChanged` (C# / WPF / .NET),
@@ -955,12 +961,13 @@ Per ADR-0023 (helper portion).
 
 ```
 PagedComposition<TVM>:
-    constructor(source)                     # iterable composition source — per-flavor
+    constructor(source, pageSize = 0)       # iterable composition source — per-flavor
                                             # idiom: IEnumerable<TVM> (C#),
                                             # Iterable[TVM] or factory callable (Python),
                                             # PagedCompositionSource<TVM> (TS),
                                             # [TVM] (Swift), Vec<T> (Rust);
-                                            # Swift and Rust also take a CompositeVM
+                                            # Swift and Rust also take a CompositeVM;
+                                            # Rust requires page_size
     implements IPageable                     # per 14-capabilities.md §2.10
 
     PageSize         : int     # mutable; 0 = all items on one page
@@ -1174,7 +1181,8 @@ Per ADR-0069, ADR-0078, and ADR-0136.
 
 ```
 TokenPagedComposition<TVM, TToken>:
-    constructor(fetch_next)                 # async function: token? -> (items, nextToken?)
+    constructor(fetch_next,                 # async function: token? -> (items, nextToken?)
+                autoConstructOnAdd?, pagesEqual?, cleanupItem?)   # options, see below and §6.2
 
     Items        : IReadOnlyList<TVM>       # accumulated loaded items
     CurrentToken : TToken?                  # token for the next load; null/nil/None after terminal page
@@ -1192,6 +1200,17 @@ TokenPagedComposition<TVM, TToken>:
 
 The token is opaque to VMx. `null` / `None` / `nil` is the initial token and the
 terminal "no more pages" token.
+
+The page-equality hook decides whether a refreshed page matches the accumulator
+(§6.2). Each flavor names the options as follows:
+
+| Flavor     | Page-equality hook and default                                        | Auto-construct option                    |
+| ---------- | --------------------------------------------------------------------- | ---------------------------------------- |
+| C#         | `pagesEqual`; compares the items with `EqualityComparer<TVM>.Default` | `autoConstructOnAdd`                     |
+| Python     | `pages_equal`; list equality                                          | `auto_construct_on_add`                  |
+| TypeScript | `options.pagesEqual`; compares the items with `Object.is`             | `options.autoConstructOnAdd`             |
+| Swift      | `pagesEqual:`; no two pages are equal (ADR-0009)                      | `autoConstructOnAdd:`                    |
+| Rust       | the `PartialEq` of the item type; no parameter                        | `with_auto_construct_loader` constructor |
 
 A `CurrentToken` read runs no user code while it holds a pager lock. C#,
 Python, TypeScript and Swift copy or return the stored token. Rust returns a

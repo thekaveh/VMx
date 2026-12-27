@@ -1488,3 +1488,5 @@ v3.30.0 also corrects `NULL-003`, which called `ILocalizer` a sub-package contra
 v3.30.0 also names the Rust threads of `AsyncResourceVM` in chapter 23 §10: the waiting worker publishes `Loading`, the loader worker publishes the settled state, and a direct cancel or reset publishes on the caller's thread (ADR-0502, #1779). No conformance ID is added.
 
 v3.30.0 also lists the local channels of `ObservableDictionary` per flavor in chapter 21 §4.1, with a table of the event of each mutation, and orders the hub message after the last local event that each flavor has (ADR-0503, #1780, `COL-022`). No conformance ID is added.
+
+v3.30.0 also corrects chapter 21 and the catalog: §2.5 gives the notification order per collection type, §3.3 names `"Count"` as the one literal notification name, §5.1 and §6.1 show the page size and the page-equality hook with its defaults, and `COL-028`, `COL-071`, `COL-072` and `HUB-006` match the rules that they test (ADR-0504, #1784). No conformance ID is added.
