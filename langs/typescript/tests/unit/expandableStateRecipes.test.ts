@@ -12,6 +12,7 @@ import {
   PropertyChangedMessage,
   RxDispatcher,
   ViewModelType,
+  declareCapabilities,
   type IDispatcher,
   type IMessageHub,
 } from "../../src/index.js";
@@ -24,6 +25,8 @@ class TreeNodeVM extends ComponentVMBase {
 
   constructor(name: string, hub: IMessageHub, dispatcher: IDispatcher) {
     super({ name, hub, dispatcher });
+    // Declare the capability: hasCapability and walkExpanded read the marker (spec 14 §4).
+    declareCapabilities(this, "IExpandable");
     // The one-line forwarder: the owner publishes isExpanded (spec 14 rule 6).
     this.own(
       this.#expansion.isExpandedChanged.subscribe(() => this._notifyPropertyChanged("isExpanded")),

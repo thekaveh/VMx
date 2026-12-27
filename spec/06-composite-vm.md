@@ -866,25 +866,33 @@ A composite (or group) MAY opt into search/filter via the `SearchableState`
 helper, which implements `ISearchable` from chapter 14 (designed in ADR-0014):
 
 ```
-SearchableState<TItem>:
-    SearchTerm : string                          # read/write; debounced
-                                                 # (default 1s, configurable)
-    Predicate : (TItem, string) -> bool           # user-supplied
-    Items : Iterable<TItem>                       # current source set
-    SourceChanged : Observable<void>?             # optional invalidation signal
-    Filtered : Observable<list<TItem>>            # filtered set, recomputed on
-                                                 # debounced SearchTerm change,
-                                                 # SourceChanged, or search()
+SearchableState<TItem>(                       # constructor arguments
+    Items : () -> Iterable<TItem>,            # supplier; read at each recompute
+    Predicate : (TItem, string) -> bool,      # user-supplied
+    Debounce?,                                # default 1 second
+    Scheduler?,                               # chapter 11 §6
+    SourceChanged? : Observable<void>)        # optional invalidation signal
+
+members:
+    SearchTerm : string                       # read/write; debounced
+    Filtered : Observable<list<TItem>>        # filtered set, recomputed on a
+                                              # debounced SearchTerm change,
+                                              # SourceChanged, or search()
     can_search() : bool
-    search() : void                              # force immediate recompute
+    search() : void                           # force immediate recompute
 ```
+
+C#, Python, TypeScript (one options object) and Swift take the arguments in their
+constructor; no flavor ships a builder. Rust has four constructors: `new` takes a
+`Vec` snapshot, `from_items` a supplier, and `new_with_changes` and
+`from_items_with_changes` add a source-change `MessageHub`.
 
 Behavior:
 
 - Setting `SearchTerm` to a new value starts an internal debounce. The default
-  debounce is **1 second**; consumers may override via builder/constructor. No
-  flavor exposes the debounced term as a public stream; consumers observe
-  `Filtered`.
+  debounce is **1 second**; consumers may override it through the constructor
+  (Rust: `with_debounce`). No flavor exposes the debounced term as a public
+  stream; consumers observe `Filtered`.
 - Construction starts no debounce, whatever the debounce length. The initial
   empty term is not a new value. After construction, `Filtered` emits only
   for a term change after its debounce, a `search()` call, or a source signal
@@ -973,14 +981,15 @@ makes later source signals inert. Omitting `SourceChanged` preserves the
 supplier-only compatibility path: source mutation alone emits nothing and an
 explicit `search()` refreshes the view.
 
-Consumers wire `SearchableState` to a composite by passing
-`composite as Iterable<TItem>` as `Items`. The helper is opt-in; the base
+Consumers wire `SearchableState` to a composite by passing a supplier of its
+children, such as `() => composite`, as `Items`. The helper is opt-in; the base
 `CompositeVM<VM>` retains its current shape unchanged.
 
 ## 9. Filtered composite views (spec v3.1)
 
 `FilteredCompositeVM<VM>` provides a cursor-owning visible projection over a
-source `CompositeVM<VM>`.
+source `CompositeVM<VM>`. It does not implement `IFilterable<TItem>` (chapter 14
+§2.6).
 
 ```
 FilteredCompositeVM<VM>:
