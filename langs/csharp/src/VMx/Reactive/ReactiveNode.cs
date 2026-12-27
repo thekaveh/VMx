@@ -96,6 +96,9 @@ internal abstract class ReactiveNode
     /// <summary><c>&lt;Class&gt;(&lt;vm name&gt;).&lt;name&gt;</c>: the announcement's name in diagnostics (R9.6).</summary>
     internal string Label => _label ??= Owner is null ? Name : $"{Owner.Label}.{Name}";
 
+    /// <summary>True once the graph release of the owner removed the node's edges (R17.1): no frame records it again.</summary>
+    internal bool Released { get; set; }
+
     /// <summary>True once the owner has published Disposed (R5.6, R6.2).</summary>
     internal bool OwnerDisposing => Owner is { Disposing: true };
 
@@ -241,6 +244,15 @@ internal abstract class DerivedNode : ReactiveNode, IReactiveConsumer
 
     internal override bool HasOutcome => Evaluated;
 
+    /// <inheritdoc/>
+    public void DropSource(ReactiveNode node) => ReactiveGraph.RemoveSource(Sources, node);
+
+    /// <summary>
+    /// Drops the function of a released node that has an outcome (R17.1). A node
+    /// that was never evaluated keeps it, because its reads call it (R5.6).
+    /// </summary>
+    internal abstract void DropFunction();
+
     /// <summary>
     /// Runs the function in the node's evaluation frame and keeps its result as
     /// the next value. Returns the function's exception, or null.
@@ -264,8 +276,8 @@ internal abstract class DerivedNode : ReactiveNode, IReactiveConsumer
 /// <typeparam name="T">The value type.</typeparam>
 internal sealed class DerivedNode<T> : DerivedNode
 {
-    private readonly Func<T?, T> _evaluate;
     private readonly bool _direct;
+    private Func<T?, T>? _evaluate;
     private T _value = default!;
     private T _next = default!;
     private T _snapshot = default!;
@@ -323,7 +335,7 @@ internal sealed class DerivedNode<T> : DerivedNode
         ExceptionDispatchInfo? failure = null;
         try
         {
-            result = track ? _evaluate(default) : ReactiveGraph.Untracked(() => _evaluate(default));
+            result = track ? _evaluate!(default) : ReactiveGraph.Untracked(() => _evaluate!(default));
         }
         catch (Exception error)
         {
@@ -344,7 +356,7 @@ internal sealed class DerivedNode<T> : DerivedNode
     {
         try
         {
-            _next = ReactiveGraph.RunFrame(this, evaluation: true, this, static node => node._evaluate(node._value));
+            _next = ReactiveGraph.RunFrame(this, evaluation: true, this, static node => node._evaluate!(node._value));
             return null;
         }
         catch (Exception error)
@@ -364,6 +376,11 @@ internal sealed class DerivedNode<T> : DerivedNode
     internal override void DropNext() => _next = default!;
 
     internal override void TrackDirectCall() => CallDirectly(track: true);
+
+    internal override void DropFunction()
+    {
+        if (Evaluated) _evaluate = null;
+    }
 
     internal override void KeepSnapshotValue() => _snapshot = _value;
 

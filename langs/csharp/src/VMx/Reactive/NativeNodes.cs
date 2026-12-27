@@ -25,10 +25,10 @@ internal interface INativeNodeSource
 /// properties makes. A commit of a property that no frame read costs one
 /// lookup. The object gains no field: the tables live in a weak table keyed by
 /// the object, so an object that no frame read keeps nothing here. The table
-/// holds the nodes only; their edges to dependents are the graph's (R17.2). A
-/// view-model's Disposed publication drops its table; #2148 moves the drop
-/// into the graph release (R17.1). Any other object drops its table in its
-/// <c>Dispose()</c>. The nodes of an object that is no view-model have no owner.
+/// holds the nodes only; their edges to dependents are the graph's (R17.2). The
+/// graph release of a view-model releases its table (R17.1). Any other object
+/// drops its table in its <c>Dispose()</c>. The nodes of an object that is no
+/// view-model have no owner.
 /// </summary>
 internal static class NativeNodes
 {
@@ -76,6 +76,22 @@ internal static class NativeNodes
 
     /// <summary>Drops the table of <paramref name="source"/>, which was disposed.</summary>
     internal static void Drop(object source) => s_tables.Remove(source);
+
+    /// <summary>Releases the nodes of <paramref name="source"/>, a disposed view-model, and drops its table (R17.1).</summary>
+    internal static void Release(object source)
+    {
+        if (!s_tables.TryGetValue(source, out var nodes)) return;
+        ReleaseAll(nodes);
+        s_tables.Remove(source);
+    }
+
+    /// <summary>Releases every node of the table <paramref name="nodes"/>.</summary>
+    internal static void ReleaseAll(Dictionary<string, VersionNode> nodes)
+    {
+        VersionNode[] taken;
+        lock (nodes) taken = nodes.Values.ToArray();
+        foreach (var node in taken) ReactiveGraph.ReleaseNode(node);
+    }
 
     /// <summary>Test seam: whether <paramref name="source"/> has a table.</summary>
     internal static bool HasTable(object source) => s_tables.TryGetValue(source, out _);

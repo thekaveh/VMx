@@ -45,7 +45,7 @@ public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
 
     bool IReactiveHost.IsActivated => IsReactiveActivated;
 
-    bool IReactiveHost.DisposalStarted => HasReactiveFlag(ReactiveDisposalStartedFlag);
+    bool IReactiveHost.DisposalStarted => IsReactiveDisposalStarted;
 
     ReactiveRegistry IReactiveHost.EnsureRegistry()
         => Volatile.Read(ref _reactiveRegistry)
@@ -81,6 +81,9 @@ public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
 
     /// <summary>True once this view-model was activated (R4).</summary>
     private protected bool IsReactiveActivated => HasReactiveFlag(ReactiveActivatedFlag);
+
+    /// <summary>True once the disposal of this view-model started (R13.3 step 1).</summary>
+    internal bool IsReactiveDisposalStarted => HasReactiveFlag(ReactiveDisposalStartedFlag);
 
     /// <summary>
     /// The container children that the activation of this view-model cascades
@@ -164,13 +167,8 @@ public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
         if (IsReactiveActivated) ReactiveActivation.Activate(child);
     }
 
-    /// <summary>
-    /// Starts the disposal (R13.3 step 1): from here a registration installs
-    /// nothing and activation is refused (R3.4, R4.3). Every <c>Dispose()</c>
-    /// calls it first, also when a membership transaction defers the rest of
-    /// a container's disposal.
-    /// </summary>
-    private protected void StartReactiveDisposal()
+    /// <summary>Marks the start of the disposal (R13.3 step 1); see <see cref="BeginDisposal"/>.</summary>
+    private void MarkReactiveDisposalStarted()
     {
         var flags = Volatile.Read(ref _reactiveFlags);
         while ((flags & ReactiveDisposalStartedFlag) == 0)

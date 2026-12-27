@@ -84,12 +84,12 @@ public abstract partial class ComponentVMBase
             if (_lifecycleMembers is not null && _lifecycleMembers.Contains(member)) return;
             ownerDisposing = _membersTaken;
         }
-        if (ownerDisposing || HasReactiveFlag(ReactiveDisposalStartedFlag))
+        if (ownerDisposing || IsReactiveDisposalStarted)
         {
             member.Dispose();
             return;
         }
-        if (member.HasReactiveFlag(ReactiveDisposalStartedFlag)) return;
+        if (member.IsReactiveDisposalStarted) return;
 
         bool constructNow;
         // A container's add holds the same gate from its owner check to its commit (R11.3).

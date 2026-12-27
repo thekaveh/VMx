@@ -662,8 +662,8 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     {
         ReactiveGraph.RefuseInFrame("Dispose()");
         // The disposal starts here, also when a membership transaction
-        // defers the rest of it (R3.4, R4.3, R13.3 step 1).
-        StartReactiveDisposal();
+        // defers the rest of it (R3.4, R4.3, R13.3 steps 1 and 2).
+        if (!BeginDisposal()) return;
         VM[] snapshot;
         lock (_membershipGate)
         {

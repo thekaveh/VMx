@@ -213,8 +213,12 @@ internal sealed class DecoratorReactiveHost(IComponentVM decorator, ComponentVMB
     /// <summary>The announcement node that follows <paramref name="name"/> of the decorator, or null (R15.3).</summary>
     internal VersionNode? AnnouncementOf(string name) => AnnouncementNodes.Find(identity, decorator, name);
 
-    // A decorator's container children are its identity's.
+    // A decorator's container children, members and reactions are its identity's.
     public void AddCascade(List<IReactiveHost> cascade)
+    {
+    }
+
+    public void StartAliveReactions()
     {
     }
 }

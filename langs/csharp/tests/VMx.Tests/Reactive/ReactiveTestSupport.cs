@@ -182,7 +182,15 @@ internal sealed class StubCommand(INodeOwner owner, Func<bool> predicate, Action
 /// <summary>The stub effect: a reaction frame whose body reads and writes through the graph (R9.2).</summary>
 internal sealed class StubEffect(INodeOwner owner, Action body) : ReactionFrame(owner, "effect")
 {
-    protected override void Body() => ReactiveGraph.RunFrame(this, evaluation: false, body, static run =>
+    internal bool Active { get; set; } = true;
+
+    internal bool Paused { get; set; }
+
+    private protected override bool IsActive => Active;
+
+    private protected override bool IsPaused => Paused;
+
+    private protected override void Body(bool first) => ReactiveGraph.RunFrame(this, evaluation: false, body, static run =>
     {
         run();
         return 0;

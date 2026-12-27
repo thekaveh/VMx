@@ -215,6 +215,20 @@ public abstract class ForwardingComponentVM<M> : IComponentVM<M>, IComponentVMIn
     internal TVM Member<TVM>(Func<IMessageHub, IDispatcher, TVM> create) where TVM : ComponentVMBase
         => _membership.OwnerBase("register members").Member(create);
 
+    /// <summary>An effect that follows the lifecycle of the wrapped VM (R12.3); see <see cref="ComponentVMBase.Effect(Action)"/>.</summary>
+    internal IDisposable Effect(Action run) => _membership.OwnerBase("register reactions").Effect(run);
+
+    /// <summary>An effect whose run returns a cleanup (R12.3).</summary>
+    internal IDisposable Effect(Func<Action?> run) => _membership.OwnerBase("register reactions").Effect(run);
+
+    /// <summary>A reaction that follows the lifecycle of the wrapped VM (R12.4).</summary>
+    internal IDisposable Reaction<T>(Func<T> select, Action<T, T> handler, ReactionOptions<T>? options = null)
+        => _membership.OwnerBase("register reactions").Reaction(select, handler, options);
+
+    /// <summary>A setup that follows the lifecycle of the wrapped VM (R12.6).</summary>
+    internal IDisposable WhileConstructed(Func<IDisposable?> setup)
+        => _membership.OwnerBase("register reactions").WhileConstructed(setup);
+
     /// <summary>Creates a <see cref="RelayCommand"/> that the wrapped VM owns (R10.1, ADR-0151).</summary>
     internal RelayCommand Command(Action task, Func<bool>? canExecute = null, CommandOptions? options = null)
         => ReactiveCommands.Relay(_membership.OwnerBase("create commands"), task, canExecute, options);

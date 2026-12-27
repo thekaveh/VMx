@@ -254,7 +254,7 @@ internal static partial class ReactiveGraph
         t_operationDepth--;
         if (kind == LibraryOperationKind.Publication) t_holdDepth--;
         t_tracker = saved;
-        if (t_changeDepth == 0 && t_evaluationDepth == 0 && !s_settling && !t_inSettle)
+        if (DeliversAtReturn)
         {
             try
             {

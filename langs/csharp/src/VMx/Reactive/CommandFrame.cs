@@ -69,6 +69,12 @@ internal sealed class CommandFrame : ReactiveFrame
         _versions = [];
     }
 
+    public override void DropSource(ReactiveNode node)
+    {
+        _union?.Remove(node);
+        base.DropSource(node);
+    }
+
     internal override QueueEntry? Affected()
     {
         ReactiveGraph.ReleaseConsumer(this);
