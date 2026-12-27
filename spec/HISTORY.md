@@ -1464,3 +1464,5 @@ v3.30.0 also makes chapter 01 §1.2 describe the `Current` contract and point to
 v3.30.0 also corrects chapters 02 to 06, 10 and 11: two section references, three examples that named members that no flavor ships, and three statements that omitted facts. The chapters now cite the ADR of a decision instead of a `VMX-NNN` ID (ADR-0490, #1758). No conformance ID is added.
 
 v3.30.0 also states that a `Status` change sends no hub `PropertyChangedMessage`, and chapter 03 §4 points to chapter 11 §3 for the thread of a notification instead of restating the rule (ADR-0491, #1759). No conformance ID is added.
+
+v3.30.0 also rewrites chapter 11 §3. VMx publishes property, collection and `IsCurrent` notifications on the changing thread, and delivers only four listed notifications on the foreground. A consumer mutates a composite or a group on the foreground (ADR-0492, #1765). No conformance ID is added.

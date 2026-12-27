@@ -26,7 +26,7 @@ from vmx.messages.property_changed import PropertyChangedMessage
 from vmx.services.message_hub import MessageHub
 
 # ---------------------------------------------------------------------------
-# THR-001 — PropertyChanged observed on foreground scheduler
+# THR-001 — PropertyChanged reaches an ObserveOn subscriber on the foreground scheduler
 # ---------------------------------------------------------------------------
 
 
@@ -191,7 +191,7 @@ def test_THR_002_real_asyncio_factory_runs_hook_off_loop_and_completion_on_loop(
 
 
 # ---------------------------------------------------------------------------
-# THR-003 — CollectionChanged observed on foreground scheduler
+# THR-003 — CollectionChanged reaches an ObserveOn subscriber on the foreground scheduler
 # ---------------------------------------------------------------------------
 
 
