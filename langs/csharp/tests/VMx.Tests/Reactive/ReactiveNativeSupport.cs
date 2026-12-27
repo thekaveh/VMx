@@ -1,4 +1,6 @@
 using System.Collections.Specialized;
+using System.Reactive.Concurrency;
+using Microsoft.Reactive.Testing;
 using VMx.Components;
 using VMx.Composites;
 using VMx.Groups;
@@ -26,15 +28,27 @@ public abstract class NativeTrackingTests : IDisposable
     private readonly bool _previous = ReactiveGraph.NativeTracking;
     private readonly bool _previousPredicates = ReactiveGraph.TrackedPredicates;
 
-    protected NativeTrackingTests() => ReactiveGraph.NativeTracking = true;
+    protected NativeTrackingTests()
+    {
+        ReactiveGraph.NativeTracking = true;
+        // In a Debug build the later tasks of the diagnostics would run on another thread during the test.
+        ReactiveGraph.DiagnosticsScheduler = new TestScheduler();
+    }
+
+    /// <summary>Restores what a test class set besides the switches, at the end of each test.</summary>
+    protected virtual void Reset()
+    {
+    }
 
     public void Dispose()
     {
+        Reset();
         var idle = ReactiveGraph.IsIdle;
         ReactiveGraph.NativeTracking = _previous;
         ReactiveGraph.TrackedPredicates = _previousPredicates;
         ReactiveGraph.StreamFedObserver = null;
         ReactiveGraph.DevelopmentDiagnostics = null;
+        ReactiveGraph.DiagnosticsScheduler = DefaultScheduler.Instance;
         GC.SuppressFinalize(this);
         if (!idle) throw new InvalidOperationException("The test left the reactive graph busy.");
     }

@@ -40,6 +40,9 @@ internal interface IReactiveHost : INodeOwner
     /// </summary>
     void AddCascade(List<IReactiveHost> cascade);
 
+    /// <summary>True when the host, or the view-model that a decorator follows, registered <paramref name="name"/>.</summary>
+    bool Publishes(string name);
+
     /// <summary>Starts the alive reactions that have not started, after the baselines (R4.1 step 4).</summary>
     void StartAliveReactions();
 }
@@ -118,6 +121,15 @@ internal sealed class ReactiveRegistry
             return nodes;
         }
     }
+
+    /// <summary>True when a computed is registered.</summary>
+    internal bool HasComputeds
+    {
+        get { lock (_gate) return _computeds.Count > 0; }
+    }
+
+    /// <summary>True while a check of a write before the activation waits (R19.7).</summary>
+    internal bool CheckPending { get; set; }
 
     /// <summary>The registered computeds, in index order (R4.1 step 3).</summary>
     internal DerivedNode[] Computeds()

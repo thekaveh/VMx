@@ -96,6 +96,9 @@ internal abstract class ReactiveNode
     /// <summary><c>&lt;Class&gt;(&lt;vm name&gt;).&lt;name&gt;</c>: the announcement's name in diagnostics (R9.6).</summary>
     internal string Label => _label ??= Owner is null ? Name : $"{Owner.Label}.{Name}";
 
+    /// <summary>True for a library value whose reference never changes: a probe does not count a read of it (R15.1, R19.2).</summary>
+    internal bool IsImmutable { get; init; }
+
     /// <summary>True once the graph release of the owner removed the node's edges (R17.1): no frame records it again.</summary>
     internal bool Released { get; set; }
 
@@ -247,6 +250,16 @@ internal abstract class DerivedNode : ReactiveNode, IReactiveConsumer
     /// <inheritdoc/>
     public void DropSource(ReactiveNode node) => ReactiveGraph.RemoveSource(Sources, node);
 
+    /// <summary>True while a staleness check of this node waits (R19.1).</summary>
+    internal bool CheckPending { get; set; }
+
+    /// <summary>
+    /// True when the function, called in a probe frame, returns another value than
+    /// the memoized one: another by the node's equality and also in structure
+    /// (R19.1). False when the node has no memoized value or the function throws.
+    /// </summary>
+    internal abstract bool ChangedUntracked();
+
     /// <summary>
     /// Drops the function of a released node that has an outcome (R17.1). A node
     /// that was never evaluated keeps it, because its reads call it (R5.6).
@@ -376,6 +389,16 @@ internal sealed class DerivedNode<T> : DerivedNode
     internal override void DropNext() => _next = default!;
 
     internal override void TrackDirectCall() => CallDirectly(track: true);
+
+    internal override bool ChangedUntracked()
+    {
+        if (!Evaluated || Color != ReactiveColor.Clean || ErrorInfo is not null || _evaluate is not { } evaluate) return false;
+        // The function of a registered computed ignores the previous value.
+        ReactiveGraph.Probe(() => evaluate(default), out var fresh);
+        return fresh.Succeeded &&
+            !ReactiveGraph.CompareValues(Comparer, _direct, _value, fresh.Value, report: false) &&
+            !StructuralEquality.Equal(fresh.Value, _value, atLimit: true);
+    }
 
     internal override void DropFunction()
     {

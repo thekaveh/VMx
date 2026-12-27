@@ -65,8 +65,9 @@ internal static class CommandTracking
                 ? ReactiveGraph.RunFrame(frame, evaluation: true, state, check, passThrough: true)
                 : ReactiveGraph.Untracked(state, check);
         }
-        catch
+        catch (Exception error)
         {
+            ReactiveDiagnostics.NotePredicateFailure(command, error);
             return false;
         }
     }

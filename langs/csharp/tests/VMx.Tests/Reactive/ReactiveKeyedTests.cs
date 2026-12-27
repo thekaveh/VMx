@@ -718,8 +718,11 @@ public class ReactiveKeyedTests : NativeTrackingTests
         owner.Topic = "t2";
         owner.Topic = "t3";
         loads.Complete("data(t3)");
+        // A superseded load is observed on the thread pool.
         loads.Complete("data(t2)", index: 1);
+        SpinWait.SpinUntil(() => cleaned.Count == 1, Liveness.HangGuard).Should().BeTrue();
         loads.Complete("data(t1)", index: 0);
+        SpinWait.SpinUntil(() => cleaned.Count == 2, Liveness.HangGuard).Should().BeTrue();
         owner.Query.State.Value.Should().Be("data(t3)");
         cleaned.Should().Equal("data(t2)", "data(t1)");
     }

@@ -66,6 +66,8 @@ public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
 
     void IReactiveHost.Announce(string name) => Announce(this, name);
 
+    bool IReactiveHost.Publishes(string name) => Volatile.Read(ref _reactiveRegistry)?.Find(name) is not null;
+
     void IReactiveHost.AddCascade(List<IReactiveHost> cascade)
     {
         foreach (var member in LifecycleMembers()) ReactiveActivation.AddTargets(member, cascade);
@@ -210,6 +212,9 @@ public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
     /// </summary>
     private protected virtual string? NativeNodeOf(string name)
         => name is nameof(Status) or nameof(IsConstructed) or nameof(IsCurrent) ? name : null;
+
+    /// <summary>True when the reference of the native property <paramref name="name"/> never changes, so a getter that only reads it need not be registered (R19.2).</summary>
+    internal virtual bool IsImmutableNode(string name) => false;
 
     bool INativeNodeSource.TrackNativeNode(string name)
     {

@@ -110,7 +110,10 @@ internal static class NativeNodes
         {
             if (!nodes.TryGetValue(name, out var node))
             {
-                node = new VersionNode(kind, source is IComponentVM vm ? new NodeSourceOwner(vm) : null, name);
+                node = new VersionNode(kind, source is IComponentVM vm ? new NodeSourceOwner(vm) : null, name)
+                {
+                    IsImmutable = source is ComponentVMBase component && component.IsImmutableNode(name),
+                };
                 nodes.Add(name, node);
             }
             return node;

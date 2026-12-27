@@ -16,7 +16,10 @@ internal sealed class State<T>
     public T Value
     {
         get => _node.Read();
-        set => _node.Write(value);
+        set
+        {
+            if (_node.Write(value)) ReactiveDiagnostics.NoteWrite(_node.Owner);
+        }
     }
 
     /// <summary>The value, read without recording a dependency.</summary>
@@ -38,7 +41,10 @@ internal sealed class Signal<T>
     public T Value
     {
         get => _node.Read();
-        set => _node.Write(value);
+        set
+        {
+            if (_node.Write(value)) ReactiveDiagnostics.NoteWrite(_node.Owner);
+        }
     }
 
     /// <summary>The value, read without recording a dependency.</summary>
@@ -60,7 +66,16 @@ internal sealed class Computed<T>
     internal Computed(DerivedNode<T> node) => _node = node;
 
     /// <summary>The value: a tracked read that rethrows the error of a node in error state (R16.1).</summary>
-    public T Value => Activated ? _node.Read() : _node.CallDirectly(track: true);
+    public T Value
+    {
+        get
+        {
+            if (!Activated) return _node.CallDirectly(track: true);
+            var value = _node.Read();
+            ReactiveDiagnostics.NoteRead(_node);
+            return value;
+        }
+    }
 
     /// <summary>The value, read without recording a dependency (R5.5).</summary>
     public T Peek() => Activated ? _node.Peek() : _node.CallDirectly(track: false);
@@ -96,5 +111,9 @@ internal sealed class Memo<T>
     public T Peek() => _node.Peek();
 
     /// <summary>One write that makes the memo dirty (R6.1).</summary>
-    public void Invalidate() => ReactiveGraph.Bump(_invalidation);
+    public void Invalidate()
+    {
+        ReactiveGraph.Bump(_invalidation);
+        ReactiveDiagnostics.NoteWrite(_invalidation.Owner);
+    }
 }
