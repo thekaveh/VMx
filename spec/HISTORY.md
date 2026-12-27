@@ -1450,3 +1450,5 @@ v3.30.0 also records that the `vmx-rs` README names the crates.io install only f
 v3.30.0 also states in chapters 03, 04, 05 and 15 what ADR-0338, ADR-0358, ADR-0399 and ADR-0408 decided (ADR-0483, #3006). No conformance ID is added.
 
 v3.30.0 also records that the constructed-kind reactions of a container start before its construct commit step, and that this step commits the native nodes `status` and `isConstructed` (ADR-0484, #3099). No conformance ID is added.
+
+v3.30.0 also records that a value read inside an open batch or change scope can be stale after it, and that a hub batch goes outside a collection batch (ADR-0485, #3097). No conformance ID is added.

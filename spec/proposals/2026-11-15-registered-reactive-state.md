@@ -533,6 +533,9 @@ Reference code: `prototype/src/graph.ts` (`writeSources`, `settle`, `evaluate`,
   - Its dependents are still evaluated again. A computed that builds a new
     object each time is announced under identity equality; give it a shallow
     or domain equality.
+  - A view that read a value inside an open change scope or collection batch
+    must read it again after the outermost one closes. When a later write
+    brings the settled value back, nothing is announced (ADR-0485).
 - **R7.3 Throwing body.** When `fn` throws, the writes made before the throw
   stay, the settle and the drain run, and `fn`'s error is rethrown. An error
   raised while draining (the development bound, R9.6) does not replace it
@@ -606,6 +609,10 @@ Reference code: `prototype/src/graph.ts` (`change`).
 - **R9.4 Lossless per settle.** A name that an outer settle and a nested
   settle both change is announced by both. Observers read the state that is
   current at delivery.
+  - Inside an open collection batch, that state can still change without a
+    second announcement (R7.2). Open a hub batch outside a collection batch,
+    not inside it: the hub then delivers after the collection batch has closed
+    (ADR-0485).
 - **R9.5 Disposal.** Before a VM publishes Disposed, its queued announcement
   entries are delivered through the helper (a producer flush, R9.8), while the
   VM can still announce. After Disposed is published, nothing of the VM is
