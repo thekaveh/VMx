@@ -144,12 +144,16 @@ final class HierarchicalMutationTests: XCTestCase {
         XCTAssertEqual(remMsg.change, .removed)
         XCTAssertEqual(remMsg.index, 0)
 
-        treeMsgs.removeAll()
-
-        // ── Reparent ─────────────────────────────────────────────────────
+        // ── Remove a node that is not a child ────────────────────────────
         parent.addChild(child)  // re-attach to parent
         treeMsgs.removeAll()
+        let result = parent.removeChild(makeNode(hub, name: "stranger"))
+        XCTAssertNoThrow(try result.get(), "a non-child is no failure")
+        XCTAssertTrue(treeMsgs.isEmpty, "a non-child removal publishes nothing")
+        XCTAssertEqual(parent.children.count, 1)
+        XCTAssertTrue(parent.children.first === child)
 
+        // ── Reparent ─────────────────────────────────────────────────────
         let newParent = makeNode(hub, name: "newParent")
         try newParent.reparentChild(child)
 

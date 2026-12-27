@@ -317,6 +317,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The `HIER-011` conformance tests also check the removal of a node that is not a child (ADR-0497, #1773). No source change.
+
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
 
 - The conformance subpath uses a validator compiled at build time; `ajv` is no longer a runtime dependency (ADR-0349, #1720).

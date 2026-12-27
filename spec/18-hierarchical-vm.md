@@ -51,6 +51,9 @@ HierarchicalVM<TModel, TVM>:
     IsFirst  : bool                    # Parent.Children[0] == self (false when IsRoot)
     IsLast   : bool                    # Parent.Children[^1] == self (false when IsRoot)
 
+    AddChild(child)      -> void       # attach a detached child or transfer one (§7)
+    RemoveChild(child)   -> void       # detach a child; no-op for a non-child (§7)
+    ReparentChild(child) -> void       # attach or transfer; reports Reparented (§7)
     InvalidateChildren() -> void       # drop this node's materialized child cache
     InvalidateSubtree() -> void        # drop this node + materialized descendants
     IsChildrenMaterialized : bool      # true when this node holds a child cache (§4.1)
@@ -361,6 +364,19 @@ reference remain unchanged. Swift reports `AddChild` rejection through its
 idiomatic `Result`; Rust uses `VmxResult`; the other flavors throw their
 standard invalid-operation error (ADR-0105).
 
+`RemoveChild(child)` first materializes the receiver's children (§4). It finds
+`child` in `Children` by identity, not by equality. If `child` is not a child of
+the receiver, the call changes nothing else and publishes no message. Otherwise
+it removes `child`, sets the child's parent to null, publishes one
+`TreeStructureChangedMessage` with `Change == Removed` and `Index` equal to the
+child's old index, and publishes the child's parent `PropertyChangedMessage`
+(`HIER-010`).
+
+`ReparentChild(child)` runs the same attach-or-transfer path as `AddChild`, with
+the same cycle check and the same failure rules. It always reports
+`Change == Reparented` with `Index == -1`, also for a detached child. A child
+that already belongs to the receiver is a no-op and publishes nothing.
+
 ### 7.1 Disposed nodes (spec v3.30)
 
 Disposal freezes a node's child list. From the moment a node's `Status` is
@@ -404,7 +420,9 @@ TreeStructureChangedMessage:
     Source   : HierarchicalVM          # the node whose subtree changed
     Change   : Added | Removed | Reparented
     Affected : HierarchicalVM          # the node added/removed/reparented
-    Index    : int                     # index in Children list (-1 for Reparented if N/A)
+    Index    : int                     # Added: the new index in Children
+                                       # Removed: the old index in Children
+                                       # Reparented: always -1
 ```
 
 ## 9. Integration

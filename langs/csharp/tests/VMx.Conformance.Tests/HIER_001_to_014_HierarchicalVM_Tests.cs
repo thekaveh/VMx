@@ -430,6 +430,15 @@ public class HIER_001_to_014_HierarchicalVM_Tests
 
         messages.Clear();
 
+        // Remove a node that is not a child: no message and no change.
+        parent.AddChild(child);
+        messages.Clear();
+        var stranger = new MyNode(new MyModel(), _ => [], hub: hub, dispatcher: dispatcher);
+        parent.RemoveChild(stranger);
+        messages.Should().BeEmpty();
+        parent.Children.Should().ContainSingle().Which.Should().BeSameAs(child);
+        parent.RemoveChild(child);
+
         // Reparent: re-add to parent, then reparent to a new parent.
         parent.AddChild(child);
         messages.Clear();
