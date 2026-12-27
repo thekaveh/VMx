@@ -12,7 +12,9 @@ See spec/05-component-vm.md and spec/02-lifecycle.md.
 
 from __future__ import annotations
 
+import builtins
 import dataclasses
+import logging
 import threading
 import weakref
 from abc import ABC, abstractmethod
@@ -21,7 +23,7 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Se
 from concurrent.futures import Future
 from contextlib import AbstractContextManager, contextmanager
 from functools import partial
-from typing import TYPE_CHECKING, Any, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar, overload
 
 import reactivex as rx
 from reactivex.abc import SchedulerBase
@@ -36,9 +38,12 @@ from vmx._reactive.activation import activate_identity
 from vmx._reactive.command_tracking import mark_library_command
 from vmx._reactive.graph import LibraryOperation, in_frame
 from vmx._reactive.registration import Memo, Signal, StateWriter, VMState
+from vmx._subscriber_failures import log_stream_fed_failure
 from vmx._wait_for_graph import WAITS
 from vmx.commands.async_relay_command import AsyncRelayCommand
 from vmx.commands.relay_command import RelayCommand, RelayCommandOf
+from vmx.components import _members
+from vmx.components._members import _MEMBER_OWNER_LOCK
 from vmx.components._ownership import _ParentCompositeVM
 from vmx.lifecycle.exceptions import StatusTransitionError
 from vmx.lifecycle.status import ConstructionStatus
@@ -51,6 +56,9 @@ from vmx.services.message_hub import MessageHubProto
 
 if TYPE_CHECKING:
     from vmx.components.protocols import ComponentVMProto, ViewModelType
+
+
+_logger = logging.getLogger(__name__)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -187,10 +195,8 @@ _OwnedResourceT = TypeVar("_OwnedResourceT", bound="Callable[[], None] | _Dispos
 # (spec/02 §7.1).
 _MemberT = TypeVar("_MemberT", bound="ComponentVMProto")
 
-# Makes the owner check and the registration in ``_own_member`` one step, so two
-# owners on two threads never both register one member (ADR-0403). It is a leaf
-# lock, taken inside the registering owner's lifecycle lock.
-_MEMBER_OWNER_LOCK = threading.Lock()
+# ``_member`` returns the member's own type (proposal §4.4).
+_ReactiveMemberT = TypeVar("_ReactiveMemberT", bound="ComponentVMBase")
 
 # The value type of a registered signal or memo (proposal §4.4).
 _ValueT = TypeVar("_ValueT")
@@ -247,6 +253,14 @@ def _wait_for_lifecycle_owner(resource: object, completed: _Completion) -> bool:
     finally:
         WAITS.end_wait(caller)
     return True
+
+
+def _transition_container_children(
+    children: Iterable[ComponentVMProto], *, construct: bool
+) -> Future[None]:
+    from vmx.components._child_walk import transition_container_children
+
+    return transition_container_children(children, construct=construct)
 
 
 def _dispose_children(children: Iterable[_Disposable | None]) -> BaseException | None:
@@ -413,6 +427,15 @@ class ComponentVMBase(ABC, _DisposalScope):
     # joining (ADR-0255). Read and written under the walk-target lock in
     # vmx.components._child_walk only.
     _walk_target: _ComponentVMBase | None = None
+
+    # Members (vmx.components._members). True while this VM is a member that
+    # follows the lifecycle of ``_member_owner`` (proposal R11.1).
+    _lifecycle_member: bool = False
+    # True once the member walk of the current construct is over (R11.4). Set
+    # and read under the lifecycle lock; a construct clears it.
+    _member_walk_done: bool = False
+    # Set while a destruct waits for its member walk before ``_on_destruct``.
+    _on_destruct_pending: bool = False
 
     # Registered reactive state (vmx._reactive, proposal R3 and R4). Class
     # defaults, because a forwarding decorator skips this initializer
@@ -889,11 +912,9 @@ class ComponentVMBase(ABC, _DisposalScope):
         Idempotent from Constructed (no-op, no message emitted).
         """
         if _native.active and in_frame():
-            _native.call(
-                "construct()", lambda: self._run_transition(_CONSTRUCT, self._on_construct)
-            )
+            _native.call("construct()", lambda: self._run_transition(_CONSTRUCT))
             return
-        self._run_transition(_CONSTRUCT, self._on_construct)
+        self._run_transition(_CONSTRUCT)
 
     def destruct(self) -> None:
         """Transitions Constructed → Destructing → Destructed.
@@ -901,11 +922,11 @@ class ComponentVMBase(ABC, _DisposalScope):
         Idempotent from Destructed (no-op, no message emitted).
         """
         if _native.active and in_frame():
-            _native.call("destruct()", lambda: self._run_transition(_DESTRUCT, self._on_destruct))
+            _native.call("destruct()", lambda: self._run_transition(_DESTRUCT))
             return
-        self._run_transition(_DESTRUCT, self._on_destruct)
+        self._run_transition(_DESTRUCT)
 
-    def _run_transition(self, transition: _Transition, hook: Callable[[], None]) -> None:
+    def _run_transition(self, transition: _Transition) -> None:
         """The one body of construct and destruct, run for one direction value."""
         if not self._admit_transition(transition.operation, transition.settled):
             if transition is _CONSTRUCT:
@@ -915,6 +936,7 @@ class ComponentVMBase(ABC, _DisposalScope):
             return
         if not self._publish_transient(transition):
             return
+        hook = self._construct_hook if transition is _CONSTRUCT else self._destruct_hook
         if self._background:
             self._schedule_background_transition(transition, hook)
         else:
@@ -1028,11 +1050,7 @@ class ComponentVMBase(ABC, _DisposalScope):
 
             deferred = self._take_deferred_lifecycle_future()
             if deferred is not None:
-                self._complete_deferred_lifecycle(
-                    deferred,
-                    success=transition.settled,
-                    rollback=transition.rollback,
-                )
+                self._complete_deferred_lifecycle(deferred, transition)
                 return
 
             # VMX-025: marshal the terminal emission onto the foreground scheduler so
@@ -1068,11 +1086,7 @@ class ComponentVMBase(ABC, _DisposalScope):
             deferred = self._take_deferred_lifecycle_future()
             if deferred is not None:
                 completion_deferred = True
-                self._complete_deferred_lifecycle(
-                    deferred,
-                    success=transition.settled,
-                    rollback=transition.rollback,
-                )
+                self._complete_deferred_lifecycle(deferred, transition)
                 return
             # A dispose() whose inline cascade started after the hook returned drops
             # this commit (spec/02 §7.2, #1167).
@@ -1101,26 +1115,29 @@ class ComponentVMBase(ABC, _DisposalScope):
         try:
             if self._is_disposed():
                 return
-            try:
-                if not self._invoke_lifecycle_hook(
-                    self._on_destruct, ConstructionStatus.DESTRUCTING
-                ):
-                    return
-            except BaseException:
-                # VMX-007: a failed destruct phase rolls back to Constructed
-                # (the state reconstruct started from) so the VM stays recoverable.
-                self._set_status(ConstructionStatus.CONSTRUCTED, unless_abandoned=True)
-                raise
-            deferred_destruct = self._take_deferred_lifecycle_future()
-            if deferred_destruct is not None:
-                completion_deferred = True
-                self._continue_reconstruct_after_deferred_destruct(deferred_destruct)
-                return
-
-            completion_deferred = self._continue_reconstruct_with_construct_phase()
+            completion_deferred = self._run_reconstruct_destruct(self._destruct_hook)
         finally:
             if not completion_deferred:
                 self._clear_in_flight()
+
+    def _run_reconstruct_destruct(self, hook: Callable[[], None]) -> bool:
+        """Run a destruct hook of a reconstruct, then the construct phase.
+
+        Return True when a deferral completes the rest and clears the guard.
+        """
+        try:
+            if not self._invoke_lifecycle_hook(hook, ConstructionStatus.DESTRUCTING):
+                return False
+        except BaseException:
+            # VMX-007: a failed destruct phase rolls back to Constructed
+            # (the state reconstruct started from) so the VM stays recoverable.
+            self._set_status(ConstructionStatus.CONSTRUCTED, unless_abandoned=True)
+            raise
+        deferred = self._take_deferred_lifecycle_future()
+        if deferred is not None:
+            self._continue_reconstruct_after_deferred_destruct(deferred)
+            return True
+        return self._continue_reconstruct_with_construct_phase()
 
     def _continue_reconstruct_with_construct_phase(self) -> bool:
         # Once disposal started, the destruct phase commits nothing and the
@@ -1140,7 +1157,9 @@ class ComponentVMBase(ABC, _DisposalScope):
         try:
             # Trigger (a) of the construct phase (R4.2); activation is idempotent (R4.3).
             activate_identity(self)
-            if not self._invoke_lifecycle_hook(self._on_construct, ConstructionStatus.CONSTRUCTING):
+            if not self._invoke_lifecycle_hook(
+                self._construct_hook, ConstructionStatus.CONSTRUCTING
+            ):
                 return False
         except BaseException:
             self._set_status(ConstructionStatus.DESTRUCTED, unless_abandoned=True)
@@ -1148,11 +1167,7 @@ class ComponentVMBase(ABC, _DisposalScope):
 
         deferred_construct = self._take_deferred_lifecycle_future()
         if deferred_construct is not None:
-            self._complete_deferred_lifecycle(
-                deferred_construct,
-                success=ConstructionStatus.CONSTRUCTED,
-                rollback=ConstructionStatus.DESTRUCTED,
-            )
+            self._complete_deferred_lifecycle(deferred_construct, _CONSTRUCT)
             return True
 
         self._set_status(ConstructionStatus.CONSTRUCTED, unless_abandoned=True)
@@ -1173,10 +1188,17 @@ class ComponentVMBase(ABC, _DisposalScope):
                         self._clear_in_flight()
                     return
 
+                stage = self._take_next_stage(_DESTRUCT)
                 try:
-                    if not self._continue_reconstruct_with_construct_phase():
+                    if stage is None:
+                        deferred = self._continue_reconstruct_with_construct_phase()
+                    else:
+                        deferred = self._run_reconstruct_destruct(stage)
+                    if not deferred:
                         self._clear_in_flight()
                 except BaseException:
+                    if stage is not None:
+                        self._log_late_hook_failure(_DESTRUCT)
                     self._clear_in_flight()
 
             self._dispatcher.foreground.schedule(resume)
@@ -1324,6 +1346,8 @@ class ComponentVMBase(ABC, _DisposalScope):
         parent = self._parent
         if parent is not None:
             attempt(lambda: parent._child_disposed(self))
+        # A member that reaches Disposed leaves its owner (R11.5).
+        _members.member_disposed(self)
 
         def finish_disposal() -> None:
             nonlocal first_error
@@ -1389,7 +1413,7 @@ class ComponentVMBase(ABC, _DisposalScope):
                 if isinstance(member, _ComponentVMBase):
                     identity = member._ownership_identity
                     if identity._member_owner is self:
-                        identity._member_owner = None
+                        _members.release_member(identity)
             member_error = _dispose_children(members)
             return first_error if first_error is not None else member_error
 
@@ -1687,8 +1711,8 @@ class ComponentVMBase(ABC, _DisposalScope):
 
         Raises:
             RuntimeError: When ``member`` is this VM (or a forwarding alias of
-                it), or an owner above this VM, reached through container
-                parents and member owners (ADR-0403).
+                it), or an owner above this VM, reached through container and
+                hierarchy parents and member owners (ADR-0403).
             ValueError: When ``member`` has a composite, group or aggregate
                 parent, or another VM registered it. Nothing is registered.
         """
@@ -1703,17 +1727,8 @@ class ComponentVMBase(ABC, _DisposalScope):
         identity: _ComponentVMBase | None = None
         if isinstance(member, _ComponentVMBase):
             identity = member._ownership_identity
-            cursor: _ComponentVMBase | None = self
-            visited: set[int] = set()
-            while cursor is not None and id(cursor) not in visited:
-                visited.add(id(cursor))
-                link = cursor._ownership_parent
-                if link is not None:
-                    cursor = link.owner._ownership_identity
-                else:
-                    cursor = cursor._member_owner
-                if cursor is identity:
-                    raise RuntimeError("member registration would create an ownership cycle")
+            if _members.would_close_owner_cycle(self, identity):
+                raise RuntimeError("member registration would create an ownership cycle")
         owned = False
         with self._lifecycle_lock, _MEMBER_OWNER_LOCK:
             if identity is not None:
@@ -1731,6 +1746,34 @@ class ComponentVMBase(ABC, _DisposalScope):
         if dispose_now:
             member.dispose()
         return member
+
+    @overload
+    def _member(self, vm: _ReactiveMemberT, /) -> _ReactiveMemberT: ...
+
+    @overload
+    def _member(
+        self, cls: builtins.type[_ReactiveMemberT], /, **options: Any
+    ) -> _ReactiveMemberT: ...
+
+    def _member(self, vm: Any, /, **options: Any) -> Any:
+        """Register a member, which follows this VM's lifecycle, and return it (R11.1, R11.2).
+
+        With a class, it constructs ``cls(**options, hub=..., dispatcher=...)``
+        with this VM's services first. The member constructs after
+        ``_on_construct``, destructs before ``_on_destruct`` in reverse order,
+        and is disposed as :meth:`_own_member` says. A Constructed VM
+        constructs it at once (R11.4). A member gets no parent link, and it
+        leaves this VM when it reaches Disposed (R11.5).
+
+        Raises:
+            RuntimeError: When the member is this VM, has another owner or a
+                container parent, or contains this VM. Nothing is registered.
+        """
+        return _members.register(self, vm, options)
+
+    def _registered_members(self) -> list[ComponentVMBase]:
+        """The members of this VM, or of the VM that this decorator wraps (R3.8, R11.1)."""
+        return _members.registered_members(self)
 
     @staticmethod
     def _dispose_owned_resource(resource: Callable[[], None] | _Disposable) -> None:
@@ -2050,30 +2093,105 @@ class ComponentVMBase(ABC, _DisposalScope):
                 self._pending_deferred_future = None
             return not self._child_transition_abandoned
 
-    def _complete_deferred_lifecycle(
-        self,
-        future: Future[None],
-        *,
-        success: ConstructionStatus,
-        rollback: ConstructionStatus,
-    ) -> None:
+    def _complete_deferred_lifecycle(self, future: Future[None], transition: _Transition) -> None:
+        """Settle *transition* once *future*, the deferral of its hook, completes."""
+
         def settled(completed: Future[None]) -> None:
             def finalize(_scheduler: SchedulerBase, _state: object | None) -> None:
+                stage: Callable[[], None] | None = None
                 try:
                     if not self._take_deferred_completion(completed):
                         return
                     try:
                         completed.result()
                     except BaseException:
-                        self._set_status(rollback, unless_abandoned=True)
-                    else:
-                        self._set_status(success, unless_abandoned=True)
+                        self._set_status(transition.rollback, unless_abandoned=True)
+                        return
+                    stage = self._take_next_stage(transition)
+                    if stage is None:
+                        self._set_status(transition.settled, unless_abandoned=True)
                 finally:
-                    self._clear_in_flight()
+                    if stage is None:
+                        self._clear_in_flight()
+                if stage is not None:
+                    self._run_next_stage(transition, stage)
 
             self._dispatcher.foreground.schedule(finalize)
 
         self._await_deferred_completion(future, settled)
+
+    # ── Member walks of construct and destruct (R13.1 step 4, R13.2 step 4) ───
+    # A construct runs ``_on_construct``, then constructs the members; a
+    # destruct destructs the members in reverse order, then runs
+    # ``_on_destruct``. Both parts run in one hook unless the first one defers
+    # its completion. Then the second part is the next stage, a hook of its
+    # own, which runs once the deferral settled. Without a member, a
+    # transition has one stage.
+
+    def _construct_hook(self) -> None:
+        self._on_construct()
+        with self._lifecycle_lock:
+            deferred = self._deferred_lifecycle_future is not None
+        if not deferred and self._has_members_to_construct():
+            self._construct_members()
+
+    def _construct_members(self) -> None:
+        self._complete_lifecycle_hook_after(
+            _transition_container_children(_members.member_walk(self), construct=True)
+        )
+
+    def _has_members_to_construct(self) -> bool:
+        """False once the member walk is over, which it is when there is no member (R11.4)."""
+        with self._lifecycle_lock:
+            if not self._member_walk_done and not self._registered_members():
+                self._member_walk_done = True
+            return not self._member_walk_done
+
+    def _destruct_hook(self) -> None:
+        self._on_destruct_pending = False
+        members = self._registered_members()
+        if members:
+            self._complete_lifecycle_hook_after(
+                _transition_container_children(reversed(members), construct=False)
+            )
+            with self._lifecycle_lock:
+                self._on_destruct_pending = self._deferred_lifecycle_future is not None
+            # A walk that a disposal stopped runs no hook after it (LIFE-015).
+            if self._on_destruct_pending or self._is_disposed():
+                return
+        self._on_destruct()
+
+    def _take_next_stage(self, transition: _Transition) -> Callable[[], None] | None:
+        """The hook that *transition* still has to run after a deferral settled, or None."""
+        if transition is _CONSTRUCT:
+            return self._construct_members if self._has_members_to_construct() else None
+        pending = self._on_destruct_pending
+        self._on_destruct_pending = False
+        return self._on_destruct if pending else None
+
+    def _run_next_stage(self, transition: _Transition, stage: Callable[[], None]) -> None:
+        """Run *stage* and settle *transition*, which clears the in-flight guard.
+
+        ``_on_destruct`` of a background VM runs on the background scheduler
+        (spec/11 §4). The lifecycle call returned long ago, so a failure is
+        logged after the rollback.
+        """
+        if self._background and transition is _DESTRUCT:
+            self._schedule_background_transition(transition, stage)
+            return
+        try:
+            self._run_transition_inline(transition, stage)
+        except Exception:
+            self._log_late_hook_failure(transition)
+
+    @staticmethod
+    def _log_late_hook_failure(transition: _Transition) -> None:
+        log_stream_fed_failure(
+            _logger,
+            f"ComponentVMBase.{transition.operation}",
+            "a %s hook that waited for another view-model failed; the view-model rolled back",
+            transition.operation,
+        )
 
     def _set_status(
         self,
@@ -2113,6 +2231,8 @@ class ComponentVMBase(ABC, _DisposalScope):
                 if native:
                     transition = _native.begin_status(self, new_status)
                 self._status = new_status
+                if new_status is ConstructionStatus.CONSTRUCTING:
+                    self._member_walk_done = False
                 # The publication starts: a committed Constructed is no longer
                 # pending, so subscribers observe a completed transition.
                 self._construct_publication_pending = False

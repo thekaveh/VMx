@@ -53,6 +53,7 @@ from vmx.components._late_child_starts import (
     _LateChildStarts,
     _LateWalk,
 )
+from vmx.components._members import is_registered_member, member_walk
 from vmx.components._ownership import _ParentCompositeVM, _ParentTransfer
 from vmx.components._unowned_candidates import dispose_unowned_candidates
 from vmx.components.base import (
@@ -946,6 +947,8 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             self._construct_walk(joined, visited, walk),
             construct=True,
             after=apply_initial_current,
+            # The members come before the commit step, which only this walk has (R13.1 step 4).
+            then=member_walk(self) if self._auto_construct_on_add else None,
             joined=joined,
             join=walk.join,
             seal=(
@@ -953,7 +956,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 if self._auto_construct_on_add
                 else None
             ),
-            is_member=member,
+            is_member=lambda child: member(child) or is_registered_member(self, child),
         )
 
         # A failed walk ends its own scope when it fails, not at a later GC.

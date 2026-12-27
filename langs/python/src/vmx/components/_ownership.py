@@ -230,6 +230,8 @@ def _begin_parent_transfer(
             raise ValueError(
                 f"Cannot add {child.name!r}: destination already contains that identity"
             )
+        if identity._member_owner is not None:
+            raise ValueError(f"Cannot add {child.name!r}: it already has an owner")
 
         cursor: _ParentCompositeVM | None = destination
         while cursor is not None:

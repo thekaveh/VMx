@@ -12,13 +12,13 @@ activated container, (d) the cascade of this module, (e) :func:`activate` and
 (f) a subscription to a hub helper that names the view-model as the sender
 (:func:`activate_sender`).
 
-The cascade (R4.1 step 2) reaches a view-model's materialized container children
-in container order, then the forwarding decorators that registered on its
-identity (R3.8). It uses an explicit stack, so a deep hierarchy does not recurse
-per level (ADR-0247 D3). A view-model's baselines run after its cascade: the
-children's first, then the decorators', then its own (R4.1). The member parts of
-the cascade are #2144; steps 4 and 5 are #2149 and #2159; step 1 (the shadowing
-check, R3.12) is TypeScript only.
+The cascade (R4.1 step 2) reaches a view-model's registered members in
+registration order, then its materialized container children in container order,
+then the forwarding decorators that registered on its identity (R3.8). It uses an
+explicit stack, so a deep hierarchy does not recurse per level (ADR-0247 D3). A
+view-model's baselines run after its cascade: the members' first, then the
+children's, then the decorators', then its own (R4.1). Steps 4 and 5 are #2149
+and #2159; step 1 (the shadowing check, R3.12) is TypeScript only.
 
 No lock is held while a baseline runs, except an aggregate's slot lock, which
 already wraps its slot factories and constructs. The activation flags are plain
@@ -88,7 +88,10 @@ def _begin(target: ComponentVMBase) -> _Level | None:
         # From here a read is memoized, also from the cascade or an earlier baseline (R3.9).
         for node in computeds:
             node.eager_published = True
-    cascade = [child._ownership_identity for child in target._reactive_children()]
+    cascade: list[ComponentVMBase] = []
+    if target is identity:
+        cascade.extend(member._ownership_identity for member in target._registered_members())
+    cascade.extend(child._ownership_identity for child in target._reactive_children())
     if state is not None:
         cascade.extend(state.take_decorators())
     return _Level(computeds, cascade)

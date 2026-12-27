@@ -503,6 +503,8 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
     def _attach_child(self, child: TVM, *, explicit_reparent: bool) -> None:
         if child._hierarchical_parent is self:
             return  # already our child — no-op
+        if child._ownership_identity._member_owner is not None:
+            raise ValueError(f"Cannot attach '{child.name}': it already has an owner.")
 
         # A disposed parent's child list is frozen, so a transfer out of it
         # refuses before any check or materialization (spec/18 §7.1).
@@ -999,6 +1001,8 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
                             "children factory returned this node or one of its ancestors"
                         )
                     raise ValueError("children factory returned an already-parented child")
+                if child._ownership_identity._member_owner is not None:
+                    raise ValueError("children factory returned a view-model that has an owner")
                 if child is self._structural_root:
                     raise ValueError("children factory returned this node or one of its ancestors")
             for child in children:
