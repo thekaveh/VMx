@@ -57,6 +57,7 @@ from vmx.services.message_hub import MessageHubProto
 
 if TYPE_CHECKING:
     from vmx.components.protocols import ComponentVMProto, ViewModelType
+    from vmx.state.async_resource_vm import AsyncResourceRetention, AsyncResourceVM
 
 
 _logger = logging.getLogger(__name__)
@@ -201,6 +202,7 @@ _ReactiveMemberT = TypeVar("_ReactiveMemberT", bound="ComponentVMBase")
 
 # The value type of a registered signal or memo (proposal §4.4).
 _ValueT = TypeVar("_ValueT")
+_KeyT = TypeVar("_KeyT")
 
 
 class _LifecyclePublication:
@@ -855,6 +857,82 @@ class ComponentVMBase(ABC, _DisposalScope):
     ) -> Callable[[], None]:
         """Run ``setup`` at each start and release the resource it returns at the stop (R12.6)."""
         return _reactions.while_constructed(self, setup)
+
+    def _keyed_resource(
+        self,
+        *,
+        key: Callable[[], _KeyT],
+        load: Callable[[_KeyT], Awaitable[_ValueT]],
+        enabled: Callable[[], bool] | None = None,
+        auto_load: bool = False,
+        cancel_when_disabled: bool = True,
+        retry_on_enable: bool = True,
+        resume_cancelled_first_load: bool = True,
+        equals: Callable[[_KeyT, _KeyT], bool] | None = None,
+        name: str | None = None,
+        retention: AsyncResourceRetention | None = None,
+        cleanup_value: Callable[[_ValueT], None] | None = None,
+    ) -> AsyncResourceVM[_ValueT]:
+        """An ``AsyncResourceVM`` member that loads the value of ``key()`` (R14.1).
+
+        A driver follows ``key()`` and ``enabled()`` while this VM is
+        constructed: with ``auto_load`` it makes the first load, a key change
+        loads again, a disable cancels a load in flight, and the next enable
+        makes that load again (R14.4, R14.6). The resource is named ``name`` or
+        ``<name of this VM>:resource``. ``retention`` ``None`` is
+        ``DISCARD_PREVIOUS``.
+        """
+        from vmx._reactive import keyed
+
+        return keyed.keyed_resource(
+            self,
+            load,
+            keyed.DriverOptions(
+                key,
+                enabled,
+                auto_load,
+                cancel_when_disabled,
+                retry_on_enable,
+                resume_cancelled_first_load,
+                equals,
+            ),
+            name,
+            retention,
+            cleanup_value,
+        )
+
+    def _follow_key(
+        self,
+        resource: AsyncResourceVM[Any],
+        *,
+        key: Callable[[], _KeyT],
+        enabled: Callable[[], bool] | None = None,
+        auto_load: bool = False,
+        cancel_when_disabled: bool = True,
+        retry_on_enable: bool = True,
+        resume_cancelled_first_load: bool = True,
+        equals: Callable[[_KeyT, _KeyT], bool] | None = None,
+    ) -> Callable[[], None]:
+        """Install the driver of :meth:`_keyed_resource` for a resource that exists (R14.2).
+
+        Its loader reads its own inputs. The returned handle removes the driver
+        (R12.10). Raises ``TypeError`` when *resource* is no ``AsyncResourceVM``.
+        """
+        from vmx._reactive import keyed
+
+        return keyed.follow_key(
+            self,
+            resource,
+            keyed.DriverOptions(
+                key,
+                enabled,
+                auto_load,
+                cancel_when_disabled,
+                retry_on_enable,
+                resume_cancelled_first_load,
+                equals,
+            ),
+        )
 
     # ── Built-in commands (lazily built + cached — VMX-018) ──────────────────
     def _build_command(
