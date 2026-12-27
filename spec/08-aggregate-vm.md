@@ -44,32 +44,44 @@ AggregateVM3.Builder()
 
 ## 2. Construction
 
-`construct()`:
+Every `construct()` runs the **population transaction**: the first
+`construct()`, a `construct()` after `destruct()`, and the construct phase of
+`reconstruct()` (§4). The aggregate:
 
-1. Invokes every component factory, populating the `ComponentN` slots.
-1. Calls `construct()` on each child; each call returns once that child has
-   reached `Constructed` (per ADR-0008's synchronous lifecycle contract).
+1. Invokes every slot factory. Each result is a **candidate**: a child that is
+   not yet in a slot.
+1. Checks every candidate against the ownership rules below before any slot
+   changes.
+1. Disposes the previous slot instances, if any, in slot order (§4 states the
+   failure rules of this cleanup).
+1. **Commits** the candidates together: stores each one in its slot, makes the
+   aggregate its parent, and publishes one `PropertyChangedMessage("ComponentN")`
+   per slot (`AGG-004`).
+1. Calls `construct()` on each child. Without `Background(true)`, a child's
+   `construct()` completes before it returns. With `Background(true)`, it
+   returns at once, and the aggregate waits on status for the child to settle
+   (chapter 02 §6, chapter 11 §4).
 1. Transitions to `Constructed` and emits its own status message.
 
-An asynchronous flavor MAY observe the children's
-`ConstructionStatusChangedMessage(Constructed)` on the hub instead; the
-synchronous default is a strict subset of that behavior.
+A slot instance read before a `construct()` is therefore `Disposed` after its
+commit, and the slot holds a new instance (`AGG-010`, ADR-0493). In Rust, the
+transaction replaces the lazy slots only, which come from the builder's
+factories. An eager slot, from `new` or `with_services`, keeps its value and is
+never disposed by a population (ADR-0226).
 
 The order in which the slots are populated and constructed is unspecified.
 The reference implementations in all five active flavors drive them
-sequentially (mirroring `CompositeVM` / `GroupVM`; see
-chapter 06).
-
-On each successful slot population, the aggregate raises
-`PropertyChangedMessage("ComponentN")`.
+sequentially. Composites and groups instead start factory-populated children
+during population (chapter 02 §6, ADR-0299).
 
 Aggregate slots are fixed ownership positions rather than mutable membership.
 A component factory that returns a component already owned by any composite,
 group, or aggregate MUST fail before overwriting that component's `Parent`.
-Previously populated slots and their parent links are restored when a later
-slot fails. Consumers must explicitly remove a component from a mutable parent
-before supplying it to an aggregate; a component cannot be transferred out of
-an existing aggregate because doing so would leave an invalid empty slot.
+A factory or preflight failure leaves every slot and parent link unchanged,
+because no slot changes before the commit. Consumers must explicitly remove a
+component from a mutable parent before supplying it to an aggregate; a component
+cannot be transferred out of an existing aggregate because doing so would leave
+an invalid empty slot.
 A factory that returns a view-model that another view-model registered as its
 member (chapter 02 §7.1) fails the same way, with the same error.
 
@@ -105,7 +117,9 @@ implementations drive the slots sequentially.
 
 ## 4. Reconstruction transactions
 
-`reconstruct()` replaces the fixed slots as one aggregate-owned transaction:
+`reconstruct()` runs the §2 population transaction in its construct phase. The
+rules below hold for every population that has previous slots, so also for a
+`construct()` after `destruct()`:
 
 1. Every replacement factory runs and every candidate passes duplicate,
    ownership, and cycle preflight before any previous slot is disposed.
@@ -167,6 +181,7 @@ of each ID.
 | `AGG-007`            | §4 reconstruction transactions (ADR-0125)                                 |
 | `AGG-008`            | §2 construction, §4 reconstruction candidate cleanup (ADR-0224, ADR-0226) |
 | `AGG-009`            | §2 construction: a registered member (ADR-0407)                           |
+| `AGG-010`            | §2 construction: every construct replaces the slots (ADR-0493)            |
 | `DISP-001`           | §5 repeated aggregate disposal                                            |
 
 Focused aggregate regression tests in all five flavors cover factory

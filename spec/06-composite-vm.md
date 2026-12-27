@@ -53,9 +53,10 @@ CompositeVM<VM> : ISelectableVmCollection<VM>:
 ### 2.1 The `ICompositeVM<VM>` contract
 
 `ICompositeVM<VM>` is the compatibility name every `CompositeVM<VM>` realizes.
-It extends the shared selectable VM collection capability (chapter 01 §1.4,
-ADR-0085), which combines the non-selecting collection surface with
-the members above describe:
+It extends the shared selectable VM collection capability,
+`ISelectableVmCollection<VM>` (chapter 01 §1.4, ADR-0085), which adds `Current`
+and the three `*_component` selection methods to the non-selecting collection
+surface:
 
 ```
 ICompositeVM<VM> : ISelectableVmCollection<VM>:
@@ -634,13 +635,12 @@ an identical VM.
 `CompositeVM` overrides the base `construct()` and `destruct()` to coordinate
 children:
 
-- `construct()` proceeds through `Destructed → Constructing`. It calls `construct()`
-  on every child; each call returns once that child has reached `Constructed`
-  (per the synchronous lifecycle contract — ADR-0008). Once every child is
-  `Constructed`, the composite transitions to `Constructed` and emits its own
-  status message. An asynchronous flavor MAY instead observe the children's
-  `ConstructionStatusChangedMessage(Constructed)` on the hub; the synchronous
-  default is a strict subset of that behavior.
+- `construct()` proceeds through `Destructed → Constructing`. It calls
+  `construct()` on every child. Without `Background(true)`, a child's
+  `construct()` completes before it returns. With `Background(true)`, it
+  returns at once, and the composite waits on status for the child to settle
+  (chapter 02 §6, chapter 11 §4). Once every child is `Constructed`, the
+  composite transitions to `Constructed` and emits its own status message.
 - `destruct()` proceeds through `Constructed → Destructing`. If `Current != null`,
   the composite first sets `Current = null`. It then calls `destruct()` on every
   child; each call returns once that child reaches `Destructed`. Once every
@@ -659,8 +659,9 @@ children:
   thread. `COMP-005` therefore holds when `destruct()` returns (`COMP-051`).
 
 The order in which children are visited is unspecified by default. Chapter 02
-§6 says which reference implementations drive container children sequentially
-and which start factory-populated children during population.
+§6 says that the reference implementations drive aggregate slots sequentially
+and that every flavor's composites and groups start factory-populated children
+during population (ADR-0299).
 
 Both composite builders, and the options form of the non-modeled composite,
 accept an optional `DestructOrder(ChildOrder)` (spec v3.30, ADR-0161):

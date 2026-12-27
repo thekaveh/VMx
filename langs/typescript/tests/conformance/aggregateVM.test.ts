@@ -100,6 +100,31 @@ describe("AGG-002", () => {
 });
 
 // ---------------------------------------------------------------------------
+// AGG-010
+// ---------------------------------------------------------------------------
+
+describe("AGG-010", () => {
+  it("construct after destruct disposes the slot instances it replaces", () => {
+    const hub = makeHub();
+    const agg = AggregateVM2.builder<ComponentVM, ComponentVM>()
+      .name("agg")
+      .services(hub, makeDispatcher())
+      .component1(() => makeChild(hub, "c1"))
+      .component2(() => makeChild(hub, "c2"))
+      .build();
+    agg.construct();
+    const old1 = agg.component1;
+
+    agg.destruct();
+    agg.construct();
+
+    expect(old1?.status).toBe(ConstructionStatus.Disposed);
+    expect(agg.component1).not.toBe(old1);
+    expect(agg.component1?.status).toBe(ConstructionStatus.Constructed);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // AGG-003
 // ---------------------------------------------------------------------------
 

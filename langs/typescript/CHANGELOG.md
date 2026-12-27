@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Conformance test `LIFE-026` for a lifecycle call from inside the delivery of a settled status (ADR-0487, #3162). No source change: TypeScript already refused it.
 
+- Conformance test `AGG-010`: a `construct()` after `destruct()` disposes the slot instances it replaces (ADR-0493, #1766). No source change.
+
 - Conformance test `COL-102` for a failed token-pager load or refresh that a later run superseded (ADR-0476, #3152). No source change: TypeScript already sent the failure to the command of the superseded run.
 
 - `childrenOf(node)` yields the children that `walk`, `find` and `walkExpanded` visit below one node, in walk order. The walks read children only through it, so a custom tree view or parent map needs no copy of the child rule (spec/13 §2.1, ADR-0464, #1653, `UTIL-007`).

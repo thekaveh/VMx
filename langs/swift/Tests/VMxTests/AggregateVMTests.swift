@@ -1,7 +1,8 @@
 //
 // AggregateVM conformance tests.
 //
-// Claimed IDs: AGG-001, AGG-002, AGG-003, AGG-004, AGG-005, AGG-006, AGG-007.
+// Claimed IDs: AGG-001, AGG-002, AGG-003, AGG-004, AGG-005, AGG-006, AGG-007,
+// AGG-010.
 // Arity-3 and arity-4 cascades have no dedicated catalog IDs; they remain as
 // plain unit tests.
 //
@@ -42,6 +43,24 @@ final class AggregateVMTests: XCTestCase {
         XCTAssertEqual(a.component1?.status, .constructed)
         XCTAssertEqual(a.component2?.status, .constructed)
         XCTAssertEqual(a.status, .constructed)
+    }
+
+    /// AGG-010 — construct after destruct disposes the slot instances it replaces.
+    func testAgg010ConstructAfterDestructDisposesReplacedSlots() throws {
+        let a = try AggregateVM2<ComponentVM, ComponentVM>.builder()
+            .name("a2").withNullServices()
+            .component1 { leaf("c1") }
+            .component2 { leaf("c2") }
+            .build()
+        try a.construct()
+        let old1 = try XCTUnwrap(a.component1)
+
+        try a.destruct()
+        try a.construct()
+
+        XCTAssertEqual(old1.status, .disposed)
+        XCTAssertFalse(a.component1 === old1)
+        XCTAssertEqual(a.component1?.status, .constructed)
     }
 
     /// AGG-004 — Arity-3: constructing an AggregateVM3 emits exactly three

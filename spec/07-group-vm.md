@@ -1,8 +1,10 @@
 # 07 — GroupVM
 
-`GroupVM<VM>` is a container of peers — children with no selection. It is identical
-to `CompositeVM<VM>` minus the `Current` slot and minus the selection-related
-members and commands.
+`GroupVM<VM>` is a container of peers — children with no selection. It is
+`CompositeVM<VM>` without the `Current` slot and without the child-selection
+methods (`select_component`, `deselect_component`, `can_select_component`). It
+keeps `SelectCommand`, `DeselectCommand`, `SelectNextCommand` and
+`SelectPreviousCommand` from the `IComponentVM` baseline (§1).
 
 ## 1. Members
 

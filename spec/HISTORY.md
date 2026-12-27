@@ -1466,3 +1466,5 @@ v3.30.0 also corrects chapters 02 to 06, 10 and 11: two section references, thre
 v3.30.0 also states that a `Status` change sends no hub `PropertyChangedMessage`, and chapter 03 §4 points to chapter 11 §3 for the thread of a notification instead of restating the rule (ADR-0491, #1759). No conformance ID is added.
 
 v3.30.0 also rewrites chapter 11 §3. VMx publishes property, collection and `IsCurrent` notifications on the changing thread, and delivers only four listed notifications on the foreground. A consumer mutates a composite or a group on the foreground (ADR-0492, #1765). No conformance ID is added.
+
+v3.30.0 also states that every aggregate `construct()`, not only `reconstruct()`, runs the population transaction, so a slot instance read before a `construct()` is `Disposed` after it (Rust: lazy slots only; chapter 08 §2, ADR-0493, #1766, `AGG-010`). Chapters 06, 07 and 08 no longer say that a child's `construct()` always completes first, that containers drive their children sequentially, or that a group has no selection commands.
