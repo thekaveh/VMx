@@ -6,8 +6,8 @@ use std::sync::{Arc, OnceLock};
 
 use super::support::{frame_sources, idle, observers, panic_of, serial, Log, TestVm};
 use crate::reactive::{
-    bump_versions, graph, run_cleanup, set_development_diagnostics, take_reports, write_sources,
-    Derived, Frame, ReactiveError, Version,
+    bump_versions, change, graph, run_cleanup, set_development_diagnostics, take_reports,
+    write_sources, Derived, Frame, ReactiveError, Version,
 };
 
 #[test]
@@ -344,6 +344,26 @@ fn each_change_into_error_state_and_to_a_different_error_is_reported_once() {
         take_reports(),
         ["bad level -1", "bad level -2", "bad level -4"]
     );
+}
+
+#[test]
+fn an_error_that_a_read_inside_a_change_scope_finds_is_announced_once_and_not_reported() {
+    // R16.3: that read is a direct read, so its error goes to its reader.
+    let _serial = serial();
+    let (vm, level, reading, _) = source("scope");
+    vm.activate();
+    let names = vm.names();
+
+    change(|| {
+        level.set(-1).unwrap();
+        assert_eq!(
+            reading.try_get(),
+            Err(ReactiveError::Panic("bad level -1".into()))
+        );
+    })
+    .unwrap();
+    assert_eq!(names.take(), ["scope.level", "scope.reading"]);
+    assert!(take_reports().is_empty());
 }
 
 #[test]
