@@ -1471,6 +1471,10 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 - `attachMany` rejects a repeated incoming instance once when a key selector fails while the existing tree is indexed. Before, each copy of the instance got a `.selectorFailed` rejection; the classify phase already rejected it once (`HIER-029`, ADR-0281 rule 2, #2983).
 
+- `NotificationVM.remaining` stays within \[0, `lifespan`\] (ADR-0262,
+  spec/16 §6, #1860). Before, a scheduler clock that read before the start
+  instant gave a `remaining` above `lifespan`; `opacity` was already clamped.
+
 ## [3.31.0] — unreleased source version
 
 ### Changed

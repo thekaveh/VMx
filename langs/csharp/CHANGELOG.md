@@ -1417,6 +1417,12 @@ was published. Its earlier changes are recorded inside the `VMx` sections of
   implements `NOTIF-018` to `NOTIF-020`, which spec 3.30.0 added (#1812). The
   value is assembly metadata, and the public API does not change.
 
+- Fixed: `NotificationVM.Opacity` stays within [0.0, 1.0], and `RemainingTime`
+  stays within \[0, `Lifespan`\] (ADR-0262, spec/16 §6, #1860). Before, a
+  scheduler clock that read before the start instant gave a `RemainingTime`
+  above `Lifespan` and an `Opacity` above 1.0. A clock before the start
+  instant now counts as the start instant.
+
 ## [VMx.Extensions.DependencyInjection 2.1.1] — unreleased source version
 
 First NuGet release of `VMx.Extensions.DependencyInjection`. No earlier version

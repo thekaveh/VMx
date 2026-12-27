@@ -1239,6 +1239,15 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - `attach_many` rejects a repeated incoming instance once when a key selector fails while the existing tree is indexed. Before, each copy of the instance got a `SELECTOR_FAILED` rejection; the classify phase already rejected it once (`HIER-029`, ADR-0281 rule 2, #2983).
 
+- `NotificationVM.opacity` stays within [0.0, 1.0], and `remaining_time`
+  stays within \[0, `lifespan`\] (ADR-0262, spec/16 §6, #1860). Before, a
+  scheduler clock that read before the start instant gave an `opacity`
+  above 1.0. `NotificationVM` and `ConfirmationVM` also claim a resolution
+  under one `threading.Lock`, so an expiry on a timer thread and a dismiss on
+  another thread resolve the hub once and raise `is_resolved` once, and a
+  `dispose()` on another thread no longer makes a change raise. The lock is
+  never held while the hub or a `property_changed` subscriber runs.
+
 ## [3.29.0] — unreleased source version
 
 ### Added
