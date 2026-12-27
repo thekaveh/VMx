@@ -141,7 +141,9 @@ internal sealed class ForwardingMembership(IComponentVM wrapper, IComponentVM wr
         }
     }
 
-    private ComponentVMBase OwnerBase(string action)
+    /// <summary>The canonical ownership identity as the VMx base class that <paramref name="action"/> needs.</summary>
+    /// <exception cref="InvalidOperationException">The wrapped VM is not a VMx <c>ComponentVMBase</c>.</exception>
+    internal ComponentVMBase OwnerBase(string action)
         => OwnershipIdentity as ComponentVMBase
             ?? throw new InvalidOperationException(
                 $"A forwarding decorator must wrap a VMx ComponentVMBase to {action}.");

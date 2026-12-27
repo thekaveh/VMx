@@ -49,6 +49,14 @@ internal static partial class ReactiveGraph
     /// </summary>
     private static bool s_nativeTracking;
 
+    /// <summary>
+    /// The internal switch of tracked command predicates (proposal §7.1): off
+    /// by default. While it is on, every command tracks its predicate (R10.2),
+    /// except the library commands (R10.10), and has a raise node (R10.7).
+    /// Until #1580 turns it on, only tests do.
+    /// </summary>
+    private static bool s_trackedPredicates;
+
     /// <summary>The library mutations and publications open on this thread (R15.2).</summary>
     [ThreadStatic] private static int t_operationDepth;
 
@@ -74,6 +82,19 @@ internal static partial class ReactiveGraph
         get => s_nativeTracking;
         set => s_nativeTracking = value;
     }
+
+    /// <summary>Tracked command predicates are on (proposal §7.1). A test that sets it resets it.</summary>
+    internal static bool TrackedPredicates
+    {
+        get => s_trackedPredicates;
+        set => s_trackedPredicates = value;
+    }
+
+    /// <summary>
+    /// True when a command execution, disposal or change of its execution state
+    /// is a library operation (R5.7, R15.2): either switch is on.
+    /// </summary>
+    internal static bool TracksCommands => s_nativeTracking || s_trackedPredicates;
 
     /// <summary>
     /// True when a helper call or a local raise of a view-model has something
@@ -157,6 +178,23 @@ internal static partial class ReactiveGraph
     internal static TResult LibraryOperation<TState, TResult>(
         string? operation, LibraryOperationKind kind, TState state, Func<TState, TResult> body, bool streamFed = false)
         => s_nativeTracking ? RunOperation(operation, kind, state, body, streamFed) : body(state);
+
+    /// <summary>
+    /// Runs <paramref name="body"/>, a command execution or a command disposal,
+    /// as a library call (R5.7) while either switch is on, and as a plain call
+    /// otherwise. An execution passes its <paramref name="operation"/> name and
+    /// is refused inside an evaluation frame. A disposal passes null: it takes
+    /// effect in every frame (ADR-0479).
+    /// </summary>
+    internal static TResult CommandOperation<TState, TResult>(string? operation, TState state, Func<TState, TResult> body)
+        => TracksCommands ? RunOperation(operation, LibraryOperationKind.Call, state, body) : body(state);
+
+    /// <summary>The form of <see cref="CommandOperation{TState, TResult}"/> that returns nothing.</summary>
+    internal static void CommandOperation<TState>(string? operation, TState state, Action<TState> body)
+    {
+        if (TracksCommands) RunOperation(operation, LibraryOperationKind.Call, state, body);
+        else body(state);
+    }
 
     /// <summary>Runs one library operation; see <see cref="RunOperation{TState, TResult}"/>.</summary>
     internal static void RunOperation<TState>(

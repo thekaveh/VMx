@@ -1,5 +1,6 @@
 using System.Windows.Input;
 using VMx.Internal;
+using VMx.Reactive;
 
 namespace VMx.Commands;
 
@@ -50,6 +51,7 @@ public sealed class CompositeCommand : ICommand, IReasonedCommand, IDisposable
     /// <inheritdoc/>
     public bool CanExecute(object? parameter)
     {
+        _changes.RecordRaise();
         if (IsDisposed) return false;
         foreach (var c in _inner)
             if (c.CanExecute(parameter))
@@ -66,6 +68,7 @@ public sealed class CompositeCommand : ICommand, IReasonedCommand, IDisposable
     /// <see cref="CanExecute"/> passes it to each inner command.</param>
     public string? BlockedReason(object? parameter)
     {
+        _changes.RecordRaise();
         if (IsDisposed) return null;
         // An inner predicate may dispose the composite during CanExecute.
         if (CanExecute(parameter) || IsDisposed) return null;
@@ -81,6 +84,9 @@ public sealed class CompositeCommand : ICommand, IReasonedCommand, IDisposable
 
     /// <inheritdoc/>
     public void Execute(object? parameter)
+        => ReactiveGraph.CommandOperation("Execute()", (Self: this, Parameter: parameter), static s => s.Self.Run(s.Parameter));
+
+    private void Run(object? parameter)
     {
         // A child's predicate or action may dispose the composite; no later
         // child runs once disposal is observed (spec §8.4, ADR-0134).
@@ -99,9 +105,9 @@ public sealed class CompositeCommand : ICommand, IReasonedCommand, IDisposable
     /// The inner commands stay owned by their creator, and their own handlers
     /// receive nothing. Every handler runs; the first failure is rethrown.
     /// </summary>
-    public void Dispose()
+    public void Dispose() => ReactiveGraph.CommandOperation(null, this, static self =>
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        FanOut.Raise(_changes.Close(), handler => handler(this, EventArgs.Empty))?.Throw();
-    }
+        if (Interlocked.Exchange(ref self._disposed, 1) != 0) return;
+        self._changes.RaiseFinal(self._changes.Close());
+    });
 }

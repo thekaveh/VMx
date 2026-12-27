@@ -973,7 +973,7 @@ public abstract partial class ComponentVMBase : IComponentVM, IComponentVMIntern
     /// </summary>
     private RelayCommand BuildCommand(Func<bool> predicate, Action task, bool selectionInputs = false)
     {
-        var builder = RelayCommand.Builder().Predicate(predicate).Task(task);
+        var builder = RelayCommand.Builder().UntrackedPredicate().Predicate(predicate).Task(task);
         if (!_triggerDisposed)
         {
             builder = builder.Triggers(_statusTrigger);

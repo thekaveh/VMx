@@ -14,21 +14,6 @@ namespace VMx.Tests.Reactive;
 [Collection("Reactive")]
 public sealed class NativeNodeAsyncRelayCommandTests : NativeTrackingTests
 {
-    /// <summary>Runs <paramref name="complete"/> without a synchronization context, so a continuation runs inline.</summary>
-    private static void Inline(Action complete)
-    {
-        var context = SynchronizationContext.Current;
-        SynchronizationContext.SetSynchronizationContext(null);
-        try
-        {
-            complete();
-        }
-        finally
-        {
-            SynchronizationContext.SetSynchronizationContext(context);
-        }
-    }
-
     [Fact]
     public async Task IsExecuting_Is_Announced_At_The_Start_And_The_End_And_The_Raises_Keep_Their_Count()
     {
@@ -98,7 +83,7 @@ public sealed class NativeNodeAsyncRelayCommandTests : NativeTrackingTests
         command.Dispose();
         NativeNodes.HasTable(command).Should().BeTrue();
         var late = new Watch<bool>(hub, () => command.IsExecuting, "late");
-        Inline(() => gate.SetResult(true));
+        NativeSupport.Inline(() => gate.SetResult(true));
         run.IsCompletedSuccessfully.Should().BeTrue();
         busy.Announced.Should().Equal(true, false);
         late.Announced.Should().Equal(false);
@@ -131,23 +116,18 @@ public sealed class NativeNodeAsyncRelayCommandTests : NativeTrackingTests
     }
 
     [Fact]
-    public void An_Execution_Inside_An_Evaluation_Commits_When_The_Evaluation_Returns()
+    public void An_Execution_Inside_An_Evaluation_Is_Refused_And_Starts_Nothing()
     {
-        // R15.2: deferred, not dropped (the refusal of executions is #2138).
-        var hub = new MessageHub();
-        var gate = new TaskCompletionSource<bool>();
-        var command = AsyncRelayCommand.Builder().Task(_ => gate.Task).Build();
-        var busy = new Watch<bool>(hub, () => command.IsExecuting, "busy");
-        var runs = false;
-        var starter = new Watch<int>(hub, () =>
+        // R5.7, R16.7.
+        var command = AsyncRelayCommand.Builder().Task(_ => Task.CompletedTask).Build();
+        var starter = new Watch<int>(new MessageHub(), () =>
         {
-            if (runs) _ = command.ExecuteAsync();
+            _ = command.ExecuteAsync();
             return 0;
-        }, "starter");
+        });
 
-        runs = true;
-        starter.Invalidate(nameof(starter.Value));
-        busy.Value.Should().BeTrue();
-        busy.Announced.Should().Equal(true);
+        starter.Invoking(watch => watch.Value).Should().Throw<ReactiveWriteException>();
+        command.IsExecuting.Should().BeFalse();
+        command.WhenIdleAsync().IsCompleted.Should().BeTrue();
     }
 }

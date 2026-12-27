@@ -80,11 +80,13 @@ public sealed class TokenPagedComposition<TVM, TToken> :
         _pagesEqual = pagesEqual ?? DefaultPagesEqual;
         _cleanupItem = cleanupItem;
         LoadMoreCommand = AsyncRelayCommand.Builder()
+            .UntrackedPredicate()
             .Predicate(CanLoadMore)
             .Task(_ => LoadMoreAsync())
             .Triggers(_commandChanged)
             .Build();
         RefreshCommand = AsyncRelayCommand.Builder()
+            .UntrackedPredicate()
             .Predicate(IsLive)
             .Task(_ => RefreshAsync())
             .Triggers(_commandChanged)

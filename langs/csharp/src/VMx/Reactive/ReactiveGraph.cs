@@ -131,13 +131,15 @@ internal static partial class ReactiveGraph
     /// <summary>
     /// Runs <paramref name="body"/> in the frame of <paramref name="consumer"/>:
     /// its reads become the consumer's sources (R5.2). An evaluation frame must
-    /// not write (R6.2, R16.7); every frame is one except an effect run.
+    /// not write (R6.2, R16.7); every frame is one except an effect run. With
+    /// <paramref name="passThrough"/>, the reads also count for the running
+    /// frame: a command predicate (R10.2).
     /// </summary>
     internal static TResult RunFrame<TState, TResult>(
-        IReactiveConsumer consumer, bool evaluation, TState state, Func<TState, TResult> body)
+        IReactiveConsumer consumer, bool evaluation, TState state, Func<TState, TResult> body, bool passThrough = false)
     {
-        var tracker = new Tracker(consumer);
         var previous = t_tracker;
+        var tracker = new Tracker(consumer, passThrough ? previous : null);
         t_tracker = tracker;
         if (evaluation) t_evaluationDepth++;
         try
@@ -160,13 +162,16 @@ internal static partial class ReactiveGraph
         => RunFrame(consumer, evaluation, body, static run => run());
 
     /// <summary>Runs <paramref name="read"/> without recording its reads in the running frame (R5.5). An evaluation frame stays one.</summary>
-    internal static TResult Untracked<TResult>(Func<TResult> read)
+    internal static TResult Untracked<TResult>(Func<TResult> read) => Untracked(read, static run => run());
+
+    /// <summary>The form of <see cref="Untracked{TResult}(Func{TResult})"/> that passes a state.</summary>
+    internal static TResult Untracked<TState, TResult>(TState state, Func<TState, TResult> read)
     {
         var previous = t_tracker;
         t_tracker = null;
         try
         {
-            return read();
+            return read(state);
         }
         finally
         {
@@ -210,15 +215,21 @@ internal static partial class ReactiveGraph
         if (!node.OwnerDisposing) Track(node);
     }
 
-    /// <summary>Records a read of <paramref name="node"/> in the running frame and installs the edge (R5.1). A node never depends on itself (R5.5).</summary>
+    /// <summary>
+    /// Records a read of <paramref name="node"/> in the running frame, and in
+    /// each frame that the read passes through to (R10.2), and installs the
+    /// edges (R5.1). A node never depends on itself (R5.5).
+    /// </summary>
     private static void Track(ReactiveNode node)
     {
-        var tracker = t_tracker;
-        if (tracker is null || ReferenceEquals(tracker.Consumer, node) || !tracker.Seen.Add(node)) return;
-        tracker.Recorded.Add(node);
-        // The first read decides: a change after it makes the reading reaction run again (R9.2).
-        tracker.Versions.Add(node.Version);
-        Link(node, tracker.Consumer);
+        for (var tracker = t_tracker; tracker is not null; tracker = tracker.Enclosing)
+        {
+            if (ReferenceEquals(tracker.Consumer, node) || !tracker.Seen.Add(node)) continue;
+            tracker.Recorded.Add(node);
+            // The first read decides: a change after it makes the reading reaction run again (R9.2).
+            tracker.Versions.Add(node.Version);
+            Link(node, tracker.Consumer);
+        }
     }
 
     private static void Link(ReactiveNode node, IReactiveConsumer consumer)
@@ -233,10 +244,25 @@ internal static partial class ReactiveGraph
         if (consumer is ReactiveFrame && node is DerivedNode derived) derived.FrameObservers--;
     }
 
-    /// <summary>Replaces the consumer's sources with the reads of the run, and drops the edges that the run did not renew (R5.2).</summary>
+    /// <summary>
+    /// Replaces the consumer's sources with the reads of the run, and drops the
+    /// edges that the run did not renew (R5.2). A parameterized command adds the
+    /// reads to its set instead (R10.2). A frame that was released during its
+    /// own run keeps nothing (R10.9).
+    /// </summary>
     private static void CommitSources(Tracker tracker)
     {
         var consumer = tracker.Consumer;
+        if (consumer is ReactiveFrame { Released: true })
+        {
+            foreach (var node in tracker.Recorded) Unlink(node, consumer);
+            return;
+        }
+        if (consumer is CommandFrame { Union: true } union)
+        {
+            union.Join(tracker.Recorded, tracker.Versions);
+            return;
+        }
         foreach (var old in consumer.Sources)
         {
             if (!tracker.Seen.Contains(old)) Unlink(old, consumer);
@@ -260,8 +286,8 @@ internal static partial class ReactiveGraph
     internal static void ReleaseConsumer(IReactiveConsumer consumer)
     {
         foreach (var source in consumer.Sources) Unlink(source, consumer);
-        consumer.Sources = Array.Empty<ReactiveNode>();
-        if (consumer is ReactiveFrame frame) frame.SourceVersions = Array.Empty<long>();
+        if (consumer is ReactiveFrame frame) frame.ClearSources();
+        else consumer.Sources = Array.Empty<ReactiveNode>();
     }
 
     // ── Equalities (R6.10) ───────────────────────────────────────────────────
@@ -1092,10 +1118,11 @@ internal static partial class ReactiveGraph
 
     // ── Types ────────────────────────────────────────────────────────────────
 
-    /// <summary>The reads of one run of a frame.</summary>
-    private sealed class Tracker(IReactiveConsumer consumer)
+    /// <summary>The reads of one run of a frame. They also count for <paramref name="enclosing"/>, when there is one (R10.2).</summary>
+    private sealed class Tracker(IReactiveConsumer consumer, Tracker? enclosing)
     {
         internal IReactiveConsumer Consumer { get; } = consumer;
+        internal Tracker? Enclosing { get; } = enclosing;
         internal List<ReactiveNode> Recorded { get; } = [];
         internal List<long> Versions { get; } = [];
         internal HashSet<ReactiveNode> Seen { get; } = new(ReferenceComparer.Instance);

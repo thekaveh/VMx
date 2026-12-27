@@ -1,6 +1,7 @@
 using System.Reactive;
 using System.Windows.Input;
 using VMx.Internal;
+using VMx.Reactive;
 
 namespace VMx.Commands;
 
@@ -42,14 +43,16 @@ public sealed class RelayCommand<T> : ICommand, IReasonedCommand<T>, IDisposable
         Action<T>? task,
         Func<T, bool>? predicate,
         Func<T, string?>? blockedReason,
-        IReadOnlyList<IObservable<Unit>> triggers)
+        IReadOnlyList<IObservable<Unit>> triggers,
+        bool untrackedPredicate)
     {
         _core = new RelayCore<T>(
             task,
             predicate,
             blockedReason,
             triggers,
-            () => FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty)));
+            () => FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty)),
+            untrackedPredicate ? PredicateTracking.Untracked : PredicateTracking.Union);
     }
 
     /// <inheritdoc/>
@@ -61,7 +64,7 @@ public sealed class RelayCommand<T> : ICommand, IReasonedCommand<T>, IDisposable
     /// Every handler runs, even when an earlier one throws; the first failure
     /// is then rethrown (spec/03 §3.6, ADR-0191).
     /// </summary>
-    public void RaiseCanExecuteChanged() => _core.Raise()?.Throw();
+    public void RaiseCanExecuteChanged() => _core.Raise();
 
     /// <summary>
     /// Returns false when <paramref name="parameter"/> is not a T (a non-T command
@@ -114,4 +117,7 @@ public sealed class RelayCommand<T> : ICommand, IReasonedCommand<T>, IDisposable
     public static RelayCommandBuilder<T> Builder() => RelayCommandBuilder<T>.CreateEmpty();
 
     internal bool IsDisposed => _core.IsDisposed;
+
+    /// <summary>The part of the command that tracks its predicate (R10.2).</summary>
+    internal ITrackedCommand Tracking => _core;
 }

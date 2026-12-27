@@ -105,6 +105,7 @@ public static class FluentCommandExtensions
             .Select(_ => Unit.Default);
         return Tracked(
             RelayCommand.Builder()
+                .UntrackedPredicate()
                 .Predicate(() => command.CanExecute(parameter()))
                 .Task(() => command.Execute(parameter()))
                 .Triggers(changes)

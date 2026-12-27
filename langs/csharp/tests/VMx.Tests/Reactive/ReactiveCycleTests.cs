@@ -8,7 +8,7 @@ namespace VMx.Tests.Reactive;
 /// <summary>
 /// Cycles (R16.8): the graph-level cases of the prototype's <c>errors</c>,
 /// <c>attack-r1-cycles</c> and <c>attack-r2-cycles</c> files. C1 and CC3 close
-/// their cycle through a command predicate, which is phase 4.
+/// their cycle through a command predicate; see <see cref="ReactiveCommandTests"/>.
 /// </summary>
 [Collection("Reactive")]
 public sealed class ReactiveCycleTests

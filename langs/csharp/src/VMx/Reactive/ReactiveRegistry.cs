@@ -58,6 +58,9 @@ internal sealed class ReactiveRegistry
     /// <summary>The forwarding decorators that follow this view-model, held weakly (R3.8).</summary>
     private List<WeakReference<IReactiveHost>>? _decorators;
 
+    /// <summary>The frames of the view-model's helper commands, held weakly, for its graph release (R10.9, R17.1).</summary>
+    private List<WeakReference<CommandFrame>>? _commandFrames;
+
     /// <summary>
     /// Set when a decorator joined after the activation: the next trigger
     /// activates it (R3.8, R4.3). Written under the lock; a trigger reads it
@@ -138,6 +141,31 @@ internal sealed class ReactiveRegistry
             // before takes the list after, or this sets the mark it reads.
             if (identity.IsActivated) _pendingDecorators = true;
         }
+    }
+
+    /// <summary>Keeps the frame of a helper command (R10.9). The released entries are dropped here.</summary>
+    internal void KeepCommandFrame(CommandFrame frame)
+    {
+        lock (_gate)
+        {
+            _commandFrames ??= [];
+            _commandFrames.RemoveAll(static entry => !entry.TryGetTarget(out _));
+            _commandFrames.Add(new WeakReference<CommandFrame>(frame));
+        }
+    }
+
+    /// <summary>The live frames of the view-model's helper commands, in creation order (R10.9).</summary>
+    internal List<CommandFrame> CommandFrames()
+    {
+        var frames = new List<CommandFrame>();
+        lock (_gate)
+        {
+            foreach (var entry in _commandFrames ?? [])
+            {
+                if (entry.TryGetTarget(out var frame)) frames.Add(frame);
+            }
+        }
+        return frames;
     }
 
     /// <summary>True when a decorator joined since the activation (R3.8).</summary>
