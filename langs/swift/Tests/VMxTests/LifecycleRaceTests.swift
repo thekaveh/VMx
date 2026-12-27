@@ -249,32 +249,6 @@ final class LifecycleRaceTests: XCTestCase {
         propertyCancel.cancel()
     }
 
-    func testReentrantConstructDuringTerminalPublicationRaises() throws {
-        let hub = MessageHub()
-        let vm = try ComponentVM.builder()
-            .name("vm")
-            .services(hub: hub, dispatcher: NullDispatcher.shared)
-            .build()
-        var reentrantError: Error?
-        let cancel = hub.messages
-            .compactMap { $0 as? ConstructionStatusChangedMessage }
-            .filter { $0.sender === vm && $0.status == .constructed }
-            .sink { _ in
-                do {
-                    try vm.construct()
-                } catch {
-                    reentrantError = error
-                }
-            }
-
-        try vm.construct()
-
-        XCTAssertTrue(
-            reentrantError is StatusTransitionError,
-            "LIFE-008 applies until terminal publication has completed")
-        cancel.cancel()
-    }
-
     /// LIFE-015 — disposal waits for an admitted lifecycle hook and suppresses
     /// post-hook work after terminal supersession.
     func testLife015DisposeDuringReconstructDestructHookSkipsConstructPhase() throws {

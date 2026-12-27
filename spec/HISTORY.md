@@ -1454,3 +1454,5 @@ v3.30.0 also records that the constructed-kind reactions of a container start be
 v3.30.0 also records that a value read inside an open batch or change scope can be stale after it, and that a hub batch goes outside a collection batch (ADR-0485, #3097). No conformance ID is added.
 
 v3.30.0 also records that the filtered view, the tree selection, the modal and the notification view-models have native nodes in all five flavors, and which VMx internals `VMx.Notifications` may call for them (ADR-0486, #3105). No conformance ID is added.
+
+v3.30.0 also gives every flavor one rule for a lifecycle call while a settled status is delivered: an observer cannot start the next transition from inside the delivery, and a call from another thread waits until the transition has ended (chapter 02 §2.4, ADR-0487, #3162, `LIFE-026`).

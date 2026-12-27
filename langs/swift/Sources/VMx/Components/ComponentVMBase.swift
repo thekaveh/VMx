@@ -278,6 +278,18 @@ open class ComponentVMBase {
         }
     }
 
+    /// A transition that publishes its settled status: its generation and the
+    /// thread that committed the status and ends the transition.
+    private struct LifecycleSettlement {
+        let generation: UInt64
+        let ownerThread: UInt64
+        /// Left when the transition ends. The first call that waits makes it.
+        var ended: DispatchGroup?
+    }
+
+    /// Present while the transition in flight publishes its settled status.
+    /// Another thread's lifecycle call waits for its end (`_admit`).
+    private var settlement: LifecycleSettlement?
     private var lifecyclePublications: [LifecyclePublication] = []
     private var lifecyclePublicationHead = 0
     private var lifecycleDrainerThread: UInt64 = 0
@@ -674,42 +686,82 @@ open class ComponentVMBase {
         let plan: LifecyclePublicationPlan
     }
 
-    /// Admits one lifecycle transition under the lifecycle lock (spec/02 §2.4,
-    /// §7.2). Returns `nil` for an idempotent no-op, when the VM already has the
-    /// status the transition settles at. Construct and destruct pass that status;
-    /// reconstruct passes `nil`.
+    /// Admits a lifecycle call, after a transition that only publishes has
+    /// ended. A transition keeps the in-flight guard while it publishes its
+    /// settled status. Another thread's call waits until that transition ends,
+    /// and the state it then finds decides it (spec/02 §2.4). The thread that
+    /// delivers the publication never waits, nor does a call whose wait would
+    /// close a wait-for cycle: the guard decides those at once.
     private func _admit(
         _ operation: String,
         transient: ConstructionStatus,
         idempotent: ConstructionStatus?
     ) throws -> _Admission? {
-        return try lifecycleLock.withLock {
-            // During the inline dispose cascade the call fails as it fails from
-            // `.disposed`, before the idempotent, legality and in-flight checks
-            // (spec/02 §7.2, LIFE-021).
-            if hookAdmissionClosed {
-                throw StatusTransitionError(
-                    currentStatus: .disposed, attemptedOperation: operation
-                )
+        let caller = ThreadWaitGraph.currentThread
+        while true {
+            // The queued announcements go before the status (R9.8).
+            _flushProducer()
+            var admission: _Admission?
+            let ended = try lifecycleLock.withLock { () -> DispatchGroup? in
+                if let ended = _beginSettlementWaitLocked(caller) { return ended }
+                admission = try _admitLocked(
+                    operation, transient: transient, idempotent: idempotent)
+                return nil
             }
-            let current = _status
-            if disposalRequested || inFlight {
-                throw StatusTransitionError(
-                    currentStatus: current, attemptedOperation: operation
-                )
-            }
-            if current == idempotent { return nil }
-            guard _isLegalTransition(from: current, operation: operation) else {
-                throw StatusTransitionError(
-                    currentStatus: current, attemptedOperation: operation
-                )
-            }
-            inFlight = true
-            transitionGeneration &+= 1
-            let generation = transitionGeneration
-            let plan = _enqueueStatusLocked(transient, generation: generation)
-            return _Admission(current: current, generation: generation, plan: plan)
+            guard let ended else { return admission }
+            ended.wait()
+            ThreadWaitGraph.shared.endWait(caller: caller)
         }
+    }
+
+    /// Records that `caller` waits for the end of a transition that publishes
+    /// its settled status, and returns the group that ends the wait. Returns
+    /// `nil` when `caller` must not wait. Call under `lifecycleLock`.
+    private func _beginSettlementWaitLocked(_ caller: UInt64) -> DispatchGroup? {
+        guard let current = settlement, lifecycleDrainerThread != caller,
+            !hookAdmissionClosed, !disposalRequested
+        else { return nil }
+        let ended = current.ended ?? DispatchGroup()
+        guard
+            ThreadWaitGraph.shared.beginWait(
+                caller: caller, owner: current.ownerThread, resource: ObjectIdentifier(ended))
+        else { return nil }
+        if current.ended == nil {
+            ended.enter()
+            settlement?.ended = ended
+        }
+        return ended
+    }
+
+    /// Admits one lifecycle transition under the lifecycle lock (spec/02 §2.4,
+    /// §7.2). Returns `nil` for an idempotent no-op, when the VM already has the
+    /// status the transition settles at. Construct and destruct pass that status;
+    /// reconstruct passes `nil`.
+    private func _admitLocked(
+        _ operation: String,
+        transient: ConstructionStatus,
+        idempotent: ConstructionStatus?
+    ) throws -> _Admission? {
+        // During the inline dispose cascade the call fails as it fails from
+        // `.disposed`, before the idempotent, legality and in-flight checks
+        // (spec/02 §7.2, LIFE-021).
+        if hookAdmissionClosed {
+            throw StatusTransitionError(currentStatus: .disposed, attemptedOperation: operation)
+        }
+        let current = _status
+        // Also a no-op while that status is delivered (spec/02 §4). A sealed
+        // `.constructed` whose publication has not started is still in flight.
+        if current == idempotent, !disposalRequested, !commitPending { return nil }
+        guard !disposalRequested, !inFlight,
+            _isLegalTransition(from: current, operation: operation)
+        else {
+            throw StatusTransitionError(currentStatus: current, attemptedOperation: operation)
+        }
+        inFlight = true
+        transitionGeneration &+= 1
+        let generation = transitionGeneration
+        let plan = _enqueueStatusLocked(transient, generation: generation)
+        return _Admission(current: current, generation: generation, plan: plan)
     }
 
     /// Inside an evaluation frame it throws `ReactiveError.write` and changes
@@ -734,7 +786,6 @@ open class ComponentVMBase {
         _ transition: _Transition,
         hook: @escaping (ComponentVMBase) throws -> Void
     ) throws {
-        _flushProducer()
         guard
             let admission = try _admit(
                 transition.operation,
@@ -828,7 +879,6 @@ open class ComponentVMBase {
     }
 
     private func _reconstruct() throws {
-        _flushProducer()
         guard
             let admission = try _admit(
                 "reconstruct",
@@ -1167,6 +1217,8 @@ open class ComponentVMBase {
     /// Publishes the terminal status, then releases the in-flight guard, then
     /// resumes any parent waiting on this transition — so a resumed parent
     /// observes the fully published status and may start the next transition.
+    /// Last, this thread wakes the lifecycle calls that wait for the end
+    /// (`_admit`).
     private func _completeTransition(
         _ status: ConstructionStatus,
         generation: UInt64
@@ -1220,9 +1272,14 @@ open class ComponentVMBase {
         // R13.1 step 5: a construct that rolls back stops the reactions that
         // it started, last in first out.
         if status == .destructed, from == .constructing { _stopConstructedReactions() }
-        let committed = _commitStatus(status, generation: generation)
+        let committed = _commitStatus(status, generation: generation, settles: true)
         lifecycleLock.lock()
         var waiters: [(id: UInt64, callback: () -> Void)] = []
+        var ended: DispatchGroup?
+        if let settlement, settlement.generation == generation {
+            ended = settlement.ended
+            self.settlement = nil
+        }
         if transitionGeneration == generation {
             inFlight = false
             commitPending = false
@@ -1239,6 +1296,11 @@ open class ComponentVMBase {
             if status == .destructed { _removeConstructScopedReactions() }
         }
         for waiter in waiters { waiter.callback() }
+        if let ended {
+            // The edges end before the calls wake (spec/03 §4.1 rule 4).
+            ThreadWaitGraph.shared.release(resource: ObjectIdentifier(ended))
+            ended.leave()
+        }
     }
 
     /// True while the transition `generation` is in flight (R13.2 step 3: a
@@ -2168,10 +2230,14 @@ open class ComponentVMBase {
         }
     }
 
+    /// Commits `status` of the transition `generation` and publishes it. With
+    /// `settles` the status ends the transition: another thread's lifecycle
+    /// call then waits until the caller cleared the in-flight guard (`_admit`).
     @discardableResult
     private func _commitStatus(
         _ status: ConstructionStatus,
-        generation: UInt64
+        generation: UInt64,
+        settles: Bool = false
     ) -> Bool {
         _flushProducer()
         lifecycleLock.lock()
@@ -2190,6 +2256,10 @@ open class ComponentVMBase {
         // The sealed commit's publication starts: subscribers see a completed
         // transition, as without the seal.
         commitPending = false
+        if settles {
+            settlement = LifecycleSettlement(
+                generation: generation, ownerThread: ThreadWaitGraph.currentThread)
+        }
         let publication = _enqueueStatusLocked(
             status,
             generation: generation

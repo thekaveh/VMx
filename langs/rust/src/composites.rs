@@ -1829,7 +1829,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Destructs and then constructs the composite.
     pub fn reconstruct(&self) -> VmxResult<()> {
-        self.core.admit_reconstruct()?;
+        let admission = self.core.admit_reconstruct()?;
         self.destruct()?;
         // The deferred construct holds only the parts it needs, never the
         // composite's core or commands, so it cannot keep the composite
@@ -1837,7 +1837,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         // population is already attached and the construct skips it.
         let parts = self.construct_parts();
         self.core
-            .construct_after_destruct(move |core| parts.run(core, || Ok(())))
+            .construct_after_destruct(admission, move |core| parts.run(core, || Ok(())))
     }
 
     /// Reports whether the composite is constructed.

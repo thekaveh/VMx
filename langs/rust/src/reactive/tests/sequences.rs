@@ -1180,10 +1180,9 @@ fn a_reaction_registered_after_a_destruct_rolled_back_starts_at_once() {
 }
 
 #[test]
-fn a_destruct_started_during_the_rollback_delivery_is_not_undone_by_the_restart() {
-    // R13.2: the restart after a rollback belongs to that publication; a
-    // newer transition that an observer starts during its delivery runs its
-    // own steps
+fn a_destruct_during_the_rollback_delivery_is_refused_and_the_reactions_start_again() {
+    // R13.2, spec/02 §2.4: an observer of the rollback starts no transition
+    // during the delivery, so the stopped reactions start again
     let _serial = serial();
     let log = Log::new();
     let hub = MessageHub::new();
@@ -1202,15 +1201,20 @@ fn a_destruct_started_during_the_rollback_delivery_is_not_undone_by_the_restart(
         if let Message::ConstructionStatusChanged(change) = message {
             if change.status == ConstructionStatus::Constructed && once.swap(false, Ordering::SeqCst)
             {
-                vm.destruct().unwrap();
+                assert_eq!(
+                    vm.destruct(),
+                    Err(VmxError::InvalidLifecycleTransition {
+                        from: ConstructionStatus::Constructed,
+                        operation: "destruct",
+                    })
+                );
             }
         }
     }));
     assert!(vm.destruct().is_err());
-    assert_eq!(vm.status(), ConstructionStatus::Destructed);
-    assert_eq!(log.take(), ["setup.start", "setup.stop"]);
-    vm.construct().unwrap();
-    assert_eq!(log.take(), ["setup.start"]);
+    assert!(!once.load(Ordering::SeqCst));
+    assert_eq!(vm.status(), ConstructionStatus::Constructed);
+    assert_eq!(log.take(), ["setup.start", "setup.stop", "setup.start"]);
 }
 
 #[test]

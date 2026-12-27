@@ -133,6 +133,9 @@ mod conformance {
     // Every case here observes the wait-for graph through a test seam.
     #[cfg(feature = "test-seams")]
     mod serviced_collection_wait_cycle;
+    // Every case here observes the wait-for graph through a test seam.
+    #[cfg(feature = "test-seams")]
+    mod settled_delivery_wait;
     mod stream_wait_cycle;
     mod subscribe_value;
     mod support;

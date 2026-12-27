@@ -55,6 +55,12 @@ one another. An ordinary foreign lifecycle call still waits for its
 publication. Only a wait that would close an actual cross-VM cycle can defer to
 the target's running drainer. See ADR-0117 and specification chapter 02 §2.4.
 
+A subscriber that receives `Constructed` or `Destructed` cannot start the next
+transition from inside that delivery: the call is refused, unless it repeats the
+operation that just settled. Make the call after the transition, for example
+through the foreground dispatcher. In C#, Python, Swift, and Rust, a call from
+another thread waits until the transition has ended (ADR-0487).
+
 The same principle applies to MessageHub delivery: callbacks run from an
 ordered drain, not while a hub's state lock is held. Subscriber code should
 still avoid unbounded publish cycles; development diagnostics identify those
