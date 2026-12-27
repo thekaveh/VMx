@@ -1458,3 +1458,5 @@ v3.30.0 also records that the filtered view, the tree selection, the modal and t
 v3.30.0 also gives every flavor one rule for a lifecycle call while a settled status is delivered: an observer cannot start the next transition from inside the delivery, and a call from another thread waits until the transition has ended (chapter 02 §2.4, ADR-0487, #3162, `LIFE-026`).
 
 v3.30.0 also states the full dispose order in chapter 02 §7, places the dispose hook after the `Disposed` publication in §2.2, and names the exceptions to the §2.1 predicate rule and to invariant 4 (ADR-0488, #1754). No conformance ID is added.
+
+v3.30.0 also makes chapter 01 §1.2 describe the `Current` contract and point to chapter 06 §3 for its rules, and names the read-only leaf and the modeled composite in the naming table of chapter 01 §1.5 (ADR-0489, #1757). No conformance ID is added.
