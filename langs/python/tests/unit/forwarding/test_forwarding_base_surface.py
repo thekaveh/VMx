@@ -92,7 +92,9 @@ ALLOWLIST: dict[str, str] = {
     "_destruct_hook": _MACHINERY,
     "_take_next_stage": _MACHINERY,
     "_run_next_stage": _MACHINERY,
-    "_log_late_hook_failure": _MACHINERY,
+    "_log_late_failure": _MACHINERY,
+    "_commit_settled": _MACHINERY,
+    "_is_constructing": _MACHINERY,
     "_member_walk_done": _MACHINERY,
     "_on_destruct_pending": _MACHINERY,
     # A member belongs to the identity, which carries the flag (#2144).
@@ -114,6 +116,19 @@ ALLOWLIST: dict[str, str] = {
     "_relay_command": _REACTIVE,
     "_relay_command_of": _REACTIVE,
     "_async_relay_command": _REACTIVE,
+    # A reaction belongs to the identity, which carries the flags; the base
+    # lifecycle methods call the steps (#2149).
+    "_effect": _REACTIVE,
+    "_reaction": _REACTIVE,
+    "_while_constructed": _REACTIVE,
+    "_reaction_scope_open": _REACTIVE,
+    "_reactions_paused": _REACTIVE,
+    "_reaction_teardown_active": _REACTIVE,
+    "_begin_disposal": _MACHINERY,
+    "_start_reactions": _MACHINERY,
+    "_stop_reactions": _MACHINERY,
+    "_reactions_after": _MACHINERY,
+    "_reaction_start_for_running_hook": _MACHINERY,
     # The cascade reaches the identity's children, not the decorator's (R4.1 step 2).
     "_reactive_children": _REACTIVE,
 }

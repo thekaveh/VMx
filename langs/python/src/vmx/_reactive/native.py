@@ -17,11 +17,11 @@ A native node is made at the first read of its property inside a frame, so a
 commit of a property that no frame read costs one lookup. The nodes of a
 view-model live in the ``natives`` table of its record (``VMState``), keyed by
 property name. A forwarding decorator forwards these properties, so the nodes
-belong to the canonical identity. The Disposed publication drops the table
-(#2149 moves the drop into the graph release of R17.1). A library object that is
-no view-model (a collection, a form, a command) keeps its nodes in its
-``_native_nodes`` attribute and drops them when it is disposed. A table holds
-the nodes only; their edges to dependents are the graph's (R17.2).
+belong to the canonical identity. The graph release of a disposal drops the
+table (R17.1). A library object that is no view-model (a collection, a form, a
+command) keeps its nodes in its ``_native_nodes`` attribute and drops them when
+it is disposed. A table holds the nodes only; their edges to dependents are the
+graph's (R17.2).
 """
 
 from __future__ import annotations

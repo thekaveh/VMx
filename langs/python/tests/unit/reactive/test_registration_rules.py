@@ -1,7 +1,7 @@
 """Registration rules (R3.3, R3.8, R3.13, R7.3, R16.10, R19.11, R19.13).
 
 The forwarding-decorator and drain cases of the prototype's ``rules.test.ts``
-(its R9.5 case is #2129, its R12.8 case #2149; the effect of its R3.8 case is
+(its R9.5 case is #2129, its R12.8 case ``test_reactions``; the effect of its R3.8 case is
 replaced by a computed read), the late-registration drain, labels, library
 names, the modeled component bases and the development switch.
 """
