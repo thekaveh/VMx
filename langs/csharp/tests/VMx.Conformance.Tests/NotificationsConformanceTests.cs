@@ -450,20 +450,25 @@ public class NotificationsConformanceTests
         await allPosts;
     }
 
-    [Fact]
+    /// <summary>NOTIF-028: a duplicate post joins the first waiter.</summary>
+    [Fact, Trait("Conformance", "NOTIF-028")]
     public async Task Duplicate_Same_Instance_Post_Returns_Existing_Waiter()
     {
         var hub = new NotificationHub();
         var notification = new Notification(NotificationType.Notification, "same");
+        var pendingCounts = new List<int>();
+        using var subscription = hub.Pending.Subscribe(pending => pendingCounts.Add(pending.Count));
 
         var first = hub.Post(notification);
         var second = hub.Post(notification);
 
         second.Should().BeSameAs(first, "duplicate same-instance posts share the in-flight waiter");
+        pendingCounts.Should().Equal([0, 1], "the second post emits no Pending value");
 
-        hub.Resolve(notification, NotificationReaction.Approve);
+        hub.Resolve(notification, NotificationReaction.Reject);
 
-        (await first).Should().Be(NotificationReaction.Approve);
-        (await second).Should().Be(NotificationReaction.Approve);
+        (await first).Should().Be(NotificationReaction.Reject);
+        (await second).Should().Be(NotificationReaction.Reject);
+        pendingCounts.Should().Equal(0, 1, 0);
     }
 }

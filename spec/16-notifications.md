@@ -2,7 +2,7 @@
 
 The notifications sub-package provides a UI-agnostic, async notification /
 confirmation hub. It is **opt-in**: the core `vmx` package does not depend on
-it, and consumers must import the sub-package explicitly to use it.
+it, and each flavor reaches it through the distribution shape below.
 
 Per ADR-0013, the distribution shape is per-flavor:
 
@@ -10,7 +10,8 @@ Per ADR-0013, the distribution shape is per-flavor:
 - **Python**: subpackage `vmx.notifications` (same distribution as `vmx`)
 - **TypeScript**: subpath export `@thekaveh/vmx/notifications` (same package
   as `@thekaveh/vmx`)
-- **Swift**: module namespace in the `VMx` package
+- **Swift**: the `Notifications` directory of the single `VMx` module;
+  `import VMx` reaches the types (ADR-0063 §2.2)
 - **Rust**: the `notifications` Cargo feature of `vmx-rs`, on by default,
   using the VMx-owned hot-stream and executor-neutral completion facades. The
   types are re-exported at the crate root. The opt-in is the feature, which
@@ -76,8 +77,9 @@ Rust splits `Post` into three inherent methods on `NotificationHub`.
 `Notification`. `post_notification(notification)` posts an existing value and
 returns its `NotificationWaiter`. `post_with_waiter(kind, message)` returns
 both. `resolve` takes the notification id. `pending()` returns the current
-snapshot, and `pending_stream()` returns the replaying stream. The hub keeps no
-history of committed snapshots. The deprecated `pending_snapshots()` always
+snapshot, and `pending_stream()` returns the replaying stream.
+`pending_changed()` returns the `MessageStream` that publishes each committed
+pending-list change (§2.3). The hub keeps no history of committed snapshots. The deprecated `pending_snapshots()` always
 returns an empty list; a caller subscribes to `pending_stream()` instead
 (ADR-0211). The public trait `NotificationHubApi` declares
 `post_notification`, `resolve`, `pending` and `pending_stream`, and
@@ -102,12 +104,12 @@ is already pending, or a call after dispose, does nothing (ADR-0300).
   pending list when the call returns. Swift meets this with
   `postWithoutWaiting(_:)`; Python returns a `NotificationFuture` that can be
   awaited or read with `result(timeout)` (ADR-0406).
-- Posting the same `notification` instance while it is still pending is
-  implementation-defined; implementations SHOULD return the existing
-  awaitable rather than silently dropping it. Callers wanting two
-  independent posts MUST construct two `Notification` instances (see the
-  identity-distinctness rule above). A future minor version may strengthen
-  this to a normative no-op and add a covering conformance ID.
+- Posting the same `notification` instance while it is still pending adds no
+  entry to the pending list and emits no `Pending` value. The call returns an
+  awaitable that completes, like the first one, with the reaction of the one
+  `Resolve` call (`NOTIF-028`, ADR-0499). Callers wanting two independent
+  posts MUST construct two `Notification` instances (see the
+  identity-distinctness rule above).
 
 ### 2.2 `Resolve` semantics
 
@@ -174,7 +176,7 @@ because they read its record of each resolution and reaction (ADR-0211).
 
 ## 4. Bridging command decorators
 
-The notifications package SHOULD also expose a small helper that adapts an
+The notifications package MUST also expose a small helper that adapts an
 `INotificationHub` confirmation flow to the `ConfirmDelegate` shape used by
 `ConfirmationDecoratorCommand` (see chapter 04 §8.3):
 
@@ -315,8 +317,7 @@ gantt
     dateFormat X
     axisFormat %Ss
     section Visible
-    Full opacity (1.0)       :a1, 0, 1
-    Linear decay 1.0 → 0.0  :a2, 1, 60
+    Linear decay 1.0 → 0.0  :a1, 0, 60
     section Resolved
     Auto-dismiss (Approve)   :milestone, 60, 1
 ```
@@ -469,5 +470,6 @@ of each ID.
 | `NOTIF-025`                                        | §6 change stream and tick interval (ADR-0316)                    |
 | `NOTIF-026`                                        | §6 no-expiry factory (ADR-0320)                                  |
 | `NOTIF-027`                                        | §2.1 post from synchronous code (ADR-0406)                       |
+| `NOTIF-028`                                        | §2.1 duplicate `Post` (ADR-0499)                                 |
 | `DISP-003`                                         | §2.4 hub disposal                                                |
 | `DISP-004`                                         | §6 and §7 repeated rendering-VM disposal                         |

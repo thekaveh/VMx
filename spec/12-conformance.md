@@ -2990,6 +2990,17 @@ Swift posts with `postWithoutWaiting(_:)`.
 
 > Spec: `16-notifications.md` §2.1 and §3, ADR-0406.
 
+### NOTIF-028 — A duplicate `Post` of a pending notification joins the first waiter — spec v3.30.0
+
+**Given** a `NotificationHub` with a `Pending` subscriber and a notification `n`
+**When** `n` is posted twice before any `Resolve`
+**Then** the pending list holds `n` once, and the second post emits no `Pending`
+value
+**When** `n` is resolved with `Reject`
+**Then** both awaitables complete with `Reject`
+
+> Spec: `16-notifications.md` §2.1, ADR-0499.
+
 ______________________________________________________________________
 
 ## 20. CompositeVM additions and SearchableState (`COMP-NNN`, `SRCH-NNN`)

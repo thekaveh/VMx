@@ -1478,3 +1478,5 @@ v3.30.0 also states the collection-change events of an index replacement in a co
 v3.30.0 also defines `RemoveChild` and `ReparentChild` in chapter 18 §2 and §7, and states the `Index` of each `TreeStructureChangedMessage` in §8. `HIER-011` also checks the index and the removal of a node that is not a child (ADR-0497, #1773). No conformance ID is added.
 
 v3.30.0 also states that the modal calls of `DiscriminatorVM` emit the new key only when it changes, and that `ActiveChanged` does not replay (chapter 22 §2 and §3, ADR-0498, #1774, `DISC-010`). `DISC-010` also checks that disposal completes the stream once.
+
+v3.30.0 also makes a duplicate `Post` of a pending notification a normative join of the first waiter, as every flavor already did (chapter 16 §2.1, ADR-0499, #1775, `NOTIF-028`). Chapter 16 also names Rust `pending_changed()` in §2, requires `make_confirm` in §4, and draws the §6.1 decay from time 0.
