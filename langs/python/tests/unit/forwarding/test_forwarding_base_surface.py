@@ -96,6 +96,10 @@ ALLOWLIST: dict[str, str] = {
     "_memo": _REACTIVE,
     "_invalidate": _REACTIVE,
     "_change": _REACTIVE,
+    # The command helpers own the command on the identity (#2139).
+    "_relay_command": _REACTIVE,
+    "_relay_command_of": _REACTIVE,
+    "_async_relay_command": _REACTIVE,
     # The cascade reaches the identity's children, not the decorator's (R4.1 step 2).
     "_reactive_children": _REACTIVE,
 }

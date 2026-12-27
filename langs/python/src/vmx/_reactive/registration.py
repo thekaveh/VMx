@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any, Generic, Protocol, TypeVar, cast
 
 from vmx._reactive import native
 from vmx._reactive.activation import baseline_late
+from vmx._reactive.command_tracking import CommandFrame
 from vmx._reactive.errors import ReactiveCycleError
 from vmx._reactive.graph import (
     DerivedNode,
@@ -114,6 +115,7 @@ class VMState:
         "__weakref__",
         "_label",
         "announcements",
+        "command_frames",
         "computeds",
         "decorators",
         "entries",
@@ -145,6 +147,9 @@ class VMState:
         #: decorator of it, announces by hand; None until then and once ``property_changed``
         #: completed (R15.3, vmx._reactive.native).
         self.announcements: native.Announcements | None = None
+        #: The predicate frames of the commands that the helpers made for this identity, held
+        #: weakly, for its graph release (R10.9, R17.1).
+        self.command_frames: list[weakref.ref[CommandFrame]] = []
 
     @property
     def label(self) -> str:

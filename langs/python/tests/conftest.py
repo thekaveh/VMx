@@ -8,17 +8,22 @@ import sysconfig
 
 import pytest
 
+from vmx._reactive.command_tracking import _set_tracked_predicates
 from vmx._reactive.native import _set_native_tracking
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """Turn native tracking on for the session when ``VMX_TEST_NATIVE_TRACKING=1`` (#2129).
+    """Turn the internal switches on for the session: native tracking when
+    ``VMX_TEST_NATIVE_TRACKING=1`` (#2129), tracked predicates when
+    ``VMX_TEST_TRACKED_PREDICATES=1`` (#2139).
 
-    The library reads no environment variable; the internal switch stays off
-    by default until #2168 turns it on.
+    The library reads no environment variable; the switches stay off by
+    default until #2168 and #1580 turn them on.
     """
     if os.environ.get("VMX_TEST_NATIVE_TRACKING") == "1":
         _set_native_tracking(True)
+    if os.environ.get("VMX_TEST_TRACKED_PREDICATES") == "1":
+        _set_tracked_predicates(True)
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:

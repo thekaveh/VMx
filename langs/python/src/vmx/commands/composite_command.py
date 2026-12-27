@@ -12,6 +12,7 @@ from typing import Any
 import reactivex as rx
 from reactivex import Observable
 
+from vmx._reactive import command_tracking as _tracked
 from vmx._reactive import native as _native
 from vmx._reactive.graph import in_frame
 from vmx.commands._disposal_signal import DisposalSignal
@@ -29,21 +30,27 @@ class CompositeCommand:
     def __init__(self, *inner: Command) -> None:
         self._inner: Sequence[Command] = inner
         self._disposed = False
-        self._disposal = DisposalSignal()
         merged: Observable[None] = (
             rx.never() if not inner else rx.merge(*(c.can_execute_changed for c in inner))
         )
         # One more notification at disposal (spec §8.4).
-        self._can_execute_changed: Observable[None] = self._disposal.wrap(merged)
+        self._disposal = DisposalSignal("CompositeCommand", lambda: merged)
+        self._can_execute_changed: Observable[None] = self._disposal.changes
 
     @property
     def can_execute_changed(self) -> Observable[None]:
         return self._can_execute_changed
 
     def can_execute(self, parameter: Any = None) -> bool:
-        if self._disposed:
-            return False
-        return any(c.can_execute(parameter) for c in self._inner) and not self._disposed
+        allowed = (
+            not self._disposed
+            and any(c.can_execute(parameter) for c in self._inner)
+            and not self._disposed
+        )
+        # The composite has no predicate and no frame of its own (R10.7, R10.8).
+        if _tracked.active:
+            self._disposal.record()
+        return allowed
 
     def blocked_reason(self, parameter: Any = None) -> str | None:
         """Return the first child's reason once no child can execute (spec §8.1, ADR-0331).

@@ -22,6 +22,7 @@ from vmx._disposal import _run_disposal_steps
 from vmx._disposal_scope import _DisposalScope
 from vmx._late_subscription import completes_after_dispose
 from vmx._reactive import native as _native
+from vmx._reactive.command_tracking import mark_library_command
 from vmx._reactive.graph import ReactiveNode
 from vmx._subscriber_failures import log_stream_fed_failure
 from vmx.commands.relay_command import RelayCommand
@@ -126,7 +127,7 @@ class NotificationVM(_DisposalScope):
         self._timer_sub: DisposableBase | None = None
         # From the start of dispose(), every owned command reports False
         # (spec/16 §6.2, ADR-0196). The predicate reads _disposed lazily.
-        self._dismiss_command = (
+        self._dismiss_command = mark_library_command(
             RelayCommand.builder().task(self._dismiss).predicate(self._is_live).build()
         )
         self._pending_sub: DisposableBase | None = None

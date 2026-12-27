@@ -12,6 +12,7 @@ from reactivex.subject import Subject
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
 from vmx._reactive import native as _native
+from vmx._reactive.command_tracking import mark_library_command
 from vmx._reactive.graph import ReactiveNode
 from vmx._subscriber_failures import FanOutSubject
 from vmx.collections.collection_changed import CollectionChangedEvent
@@ -59,14 +60,14 @@ class TokenPagedComposition(Generic[TVM, TToken]):
         self._collection_changed: Subject[CollectionChangedEvent] = FanOutSubject()
         self._property_changed: Subject[str] = FanOutSubject()
         self._command_changed: Subject[None] = Subject()
-        self._load_more_command = (
+        self._load_more_command = mark_library_command(
             AsyncRelayCommand.builder()
             .predicate(lambda: self.has_more and not self._disposed)
             .triggers(self._command_changed)
             .task(self._load_more)
             .build()
         )
-        self._refresh_command = (
+        self._refresh_command = mark_library_command(
             AsyncRelayCommand.builder()
             .predicate(lambda: not self._disposed)
             .triggers(self._command_changed)

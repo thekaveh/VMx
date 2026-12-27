@@ -32,15 +32,17 @@ import dataclasses
 import logging
 from collections.abc import Callable
 from functools import partial
-from typing import Generic, TypeVar
+from typing import ClassVar, Generic, TypeVar
 
 import reactivex as rx
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import command_tracking as _tracked
 from vmx._reactive import native as _native
-from vmx._reactive.graph import in_frame
+from vmx._reactive.command_tracking import CommandTracking
+from vmx._reactive.graph import in_frame, untracked
 from vmx._subscriber_failures import FanOutSubject, log_stream_fed_failure
 
 T = TypeVar("T")
@@ -73,7 +75,15 @@ class _RelayCore(Generic[T]):
     trigger subscriptions and the disposed flag. Spec: spec/04 §4.3 and §5.
     ADR-0068: a disposed command is inert. ADR-0191: a trigger-fed raise logs
     a handler failure, and an imperative raise re-raises it.
+
+    While tracked predicates are on, the predicate and the reason function run
+    in the command's frame, and a raise is a library publication
+    (vmx._reactive.command_tracking).
     """
+
+    _label: ClassVar[str] = "RelayCommand"
+    #: True for a parameterized command, whose dependency set is a union (R10.2).
+    _parameterized: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -87,6 +97,7 @@ class _RelayCore(Generic[T]):
         self._blocked_reason = blocked_reason
         self._can_execute_changed_subject: Subject[None] = FanOutSubject()
         self._disposed = False
+        self.tracking = CommandTracking(self._label, self.raise_, parameterized=self._parameterized)
         self._subscriptions = [t.subscribe(lambda _: self.raise_from_trigger()) for t in triggers]
 
     @property
@@ -105,6 +116,15 @@ class _RelayCore(Generic[T]):
         (spec/04 §5.1 rule 2). A non-null reason, or a reason function that raises,
         returns False (rule 4).
         """
+        if not _tracked.active:
+            return self._check(parameter)
+        allowed = not self._disposed
+        if allowed and (self._predicate is not None or self._blocked_reason is not None):
+            allowed = self.tracking.evaluate(partial(self._check, parameter))
+        self.tracking.record()
+        return allowed
+
+    def _check(self, parameter: T) -> bool:
         if self._disposed:
             return False
         allowed = True
@@ -129,12 +149,15 @@ class _RelayCore(Generic[T]):
         evaluated on each call (rule 5).
         """
         reason = self._blocked_reason
-        if self._disposed or reason is None:
-            return None
-        try:
-            return reason(parameter)
-        except Exception:
-            return None
+        text: str | None = None
+        if not self._disposed and reason is not None:
+            try:
+                text = reason(parameter)
+            except Exception:
+                text = None
+        if _tracked.active:
+            self.tracking.record()
+        return text
 
     def execute(self, parameter: T) -> None:
         """Invoke the task with *parameter* if and only if ``can_execute()`` is True.
@@ -155,6 +178,12 @@ class _RelayCore(Generic[T]):
         """Emit one re-evaluation notification. A no-op after :meth:`dispose`."""
         if self._disposed:
             return
+        if _tracked.active:
+            self.tracking.publish(self._send)
+        else:
+            self._send()
+
+    def _send(self) -> None:
         self._can_execute_changed_subject.on_next(None)
 
     def raise_from_trigger(self) -> None:
@@ -169,16 +198,25 @@ class _RelayCore(Generic[T]):
             _log_trigger_failure(_logger, "RelayCommand.can_execute_changed")
 
     def dispose(self) -> None:
-        """Dispose all trigger subscriptions and complete the subject. Idempotent."""
+        """Dispose all trigger subscriptions and complete the subject. Idempotent.
+
+        It is not refused inside an evaluation frame, and it runs untracked (R5.7).
+        """
         if self._disposed:
             return
         self._disposed = True
-        _run_disposal_steps(
-            lambda: self._can_execute_changed_subject.on_next(None),
+        steps = (
+            lambda: self.tracking.release(self._send),
             *(sub.dispose for sub in self._subscriptions),
             self._can_execute_changed_subject.on_completed,
             self._can_execute_changed_subject.dispose,
         )
+        untracked(lambda: _run_disposal_steps(*steps))
+
+
+class _ParameterizedCore(_RelayCore[T]):
+    _label: ClassVar[str] = "RelayCommandOf"
+    _parameterized: ClassVar[bool] = True
 
 
 # ---------------------------------------------------------------------------
@@ -205,6 +243,7 @@ class RelayCommand:
             triggers,
             None if blocked_reason is None else (lambda _: blocked_reason()),
         )
+        self._tracking = self._core.tracking
 
     # ------------------------------------------------------------------
     # Command protocol implementation
@@ -336,7 +375,8 @@ class RelayCommandOf(Generic[T]):
         triggers: list[rx.Observable[object]],
         blocked_reason: Callable[[T], str | None] | None = None,
     ) -> None:
-        self._core: _RelayCore[T] = _RelayCore(task, predicate, triggers, blocked_reason)
+        self._core: _RelayCore[T] = _ParameterizedCore(task, predicate, triggers, blocked_reason)
+        self._tracking = self._core.tracking
 
     # ------------------------------------------------------------------
     # Command protocol implementation
