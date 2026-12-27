@@ -27,6 +27,7 @@ from vmx.commands.async_relay_command import AsyncRelayCommand
 from vmx.components.component_vm import ComponentVM
 from vmx.composites.composite_vm import CompositeVM
 from vmx.composites.filtered_composite_vm import FilteredCompositeVM
+from vmx.dialogs.modal_vm import ModalVM
 from vmx.forms.form_vm import FormVM
 from vmx.hierarchical.hierarchical_vm import HierarchicalVM
 from vmx.hierarchical.tree_selection import TreeSelection
@@ -163,6 +164,7 @@ def library_objects() -> dict[str, tuple[Any, Callable[[Any], Any]]]:
             NotificationVM(notification, notification_hub, scheduler),
             lambda o: (o.is_resolved, o.opacity),
         ),
+        "ModalVM": (ModalVM("cancelled"), lambda o: (o.is_dismissed, o.result)),
         "AsyncRelayCommand": (
             AsyncRelayCommand.builder().task(lambda: asyncio.sleep(0)).build(),
             lambda o: o.is_executing,

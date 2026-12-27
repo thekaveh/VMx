@@ -2167,7 +2167,7 @@ struct FilteredInner<T: VmNode, D: Dispatcher> {
     /// reference to this state, so the source never keeps the view alive.
     source_subscription: Mutex<Option<Subscription>>,
     /// `visible` and `current`, which announce on `visible_changed` and
-    /// `changed`: native nodes by R15.1, outside its table (#2168).
+    /// `changed`: native nodes (R15.1).
     natives: Natives,
 }
 
@@ -2787,6 +2787,12 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
 
 impl<T: VmNode, D: Dispatcher> ReadSource for FilteredCompositeVm<T, D> {
     fn track_read(&self, name: &str) -> VmxResult<()> {
+        // `visible_count` reads the node of `visible`.
+        let name = if name == "visible_count" {
+            VISIBLE
+        } else {
+            name
+        };
         self.inner
             .natives
             .track_read("FilteredCompositeVm", FILTERED_NATIVES, name)

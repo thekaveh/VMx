@@ -10,6 +10,7 @@ import {
   DiscriminatorVM,
   ExpandableState,
   FormVM,
+  HierarchicalVM,
   KeyedServicedObservableCollection,
   ModalVM,
   ObservableDictionary,
@@ -19,6 +20,7 @@ import {
   SelectionSet,
   ServicedObservableCollection,
   TokenPagedComposition,
+  TreeSelection,
 } from "../../../src/index.js";
 import { ConfirmationVM } from "../../../src/notifications/confirmationVM.js";
 import { Notification, NotificationReaction, NotificationType } from "../../../src/notifications/notification.js";
@@ -29,7 +31,7 @@ import { setNativeTrackingForTests } from "../../../src/reactive/native.js";
 import { nativeTracking, setNativeTracking } from "../../../src/reactive/nativeSwitch.js";
 import { FakeScheduler } from "../notifications/fakeScheduler.js";
 import { StubEffect, TestVM } from "./support.js";
-import { type Services, services, Source, thrownBy, useNativeTracking, watch } from "./vmSupport.js";
+import { base, type Services, services, Source, thrownBy, useNativeTracking, watch } from "./vmSupport.js";
 
 useNativeTracking();
 
@@ -59,6 +61,23 @@ function completions(stream: { subscribe(observer: { complete(): void }): unknow
   const completed = { count: 0 };
   stream.subscribe({ complete: () => (completed.count += 1) });
   return completed;
+}
+
+class Tree extends HierarchicalVM<string, Tree> {
+  constructor(s: Services, name: string) {
+    super({ ...base(s, name), model: name, childrenFactory: () => [] });
+  }
+}
+
+/** A root with one child, which `selection` has as its current node. */
+function selectedTree(): { root: Tree; child: Tree; selection: TreeSelection<Tree> } {
+  const s = services();
+  const root = new Tree(s, "root");
+  const child = new Tree(s, "child");
+  root.addChild(child);
+  const selection = new TreeSelection(root);
+  selection.select(child);
+  return { root, child, selection };
 }
 
 const FAMILIES: Readonly<Record<string, () => Family>> = {
@@ -298,6 +317,19 @@ const FAMILIES: Readonly<Record<string, () => Family>> = {
     return {
       state: () => `${String(modal.isDismissed)} ${String(modal.result)}`,
       mutations: { dismiss: () => modal.dismiss("ok"), dispose: () => modal.dispose() },
+    };
+  },
+  TreeSelection: () => {
+    const { root, child, selection } = selectedTree();
+    const completed = completions(selection.currentChanged);
+    return {
+      state: () => `${String(selection.current?.name)} ${String(completed.count)}`,
+      mutations: {
+        select: () => selection.select(root),
+        "select of the current node": () => selection.select(child),
+        clear: () => selection.clear(),
+        dispose: () => selection.dispose(),
+      },
     };
   },
   NotificationVM: () => {

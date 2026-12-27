@@ -28,7 +28,7 @@ public enum FilteredCursorPolicy
 /// <see cref="NotifyCollectionChangedAction.Reset"/> (spec/06 §9, ADR-0305).
 /// </summary>
 [SuppressMessage("Naming", "CA1710", Justification = "The public name FilteredCompositeVM is fixed by spec/06 §9 and ADR-0070; the collection interface is the paging-source contract (ADR-0305).")]
-public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectionChanged, IDisposable
+public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectionChanged, IDisposable, INativeNodeSource
     where VM : class, IComponentVM
 {
     private readonly Func<VM, bool> _defaultPredicate;
@@ -90,16 +90,51 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
     /// <summary>The comparer that orders the visible items, or null for source order.</summary>
     protected IComparer<VM>? Comparer => _comparer;
 
+    // Visible and Current are native nodes of registered reactive state
+    // (R15.1). The counts and the enumeration read the node of Visible. A
+    // recompute commits them after it stored the projection, and a cursor
+    // change after it stored Current, before any handler runs (R15.2).
+
+    private void TrackNative(string name)
+    {
+        if (ReactiveGraph.NativeTracking && !_disposed) NativeNodes.Track(this, name);
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        if (name is not (nameof(Visible) or nameof(VisibleCount) or nameof(Current))) return false;
+        TrackNative(name == nameof(Current) ? nameof(Current) : nameof(Visible));
+        return true;
+    }
+
     /// <summary>The visible projection snapshot.</summary>
-    public IReadOnlyList<VM> Visible => _visible.ToArray();
+    public IReadOnlyList<VM> Visible
+    {
+        get
+        {
+            TrackNative(nameof(Visible));
+            return _visible.ToArray();
+        }
+    }
 
     /// <summary>Number of visible items.</summary>
-    public int VisibleCount => _visible.Count;
+    public int VisibleCount
+    {
+        get
+        {
+            TrackNative(nameof(Visible));
+            return _visible.Count;
+        }
+    }
 
     /// <summary>Current item in the visible domain.</summary>
     public VM? Current
     {
-        get => _current;
+        get
+        {
+            TrackNative(nameof(Current));
+            return _current;
+        }
         set => SetCurrent(value);
     }
 
@@ -127,15 +162,15 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
-    int IReadOnlyCollection<VM>.Count => _visible.Count;
+    int IReadOnlyCollection<VM>.Count => VisibleCount;
 
-    // The projection and cursor changes are library operations while native
-    // tracking is on (R5.7): refused inside an evaluation frame before they
-    // change anything (R16.7), and run untracked.
+    // Each projection or cursor change is one library publication while native
+    // tracking is on (R5.7, R15.2): refused inside an evaluation frame before
+    // it changes anything (R16.7), and run untracked.
 
     /// <summary>Replace the predicate and recompute the projection.</summary>
     public void SetPredicate(Func<VM, bool> predicate)
-        => ReactiveGraph.LibraryOperation("SetPredicate()", LibraryOperationKind.Call,
+        => ReactiveGraph.LibraryOperation("SetPredicate()", LibraryOperationKind.Publication,
             (Self: this, Predicate: predicate), static s => s.Self.ApplyPredicate(s.Predicate));
 
     private void ApplyPredicate(Func<VM, bool> predicate)
@@ -167,7 +202,7 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
     /// <see cref="Changed"/>; a throwing predicate changes nothing. A disposed
     /// projection changes nothing and raises nothing (spec/06 §9).
     /// </summary>
-    public void Refresh() => ReactiveGraph.LibraryOperation("Refresh()", LibraryOperationKind.Call,
+    public void Refresh() => ReactiveGraph.LibraryOperation("Refresh()", LibraryOperationKind.Publication,
             this, static self => self.Recompute());
 
     /// <summary>
@@ -176,7 +211,7 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
     /// order; a scored view orders by descending score first (ADR-0306).
     /// </summary>
     public void SetComparer(IComparer<VM>? comparer)
-        => ReactiveGraph.LibraryOperation("SetComparer()", LibraryOperationKind.Call,
+        => ReactiveGraph.LibraryOperation("SetComparer()", LibraryOperationKind.Publication,
             (Self: this, Comparer: comparer), static s => s.Self.ApplyComparer(s.Comparer));
 
     private void ApplyComparer(IComparer<VM>? comparer)
@@ -202,7 +237,7 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
 
     /// <summary>Set current to null or a currently visible item.</summary>
     public void SetCurrent(VM? item)
-        => ReactiveGraph.LibraryOperation("SetCurrent()", LibraryOperationKind.Call,
+        => ReactiveGraph.LibraryOperation("SetCurrent()", LibraryOperationKind.Publication,
             (Self: this, Item: item), static s => s.Self.ApplyCurrent(s.Item));
 
     private void ApplyCurrent(VM? item)
@@ -212,6 +247,7 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
             throw new InvalidOperationException("Current must be null or a visible item.");
         if (ReferenceEquals(_current, item)) return;
         _current = item;
+        if (ReactiveGraph.NativeTracking) NativeNodes.Commit(this, nameof(Current));
         // Every Changed handler runs; then the first failure is rethrown (spec/03 §3.6, #2784).
         FanOut.Raise(Changed, handler => handler(this, EventArgs.Empty))?.Throw();
     }
@@ -220,7 +256,7 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
     /// Move to the next visible item. Without <see cref="Wrap"/> it clamps at the
     /// last item; with it, the last item moves to the first.
     /// </summary>
-    public void MoveToNextVisible() => ReactiveGraph.LibraryOperation("MoveToNextVisible()", LibraryOperationKind.Call,
+    public void MoveToNextVisible() => ReactiveGraph.LibraryOperation("MoveToNextVisible()", LibraryOperationKind.Publication,
             this, static self => self.StepToNextVisible());
 
     private void StepToNextVisible()
@@ -250,7 +286,7 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
     /// the first item; with it, the first item moves to the last.
     /// </summary>
     public void MoveToPreviousVisible()
-        => ReactiveGraph.LibraryOperation("MoveToPreviousVisible()", LibraryOperationKind.Call,
+        => ReactiveGraph.LibraryOperation("MoveToPreviousVisible()", LibraryOperationKind.Publication,
             this, static self => self.StepToPreviousVisible());
 
     private void StepToPreviousVisible()
@@ -301,15 +337,16 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
 
     /// <summary>Recompute projection and reconcile current.</summary>
     protected void Recompute()
-    {
-        if (_disposed) return;
-        Commit(OrderedVisible());
-    }
+        => ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Publication, this, static self =>
+        {
+            if (!self._disposed) self.Commit(self.OrderedVisible());
+        });
 
     // Installs a computed projection and reconciles current. Computing happens
     // before this call, so a throwing predicate changes nothing.
     private void Commit(IReadOnlyList<VM> next)
     {
+        var previous = _current;
         _visible.Clear();
         _visible.AddRange(next);
         if (_current is not null && VisibleIndexOf(_current) < 0)
@@ -321,6 +358,11 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
         else if (_current is null && _cursorPolicy == FilteredCursorPolicy.SnapToFirst)
         {
             _current = _visible.FirstOrDefault();
+        }
+        if (ReactiveGraph.NativeTracking)
+        {
+            NativeNodes.Commit(this, nameof(Visible));
+            if (!ReferenceEquals(_current, previous)) NativeNodes.Commit(this, nameof(Current));
         }
         // Every Reset handler and then every Changed handler runs, even after one throws; the
         // first failure is rethrown after both steps (spec/06 §9, spec/03 §3.6, #2784). A Reset
@@ -334,7 +376,10 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
     private int VisibleIndexOf(VM item) =>
         _visible.FindIndex(candidate => ReferenceEquals(candidate, item));
 
-    private void OnSourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => Recompute();
+    // The source causes this recompute, so a failure of its drain does not reach the source.
+    private void OnSourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        => ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Publication, this,
+            static self => self.Recompute(), streamFed: true);
 
     /// <inheritdoc/>
     public void Dispose()
@@ -343,5 +388,6 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
         if (_disposed) return;
         _disposed = true;
         Source.CollectionChanged -= OnSourceCollectionChanged;
+        if (ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
     }
 }

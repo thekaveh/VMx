@@ -23,5 +23,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\VMx\VMx.csproj" />
     <ProjectReference Include="..\..\src\VMx.Extensions.DependencyInjection\VMx.Extensions.DependencyInjection.csproj" />
+    <ProjectReference Include="..\..\src\VMx.Notifications\VMx.Notifications.csproj" />
   </ItemGroup>
 </Project>

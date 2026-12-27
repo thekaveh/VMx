@@ -489,7 +489,11 @@ fn every_library_source_resolves_its_native_node_names_and_rejects_others() {
     assert!(all(names(&crate::TreeSelection::new(&root), &["current"])));
     assert!(all(names(
         &crate::FilteredCompositeVm::new(source, |_: &ComponentVm| true),
-        &["visible", "current"]
+        &["visible", "visible_count", "current"]
+    )));
+    assert!(all(names(
+        &crate::ModalVm::new(0),
+        &["is_dismissed", "result"]
     )));
 }
 

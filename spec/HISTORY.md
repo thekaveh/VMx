@@ -1452,3 +1452,5 @@ v3.30.0 also states in chapters 03, 04, 05 and 15 what ADR-0338, ADR-0358, ADR-0
 v3.30.0 also records that the constructed-kind reactions of a container start before its construct commit step, and that this step commits the native nodes `status` and `isConstructed` (ADR-0484, #3099). No conformance ID is added.
 
 v3.30.0 also records that a value read inside an open batch or change scope can be stale after it, and that a hub batch goes outside a collection batch (ADR-0485, #3097). No conformance ID is added.
+
+v3.30.0 also records that the filtered view, the tree selection, the modal and the notification view-models have native nodes in all five flavors, and which VMx internals `VMx.Notifications` may call for them (ADR-0486, #3105). No conformance ID is added.

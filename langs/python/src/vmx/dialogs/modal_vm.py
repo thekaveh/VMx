@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+from functools import partial
 from typing import Generic, TypeVar, cast
 
 from reactivex import Observable
 from reactivex.subject import AsyncSubject
 
 from vmx._disposal_scope import _DisposalScope
+from vmx._reactive import native as _native
+from vmx._reactive.graph import ReactiveNode
 from vmx._subscriber_failures import isolated
 
 T = TypeVar("T")
@@ -47,6 +50,10 @@ class ModalVM(_DisposalScope, Generic[T]):
     the state is set, then completes (DIA-014, DIA-015, ADR-0319).
     """
 
+    # The native node of ``is_dismissed``, which ``result`` reads too, because both change in
+    # the one dismissal (R15.1).
+    _native_nodes: dict[str, ReactiveNode] | None = None
+
     def __init__(self, cancellation_result: T) -> None:
         self._cancellation_result = cancellation_result
         self._result: T | None = None
@@ -63,11 +70,15 @@ class ModalVM(_DisposalScope, Generic[T]):
     @property
     def result(self) -> T | None:
         """Dismissal result, or ``None`` before dismissal."""
+        if _native.active:
+            _native.track_object(self, "is_dismissed")
         return self._result
 
     @property
     def is_dismissed(self) -> bool:
         """``True`` after dismissal or disposal."""
+        if _native.active:
+            _native.track_object(self, "is_dismissed")
         return self._is_dismissed
 
     @property
@@ -81,12 +92,21 @@ class ModalVM(_DisposalScope, Generic[T]):
 
     def dismiss(self, result: T) -> None:
         """Complete the modal with ``result``. Idempotent; the first result wins."""
+        if _native.active:
+            _native.mutate("dismiss()", partial(self.__dismiss, result))
+            return
+        self.__dismiss(result)
+
+    def __dismiss(self, result: T) -> None:
         with self._lock:
             if self._is_dismissed:
                 return
             self._result = result
             self._is_dismissed = True
             waiters, self._waiters = self._waiters, []
+        if _native.active:
+            # R15.2: before the delivery. Nothing changes after it, so the node is dropped.
+            _native.release_object(self, "is_dismissed")
         self._dismissed.on_next(result)
         self._dismissed.on_completed()
         for waiter in waiters:

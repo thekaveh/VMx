@@ -2,7 +2,9 @@ using System.Reactive.Subjects;
 using FluentAssertions;
 using VMx.Capabilities;
 using VMx.Collections;
+using VMx.Dialogs;
 using VMx.Forms;
+using VMx.Hierarchical;
 using VMx.Properties;
 using VMx.Reactive;
 using VMx.Services;
@@ -53,6 +55,26 @@ public sealed class NativeNodeLibraryOperationTests : NativeTrackingTests
                 ("Expand", state.Expand), ("Collapse", state.Collapse), ("ToggleExpansion", state.ToggleExpansion),
                 ("SetExpanded", () => state.SetExpanded(false)), ("Dispose", state.Dispose),
             ]);
+        },
+        ["TreeSelection"] = () =>
+        {
+            var hub = new MessageHub();
+            var root = new Node(hub, "root");
+            var child = new Node(hub, "child");
+            root.AddChild(child);
+            var selection = new TreeSelection<string, Node>(root);
+            selection.Select(child);
+            var completions = new Completions<Node?>(selection.CurrentChanged);
+            return new(() => $"{selection.Current?.Name} {completions.Count}",
+            [
+                ("Select", () => selection.Select(root)), ("Clear", selection.Clear), ("Dispose", selection.Dispose),
+            ]);
+        },
+        ["ModalVM"] = () =>
+        {
+            var modal = new ModalVM<string>("cancelled");
+            return new(() => $"{modal.IsDismissed} {modal.Result}",
+                [("Dismiss", () => modal.Dismiss("ok")), ("Dispose", modal.Dispose)]);
         },
         ["DiscriminatorVM"] = () =>
         {

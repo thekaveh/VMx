@@ -12,12 +12,12 @@
 // An announcement node belongs to one source, a view-model or a forwarding
 // decorator, and lives in the source's `ReactiveVMState`, under its leaf
 // `_reactiveLock`. An emission that a decorator makes bumps the decorator's
-// node and not the one of the view-model it wraps. The helper `_notifyPropertyChanged` and the local-only
-// raise `_raisePropertyChanged` bump it inside their library publication
-// (`_libraryPublication`), before they deliver anything; the nodes are
-// released when the VM-local surface completes. An announcement node does
-// not subscribe to `propertyChanged`, so taking one activates nothing (R4.2
-// b).
+// node and not the one of the view-model it wraps. The helper
+// `_notifyPropertyChanged` and the local-only raise `_raisePropertyChanged`
+// bump it inside their library publication (`_libraryPublication`), before
+// they deliver anything; the nodes are released when the VM-local surface
+// completes. An announcement node does not subscribe to `propertyChanged`, so
+// taking one activates nothing (R4.2 b).
 //
 import Foundation
 

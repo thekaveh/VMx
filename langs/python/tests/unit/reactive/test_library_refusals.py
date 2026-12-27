@@ -54,6 +54,7 @@ from vmx.commands.decorator_command import DecoratorCommand
 from vmx.commands.relay_command import RelayCommand, RelayCommandOf
 from vmx.composites.filtered_composite_vm import FilteredCompositeVM
 from vmx.composites.scored_filtered_composite_vm import ScoredFilteredCompositeVM
+from vmx.dialogs.modal_vm import ModalVM
 from vmx.forms.form_vm import FormVM
 from vmx.notifications.confirmation_vm import ConfirmationVM
 from vmx.notifications.notification_vm import NotificationVM
@@ -368,6 +369,14 @@ def _confirmation_vm() -> Case:
     }
 
 
+def _modal_vm() -> Case:
+    modal: ModalVM[str] = ModalVM("cancelled")
+    return lambda: (modal.is_dismissed, modal.result), {
+        "dismiss": lambda: modal.dismiss("ok"),
+        "dispose": modal.dispose,
+    }
+
+
 CASES = [
     _expandable_state,
     _discriminator_vm,
@@ -388,6 +397,7 @@ CASES = [
     _tree_selection,
     _notification_vm,
     _confirmation_vm,
+    _modal_vm,
 ]
 
 

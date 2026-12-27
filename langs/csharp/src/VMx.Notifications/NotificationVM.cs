@@ -4,6 +4,7 @@ using System.Reactive.Linq;
 using System.Runtime.ExceptionServices;
 using System.Windows.Input;
 using VMx.Commands;
+using VMx.Reactive;
 
 namespace VMx.Notifications;
 
@@ -25,7 +26,7 @@ namespace VMx.Notifications;
 ///
 /// See spec/16-notifications.md §NotificationVM and ADR-0031.
 /// </summary>
-public class NotificationVM : IDisposable, INotifyPropertyChanged
+public class NotificationVM : IDisposable, INotifyPropertyChanged, INativeNodeSource
 {
     private readonly object _gate = new();
     private readonly INotificationHub _hub;
@@ -122,7 +123,8 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
                 .Skip(1)
                 .Where(list => !list.Contains(notification))
                 .Take(1)
-                .Subscribe(_ => NotifyExternalResolve()));
+                .Subscribe(_ => NotificationNodes.Publish(
+                    null, this, static self => self.ResolveExternally(), streamFed: true)));
     }
 
     /// <summary>
@@ -148,6 +150,27 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
     /// <summary>Configured lifespan (default 60 s).</summary>
     public TimeSpan Lifespan => _lifespan;
 
+    // IsResolved and RemainingTime are native nodes of registered reactive
+    // state (R15.1), and Opacity reads the node of RemainingTime. A resolution
+    // commits both before the hub resolves, and a decay tick commits
+    // RemainingTime before its first raise (R15.2). Inside an evaluation frame
+    // a resolution or a disposal is refused (R5.7).
+
+    private static readonly string[] s_resolution = [nameof(IsResolved), nameof(RemainingTime)];
+    private static readonly string[] s_decay = [nameof(RemainingTime)];
+
+    private void TrackNative(string name)
+    {
+        if (NotificationNodes.Active && !IsDisposed) NotificationNodes.Track(this, name);
+    }
+
+    bool INativeNodeSource.TrackNativeNode(string name)
+    {
+        if (name is not (nameof(IsResolved) or nameof(RemainingTime) or nameof(Opacity))) return false;
+        TrackNative(name == nameof(IsResolved) ? nameof(IsResolved) : nameof(RemainingTime));
+        return true;
+    }
+
     /// <summary>
     /// Time remaining until auto-dismiss. Decays to <see cref="TimeSpan.Zero"/>.
     /// Keeps its value from the first resolution or disposal (ADR-0197).
@@ -156,6 +179,7 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
     {
         get
         {
+            TrackNative(nameof(RemainingTime));
             lock (_gate)
             {
                 if (_keptRemaining is { } kept) return kept;
@@ -183,6 +207,7 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
     {
         get
         {
+            TrackNative(nameof(IsResolved));
             lock (_gate)
                 return _isResolved;
         }
@@ -202,6 +227,10 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
     /// Sets <see cref="IsResolved"/> and cancels the timer.
     /// </summary>
     public void NotifyExternalResolve()
+        => NotificationNodes.Publish(
+            "NotifyExternalResolve()", this, static self => self.ResolveExternally(), streamFed: false);
+
+    private void ResolveExternally()
     {
         if (!TryClaimResolution(out var timerSub, out var tickSub)) return;
         DisposeResolutionSubscriptions(timerSub, tickSub);
@@ -210,9 +239,7 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
 
     /// <inheritdoc/>
     public void Dispose()
-    {
-        Dispose(true);
-    }
+        => NotificationNodes.Publish("Dispose()", this, static self => self.Dispose(true), streamFed: false);
 
     /// <summary>Subclasses override to perform additional dispose work.</summary>
     protected virtual void Dispose(bool disposing)
@@ -234,6 +261,8 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
             tickSub = _tickSub;
             _tickSub = null;
         }
+
+        NotificationNodes.Drop(this);
 
         // Best-effort teardown: a throwing subscription disposal must not skip the
         // rest. Run every step, then rethrow the first failure.
@@ -272,11 +301,16 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
     /// disposed, or the decay completes.
     /// </summary>
     private void DecayTick(Action<TimeSpan> recurse)
+        => NotificationNodes.Publish(
+            null, (Self: this, Recurse: recurse), static s => s.Self.PublishDecay(s.Recurse), streamFed: true);
+
+    private void PublishDecay(Action<TimeSpan> recurse)
     {
         lock (_gate)
         {
             if (_disposed || _isResolved) return;
         }
+        NotificationNodes.Commit(this, s_decay);
         // Each raise has its own boundary, so a failing handler still lets the
         // tick reschedule (spec/16 §6, ADR-0257).
         RunTimerAction(() => RaisePropertyChanged(nameof(RemainingTime)));
@@ -317,7 +351,8 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
     /// scheduler, as it did before ADR-0257.
     /// ConfirmationVM overrides to suppress auto-dismiss.
     /// </summary>
-    protected virtual void OnExpire() => RunTimerAction(Dismiss);
+    protected virtual void OnExpire() => RunTimerAction(() => NotificationNodes.Publish(
+        null, this, static self => self.ResolveAs(NotificationReaction.Approve), streamFed: true));
 
     /// <summary>Marks the lifespan as spent, then runs <see cref="OnExpire"/>.</summary>
     private void Expire()
@@ -331,6 +366,18 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
     /// Idempotent: subsequent calls are no-ops.
     /// </summary>
     protected void Dismiss()
+        => NotificationNodes.Publish(
+            "Dismiss()", this, static self => self.ResolveAs(NotificationReaction.Approve), streamFed: false);
+
+    /// <summary>
+    /// Resolves the notification with the given <paramref name="reaction"/>
+    /// and cancels the timer. Idempotent.
+    /// </summary>
+    protected void ResolveWith(NotificationReaction reaction)
+        => NotificationNodes.Publish(
+            "ResolveWith()", (Self: this, Reaction: reaction), static s => s.Self.ResolveAs(s.Reaction), streamFed: false);
+
+    private void ResolveAs(NotificationReaction reaction)
     {
         if (!TryClaimResolution(out var timerSub, out var tickSub)) return;
         DisposeResolutionSubscriptions(timerSub, tickSub);
@@ -338,18 +385,6 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
         // The failure still reaches a DismissCommand caller; the default OnExpire contains it.
         // If a handler also throws in the finally, that handler's exception replaces this one
         // (ADR-0257, Consequences).
-        try { _hub.Resolve(Notification, NotificationReaction.Approve); }
-        finally { RaiseResolvedChanges(); }
-    }
-
-    /// <summary>
-    /// Resolves the notification with the given <paramref name="reaction"/>
-    /// and cancels the timer. Idempotent.
-    /// </summary>
-    protected void ResolveWith(NotificationReaction reaction)
-    {
-        if (!TryClaimResolution(out var timerSub, out var tickSub)) return;
-        DisposeResolutionSubscriptions(timerSub, tickSub);
         try { _hub.Resolve(Notification, reaction); }
         finally { RaiseResolvedChanges(); }
     }
@@ -375,8 +410,9 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
             _timerSub = null;
             tickSub = _tickSub;
             _tickSub = null;
-            return true;
         }
+        NotificationNodes.Commit(this, s_resolution);
+        return true;
     }
 
     /// <summary>

@@ -8,6 +8,7 @@ namespace VMx.Reactive;
 /// A VMx object whose announced properties are native nodes (R15.1): a
 /// view-model, or a library object such as a collection, a form or a command.
 /// </summary>
+/// <remarks>Implemented in VMx.Notifications too (ADR-0486), which accepts only the VMx major it was built against (ADR-0411): keep its members within the major.</remarks>
 internal interface INativeNodeSource
 {
     /// <summary>
