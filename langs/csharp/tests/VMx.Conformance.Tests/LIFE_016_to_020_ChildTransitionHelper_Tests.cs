@@ -28,7 +28,7 @@ public class LIFE_016_to_020_ChildTransitionHelper_Tests
 
         public override ViewModelType Type => ViewModelType.Component;
 
-        public T Member<T>(T member) where T : IComponentVM => OwnMember(member);
+        public new T Member<T>(T member) where T : IComponentVM => OwnMember(member);
 
         protected override void OnConstruct()
             => CompleteLifecycleHookAfter(TransitionChildrenAsync(ConstructMembers, construct: true, After));

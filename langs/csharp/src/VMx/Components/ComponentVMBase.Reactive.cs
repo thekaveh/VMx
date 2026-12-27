@@ -68,6 +68,7 @@ public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
 
     void IReactiveHost.AddCascade(List<IReactiveHost> cascade)
     {
+        foreach (var member in LifecycleMembers()) ReactiveActivation.AddTargets(member, cascade);
         foreach (var child in ReactiveChildren()) ReactiveActivation.AddTargets(child, cascade);
         Volatile.Read(ref _reactiveRegistry)?.TakeDecorators(cascade);
     }

@@ -281,6 +281,13 @@ public abstract class ForwardingCompositeVM<VM> : ICompositeVM<VM>, IComponentVM
     internal TResult Change<TResult>(Func<TResult> body) => ReactiveGraph.Change(body);
 #pragma warning restore CA1822
 
+    /// <summary>Registers <paramref name="vm"/> as a member of the wrapped VM (R11.1); see <see cref="ComponentVMBase.Member{TVM}(TVM)"/>.</summary>
+    internal TVM Member<TVM>(TVM vm) where TVM : ComponentVMBase => _membership.OwnerBase("register members").Member(vm);
+
+    /// <summary>Creates a member of the wrapped VM with that VM's hub and dispatcher (R11.2).</summary>
+    internal TVM Member<TVM>(Func<IMessageHub, IDispatcher, TVM> create) where TVM : ComponentVMBase
+        => _membership.OwnerBase("register members").Member(create);
+
     /// <summary>Creates a <see cref="RelayCommand"/> that the wrapped VM owns (R10.1, ADR-0151).</summary>
     internal RelayCommand Command(Action task, Func<bool>? canExecute = null, CommandOptions? options = null)
         => ReactiveCommands.Relay(_membership.OwnerBase("create commands"), task, canExecute, options);
