@@ -69,6 +69,7 @@ class Input<T> {
 
 const ALWAYS = (): boolean => true;
 
+/** The reaction that loads a keyed resource by the key and the enable it evaluates. `keyedResource` and `followKey` install it (R14, ADR-0238). */
 export class KeyedDriver<K> extends Reaction {
   readonly #resource: Resource;
   readonly #options: Omit<FollowKeyOptions<K>, "key" | "enabled">;
