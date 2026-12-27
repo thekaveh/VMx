@@ -769,8 +769,12 @@ Identical to `CompositeVM<VM>` except the children come from a model factory:
 - Builder accepts:
   - `ChildrenModels : () -> Iterable<M>`
   - `ChildModelToChildViewModel : (M) -> VM`
-- On `construct()`, the composite first evaluates `ChildrenModels()`, then maps
-  each `M` to a `VM`, then orchestrates children construction as above.
+- On the first `construct()` that commits a population, the composite evaluates
+  `ChildrenModels()`, maps each `M` to a `VM`, and orchestrates children
+  construction as above. A later `construct()` or `reconstruct()` keeps the
+  children and does not call `ChildrenModels()`. A population that fails attaches
+  nothing, so the next `construct()` calls it again. A disposed composite never
+  calls it (`COMP-071`, ADR-0505).
 - When the projector throws, the composite disposes the children it already
   projected for that population and keeps no children. It applies the
   candidate-cleanup rule of chapter 08 §2 (ADR-0224): it skips a child that has
@@ -1203,7 +1207,7 @@ chapter, and chapter 12 states the behavior of each ID.
 | `COMP-003`, `COMP-008`, `COMP-009`, `COMP-011` | §3 `Current` contract, §3.1 `select_component` / `deselect_component`                           |
 | `COMP-004`, `COMP-005`                         | §5 children construction orchestration                                                          |
 | `COMP-006`, `COMP-010`                         | §3 `IsCurrent` changes and `AsyncSelection(true)`                                               |
-| `COMP-007`                                     | §6 modeled variant                                                                              |
+| `COMP-007`, `COMP-071`                         | §6 modeled variant; §1 and §6 one population (ADR-0505)                                         |
 | `COMP-012`, `COMP-047`                         | §5.1 add after `Constructed` and the construct walk (ADR-0186)                                  |
 | `COMP-013`                                     | §4.1 batch updates                                                                              |
 | `COMP-014`..`COMP-018`                         | §8 search / filter (ADR-0014)                                                                   |

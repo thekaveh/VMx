@@ -1490,3 +1490,5 @@ v3.30.0 also names the Rust threads of `AsyncResourceVM` in chapter 23 §10: the
 v3.30.0 also lists the local channels of `ObservableDictionary` per flavor in chapter 21 §4.1, with a table of the event of each mutation, and orders the hub message after the last local event that each flavor has (ADR-0503, #1780, `COL-022`). No conformance ID is added.
 
 v3.30.0 also corrects chapter 21 and the catalog: §2.5 gives the notification order per collection type, §3.3 names `"Count"` as the one literal notification name, §5.1 and §6.1 show the page size and the page-equality hook with its defaults, and `COL-028`, `COL-071`, `COL-072` and `HUB-006` match the rules that they test (ADR-0504, #1784). No conformance ID is added.
+
+v3.30.0 also states that a modeled composite calls `ChildrenModels` once per committed population, as the non-modeled composite calls its factory: a later construct or reconstruct keeps the children (chapter 06 §6, ADR-0505, #1896, `COMP-071`).

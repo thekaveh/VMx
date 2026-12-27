@@ -374,6 +374,57 @@ def test_COMP_007_modeled_composite_maps_models_to_children() -> None:
 
 
 # ===========================================================================
+# COMP-071 — A composite calls its children factory once per committed population
+# ===========================================================================
+
+
+@pytest.mark.conformance("COMP-071")
+def test_COMP_071_children_factory_runs_once_per_committed_population() -> None:
+    """COMP-071: a composite, modeled or not, populates once and keeps its children."""
+    calls: list[str] = []
+
+    def children() -> list[ComponentVM]:
+        calls.append("children")
+        return [_build_child("a")]
+
+    def children_models() -> list[str]:
+        calls.append("children_models")
+        return ["a"]
+
+    composite: CompositeVM[ComponentVM] = (
+        CompositeVMBuilder[ComponentVM]()
+        .name("comp")
+        .services(_hub(), _dispatcher())
+        .children(children)
+        .build()
+    )
+    modeled: CompositeVMOf[str, ComponentVM] = (
+        CompositeVMOfBuilder[str, ComponentVM]()
+        .name("modeled")
+        .services(_hub(), _dispatcher())
+        .children_models(children_models)
+        .child_model_to_child_view_model(_build_child)
+        .build()
+    )
+    composite.construct()
+    modeled.construct()
+    first, first_modeled = composite[0], modeled[0]
+
+    composite.destruct()
+    composite.construct()
+    composite.reconstruct()
+    modeled.destruct()
+    modeled.construct()
+    modeled.reconstruct()
+
+    assert calls == ["children", "children_models"]
+    assert composite.count == 1
+    assert composite[0] is first
+    assert modeled.count == 1
+    assert modeled[0] is first_modeled
+
+
+# ===========================================================================
 # COMP-008 — can_select_component returns false for non-children
 # ===========================================================================
 

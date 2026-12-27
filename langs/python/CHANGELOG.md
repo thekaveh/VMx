@@ -20,6 +20,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - Conformance test `LIFE-026` for a lifecycle call while a settled status is delivered (ADR-0487, #3162). No source change: Python already followed the rule (ADR-0469).
 
+- Conformance test `COMP-071`: a composite, modeled or not, calls its children factory once per committed population (ADR-0505, #1896). No source change.
+
 - Conformance test `NOTIF-028`: a duplicate post of a pending notification joins the first waiter (ADR-0499, #1775). No behavior change.
 
 - Conformance test `DISC-010`: the modal calls of the discriminator emit only key changes, the stream does not replay, and disposal completes it once (ADR-0498, #1774). No source change.

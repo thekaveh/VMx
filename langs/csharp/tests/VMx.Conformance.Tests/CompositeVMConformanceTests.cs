@@ -288,6 +288,48 @@ public class CompositeVMConformanceTests
         composite[1].Model.Should().Be(m2);
     }
 
+    // ── COMP-071 — One factory call per committed population ───────────────────
+
+    /// <summary>
+    /// COMP-071: a composite, modeled or not, calls its children factory once
+    /// for construct, destruct, construct and reconstruct, and keeps its children.
+    /// </summary>
+    [Fact, Trait("Conformance", "COMP-071")]
+    public void COMP_071_Children_Factory_Runs_Once_Per_Committed_Population()
+    {
+        var hub = new TestHub();
+        var dispatcher = new TestDispatcher();
+        ComponentVM<string> Child(string name) => ComponentVM<string>.Builder()
+            .Name(name).Services(hub, dispatcher).Model(name).Build();
+        var calls = 0;
+        var modelCalls = 0;
+        var composite = CompositeVM<ComponentVM<string>>.Builder()
+            .Name("root").Services(hub, dispatcher)
+            .Children(() => { calls++; return [Child("a")]; })
+            .Build();
+        var modeled = CompositeVMOfM<string, ComponentVM<string>>.Builder()
+            .Name("modeled").Services(hub, dispatcher)
+            .ChildrenModels(() => { modelCalls++; return ["a"]; })
+            .ChildModelToChildViewModel(Child)
+            .Build();
+        composite.Construct();
+        modeled.Construct();
+        var first = composite[0];
+        var firstModeled = modeled[0];
+
+        composite.Destruct();
+        composite.Construct();
+        composite.Reconstruct();
+        modeled.Destruct();
+        modeled.Construct();
+        modeled.Reconstruct();
+
+        calls.Should().Be(1);
+        modelCalls.Should().Be(1);
+        composite.Should().ContainSingle().Which.Should().BeSameAs(first);
+        modeled.Should().ContainSingle().Which.Should().BeSameAs(firstModeled);
+    }
+
     // ── COMP-008 — can_select_component returns false for non-children ─────────
 
     /// <summary>
