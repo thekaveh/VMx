@@ -1486,3 +1486,5 @@ v3.30.0 also corrects chapter 18: §3 says that only an eager node constructs it
 v3.30.0 also corrects `NULL-003`, which called `ILocalizer` a sub-package contract. `ILocalizer` and `IDialogService` are core contracts, covered by `LOC-002` and `DIA-005`. Chapter 17 lists the members that a localizer implements and the core package, per flavor (ADR-0501, #1778). No conformance ID is added.
 
 v3.30.0 also names the Rust threads of `AsyncResourceVM` in chapter 23 §10: the waiting worker publishes `Loading`, the loader worker publishes the settled state, and a direct cancel or reset publishes on the caller's thread (ADR-0502, #1779). No conformance ID is added.
+
+v3.30.0 also lists the local channels of `ObservableDictionary` per flavor in chapter 21 §4.1, with a table of the event of each mutation, and orders the hub message after the last local event that each flavor has (ADR-0503, #1780, `COL-022`). No conformance ID is added.
