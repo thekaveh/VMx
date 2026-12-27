@@ -1,4 +1,6 @@
 import { merge, NEVER, Subject, type Observable } from "rxjs";
+import { commandTracking, sendRaise } from "../reactive/commandSwitch.js";
+import { runLibrary } from "../reactive/nativeSwitch.js";
 import { withDisposalSignal } from "./disposalSignal.js";
 import type { ICommand } from "./types.js";
 
@@ -20,10 +22,13 @@ export class CompositeCommand implements ICommand {
       inner.length === 0 ? NEVER : merge(...inner.map((c) => c.canExecuteChanged)),
       this.#disposal,
     );
+    commandTracking?.wrap(this, inner);
   }
 
   canExecute(): boolean {
     if (this.#disposed) return false;
+    // A composite has no frame of its own: a frame that asks follows its raises (R10.7, R10.8).
+    commandTracking?.track(this);
     for (const c of this.#inner) if (c.canExecute()) return !this.#isDisposed();
     return false;
   }
@@ -46,13 +51,15 @@ export class CompositeCommand implements ICommand {
   }
 
   execute(): void {
-    // A child's predicate or action may dispose the composite; no further
-    // child runs once disposal is observed (spec §8.4, ADR-0134).
-    for (const c of this.#inner) {
-      if (this.#isDisposed()) return;
-      if (!c.canExecute() || this.#isDisposed()) continue;
-      c.execute();
-    }
+    runLibrary("execute()", "call", () => {
+      // A child's predicate or action may dispose the composite; no further
+      // child runs once disposal is observed (spec §8.4, ADR-0134).
+      for (const c of this.#inner) {
+        if (this.#isDisposed()) return;
+        if (!c.canExecute() || this.#isDisposed()) continue;
+        c.execute();
+      }
+    });
   }
 
   /**
@@ -64,8 +71,7 @@ export class CompositeCommand implements ICommand {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
-    this.#disposal.next();
-    this.#disposal.complete();
+    sendRaise(this, this.#disposal, () => undefined);
   }
 
   /** Re-reads disposal after a call-out that may have disposed this wrapper. */

@@ -6,6 +6,7 @@
 import { Subject, type Observable } from "rxjs";
 import { RelayCommandOf } from "../commands/relayCommand.js";
 import { disposeBestEffort } from "../components/disposal.js";
+import { markLibraryCommand } from "../reactive/commandSwitch.js";
 import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
 
 /**
@@ -212,7 +213,7 @@ export class ChoiceState<T> {
       .predicate((value) => this.canSelect(value))
       .task((value) => this.select(value));
     if (!this.#disposed) builder = builder.triggers(this.#changes);
-    const command = builder.build();
+    const command = markLibraryCommand(builder.build());
     if (this.#disposed) command.dispose();
     return command;
   }

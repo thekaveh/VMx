@@ -11,7 +11,7 @@ import { identityOf, viewModels } from "./activation.js";
 import { hubDevelopmentDiagnostics } from "./diagnostics.js";
 import type { Equality } from "./equality.js";
 import { ReactiveCycleError } from "./errors.js";
-import { baseline, DerivedNode, type NodeOwner, ReactiveNode, readDerived, readSource } from "./graph.js";
+import { baseline, DerivedNode, type Frame, type NodeOwner, ReactiveNode, readDerived, readSource } from "./graph.js";
 
 /** A registered state key (R3.1). */
 export interface StateEntry {
@@ -52,6 +52,8 @@ export class VMState implements NodeOwner {
   privateCount = 0;
   /** The decorators that registered on this identity, held weakly in join order (R3.8). */
   decorators: WeakRef<ComponentVMBase>[] = [];
+  /** The frames of the live helper commands of this identity, which its graph release forgets (R10.9, R17.1). */
+  readonly framesToForget = new Set<Frame>();
   #label: string | null = null;
   #developmentDiagnostics: boolean | null = null;
 

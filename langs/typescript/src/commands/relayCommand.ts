@@ -22,19 +22,28 @@
  */
 import { Subject, Subscription } from "rxjs";
 import type { Observable } from "rxjs";
+import { commandTracking, sendRaise } from "../reactive/commandSwitch.js";
+import { runLibrary } from "../reactive/nativeSwitch.js";
 import type { ICommand, ICommandOf } from "./types.js";
 
 // ---------------------------------------------------------------------------
 // Shared body
 // ---------------------------------------------------------------------------
 
+interface OverridableCommand<A extends unknown[]> {
+  canExecute(...args: A): boolean;
+  raiseCanExecuteChanged(): void;
+}
+
 /**
  * The relay-command body that RelayCommand (no parameter) and RelayCommandOf<T>
  * (one parameter) share. `A` is the tuple of arguments the predicate, the
  * reason function and the task receive. Not exported: each public class holds
- * one in a `#core` field and delegates to it.
+ * one in a `#core` field and delegates to it. `command` is that public object:
+ * the core calls its overridable members.
  */
 class RelayCore<A extends unknown[]> {
+  readonly #command: OverridableCommand<A>;
   readonly #task: ((...args: A) => void) | null;
   readonly #predicate: ((...args: A) => boolean) | null;
   readonly #reason: ((...args: A) => string | null) | null;
@@ -47,37 +56,41 @@ class RelayCore<A extends unknown[]> {
   #disposed = false;
 
   constructor(
+    command: OverridableCommand<A>,
     task: ((...args: A) => void) | null,
     predicate: ((...args: A) => boolean) | null,
-    reason: ((...args: A) => string | null) | null = null,
+    reason: ((...args: A) => string | null) | null,
   ) {
+    this.#command = command;
     this.#task = task;
     this.#predicate = predicate;
     this.#reason = reason;
   }
 
   /**
-   * Subscribe each trigger so that an emission calls `onTrigger`. The public
-   * class passes its own overridable `raiseCanExecuteChanged`, and calls this
-   * only after it has stored the core: a `BehaviorSubject` trigger emits
-   * during `subscribe`.
+   * Subscribe each trigger so that an emission raises the command. The public
+   * class calls this only after it has stored the core: a `BehaviorSubject`
+   * trigger emits during `subscribe`.
    */
-  watch(triggers: Observable<unknown>[], onTrigger: () => void): void {
+  watch(triggers: Observable<unknown>[]): void {
     for (const t of triggers) {
-      this.#subscriptions.add(t.subscribe(() => onTrigger()));
+      this.#subscriptions.add(t.subscribe(() => this.#command.raiseCanExecuteChanged()));
     }
   }
 
   canExecute(...args: A): boolean {
     if (this.#disposed) return false;
-    if (this.#predicate === null && this.#reason === null) return true;
-    try {
-      const allowed = this.#predicate === null || this.#predicate(...args);
-      // A predicate that disposes the command still blocks execution.
-      return allowed && this.#reasonText(args) === null && !this.#disposed;
-    } catch {
-      return false;
-    }
+    const check = (): boolean => {
+      try {
+        const allowed = this.#predicate === null || this.#predicate(...args);
+        // A predicate that disposes the command still blocks execution.
+        return allowed && this.#reasonText(args) === null && !this.#disposed;
+      } catch {
+        return false;
+      }
+    };
+    // The command's frame (R10.2). A command with a parameter keeps the reads of every evaluation since its last raise.
+    return commandTracking === null ? check() : commandTracking.run(this.#command, check, args.length > 0);
   }
 
   /**
@@ -86,6 +99,7 @@ class RelayCore<A extends unknown[]> {
    */
   blockedReason(...args: A): string | null {
     if (this.#disposed) return null;
+    commandTracking?.track(this.#command);
     try {
       return this.#reasonText(args);
     } catch {
@@ -93,9 +107,11 @@ class RelayCore<A extends unknown[]> {
     }
   }
 
-  /** Run the task without a `canExecute` check; the public class checks first. */
-  run(...args: A): void {
-    if (this.#task !== null) this.#task(...args);
+  /** Run the task when the command's `canExecute` allows it. */
+  execute(...args: A): void {
+    runLibrary("execute()", "call", () => {
+      if (this.#command.canExecute(...args)) this.#task?.(...args);
+    });
   }
 
   get canExecuteChanged(): Observable<void> {
@@ -105,24 +121,21 @@ class RelayCore<A extends unknown[]> {
   /** Emit one re-evaluation notification without invoking user delegates. */
   raiseCanExecuteChanged(): void {
     if (this.#disposed) return;
-    this.#canExecuteChangedSubject.next();
+    sendRaise(this.#command, this.#canExecuteChangedSubject);
   }
 
   /** Idempotent: subsequent calls are a no-op. */
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
-    // Complete the subject first so subscribers always observe completion, then
-    // tear down every trigger subscription via the root (VMX-094).
-    this.#canExecuteChangedSubject.next();
-    this.#canExecuteChangedSubject.complete();
-    this.#subscriptions.unsubscribe();
+    // The subject completes first so subscribers always observe completion, then
+    // the root tears down every trigger subscription (VMX-094).
+    sendRaise(this.#command, this.#canExecuteChangedSubject, () => this.#subscriptions.unsubscribe());
   }
 
   /** The reason function's text, or null when there is none. A raising function throws. */
   #reasonText(args: A): string | null {
-    if (this.#reason === null) return null;
-    return this.#reason(...args) ?? null;
+    return this.#reason?.(...args) ?? null;
   }
 }
 
@@ -143,8 +156,8 @@ export class RelayCommand implements ICommand {
     triggers: Observable<unknown>[],
     reason: (() => string | null) | null = null,
   ) {
-    this.#core = new RelayCore<[]>(task, predicate, reason);
-    this.#core.watch(triggers, () => this.raiseCanExecuteChanged());
+    this.#core = new RelayCore<[]>(this, task, predicate, reason);
+    this.#core.watch(triggers);
   }
 
   canExecute(): boolean {
@@ -157,8 +170,7 @@ export class RelayCommand implements ICommand {
   }
 
   execute(): void {
-    if (!this.canExecute()) return;
-    this.#core.run();
+    this.#core.execute();
   }
 
   get canExecuteChanged(): Observable<void> {
@@ -248,8 +260,8 @@ export class RelayCommandOf<T> implements ICommandOf<T> {
     triggers: Observable<unknown>[],
     reason: ((p: T) => string | null) | null = null,
   ) {
-    this.#core = new RelayCore<[parameter: T]>(task, predicate, reason);
-    this.#core.watch(triggers, () => this.raiseCanExecuteChanged());
+    this.#core = new RelayCore<[parameter: T]>(this, task, predicate, reason);
+    this.#core.watch(triggers);
   }
 
   canExecute(parameter: T): boolean {
@@ -262,8 +274,7 @@ export class RelayCommandOf<T> implements ICommandOf<T> {
   }
 
   execute(parameter: T): void {
-    if (!this.canExecute(parameter)) return;
-    this.#core.run(parameter);
+    this.#core.execute(parameter);
   }
 
   get canExecuteChanged(): Observable<void> {

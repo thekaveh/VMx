@@ -15,9 +15,10 @@ import { declareCapabilities } from "../capabilities/registry.js";
 import { disposeBestEffort } from "./disposal.js";
 import { queueSelectionInputs } from "./selectionInputScope.js";
 import { setLocalChanges, setRunWhenReleased, type ParentTransfer } from "./parentTransfer.js";
+import { markLibraryCommand } from "../reactive/commandSwitch.js";
 import { activateIdentity, activateQuietly, identityOf, setViewModelSeam } from "../reactive/activation.js";
 import { markLibraryClass } from "../reactive/library.js";
-import { announcements, nativeTracking } from "../reactive/nativeSwitch.js";
+import { announcements, nativeTracking, runLibrary } from "../reactive/nativeSwitch.js";
 import { setSenderActivation } from "../reactive/senderActivation.js";
 import type { VMState } from "../reactive/vmState.js";
 import {
@@ -484,7 +485,7 @@ export abstract class ComponentVMBase {
       builder = builder.triggers(this.#statusTrigger.asObservable());
       if (selectionDriven) builder = builder.triggers(this.#selectionTrigger.asObservable());
     }
-    const command = builder.build();
+    const command = markLibraryCommand(builder.build());
     if (this.#triggersDisposed) command.dispose();
     return command;
   }
@@ -547,15 +548,8 @@ export abstract class ComponentVMBase {
    * until the transition settles, or until a deferred completion does.
    */
   #transition(spec: TransitionSpec): void {
-    const native = nativeTracking;
-    if (native === null) {
-      this.#runTransition(spec);
-      return;
-    }
     // R5.7: a lifecycle call runs untracked, and is refused inside an evaluation frame.
-    native.run(`${spec.operation}()`, "call", () => {
-      this.#runTransition(spec);
-    });
+    runLibrary(`${spec.operation}()`, "call", () => this.#runTransition(spec));
   }
 
   #runTransition(spec: TransitionSpec): void {
@@ -653,14 +647,7 @@ export abstract class ComponentVMBase {
   }
 
   reconstruct(): void {
-    const native = nativeTracking;
-    if (native === null) {
-      this.#reconstruct();
-      return;
-    }
-    native.run("reconstruct()", "call", () => {
-      this.#reconstruct();
-    });
+    runLibrary("reconstruct()", "call", () => this.#reconstruct());
   }
 
   #reconstruct(): void {
@@ -1177,14 +1164,7 @@ export abstract class ComponentVMBase {
   }
 
   dispose(): void {
-    const native = nativeTracking;
-    if (native === null) {
-      this.#dispose();
-      return;
-    }
-    native.run("dispose()", "call", () => {
-      this.#dispose();
-    });
+    runLibrary("dispose()", "call", () => this.#dispose());
   }
 
   #dispose(): void {
@@ -1296,14 +1276,7 @@ export abstract class ComponentVMBase {
   }
 
   select(): void {
-    const native = nativeTracking;
-    if (native === null) {
-      this.#select();
-      return;
-    }
-    native.run("select()", "call", () => {
-      this.#select();
-    });
+    runLibrary("select()", "call", () => this.#select());
   }
 
   #select(): void {
@@ -1323,14 +1296,7 @@ export abstract class ComponentVMBase {
   }
 
   deselect(): void {
-    const native = nativeTracking;
-    if (native === null) {
-      this.#deselect();
-      return;
-    }
-    native.run("deselect()", "call", () => {
-      this.#deselect();
-    });
+    runLibrary("deselect()", "call", () => this.#deselect());
   }
 
   #deselect(): void {

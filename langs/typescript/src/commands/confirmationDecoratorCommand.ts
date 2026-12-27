@@ -1,5 +1,7 @@
 import { Subject } from "rxjs";
 import type { Observable } from "rxjs";
+import { commandTracking, sendRaise } from "../reactive/commandSwitch.js";
+import { runLibrary } from "../reactive/nativeSwitch.js";
 import { withDisposalSignal } from "./disposalSignal.js";
 import type { IAsyncCommand, ICommand } from "./types.js";
 
@@ -26,6 +28,7 @@ export class ConfirmationDecoratorCommand implements ICommand {
   constructor(inner: ICommand, confirm: ConfirmDelegate) {
     this.#inner = inner;
     this.#confirm = confirm;
+    commandTracking?.wrap(this, [inner]);
   }
 
   get canExecuteChanged(): Observable<void> {
@@ -47,9 +50,12 @@ export class ConfirmationDecoratorCommand implements ICommand {
   }
 
   canExecute(): boolean {
+    if (this.#disposed) return false;
+    // The decorator has no frame of its own: a frame that asks follows its raises (R10.7, R10.8).
+    commandTracking?.track(this);
     // Re-check after the call-out: the inner predicate may dispose this
     // wrapper (spec/04 §8.4).
-    return !this.#disposed && this.#inner.canExecute() && !this.#disposed;
+    return this.#inner.canExecute() && !this.#isDisposed();
   }
 
   /**
@@ -59,6 +65,7 @@ export class ConfirmationDecoratorCommand implements ICommand {
    */
   blockedReason(): string | null {
     if (this.#disposed) return null;
+    commandTracking?.track(this);
     const reason = this.#inner.blockedReason?.() ?? null;
     return this.#isDisposed() ? null : reason;
   }
@@ -76,7 +83,7 @@ export class ConfirmationDecoratorCommand implements ICommand {
     // gate. Surface it on the errors channel instead of swallowing it
     // (VMX-009) — a bare `void` here would also become a fatal unhandled
     // rejection. Await executeAsync() to observe it inline.
-    void this.#run(false).catch((err: unknown) => {
+    void runLibrary("execute()", "call", () => this.#run(false)).catch((err: unknown) => {
       this.#errors.next(err);
     });
   }
@@ -91,8 +98,9 @@ export class ConfirmationDecoratorCommand implements ICommand {
    * emitted on {@link errors} (spec §8.3.2, ADR-0145). The inner keeps its own
    * admission and cancellation rules.
    */
-  async executeAsync(): Promise<void> {
-    await this.#run(true);
+  executeAsync(): Promise<void> {
+    // Not async, so that a refusal inside an evaluation frame is thrown at the call (R5.7).
+    return runLibrary("executeAsync()", "call", () => this.#run(true));
   }
 
   /**
@@ -106,9 +114,7 @@ export class ConfirmationDecoratorCommand implements ICommand {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
-    this.#disposal.next();
-    this.#disposal.complete();
-    this.#errors.complete();
+    sendRaise(this, this.#disposal, () => this.#errors.complete());
   }
 
   /**

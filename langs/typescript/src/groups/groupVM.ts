@@ -31,7 +31,7 @@ import { isUnset } from "../builders/required.js";
 import { patchState } from "../builders/builderState.js";
 import { startDisposal } from "../reactive/activation.js";
 import { markLibraryClass } from "../reactive/library.js";
-import { nativeTracking } from "../reactive/nativeSwitch.js";
+import { nativeTracking, runLibrary } from "../reactive/nativeSwitch.js";
 
 const optionHub = Symbol("optionHub");
 const optionDispatcher = Symbol("optionDispatcher");
@@ -181,11 +181,7 @@ export class GroupVM<VM extends ComponentVMBase>
   // Each structural change is one library mutation (R5.7, R15.2) while native tracking is on.
 
   add(item: VM): void {
-    const native = nativeTracking;
-    if (native === null) this.#add(item);
-    else native.run("add()", this.#batch.mutationKind, () => {
-      this.#add(item);
-    });
+    runLibrary("add()", this.#batch.mutationKind, () => this.#add(item));
   }
 
   #add(item: VM): void {
@@ -195,11 +191,7 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   insert(index: number, item: VM): void {
-    const native = nativeTracking;
-    if (native === null) this.#insert(index, item);
-    else native.run("insert()", this.#batch.mutationKind, () => {
-      this.#insert(index, item);
-    });
+    runLibrary("insert()", this.#batch.mutationKind, () => this.#insert(index, item));
   }
 
   #insert(index: number, item: VM): void {
@@ -215,9 +207,7 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   remove(item: VM): boolean {
-    const native = nativeTracking;
-    if (native === null) return this.#remove(item);
-    return native.run("remove()", this.#batch.mutationKind, () => this.#remove(item));
+    return runLibrary("remove()", this.#batch.mutationKind, () => this.#remove(item));
   }
 
   #remove(item: VM): boolean {
@@ -229,11 +219,7 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   removeAt(index: number): void {
-    const native = nativeTracking;
-    if (native === null) this.#removeAt(index);
-    else native.run("removeAt()", this.#batch.mutationKind, () => {
-      this.#removeAt(index);
-    });
+    runLibrary("removeAt()", this.#batch.mutationKind, () => this.#removeAt(index));
   }
 
   #removeAt(index: number): void {
@@ -256,11 +242,7 @@ export class GroupVM<VM extends ComponentVMBase>
 
   /** Replace the child at *index*. Emits a Remove followed by an Add (per spec). */
   setAt(index: number, value: VM): void {
-    const native = nativeTracking;
-    if (native === null) this.#setAt(index, value);
-    else native.run("setAt()", this.#batch.mutationKind, () => {
-      this.#setAt(index, value);
-    });
+    runLibrary("setAt()", this.#batch.mutationKind, () => this.#setAt(index, value));
   }
 
   #setAt(index: number, value: VM): void {
@@ -305,11 +287,7 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   clear(): void {
-    const native = nativeTracking;
-    if (native === null) this.#clear();
-    else native.run("clear()", this.#batch.mutationKind, () => {
-      this.#clear();
-    });
+    runLibrary("clear()", this.#batch.mutationKind, () => this.#clear());
   }
 
   #clear(): void {
@@ -328,11 +306,7 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   move(fromIndex: number, toIndex: number): void {
-    const native = nativeTracking;
-    if (native === null) this.#move(fromIndex, toIndex);
-    else native.run("move()", this.#batch.mutationKind, () => {
-      this.#move(fromIndex, toIndex);
-    });
+    runLibrary("move()", this.#batch.mutationKind, () => this.#move(fromIndex, toIndex));
   }
 
   #move(fromIndex: number, toIndex: number): void {
@@ -371,12 +345,8 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   _exitBatch(): void {
-    const native = nativeTracking;
-    if (native === null) this.#batch.exit();
     // R15.2: the outermost close settles the batch's commits once, after its reset.
-    else native.run(null, this.#batch.exitKind, () => {
-      this.#batch.exit();
-    });
+    runLibrary(null, this.#batch.exitKind, () => this.#batch.exit());
   }
 
   protected _emitCollectionChanged(event: CollectionChangedEvent): void {
@@ -535,12 +505,8 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   private _populateChildren(): void {
-    const native = nativeTracking;
-    if (native === null) this.#populateChildren();
     // R15.2: a population is one write.
-    else native.run(null, "mutation", () => {
-      this.#populateChildren();
-    });
+    runLibrary(null, "mutation", () => this.#populateChildren());
   }
 
   #populateChildren(): void {

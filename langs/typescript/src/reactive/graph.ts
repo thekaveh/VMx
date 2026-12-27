@@ -143,6 +143,10 @@ export class DerivedNode extends ReactiveNode implements Consumer {
 export interface FrameOptions {
   /** An evaluation frame must not write. Every frame is one except an effect run (R6.10, R16.7). */
   readonly evaluation: boolean;
+  /** The reads also count for the running frame: a command predicate (R10.2). */
+  readonly passThrough?: boolean;
+  /** The reads join the sources of the earlier runs: the predicate of a command with a parameter (R5.2, R10.2). */
+  readonly union?: boolean;
 }
 
 /** The frame of a command predicate or of a reaction: a consumer that a settle can affect (R6.6). */
@@ -151,6 +155,8 @@ export abstract class Frame implements Consumer {
   sources: ReactiveNode[] = [];
   /** The version of each source when the frame first read it, parallel to `sources` (R9.2). */
   sourceVersions: number[] = [];
+  /** Set by `forgetFrame`: from here the frame keeps no source, also from a run in progress (R17.1). */
+  released = false;
   abstract readonly index: number;
   abstract readonly frameKind: "command" | "reaction";
   /** A settle changed a node that the frame reads: returns the entry to queue (R6.6 b, c), or null. */
@@ -225,6 +231,9 @@ export abstract class ReactionFrame extends Frame {
 
 interface Tracker {
   readonly consumer: Consumer;
+  /** The tracker that the reads count for too (`FrameOptions.passThrough`). */
+  readonly parent: Tracker | null;
+  readonly union: boolean;
   readonly recorded: ReactiveNode[];
   readonly versions: number[];
   readonly seen: Set<ReactiveNode>;
@@ -253,10 +262,12 @@ export function inEvaluation(): boolean {
   return evaluationDepth > 0;
 }
 
-function link(node: ReactiveNode, consumer: Consumer): void {
-  if (node.observers.has(consumer)) return;
+/** Installs the edge from `node` to `consumer`. Returns false when there is one already. */
+function link(node: ReactiveNode, consumer: Consumer): boolean {
+  if (node.observers.has(consumer)) return false;
   node.observers.add(consumer);
   if (!consumer.isDerived && node instanceof DerivedNode) node.frameObservers += 1;
+  return true;
 }
 
 function unlink(node: ReactiveNode, consumer: Consumer): void {
@@ -264,20 +275,37 @@ function unlink(node: ReactiveNode, consumer: Consumer): void {
   if (!consumer.isDerived && node instanceof DerivedNode) node.frameObservers -= 1;
 }
 
-/** Records a read of `node` in the running frame and installs the edge (R5.1). A node never depends on itself (R5.5). */
+/**
+ * Records a read of `node` in the running frame, and in the frames that its reads count for too, and installs the edge
+ * (R5.1). A node never depends on itself (R5.5).
+ */
 function track(node: ReactiveNode): void {
-  const t = tracker;
-  if (t === null || (t.consumer as unknown) === node || t.seen.has(node)) return;
-  t.seen.add(node);
-  t.recorded.push(node);
-  // The first read decides: a change after it makes the reading reaction run again (R9.2).
-  t.versions.push(node.version);
-  link(node, t.consumer);
+  for (let t = tracker; t !== null; t = t.parent) {
+    if ((t.consumer as unknown) === node || t.seen.has(node)) continue;
+    t.seen.add(node);
+    // A union records a node that it has no edge from yet, so its set grows linearly (R10.2).
+    if (!link(node, t.consumer) && t.union) continue;
+    t.recorded.push(node);
+    // The first read decides: a change after it makes the reading reaction run again (R9.2).
+    t.versions.push(node.version);
+  }
 }
 
-/** Replaces the consumer's sources with the reads of the run, and drops the edges that the run did not renew (R5.2). */
+/**
+ * Replaces the consumer's sources with the reads of the run, and drops the edges that the run did not renew (R5.2). A
+ * union adds the reads instead (R10.2), and a frame that was released during its run keeps none (R17.1).
+ */
 function commitSources(t: Tracker): void {
   const consumer = t.consumer;
+  if (consumer instanceof Frame && consumer.released) {
+    for (const node of t.recorded) unlink(node, consumer);
+    return;
+  }
+  if (consumer instanceof Frame && t.union) {
+    consumer.sources.push(...t.recorded);
+    consumer.sourceVersions.push(...t.versions);
+    return;
+  }
   for (const old of consumer.sources) {
     if (!t.seen.has(old)) unlink(old, consumer);
   }
@@ -293,8 +321,15 @@ function updateHeight(node: DerivedNode): void {
 
 /** Runs `fn` in the frame of `consumer`; its reads become the consumer's sources (R5.2). */
 export function runFrame<T>(consumer: Consumer, fn: () => T, options: FrameOptions): T {
-  const t: Tracker = { consumer, recorded: [], versions: [], seen: new Set() };
   const previous = tracker;
+  const t: Tracker = {
+    consumer,
+    parent: options.passThrough === true ? previous : null,
+    union: options.union === true,
+    recorded: [],
+    versions: [],
+    seen: new Set(),
+  };
   tracker = t;
   if (options.evaluation) evaluationDepth += 1;
   try {
@@ -1082,4 +1117,10 @@ function clearSources(consumer: Consumer): void {
 export function releaseConsumer(consumer: Consumer): void {
   for (const source of consumer.sources) unlink(source, consumer);
   clearSources(consumer);
+}
+
+/** Releases a frame for good: no edge remains, also from a run in progress (R10.9, R17.1). */
+export function forgetFrame(frame: Frame): void {
+  frame.released = true;
+  releaseConsumer(frame);
 }
