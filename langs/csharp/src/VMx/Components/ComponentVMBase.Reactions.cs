@@ -4,14 +4,16 @@ using System.Runtime.ExceptionServices;
 using VMx.Internal;
 using VMx.Lifecycle;
 using VMx.Reactive;
+using VMx.State;
 
 namespace VMx.Components;
 
-// The reactions of a view-model (proposal phase 6, internal): the Effect,
-// Reaction and WhileConstructed helpers (R12), their steps in the construct,
-// destruct and dispose sequences (R13.1 step 5, R13.2 steps 2, 3 and 6, R13.3
-// steps 1 and 2), and the graph release (R13.3 step 7, R17.1). No user code
-// runs under _gate: a start, a stop or a removal runs after the lock.
+// The reactions of a view-model (proposal phases 6 and 7, internal): the
+// Effect, Reaction and WhileConstructed helpers (R12), the keyed resources
+// (R14), the steps of the reactions in the construct, destruct and dispose
+// sequences (R13.1 step 5, R13.2 steps 2, 3 and 6, R13.3 steps 1 and 2), and
+// the graph release (R13.3 step 7, R17.1). No user code runs under _gate: a
+// start, a stop or a removal runs after the lock.
 public abstract partial class ComponentVMBase
 {
     // The reactions, in index order (R3.5); null before the first one. Guarded by _gate.
@@ -93,6 +95,42 @@ public abstract partial class ComponentVMBase
             static s => new SetupReaction(s.Host, s.Setup));
     }
 
+    /// <summary>
+    /// A keyed resource (R14.1): a member (see <c>Member</c>) whose loads run
+    /// <c>Load</c> with the value of <c>Key</c>, read untracked when the load
+    /// starts, and a keyed driver that follows <c>Key</c> and <c>Enabled</c>.
+    /// Without <c>AutoLoad</c> the first load is on demand (R14.5). Once the
+    /// disposal started, the resource is disposed and no driver is installed.
+    /// </summary>
+    /// <exception cref="ReactiveWriteException">The call is inside an evaluation frame.</exception>
+    internal AsyncResourceVM<T> KeyedResource<TKey, T>(KeyedResourceOptions<TKey, T> options)
+    {
+        ReactiveGraph.AssertWritable("KeyedResource()");
+        ThrowHelper.ThrowIfNull(options, nameof(options));
+        KeyedDriver<TKey, T>? driver = null;
+        var resource = Member((hub, dispatcher) => new AsyncResourceVM<T>(
+            options.Name ?? $"{Name}:resource",
+            cancellationToken => options.Load(driver!.TakeLoadKey(options.Key), cancellationToken),
+            hub, dispatcher, retention: options.Retention, cleanupValue: options.CleanupValue));
+        driver = new KeyedDriver<TKey, T>(this, resource, options);
+        _ = RegisterReaction("KeyedResource()", driver, static made => made);
+        return resource;
+    }
+
+    /// <summary>
+    /// A keyed driver for a resource that exists already (R14.2), whose loader
+    /// reads its own inputs; otherwise as <see cref="KeyedResource"/>.
+    /// </summary>
+    /// <returns>The handle that removes the driver (R12.10).</returns>
+    /// <exception cref="ReactiveWriteException">The call is inside an evaluation frame.</exception>
+    internal IDisposable FollowKey<TKey, T>(AsyncResourceVM<T> resource, FollowKeyOptions<TKey> options)
+    {
+        ThrowHelper.ThrowIfNull(resource, nameof(resource));
+        ThrowHelper.ThrowIfNull(options, nameof(options));
+        return RegisterReaction("FollowKey()", (Host: this, Resource: resource, Options: options),
+            static s => new KeyedDriver<TKey, T>(s.Host, s.Resource, s.Options));
+    }
+
     // R12.3: an async lambda converts to Action as async void, and a failure after its first await reaches no VMx route.
     private static void RefuseAsync(Delegate function, string name)
     {
@@ -117,14 +155,24 @@ public abstract partial class ComponentVMBase
     /// </summary>
     private IDisposable AddReaction(Reaction reaction)
     {
-        bool startsNow;
+        var startsNow = false;
+        bool refused;
         lock (_gate)
         {
-            if (IsReactiveDisposalStarted) return Disposable.Empty;
-            (_reactions ??= []).Add(reaction);
-            // A container's commit step writes Constructed before the construct ends (spec/06 §5.1).
-            reaction.JoinScope(constructing: _status == ConstructionStatus.Constructing || _constructPublicationPending);
-            startsNow = reaction.IsAlive ? IsReactiveActivated : _reactionScopeOpen;
+            refused = IsReactiveDisposalStarted;
+            if (!refused)
+            {
+                (_reactions ??= []).Add(reaction);
+                // A container's commit step writes Constructed before the construct ends (spec/06 §5.1).
+                reaction.JoinScope(constructing: _status == ConstructionStatus.Constructing || _constructPublicationPending);
+                startsNow = reaction.IsAlive ? IsReactiveActivated : _reactionScopeOpen;
+            }
+        }
+        if (refused)
+        {
+            // A keyed driver leaves its resource.
+            reaction.Release();
+            return Disposable.Empty;
         }
         if (startsNow) reaction.Start();
         return new ReactionHandle(reaction);
