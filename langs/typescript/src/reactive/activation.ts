@@ -13,7 +13,7 @@
  * stack, so a deep hierarchy does not recurse per level. A view-model's baselines run after its cascade: its members'
  * first, then its children's, then its decorators', then its own (R4.1 step 3). An activation runs untracked and as one
  * evaluation frame, so a write or a registration during it throws `ReactiveWriteError`; in a baseline the computed then
- * enters error state (R4.1, R4.4).
+ * enters error state (R4.1, R4.4). The alive reactions start after the baselines (R4.1 step 4).
  *
  * The module imports no VMx class. `ComponentVMBase` installs the seam to its private members from its static block,
  * and a view-model's registered state (`vmState.ts`) takes its own baselines, so a view-model that registered nothing
@@ -177,7 +177,7 @@ function activateTreeInScope(root: ComponentVMBase): void {
       continue;
     }
     stack.pop();
-    top.state?.takeBaselines();
+    top.state?.finishActivation();
   }
   if (failed) throw firstError;
 }

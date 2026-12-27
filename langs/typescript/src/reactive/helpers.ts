@@ -2,7 +2,8 @@
  * The registration helpers of registered reactive state (internal until #2166): one module function per member of
  * proposal §4.2, with the view-model first. `observable` registers public state, `computed` wraps getters as computed
  * nodes, `signal` and `memo` make private nodes, `invalidate` writes the invalidation nodes of named computeds, and
- * `change` opens a change scope (R3, R6.1, R7). `member` registers a member (R11). `relayCommand`, `relayCommandOf` and `asyncRelayCommand` create a
+ * `change` opens a change scope (R3, R6.1, R7). `member` registers a member (R11), and `effect`, `reaction` and
+ * `whileConstructed` register reactions (R12). `relayCommand`, `relayCommandOf` and `asyncRelayCommand` create a
  * command and own it in one call (R10.1).
  *
  * Each registration validates every name before it registers any (R3.3), and throws `ReactiveWriteError` inside an
@@ -12,7 +13,7 @@
 import type { Observable } from "rxjs";
 import { AsyncRelayCommand, type AsyncTask } from "../commands/asyncRelayCommand.js";
 import { RelayCommand, RelayCommandOf } from "../commands/relayCommand.js";
-import type { ComponentVMBase } from "../components/componentVMBase.js";
+import type { ComponentVMBase, OwnedResource } from "../components/componentVMBase.js";
 import type { IDispatcher } from "../services/dispatcher.js";
 import type { IMessageHub } from "../services/messageHub.js";
 import { disposalStarted, identityOf, viewModels } from "./activation.js";
@@ -34,6 +35,8 @@ import {
 import { libraryNames } from "./library.js";
 import { registerMember } from "./members.js";
 import { announcements } from "./nativeSwitch.js";
+import { EffectReaction, type ReactionOptions, ValueReaction, WhileConstructedReaction } from "./reactions.js";
+import { addReaction } from "./sequences.js";
 import { isTrackedPredicatesEnabled, ownCommandFrame } from "./trackedPredicates.js";
 import { labelOf, stateOf, type VMState } from "./vmState.js";
 
@@ -208,12 +211,16 @@ function releasedOwner(vm: ComponentVMBase): NodeOwner {
   return { disposing: true, label: labelOf(vm), developmentDiagnostics: false };
 }
 
-/** The owner of a new signal or memo and the number in its name. */
-function privateOwner(vm: ComponentVMBase): { readonly owner: NodeOwner; readonly number: number } {
-  if (disposalStarted(vm)) return { owner: releasedOwner(vm), number: 0 };
-  const state: VMState = stateOf(vm);
+/** The owner of a new signal or memo, its record until the disposal started, and the number in its name. */
+function privateOwner(vm: ComponentVMBase): {
+  readonly owner: NodeOwner;
+  readonly state: VMState | null;
+  readonly number: number;
+} {
+  if (disposalStarted(vm)) return { owner: releasedOwner(vm), state: null, number: 0 };
+  const state = stateOf(vm);
   state.privateCount += 1;
-  return { owner: state, number: state.privateCount };
+  return { owner: state, state, number: state.privateCount };
 }
 
 class SignalBox<T> implements Signal<T> {
@@ -239,13 +246,10 @@ class SignalBox<T> implements Signal<T> {
 class MemoBox<T> implements Memo<T> {
   readonly #node: DerivedNode;
   readonly #invalidation: ReactiveNode;
-  /** Kept for a memo that is read after Disposed without a last value (R3.4, R5.6). */
-  readonly #fn: (previous: T | undefined) => T;
 
-  constructor(node: DerivedNode, invalidation: ReactiveNode, fn: (previous: T | undefined) => T) {
+  constructor(node: DerivedNode, invalidation: ReactiveNode) {
     this.#node = node;
     this.#invalidation = invalidation;
-    this.#fn = fn;
   }
 
   get value(): T {
@@ -263,9 +267,9 @@ class MemoBox<T> implements Memo<T> {
   #read(track: boolean): T {
     const node = this.#node;
     // R3.4, R5.6: a released memo, or one read after Disposed with no last value, is a plain call that memoizes
-    // nothing, as a computed before activation is (R3.10).
+    // nothing, as a computed before activation is (R3.10). The graph release leaves it its function.
     if (node.owner?.disposing === true && !node.evaluated) {
-      return track ? this.#fn(undefined) : untracked(() => this.#fn(undefined));
+      return (track ? node.compute(undefined) : untracked(() => node.compute(undefined))) as T;
     }
     return readDerived(node, track) as T;
   }
@@ -274,10 +278,11 @@ class MemoBox<T> implements Memo<T> {
 /** R3.11: a private signal. A read of `value` is tracked, an assignment is one write, and `peek()` records nothing. */
 export function signal<T>(vm: ComponentVMBase, initial: T, equals?: Equality<T>): Signal<T> {
   assertWritable("signal()");
-  const { owner, number } = privateOwner(vm);
-  return new SignalBox<T>(
-    new ReactiveNode("signal", owner, `signal#${String(number)}`, initial, (equals ?? Object.is) as Equality<unknown>),
-  );
+  const { owner, state, number } = privateOwner(vm);
+  const name = `signal#${String(number)}`;
+  const node = new ReactiveNode("signal", owner, name, initial, (equals ?? Object.is) as Equality<unknown>);
+  state?.keepPrivate(node);
+  return new SignalBox<T>(node);
 }
 
 /**
@@ -286,7 +291,7 @@ export function signal<T>(vm: ComponentVMBase, initial: T, equals?: Equality<T>)
  */
 export function memo<T>(vm: ComponentVMBase, fn: (previous: T | undefined) => T, equals?: Equality<T>): Memo<T> {
   assertWritable("memo()");
-  const { owner, number } = privateOwner(vm);
+  const { owner, state, number } = privateOwner(vm);
   const name = `memo#${String(number)}`;
   const invalidation = new ReactiveNode("invalidation", owner, `${name}:invalidate`, 0, Object.is);
   const node = new DerivedNode(
@@ -299,7 +304,8 @@ export function memo<T>(vm: ComponentVMBase, fn: (previous: T | undefined) => T,
     },
     (equals ?? Object.is) as Equality<unknown>,
   );
-  return new MemoBox(node, invalidation, fn);
+  state?.keepPrivate(node, invalidation);
+  return new MemoBox(node, invalidation);
 }
 
 // ── Invalidation and change scopes (R6.1, R7) ────────────────────────────────────────────────────────────────
@@ -363,6 +369,35 @@ export function member(
     registerMember(identity, vm);
     return vm;
   });
+}
+
+// ── Reactions (R12) ──────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * R12.3: `fn` runs at each construct of `vm`, before Constructed is published, and again when a value that it read
+ * changes. It may write, and it may return a cleanup, which runs before the next run and at the stop. Returns the handle
+ * that removes the reaction (R12.10), as the two helpers below do.
+ */
+export function effect(vm: ComponentVMBase, fn: () => void | (() => void)): () => void {
+  return addReaction(vm, "effect()", (owner) => new EffectReaction(owner, fn));
+}
+
+/**
+ * R12.4, R12.5: calls `handler(value, previous)` untracked when the value of `select` changes while `vm` is constructed,
+ * or in every status with `alive`.
+ */
+export function reaction<T>(
+  vm: ComponentVMBase,
+  select: () => T,
+  handler: (value: T, previous: T) => void,
+  options: ReactionOptions<T> = {},
+): () => void {
+  return addReaction(vm, "reaction()", (owner) => new ValueReaction(owner, select, handler, options));
+}
+
+/** R12.6: runs `setup` untracked at each construct of `vm`, and releases the resource that it returned at the stop. */
+export function whileConstructed(vm: ComponentVMBase, setup: () => OwnedResource | void): () => void {
+  return addReaction(vm, "whileConstructed()", (owner) => new WhileConstructedReaction(owner, setup));
 }
 
 // ── Commands (R10.1) ─────────────────────────────────────────────────────────────────────────────────────────

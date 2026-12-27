@@ -32,6 +32,7 @@ import { patchState } from "../builders/builderState.js";
 import { startDisposal } from "../reactive/activation.js";
 import { markLibraryClass } from "../reactive/library.js";
 import { nativeTracking, runLibrary } from "../reactive/nativeSwitch.js";
+import { sequences } from "../reactive/sequenceSwitch.js";
 
 const optionHub = Symbol("optionHub");
 const optionDispatcher = Symbol("optionDispatcher");
@@ -477,6 +478,8 @@ export class GroupVM<VM extends ComponentVMBase>
     // R13.3 step 1 of registered reactive state starts at this call, also when the rest is deferred.
     startDisposal(this);
     if (this.#membership.active) {
+      // R13.3 step 2: the reactions end at this call.
+      if (sequences !== null) sequences.tearDown(this);
       this.#membership.deferDispose();
       return;
     }

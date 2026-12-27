@@ -43,6 +43,7 @@ import { memberObserver } from "./memberObserver.js";
 import { startDisposal } from "../reactive/activation.js";
 import { markLibraryClass } from "../reactive/library.js";
 import { nativeTracking, runLibrary } from "../reactive/nativeSwitch.js";
+import { sequences } from "../reactive/sequenceSwitch.js";
 
 const CURRENT: readonly string[] = ["current"];
 const IS_CURRENT: readonly string[] = ["isCurrent"];
@@ -704,6 +705,8 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     // until this call admits the disposal, so no transaction and no non-null
     // selection starts in between.
     if (this.#membership.active || this.#activeCurrentPublications > 0) {
+      // R13.3 step 2: the reactions end at this call.
+      if (sequences !== null) sequences.tearDown(this);
       this.#membership.deferDispose();
       return;
     }

@@ -1,7 +1,8 @@
 /**
  * The reactive graph core of the registered reactive state layer (phase 1, internal): nodes and versions, tracking
  * frames, writes and settles, change scopes, the drain queue and the producer flush. Phase 3a adds library operations,
- * the publication hold and the commits of native nodes (R5.7, R15.2), which `native.ts` drives.
+ * the publication hold and the commits of native nodes (R5.7, R15.2), which `native.ts` drives. Phase 6 adds the starts
+ * of reactions (R12.9) and the release of nodes and frames (R17.1).
  *
  * The graph knows nothing about view-models. An owner supplies its state through `NodeOwner`, a published node through
  * its `publish` callback, and a command or a reaction through `Frame`.
@@ -39,9 +40,6 @@ type Color = typeof CLEAN | typeof CHECK | typeof DIRTY;
 
 // TypeScript keeps a property's narrowed type across calls, although a call may write it. These readers read the field
 // after such calls, so the checks see the value that the call left.
-function dirtyOf(frame: { dirty: boolean }): boolean {
-  return frame.dirty;
-}
 function cycleOf(node: { cycle: ReactiveCycleError | undefined }): ReactiveCycleError | undefined {
   return node.cycle;
 }
@@ -90,6 +88,8 @@ export class ReactiveNode {
   version = 0;
   /** Announces the node; set for published nodes only (state and computed). */
   publish: (() => void) | null = null;
+  /** Set by `releaseNode`: no frame keeps the node (R17.1). */
+  released = false;
   snapEpoch = 0;
   snapValue: unknown = undefined;
   snapHasError = false;
@@ -133,7 +133,8 @@ export class DerivedNode extends ReactiveNode implements Consumer {
     kind: "computed" | "memo",
     owner: NodeOwner | null,
     name: string,
-    readonly compute: (previous: unknown) => unknown,
+    /** Dropped by `releaseNode` once the node has a last value; it is evaluated no more then. */
+    public compute: (previous: unknown) => unknown,
     equals: Equality<unknown>,
   ) {
     super(kind, owner, name, undefined, equals);
@@ -155,12 +156,17 @@ export abstract class Frame implements Consumer {
   sources: ReactiveNode[] = [];
   /** The version of each source when the frame first read it, parallel to `sources` (R9.2). */
   sourceVersions: number[] = [];
-  /** Set by `forgetFrame`: from here the frame keeps no source, also from a run in progress (R17.1). */
+  /** Set by `forgetFrame`: from here the frame keeps no source (R17.1). */
   released = false;
   abstract readonly index: number;
   abstract readonly frameKind: "command" | "reaction";
   /** A settle changed a node that the frame reads: returns the entry to queue (R6.6 b, c), or null. */
   abstract affected(): QueueEntry | null;
+
+  /** False when the frame keeps no reads of the run that ends now. */
+  get keepsReads(): boolean {
+    return !this.released;
+  }
 
   /** True when a node the frame read changed after the frame read it (R9.2). */
   changedSinceRead(): boolean {
@@ -169,62 +175,6 @@ export abstract class Frame implements Consumer {
     }
     return false;
   }
-}
-
-/**
- * A frame whose user code runs as a run entry of the drain (R6.6 c, R9.2): the graph level of an effect or a
- * reaction. A settle that changes a node the frame read marks it dirty and queues one run entry.
- */
-export abstract class ReactionFrame extends Frame {
-  readonly frameKind = "reaction";
-  readonly index = nextIndex();
-  /** Set by a settle that changed a node the frame read; cleared before each run (R9.2). */
-  dirty = false;
-
-  constructor(
-    readonly owner: NodeOwner,
-    readonly kind: string,
-  ) {
-    super();
-  }
-
-  /** Names the run entry in the overflow diagnostic (R9.6): `<Class>(<name>):<kind>#<index>`. */
-  get key(): string {
-    return `${this.owner.label}:${this.kind}#${String(this.index)}`;
-  }
-
-  affected(): QueueEntry {
-    this.dirty = true;
-    return this.runEntry();
-  }
-
-  /** The run entry: delivered by the drain, and skipped when the frame is no longer dirty (R9.2). */
-  runEntry(): QueueEntry {
-    return { kind: "run", owner: this.owner, key: this.key, identity: this, run: () => this.process() };
-  }
-
-  /**
-   * Test scaffolding of phase 1. It queues the first run and then drains, so inside an active drain the first run
-   * waits behind the queued entries. This is not the start of R12.9, which is never queued: phase 6 (#2147) replaces
-   * it with a start that runs at its call site.
-   */
-  start(): void {
-    this.dirty = true;
-    drainOwner = this.owner;
-    enqueue(this.runEntry());
-    drain();
-  }
-
-  /** R9.2: a run clears the dirty flag first; afterwards the frame stays dirty only when a node it read changed. */
-  process(): void {
-    if (!this.dirty) return;
-    this.dirty = false;
-    this.body();
-    if (dirtyOf(this) && !this.changedSinceRead()) this.dirty = false;
-  }
-
-  /** The user code of one run. It reads and writes through the graph (R5, R6). */
-  protected abstract body(): void;
 }
 
 // ── Tracking ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -237,8 +187,12 @@ interface Tracker {
   readonly recorded: ReactiveNode[];
   readonly versions: number[];
   readonly seen: Set<ReactiveNode>;
+  /** `releases` when the run started. */
+  readonly releases: number;
 }
 
+/** Counts the released nodes, so that a run without a release costs one comparison (R17.2). */
+let releases = 0;
 let tracker: Tracker | null = null;
 let evaluationDepth = 0;
 /**
@@ -293,14 +247,18 @@ function track(node: ReactiveNode): void {
 
 /**
  * Replaces the consumer's sources with the reads of the run, and drops the edges that the run did not renew (R5.2). A
- * union adds the reads instead (R10.2), and a frame that was released during its run keeps none (R17.1).
+ * union adds the reads instead (R10.2). A frame that was stopped or released during its run keeps none, and no consumer
+ * keeps a node that was released during the run (R17.1, R17.2).
  */
 function commitSources(t: Tracker): void {
   const consumer = t.consumer;
-  if (consumer instanceof Frame && consumer.released) {
-    for (const node of t.recorded) unlink(node, consumer);
+  if (consumer instanceof Frame && !consumer.keepsReads) {
+    // Empty, or the reads of a later run that this one started.
+    const kept = new Set(consumer.sources);
+    for (const node of t.recorded) if (!kept.has(node)) unlink(node, consumer);
     return;
   }
+  if (releases !== t.releases) dropReleased(t);
   if (consumer instanceof Frame && t.union) {
     consumer.sources.push(...t.recorded);
     consumer.sourceVersions.push(...t.versions);
@@ -311,6 +269,16 @@ function commitSources(t: Tracker): void {
   }
   consumer.sources = t.recorded;
   if (consumer instanceof Frame) consumer.sourceVersions = t.versions;
+}
+
+function dropReleased(t: Tracker): void {
+  for (let i = t.recorded.length - 1; i >= 0; i -= 1) {
+    const node = t.recorded[i];
+    if (node?.released !== true) continue;
+    unlink(node, t.consumer);
+    t.recorded.splice(i, 1);
+    t.versions.splice(i, 1);
+  }
 }
 
 function updateHeight(node: DerivedNode): void {
@@ -329,6 +297,7 @@ export function runFrame<T>(consumer: Consumer, fn: () => T, options: FrameOptio
     recorded: [],
     versions: [],
     seen: new Set(),
+    releases,
   };
   tracker = t;
   if (options.evaluation) evaluationDepth += 1;
@@ -1069,6 +1038,46 @@ export function drain(): void {
 }
 
 /**
+ * Runs `fn`, a start of a reaction that `owner` owns, as one drain entry (R12.9): at its call site and never queued. Its
+ * writes settle at once and only append their entries, which are delivered after `fn` returned: right after it, or by
+ * the drain, the publication or the change scope that is active. An error of `fn` propagates, and it takes precedence
+ * over a diagnostic of the drain. The bound owner of that drain is `owner` (R19.11).
+ */
+export function runAsDrainEntry(owner: NodeOwner, fn: () => void): void {
+  if (draining || holdDepth > 0) {
+    untracked(fn);
+    return;
+  }
+  draining = true;
+  let failed = false;
+  let error: unknown;
+  try {
+    untracked(fn);
+  } catch (err) {
+    failed = true;
+    error = err;
+  }
+  draining = false;
+  if (changeDepth === 0 && !settling && evaluationDepth === 0) {
+    drainOwner = owner;
+    try {
+      drain();
+    } catch (drainError) {
+      if (!failed) throw drainError;
+    }
+  }
+  if (failed) throw error;
+}
+
+/** Appends `entries` outside a settle (R13.2, the runs of resumed reactions) and drains, unless a drain is active. */
+export function enqueueAndDrain(owner: NodeOwner, entries: readonly QueueEntry[]): void {
+  for (const entry of entries) enqueue(entry);
+  if (changeDepth > 0) return;
+  drainOwner = owner;
+  drain();
+}
+
+/**
  * Producer order (R9.8): before `owner` sends a message outside the graph, delivers, in queue order, the queued
  * announcements up to and including the last one of `owner`. The end is found again after each delivery, so an
  * announcement of `owner` that an observer queues during the flush also precedes the send. Command raises and reaction
@@ -1118,6 +1127,32 @@ export function releaseConsumer(consumer: Consumer): void {
   for (const source of consumer.sources) unlink(source, consumer);
   clearSources(consumer);
 }
+
+/**
+ * Releases a node of a disposed view-model (R17.1): no edge to or from it remains, and it drops its functions. It keeps
+ * its last value for readers, and the nodes and frames that read it keep theirs and lose this source.
+ */
+export function releaseNode(node: ReactiveNode): void {
+  releases += 1;
+  node.released = true;
+  node.publish = null;
+  for (const observer of [...node.observers]) {
+    unlink(node, observer);
+    const at = observer.sources.indexOf(node);
+    if (at < 0) continue;
+    observer.sources.splice(at, 1);
+    if (observer instanceof Frame) observer.sourceVersions.splice(at, 1);
+  }
+  if (node instanceof DerivedNode) {
+    releaseConsumer(node);
+    pendingDerived.delete(node);
+    node.color = CLEAN;
+    // A node that was never evaluated has no last value: its reader calls the function then (R5.6).
+    if (node.evaluated) node.compute = RELEASED;
+  }
+}
+
+const RELEASED = (): undefined => undefined;
 
 /** Releases a frame for good: no edge remains, also from a run in progress (R10.9, R17.1). */
 export function forgetFrame(frame: Frame): void {

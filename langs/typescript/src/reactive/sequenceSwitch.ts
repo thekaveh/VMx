@@ -1,12 +1,14 @@
 /**
- * The slot of the lifecycle sequences of registered reactive state (internal until #669): what the construct, destruct
- * and dispose of a view-model, its activation and the tree walks do for its registered members (R11, R13).
+ * The slot of the lifecycle sequences of registered reactive state (internal until #668 and #669): what the construct,
+ * destruct and dispose of a view-model, its activation and the tree walks do for its registered members and its
+ * reactions (R11 to R13), and the graph release (R17.1).
  *
- * The slot is null until the first `member()` call, so a program that registers no member runs none of it, and a bundle
- * without the helpers carries none of it. The library classes reach the sequences only through this module, which
- * imports nothing at run time.
+ * The slot is null until the first registration of a program, so one that registers nothing runs none of it, and a
+ * bundle without the helpers carries none of it. The library classes reach the sequences only through this module,
+ * which imports nothing at run time.
  */
 import type { ComponentVMBase } from "../components/componentVMBase.js";
+import type { ConstructionStatus } from "../lifecycle/status.js";
 
 /** The outcome of a lifecycle hook whose completion was deferred to child settles. */
 export interface DeferredLifecycleResult {
@@ -45,14 +47,30 @@ export interface Sequences {
    * children of a construct and before the hook of a destruct. Returns the deferral of what the phase waits for.
    */
   runPhase(vm: ComponentVMBase, host: PhaseHost): Deferral | null;
+  /**
+   * R13.1 step 5: starts the constructed-kind reactions of `vm`, whose construct completes, before Constructed is
+   * published. A start that fails, or whose drain does, stops the started ones, and the construct rolls back with the
+   * returned error.
+   */
+  start(vm: ComponentVMBase): { readonly error: unknown } | null;
+  /**
+   * Commits and publishes `status` of `vm` with `commit`. The constructed-kind reactions pause before Destructing is
+   * published and stop after it (R13.2 steps 2 and 3), and they start again when a destruct rolls back. A publication
+   * of Destructed removes the reactions of the construct that it ends (R12.10).
+   */
+  commitStatus(vm: ComponentVMBase, status: ConstructionStatus, commit: () => void): void;
+  /** R13.3 steps 1 and 2: from here no reaction of `vm` runs, starts or registers, and the started ones are torn down. */
+  tearDown(vm: ComponentVMBase): void;
   /** R11.5: `vm` published Disposed, so it leaves the member list of its owner. */
   disposed(vm: ComponentVMBase): void;
+  /** R13.3 step 7: the graph release of `vm` (R17.1). */
+  release(vm: ComponentVMBase): void;
 }
 
-/** The sequences once the first member is registered; null before. */
+/** The sequences once anything is registered; null before. */
 export let sequences: Sequences | null = null;
 
-/** Installs the sequences; `member()` calls it. */
+/** Installs the sequences; `installSequences` in `sequences.ts` calls it. */
 export function setSequences(value: Sequences): void {
   sequences = value;
 }

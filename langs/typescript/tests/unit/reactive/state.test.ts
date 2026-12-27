@@ -519,6 +519,8 @@ describe("reads (R3.9, R3.10, R3.11, R5.6)", () => {
     }
     const watcher = new Watcher();
     activate(watcher);
+    const twiceNode = stateOf(activated).computeds[0]!.node;
+    expect(twiceNode.observers.size).toBe(1);
     activated.dispose();
     activated.evaluations = 0;
     watcher.evaluations = 0;
@@ -526,9 +528,8 @@ describe("reads (R3.9, R3.10, R3.11, R5.6)", () => {
     expect(activated.twice).toBe(2);
     expect(activated.evaluations).toBe(0);
     expect(watcher.evaluations).toBe(0);
-    // The watcher's next evaluation reads the last value and records nothing for the disposed computed.
-    const twiceNode = stateOf(activated).computeds[0]!.node;
-    expect(twiceNode.observers.size).toBe(1);
+    // The graph release took the edge (R17.1). The watcher's next evaluation reads the last value and records nothing.
+    expect(twiceNode.observers.size).toBe(0);
     invalidate(watcher, "seen");
     expect(watcher.seen).toBe(2);
     expect(watcher.evaluations).toBe(1);
