@@ -16,13 +16,25 @@ pluggable localizer hook) without the satellite shells.
 
 ```
 ILocalizer:
-    Localize(key: string) : string                       # required
-    Localize(key: string, args: Iterable<object>) : string    # optional, format with positional args
+    Localize(key: string) : string
+    Localize(key: string, args: Iterable<object>) : string    # format with positional args
 ```
+
+A caller may omit `args` in every flavor.
 
 Rust has no method overloading, so its `Localizer` trait names the args form
 `localize_with_args(key: &str, args: &[&dyn Display])`. Its default
 implementation ignores `args` and returns `localize(key)` (ADR-0206).
+
+The members that a custom localizer writes differ by flavor:
+
+| Flavor     | Members an implementer writes                                  |
+| ---------- | -------------------------------------------------------------- |
+| C#         | both `Localize` overloads; the interface has no default        |
+| Python     | one `localize(key, args=None)`                                 |
+| TypeScript | one `localize(key, args?)`                                     |
+| Swift      | `localize(_:_:)`; a protocol extension supplies `localize(_:)` |
+| Rust       | `localize`; `localize_with_args` has a default (ADR-0206)      |
 
 Semantics:
 
@@ -50,9 +62,10 @@ supplies its own `ILocalizer` to its own viewmodels and resolves the text there.
 
 ## 3. Per-flavor distribution
 
-The contract ships in the core `vmx` / `VMx` package. Consumers may bridge
-to platform-specific i18n libraries via a thin adapter; VMx does not depend
-on any platform localizer.
+The contract ships in each flavor's core package: C# `VMx`, Python `vmx`,
+TypeScript `@thekaveh/vmx`, Swift `VMx` (the SwiftPM library product) and Rust
+`vmx-rs` (imported as `vmx`). Consumers may bridge to platform-specific i18n
+libraries via a thin adapter; VMx does not depend on any platform localizer.
 
 ## 4. Conformance
 
