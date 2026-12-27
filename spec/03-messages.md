@@ -62,6 +62,11 @@ PropertyChangedMessage<TSender> : IMessage<TSender>:
     PropertyName : string
 ```
 
+`Status` and `IsConstructed` are computed lifecycle properties. A change of either
+sends no `PropertyChangedMessage` on the hub. A `Status` transition sends
+`ConstructionStatusChangedMessage` (§2.2), and both properties notify the VM's local
+property-change channel only (chapter 05 §2.3).
+
 C#, Python, and TypeScript ship a factory `Create(sender, senderName, propertyName)` (`create` in Python and TypeScript). Swift uses the initializer
 `PropertyChangedMessage(sender:senderName:propertyName:)`. Rust uses a plain
 struct with public `sender_id`, `sender_name`, and `property_name` fields,
@@ -413,10 +418,8 @@ single wait-for graph (§4.1), and an open borrowed scope is itself a wait-for
 owner (§4.2). TypeScript has no shared-memory hub across workers; JavaScript
 jobs using one hub are already serialized by the host event loop.
 
-VMs that emit `PropertyChangedMessage` (Status changes, model changes, etc.) MAY
-dispatch the emission via `IDispatcher.Foreground` so subscribers can opt into
-foreground-thread delivery via `ObserveOn(dispatcher.Foreground)`. See
-`11-threading.md` for the full contract.
+Chapter 11 §3 states on which thread a VM publishes `PropertyChangedMessage` and its
+other notifications, and how a subscriber gets foreground delivery.
 
 ### 4.1 One wait-for graph per flavor (spec v3.30)
 
