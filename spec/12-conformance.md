@@ -1723,8 +1723,9 @@ inequality in C#)
 
 **Given** a builder missing one required field (e.g., no `Services` call)
 **When** `.Build()` is called
-**Then** a `BuilderValidationError` (Python / TS / Swift) / `BuilderValidationException` (C#) is raised
-**And** the exception message identifies which field is missing
+**Then** a `BuilderValidationError` (Python / TS / Swift) / `BuilderValidationException` (C#) is raised,
+or `Err(VmxError::BuilderValidation(..))` is returned (Rust)
+**And** the message identifies which field is missing
 
 ### BLD-003 — Repeated identical Build calls produce equivalent VMs
 
@@ -1765,7 +1766,8 @@ private, and each trigger raises the same notification, so no member shows the o
 **Then** the produced VM has the same observable defaults and field values as the
 equivalent fluent builder path
 **And** missing required fields are validated through the same
-`BuilderValidationError` / `BuilderValidationException` path as `Build()`
+`BuilderValidationError` / `BuilderValidationException` /
+`VmxError::BuilderValidation` path as `Build()`
 **And** where the options type can represent a partial service pair, each
 supplied service is retained until normal builder validation, preserving the
 builder's validation order and missing-field diagnostic
