@@ -3,8 +3,8 @@
  * proposal §4.2, with the view-model first. `observable` registers public state, `computed` wraps getters as computed
  * nodes, `signal` and `memo` make private nodes, `invalidate` writes the invalidation nodes of named computeds, and
  * `change` opens a change scope (R3, R6.1, R7). `member` registers a member (R11), and `effect`, `reaction` and
- * `whileConstructed` register reactions (R12). `relayCommand`, `relayCommandOf` and `asyncRelayCommand` create a
- * command and own it in one call (R10.1).
+ * `whileConstructed` register reactions (R12). `keyedResource` and `followKey` install a keyed driver (R14).
+ * `relayCommand`, `relayCommandOf` and `asyncRelayCommand` create a command and own it in one call (R10.1).
  *
  * Each registration validates every name before it registers any (R3.3), and throws `ReactiveWriteError` inside an
  * evaluation frame, also during an activation (R3.3, R4.4). After the disposal of the view-model started, a
@@ -16,6 +16,7 @@ import { RelayCommand, RelayCommandOf } from "../commands/relayCommand.js";
 import type { ComponentVMBase, OwnedResource } from "../components/componentVMBase.js";
 import type { IDispatcher } from "../services/dispatcher.js";
 import type { IMessageHub } from "../services/messageHub.js";
+import { AsyncResourceVM } from "../state/asyncResourceVM.js";
 import { disposalStarted, identityOf, viewModels } from "./activation.js";
 import { reportStreamFed } from "./diagnostics.js";
 import type { Equality } from "./equality.js";
@@ -32,6 +33,7 @@ import {
   untracked,
   writeSources,
 } from "./graph.js";
+import { type FollowKeyOptions, KeyedDriver, type KeyedResourceOptions } from "./keyedDriver.js";
 import { libraryNames } from "./library.js";
 import { registerMember } from "./members.js";
 import { announcements } from "./nativeSwitch.js";
@@ -362,13 +364,15 @@ export function member(
 ): ComponentVMBase {
   assertWritable("member()");
   return untracked(() => {
-    const identity = identityOf(owner);
-    const vm = typeof target === "function"
-      ? new target({ ...options, hub: identity.hub, dispatcher: identity["_dispatcher"] })
-      : target;
-    registerMember(identity, vm);
+    const vm = typeof target === "function" ? new target({ ...options, ...servicesOf(owner) }) : target;
+    registerMember(identityOf(owner), vm);
     return vm;
   });
+}
+
+function servicesOf(owner: ComponentVMBase): MemberServices {
+  const identity = identityOf(owner);
+  return { hub: identity.hub, dispatcher: identity["_dispatcher"] };
 }
 
 // ── Reactions (R12) ──────────────────────────────────────────────────────────────────────────────────────────
@@ -398,6 +402,49 @@ export function reaction<T>(
 /** R12.6: runs `setup` untracked at each construct of `vm`, and releases the resource that it returned at the stop. */
 export function whileConstructed(vm: ComponentVMBase, setup: () => OwnedResource | void): () => void {
   return addReaction(vm, "whileConstructed()", (owner) => new WhileConstructedReaction(owner, setup));
+}
+
+// ── Keyed resources (R14) ────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * R14.1: an `AsyncResourceVM` member of `owner`, with the hub and the dispatcher of `owner`. Each load calls
+ * `options.load` with the value of `key()`, read untracked when the load starts; a throwing `key()` fails that load. A
+ * keyed driver follows `key()` and `enabled()` while `owner` is constructed: a key change loads again, a disable cancels
+ * a load in flight, and the next enable starts it again (R14.4, R14.6). The first load stays on demand unless `autoLoad`
+ * is true. After the disposal of `owner` started, the resource is disposed at once and nothing follows it (R11.4, R12.2).
+ */
+export function keyedResource<K, T>(owner: ComponentVMBase, options: KeyedResourceOptions<K, T>): AsyncResourceVM<T> {
+  assertWritable("keyedResource()");
+  return untracked(() => {
+    const { key, load, name = `${owner.name}:resource`, retention, cleanupValue } = options;
+    let driver: KeyedDriver<K> | null = null;
+    const resource = member(owner, new AsyncResourceVM<T>({
+      name,
+      ...servicesOf(owner),
+      loader: (signal) => {
+        const startKey = untracked(key);
+        driver?.noteLoadKey(startKey);
+        return load(startKey, signal);
+      },
+      ...(retention === undefined ? {} : { retention }),
+      ...(cleanupValue === undefined ? {} : { cleanupValue }),
+    }));
+    addReaction(owner, "keyedResource()", (state) => (driver = new KeyedDriver(state, resource, options)));
+    return resource;
+  });
+}
+
+/**
+ * R14.2: a keyed driver, as above, for a resource that exists already: a member of `owner`, or `owner` itself. Its loader
+ * reads its own inputs. Returns the handle that removes the driver (R12.10).
+ */
+export function followKey<K, T>(
+  owner: ComponentVMBase,
+  resource: AsyncResourceVM<T>,
+  options: FollowKeyOptions<K>,
+): () => void {
+  if (!((resource as unknown) instanceof AsyncResourceVM)) throw new TypeError("followKey() takes an AsyncResourceVM");
+  return untracked(() => addReaction(owner, "followKey()", (state) => new KeyedDriver(state, resource, options)));
 }
 
 // ── Commands (R10.1) ─────────────────────────────────────────────────────────────────────────────────────────

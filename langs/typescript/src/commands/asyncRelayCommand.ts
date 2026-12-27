@@ -1,6 +1,7 @@
 import { Subject, Subscription } from "rxjs";
 import type { Observable } from "rxjs";
 import { commandTracking, sendRaise } from "../reactive/commandSwitch.js";
+import { driverRun } from "../reactive/driverSwitch.js";
 import { nativeTracking, operate, runLibrary } from "../reactive/nativeSwitch.js";
 import { reportUnhandled } from "../services/reportUnhandled.js";
 import type { IAsyncCommand } from "./types.js";
@@ -141,7 +142,8 @@ export class AsyncRelayCommand implements IAsyncCommand {
   }
 
   execute(): void {
-    void this.executeAsync().catch((err: unknown) => {
+    // A keyed driver hands over its own run, so a failure of it takes this route (R14.7).
+    void (driverRun === null ? this.executeAsync() : driverRun).catch((err: unknown) => {
       if (this.#disposed) return;
       if (isCancellationError(err)) return;
       this.#errorsSubject.next(err);

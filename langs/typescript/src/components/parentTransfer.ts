@@ -69,7 +69,7 @@ export class ContainerRollbackError extends Error {
 /** Set by the `ComponentVMBase` static block: runs `continuation` once `vm` is released. */
 let runWhenReleased: (vm: ComponentVMBase, continuation: () => void) => void;
 /** Set by the `ComponentVMBase` static block: the local surface of `vm`, read without activating it (R4.2 b). */
-let localChanges: (vm: ComponentVMBase) => ComponentVMBase["propertyChanged"];
+export let localChanges: (vm: ComponentVMBase) => ComponentVMBase["propertyChanged"];
 
 /** @internal Install the seam that `compensateAutoConstruct` calls. */
 export function setRunWhenReleased(
