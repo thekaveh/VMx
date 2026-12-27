@@ -3117,7 +3117,7 @@ def hierarchical_family() -> Diagram:
                 (
                     "Children are lazy unless eager construction is requested.",
                     "Invalidation and structural changes publish explicit tree messages.",
-                    "Lazy subtrees do not participate in lifecycle until materialized.",
+                    "A lazy node constructs none of its children; only an eager node does.",
                 ),
             ),
             (

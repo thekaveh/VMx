@@ -226,7 +226,7 @@
           <div class="card-dot emerald"></div>
           <h2>Materialization</h2>
         </div>
-        <ul><li>Children are lazy unless eager construction is requested.</li><li>Invalidation and structural changes publish explicit tree messages.</li><li>Lazy subtrees do not participate in lifecycle until materialized.</li></ul>
+        <ul><li>Children are lazy unless eager construction is requested.</li><li>Invalidation and structural changes publish explicit tree messages.</li><li>A lazy node constructs none of its children; only an eager node does.</li></ul>
       </section>
       <section class="card">
         <div class="card-header">

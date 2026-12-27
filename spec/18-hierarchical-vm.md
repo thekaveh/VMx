@@ -123,10 +123,10 @@ direct children through the child-transition walk of chapter 02 §6.1
   until that child settles, and it reaches `Constructed` only after every child has.
 - If a child fails, the node rolls back to its prior status (chapter 02 §2.5).
 
-Lazy children do NOT participate in construction order until materialized. A node
-with un-materialized children is `Constructed` once it has called `construct()`
-itself. First access to `Children` builds the lazy children and sets their
-parents. It does not construct them.
+A lazy node's `construct()` constructs none of its children, materialized or not;
+only an eager node constructs its children. A node with un-materialized children is
+`Constructed` once it has called `construct()` itself. First access to `Children`
+builds the lazy children and sets their parents. It does not construct them.
 
 Sequence for a two-level eager tree:
 
@@ -225,9 +225,9 @@ children are detached silently: their parent becomes null, and no per-child
 `Parent` message is published. The §7 `Parent` message rule applies to
 structural mutations, not to invalidation.
 
-Time-to-live refresh is intentionally deferred. A TTL contract needs a
-cross-flavor clock/test-scheduler abstraction to be deterministic; explicit
-invalidation is the v3.1 cache contract.
+Time-to-live refresh is deferred. A future TTL contract can build on the
+scheduler and `DelayedTask` of chapter 11 §6 (ADR-0219). Explicit invalidation is
+the cache refresh rule.
 
 ## 6. Key-aware batch attachment
 
@@ -329,9 +329,15 @@ and parent link back before returning `AttachmentFailed`.
 
 Two messages flow on `IMessageHub`:
 
-- **`PropertyChangedMessage`** — emitted on `Parent` change, child-cache
-  invalidation, and any other `IReadable<T>` properties on the node, per chapter
-  03 rules.
+- **`PropertyChangedMessage`** — emitted when the node's parent changes
+  (`HIER-010`), when its child cache is invalidated (§5), and for each name a
+  subclass publishes through the hub-publishing helper of its base class
+  (C# `NotifyPropertyChanged`, Python `_notify_property_changed`, TypeScript
+  and Swift `_notifyPropertyChanged`, Rust `notify_property_changed`).
+  `PropertyName` follows chapter 03 §2.1: the parent change publishes
+  `"HierarchicalParent"` in C# (ADR-0009 §2.4) and `"parent"` in Python,
+  TypeScript, Swift and Rust; invalidation publishes `"Children"` in C# and
+  `"children"` in the other flavors.
 - **`TreeStructureChangedMessage`** (defined in §8) — emitted on structural
   mutations: add, remove, or reparent of descendants.
 
@@ -537,7 +543,7 @@ its `Children` change (§5), and the disposed node publishes its status change
 §10.1 check. It clears the selection when the check fails, and it watches the
 new path when the check passes. Spec §7 gains no message from the old parent.
 The helper clears when it receives the message, so inside a hub transaction
-(chapter 03 §7) the clear happens when the hub delivers it. A path node on a
+(chapter 03 §3.3) the clear happens when the hub delivers it. A path node on a
 hub that delivers nothing, such as a null or disposed hub, cannot be watched.
 
 ### 10.3 Change stream and ownership

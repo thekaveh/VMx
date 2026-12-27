@@ -1,6 +1,6 @@
 # ADR 0009 — Cross-flavor divergence catalogue
 
-**Status:** Accepted (2026-05-23; clarified by ADR-0120, ADR-0121, ADR-0231, ADR-0312, ADR-0314, ADR-0316, ADR-0318; §2.27 amended by ADR-0348)
+**Status:** Accepted (2026-05-23; clarified by ADR-0120, ADR-0121, ADR-0231, ADR-0312, ADR-0314, ADR-0316, ADR-0318, ADR-0500; §2.27 amended by ADR-0348)
 **Spec version:** introduced in 1.1.0
 
 ## 1. Context
@@ -100,8 +100,10 @@ ADR-0006 and require no further action:
 
 ### 2.4 `HierarchicalVM` parent property name (C#)
 
-- **Spec / Python / TypeScript**: `Parent` / `parent`.
-- **C#**: `HierarchicalParent`.
+- **Spec / Python / TypeScript / Swift**: `Parent` / `parent`; Rust `parent()`.
+  The hub `PropertyChangedMessage` name is `"parent"`.
+- **C#**: `HierarchicalParent`, and the hub `PropertyChangedMessage` name is
+  `"HierarchicalParent"`, the member name (chapter 03 §2.1).
 - **Rationale**: `ComponentVMBase` in C# already exposes a `Parent` property
   (the composite-parent context). Renaming to `HierarchicalParent` avoids
   shadowing/hiding warnings (`CS0108`) and makes the tree-parent semantics
