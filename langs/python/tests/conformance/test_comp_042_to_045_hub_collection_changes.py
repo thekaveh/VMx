@@ -262,6 +262,35 @@ def test_failing_local_subscriber_does_not_suppress_the_hub_message() -> None:
 
 
 # ===========================================================================
+# COMP-070 — Index replacement is Remove, then Add, at the same index
+# ===========================================================================
+
+
+@pytest.mark.conformance("COMP-070")
+def test_COMP_070_index_replacement_is_remove_then_add_at_the_same_index() -> None:
+    hub: MessageHub[Any] = MessageHub()
+    parent = _composite(hub, "people")
+    peers = _group(hub, "team")
+    a, b, c, x, y, z = (_child(hub, name) for name in "abcxyz")
+    parent.add(a)
+    parent.add(b)
+    peers.add(x)
+    peers.add(y)
+    log = _interleaved(hub, parent, peers)
+
+    parent[0] = c
+    peers[0] = z
+
+    _assert_hub_follows_each_local_event(log, 4)
+    assert [entry for entry in log if entry[0].startswith("local:")] == [
+        ("local:people", "remove", 0, -1, (), ("a",)),
+        ("local:people", "add", -1, 0, ("c",), ()),
+        ("local:team", "remove", 0, -1, (), ("x",)),
+        ("local:team", "add", -1, 0, ("z",), ()),
+    ]
+
+
+# ===========================================================================
 # COMP-043 — Composite batches publish one hub Reset
 # ===========================================================================
 

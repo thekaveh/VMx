@@ -189,6 +189,40 @@ public class COMP_042_to_045_HubCollectionChanges_Tests
         log.Should().BeEmpty();
     }
 
+    // ── COMP-070 — Index replacement is Remove, then Add ──────────────────
+
+    [Fact, Trait("Conformance", "COMP-070")]
+    public void COMP_070_Index_Replacement_Is_Remove_Then_Add_At_The_Same_Index()
+    {
+        using var hub = new MessageHub();
+        var parent = Composite(hub, "people");
+        var peers = Group(hub, "team");
+        var (a, b, c) = (Child(hub, "a"), Child(hub, "b"), Child(hub, "c"));
+        var (x, y, z) = (Child(hub, "x"), Child(hub, "y"), Child(hub, "z"));
+        parent.Add(a);
+        parent.Add(b);
+        peers.Add(x);
+        peers.Add(y);
+        var log = Interleaved(hub, parent, peers);
+
+        parent[0] = c;
+        peers[0] = z;
+
+        HubFollowsEachLocalEvent(log, 4);
+        var local = log.Where(delivery => delivery.Channel == "local").ToList();
+        local.Select(delivery => delivery.Action).Should().Equal(
+            NotifyCollectionChangedAction.Remove,
+            NotifyCollectionChangedAction.Add,
+            NotifyCollectionChangedAction.Remove,
+            NotifyCollectionChangedAction.Add);
+        local.Select(delivery => delivery.Sender).Should().Equal(
+            new object[] { parent, parent, peers, peers }, ReferenceEquals);
+        local.Select(delivery => (delivery.OldIndex, delivery.NewIndex)).Should().Equal(
+            (0, -1), (-1, 0), (0, -1), (-1, 0));
+        local[0].OldItems.Should().Equal([a], ReferenceEquals);
+        local[1].NewItems.Should().Equal([c], ReferenceEquals);
+    }
+
     // ── COMP-043 — Composite batches publish one hub Reset ─────────────────
 
     [Fact, Trait("Conformance", "COMP-043")]

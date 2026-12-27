@@ -45,7 +45,8 @@ Like a composite, a group publishes each effective collection change to its
 hub as a `CollectionChangedMessage` sent by the group, after the local event
 (chapter 01 §1.4, ADR-0142, `GRP-012`). Once its disposal is requested or
 deferred, it publishes nothing, also for a change whose local event it has
-delivered (ADR-0190, `COMP-049`).
+delivered (ADR-0190, `COMP-049`). An index replacement raises and publishes a
+`Remove`, then an `Add`, at the same index, as in chapter 06 §4 (`COMP-070`).
 
 ### 1.1 Atomic child ownership transfer (spec v3.21)
 

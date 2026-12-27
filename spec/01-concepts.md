@@ -136,15 +136,16 @@ Both containers also publish their collection changes to their own message hub
 (spec v3.26, ADR-0142). Each effective local collection-change event is
 followed by exactly one `CollectionChangedMessage` (chapter 21 §2.4) sent by the
 container, with the same action, positions, and (in typed flavors) items as the
-local event; replacement keeps each flavor's local decomposition. The local
-event is delivered first. A batch publishes nothing inside its scope and one
-`Reset` after the local `Reset` on outermost completion; a mutation that raises
-no local event publishes nothing. `Clear()` on an empty container is such a
+local event; an index replacement is a `Remove`, then an `Add`, at the same
+index (chapter 06 §4). The local event is delivered first. A batch publishes
+nothing inside its scope and one `Reset` after the local `Reset` on outermost
+completion; a mutation that raises no local event publishes nothing. `Clear()`
+on an empty container is such a
 mutation: it raises no local event and does not dirty a batch (ADR-0292). An ownership transfer publishes the old
 container's `Remove` before the new container's `Add`. Publication uses the
 hub's ordinary `Send`, so hub transactions defer it (chapter 03 §3.3); a
 disposed container publishes nothing, and a forwarding wrapper publishes
-nothing of its own. No flavor sends a hub `Count` message for a container (ADR-0298). `COMP-042..045` and `GRP-012..013` are normative.
+nothing of its own. No flavor sends a hub `Count` message for a container (ADR-0298). `COMP-042..045`, `COMP-070` and `GRP-012..013` are normative.
 
 A container sends no hub message once its disposal is requested, also when it
 defers the disposal (chapter 06 §4.2, §4.3 rule 5). It checks after its local

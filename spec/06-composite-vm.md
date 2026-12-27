@@ -209,6 +209,9 @@ The collection raises `INotifyCollectionChanged.CollectionChanged` events:
 - `Remove(vm)` → `CollectionChanged(action=Remove, oldItems=[vm], oldIndex=where vm was)`.
 - `Insert(i, vm)` → `CollectionChanged(action=Add, newItems=[vm], newIndex=i)`.
 - `RemoveAt(i)` → `CollectionChanged(action=Remove, oldItems=[old], oldIndex=i)`.
+- `Replace(i, vm)` (index replacement) → `CollectionChanged(action=Remove, oldItems=[old], oldIndex=i)`,
+  then `CollectionChanged(action=Add, newItems=[vm], newIndex=i)`, in every flavor (ADR-0496, `COMP-070`).
+  A serviced collection's named replacement emits one `Replace` instead (chapter 21 §2.3.2).
 - `Move(from, to)` → one `CollectionChanged(action=Move, oldItems=[vm], newItems=[vm], oldIndex=from, newIndex=to)`.
 - `Clear()` → `CollectionChanged(action=Reset)` when it removes at least one child.
   `Clear()` on an empty composite raises nothing, publishes nothing and does not
@@ -234,7 +237,7 @@ before the container's hub. A hub batch never defers it (ADR-0208).
 A composite MUST expose an idiomatic scoped batch API: a returned disposable /
 context-manager handle, or a callback-taking method whose scope is the callback
 invocation. While at least one batch scope is active, mutations (`Add`, `Insert`,
-`Remove`, `RemoveAt`, `Clear`, indexer set) MUST NOT raise individual
+`Remove`, `RemoveAt`, `Clear`, index replacement) MUST NOT raise individual
 `CollectionChanged` events. Move participates as one mutation. When the
 outermost scope completes normally:
 
@@ -1224,6 +1227,7 @@ chapter, and chapter 12 states the behavior of each ID.
 | `COMP-062`..`COMP-065`                         | §9 first, last and wrap moves (ADR-0333)                                                        |
 | `COMP-066`                                     | §4.1 batch exit after a failed operation (ADR-0408)                                             |
 | `COMP-067`..`COMP-069`                         | §4.5 keyed reconcile (ADR-0451)                                                                 |
+| `COMP-070`                                     | §4 index replacement (ADR-0496)                                                                 |
 | `KEYED-001`                                    | §10 rules 2, 3, 7 and 10: opening and finding a child by key                                    |
 | `KEYED-002`                                    | §10 rules 4, 5 and 10: the leave of the previous child                                          |
 | `KEYED-003`                                    | §10 rules 3 and 4: failures of an open                                                          |

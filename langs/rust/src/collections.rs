@@ -2119,14 +2119,16 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         Ok((old, retired))
     }
 
+    /// Publishes a VM-container index replacement as `Remove`, then `Add` (spec/06 §4).
     pub(crate) fn publish_replace(&self, index: usize) {
         self.publish(
-            CollectionChangeAction::Replace,
+            CollectionChangeAction::Remove,
             Some(index),
-            Some(index),
+            None,
             false,
             None,
         );
+        self.publish(CollectionChangeAction::Add, None, Some(index), false, None);
     }
 
     /// Replaces and returns an item without changing the count.
