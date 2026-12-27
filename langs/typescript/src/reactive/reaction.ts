@@ -39,6 +39,7 @@ function dirtyOf(reaction: { dirty: boolean }): boolean {
   return reaction.dirty;
 }
 
+/** The base of the reactions: a run that re-executes when a node it read changes. */
 export abstract class Reaction extends Frame {
   readonly frameKind = "reaction";
   readonly index = nextIndex();
