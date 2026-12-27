@@ -30,11 +30,12 @@ described here.
 ### 1.1 Relationship to capabilities
 
 `IFilterable<TItem>` (ADR-0022, `CAP-021`) and `IPageable` (ADR-0023, `CAP-022`)
-are **interface contracts**. This chapter defines **helper classes** that
-implement those contracts and provide the underlying mechanics. Consumers who
-only need the interface contract (e.g., to write capability-based dispatch code)
-use `14-capabilities.md`. Consumers who want a ready-made implementation use the
-primitives here.
+are **interface contracts** (`14-capabilities.md`). This chapter defines
+**helper classes** that provide the underlying mechanics. `PagedComposition`
+(§5) implements `IPageable` in every flavor. No helper in this chapter
+implements `IFilterable<TItem>`. Consumers who only need an interface contract
+(e.g., to write capability-based dispatch code) use `14-capabilities.md`.
+Consumers who want a ready-made implementation use the primitives here.
 
 ### 1.2 Relationship to `CompositeVM.BatchUpdate()`
 
@@ -43,9 +44,7 @@ intermediate `CollectionChanged` notifications and emits a single `Reset` when
 the batch completes. `ObservableList<T>` (§3) exposes an analogous —
 **independent** — batch scope of its own (§3.5); entering one scope has no
 effect on the other, and `ServicedObservableCollection<T>` (§2) has no batch
-mechanism. (Corrected in v2.5.0 via ADR-0038: an earlier revision claimed
-these collections "participate" in a VM-initiated batch, which no flavor
-implements.)
+mechanism (ADR-0038).
 
 ### 1.3 Opt-in scope
 
@@ -59,7 +58,7 @@ Per ADR-0024, ADR-0096, and ADR-0097.
 
 ### 2.1 Unkeyed shape
 
-The collection accepts an optional `IMessageHub`, exposes the established
+The collection accepts an optional `IMessageHub`, exposes the
 per-flavor local collection-change event/Observable, supports indexed and
 iterable reads, and provides this idiomatic conceptual mutation surface:
 
@@ -74,7 +73,7 @@ iterable reads, and provides this idiomatic conceptual mutation surface:
 | Clear        | `Clear`             | `clear`       | `clear`                      | `clear`                                | `clear`       |
 
 Size and iteration follow the host collection idiom (`Count`, `len`/`count`,
-`length`, and native iteration or established indexed access). Existing
+`length`, and native iteration or indexed access). Existing
 indexers, `setAt`, `splice`, `pop`, `at`, and `toArray` affordances remain
 source-compatible; see ADR-0009. Rust provides a distinct real
 `ServicedObservableCollection<T>`, not an alias for `ObservableList<T>`.
@@ -111,10 +110,10 @@ invalid index before mutation. Rust's index type is `usize`, so a negative value
 is unrepresentable; a value at or above `Count` is rejected before mutation.
 Python preserves normal negative-index resolution for named indexed removal:
 the message reports the resolved nonnegative position, while an excessively
-negative or positive index raises `IndexError` atomically. Swift's established
-nonthrowing indexed mutators preserve their array-precondition failure behavior.
-Newly named Python and Rust indexed operations return the removed item;
-established flavor returns remain unchanged.
+negative or positive index raises `IndexError` atomically. Swift's
+nonthrowing indexed mutators fail the array precondition on an invalid index.
+Named indexed removal returns the removed item in Python and Rust (Rust inside
+`Ok`) and returns nothing in C#, TypeScript, and Swift.
 
 #### 2.3.2 Replacement
 
@@ -124,8 +123,8 @@ emits Replace with equal present optional old/new positions and no item payload.
 Replacing an item with the identical or equal item still emits Replace; this
 unconstrained generic does not compare items to suppress an explicit
 replacement. Indexed bounds and per-flavor divergence behavior match §2.3.1.
-Newly named Python and Rust operations return the old item; established flavor
-returns remain unchanged.
+Named replacement returns the old item in Python and Rust (Rust inside `Ok`)
+and returns nothing in C#, TypeScript, and Swift.
 
 #### 2.3.3 Whole-list replacement and clear
 
@@ -167,7 +166,7 @@ item.
 
 #### 2.3.5 TypeScript splice compatibility
 
-TypeScript's established `splice` convenience follows native
+TypeScript's `splice` convenience follows native
 `Array.prototype.splice` argument-count semantics (ADR-0115). Omitting
 `deleteCount` removes from the normalized start through the end. Explicitly
 passing `undefined` supplies a delete count that normalizes to zero, so it
@@ -222,7 +221,7 @@ constructor/factory defaults remain compatible in these four flavors.
 | Move    | destination |      source | destination | identical moved item as old and new |
 | Reset   |          -1 |          -1 |          -1 | none                                |
 
-Rust preserves its established non-generic, hub-oriented message shape:
+Rust uses a non-generic, hub-oriented message shape:
 
 ```
 CollectionChangedMessage:
@@ -354,7 +353,7 @@ null/default. The attribute is
 `System.Diagnostics.CodeAnalysis.MaybeNullWhenAttribute` (or the repository's
 target-framework polyfill).
 
-Rust's exact constructor and newly fallible projecting signatures are:
+Rust's exact constructor and fallible projecting signatures are:
 
 ```rust
 pub fn new<F>(owner_id: usize, key_of: F) -> Self
@@ -374,7 +373,7 @@ Its existing `remove_at` and `move_item` bounds failures remain `VmxResult`;
 nonprojecting `remove`, `remove_key`, and `clear` retain their non-fallible
 signatures.
 
-Swift's projector can fail, so its exact newly throwing mutator surface is:
+Swift's projector can fail, so its exact throwing mutator surface is:
 
 ```swift
 func append(_ item: T) throws
@@ -388,7 +387,7 @@ Removal, move, and clear retain the unkeyed signatures because they use
 captured keys and do not invoke the projector.
 
 A missing keyed deletion is a false / `None` no-op. Rust returns the removed
-value because ownership-returning removal is its established idiom. An upsert
+value, because ownership-returning removal is the Rust idiom. An upsert
 of a missing key returns the Add outcome; an upsert of a present key returns
 the replacement outcome.
 
@@ -489,7 +488,7 @@ nothing. The other flavors have no multi-value add.
 Only after successful final-result validation does the operation atomically
 commit items, captured keys, and the index. Duplicate, projection, input
 iteration, or native slice-shape failure changes nothing and emits nothing.
-On success, Python slice mutation emits its established Reset. On both the
+On success, Python slice mutation emits a Reset. On both the
 keyed and the unkeyed Python collection, a slice that selects nothing and
 inserts nothing emits nothing, as TypeScript `splice` does. TypeScript
 `splice` returns the removed items and preserves the unkeyed notification
@@ -759,16 +758,13 @@ Per ADR-0025.
 ### 4.1 Shape
 
 The documented common case is `ObservableDictionary<TKey1, TKey2, TValue>` (the
-two-key form). Each flavor implements it as a standalone class over a
-compound-key backing store — `ValueTuple` keys in C#, `tuple` keys in Python,
-an internal `CompositeKey` value in Swift, nested native `Map` instances in
-TypeScript (the entry type exposed to consumers remains `DictionaryEntry`), and
-an insertion-ordered `Vec` of `(K1, K2, V)` entries with a hash index in Rust,
-where the two-key type is `ObservableMultiDictionary<K1, K2, V>`. Each
-axis uses the host language's standard dictionary-key equality; in TypeScript
-that is `Map`'s SameValueZero primitive equality and reference identity for
-objects. There is no single-key base type. (Corrected in v2.5.0 via ADR-0038
-and in v3.22.0 via ADR-0111.)
+two-key form). Each flavor implements it as a standalone class that holds one
+value for each key pair. In Rust the two-key type is
+`ObservableMultiDictionary<K1, K2, V>`, and in TypeScript and Swift the entry
+type is `DictionaryEntry`. Each axis uses the host language's standard
+dictionary-key equality; in TypeScript that is `Map`'s SameValueZero primitive
+equality and reference identity for objects. There is no single-key base type
+(ADR-0038, ADR-0111).
 
 ```
 ObservableDictionary<TKey1, TKey2, TValue>:
@@ -1214,10 +1210,9 @@ The page-equality hook decides whether a refreshed page matches the accumulator
 
 A `CurrentToken` read runs no user code while it holds a pager lock. C#,
 Python, TypeScript and Swift copy or return the stored token. Rust returns a
-clone, so it requires `Token: Clone + Send + Sync + 'static` (ADR-0202). It
-copies a shared handle to the stored token under the cursor lock and runs
-`Token::clone` after it releases that lock. Clones of one stored token can run
-at once, and a `Token::clone` can read `CurrentToken` again on its own thread.
+clone, so it requires `Token: Clone + Send + Sync + 'static` (ADR-0202).
+Clones of one stored token can run at once, and a `Token::clone` can read
+`CurrentToken` again on its own thread.
 Each load reads the token the same way.
 
 ### 6.2 Load and refresh semantics
@@ -1505,11 +1500,11 @@ where
 ```
 
 The source's `Clone` is a shared handle, not a copied collection. `VmNode`,
-`VmCollection`, and all other existing Rust collection traits remain unchanged;
-external implementations gain no requirement.
+`VmCollection`, and the other Rust collection traits do not require it; an
+external implementation need not implement it.
 
-The capability is independent of every existing collection interface,
-protocol, and trait. Existing external implementations gain no requirement.
+The capability is independent of every other collection interface,
+protocol, and trait; an external implementation need not implement it.
 VMx supplies it directly on these source families:
 
 1. `CompositeVM`;
@@ -1655,7 +1650,7 @@ Selected streams are non-failing in Swift and Rust. In Rx flavors, unexpected
 selected-stream error has the same item-epoch-only effect as completion: no
 aggregate event, no failure of the aggregate, and no effect on other members.
 
-Subscriber failures follow the established host reactive primitive. They MUST
+Subscriber failures follow the host reactive primitive. They MUST
 NOT corrupt membership bookkeeping or detach unrelated item subscriptions
 beyond host-library behavior; message-hub subscriber isolation is not promised
 for this local stream. Chapter 03 §3.6 does not apply to it (ADR-0191).
