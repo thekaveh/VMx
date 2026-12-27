@@ -11,6 +11,7 @@ import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
 import { patchState } from "../builders/builderState.js";
 import { ComponentVMBase } from "../components/componentVMBase.js";
+import { refuseOwned } from "../components/memberOwners.js";
 import { requireChild } from "../components/requireChild.js";
 import { ViewModelType } from "../components/types.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
@@ -190,6 +191,7 @@ export abstract class HierarchicalVM<
     libraryClassMarked ||= markLibraryClass(
       Self.prototype,
       (vm: HierarchicalVM<unknown, never>) => vm.#children,
+      (vm: HierarchicalVM<unknown, never>) => vm.#hierarchicalParent,
     );
     this.#model = opts.model;
     this.#childrenFactory = opts.childrenFactory;
@@ -427,6 +429,7 @@ export abstract class HierarchicalVM<
     // out of it refuses before any other check.
     if (child.#hierarchicalParent !== null) child.#hierarchicalParent.#rejectIfDisposed();
     if (child.#hierarchicalParent === this.#self) return;
+    refuseOwned(child);
 
     // HIER-018: reparenting this node or one of its ancestors under
     // itself would create a parent cycle and corrupt depth/path/walk.
@@ -910,6 +913,7 @@ export abstract class HierarchicalVM<
         if (child.#hierarchicalParent !== null) {
           throw new Error("children factory returned an already-parented child");
         }
+        refuseOwned(child);
       }
       for (const child of children) {
         child.#hierarchicalParent = this.#self;

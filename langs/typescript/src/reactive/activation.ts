@@ -4,15 +4,16 @@
  *
  * Activation turns a view-model's registered computeds into memoized, announced nodes. A view-model is activated at
  * the first of its triggers (R4.2): (a) its first construct, (b) the first subscription to its `propertyChanged`,
- * (c) its addition to an activated container, (d) the activation of its container, (e) `activate(vm)`, and (f) a
- * subscription to a hub helper that names it as the sender (`senderActivation.ts`). The member parts of (c) and (d)
- * come with #2142.
+ * (c) its addition to an activated container, or its registration as a member of an activated view-model, (d) the
+ * activation of its container or its owner, (e) `activate(vm)`, and (f) a subscription to a hub helper that names it as
+ * the sender (`senderActivation.ts`).
  *
- * The cascade (R4.1 step 2) visits a view-model's materialized container children in container order, then the
- * forwarding decorators that follow it (R3.8), depth-first with an explicit stack, so a deep hierarchy does not
- * recurse per level. A view-model's baselines run after its cascade: its children's first, then its decorators',
- * then its own (R4.1 step 3). An activation runs untracked and as one evaluation frame, so a write or a registration
- * during it throws `ReactiveWriteError`; in a baseline the computed then enters error state (R4.1, R4.4).
+ * The cascade (R4.1 step 2) visits a view-model's registered members in registration order, its materialized container
+ * children in container order, then the forwarding decorators that follow it (R3.8), depth-first with an explicit
+ * stack, so a deep hierarchy does not recurse per level. A view-model's baselines run after its cascade: its members'
+ * first, then its children's, then its decorators', then its own (R4.1 step 3). An activation runs untracked and as one
+ * evaluation frame, so a write or a registration during it throws `ReactiveWriteError`; in a baseline the computed then
+ * enters error state (R4.1, R4.4).
  *
  * The module imports no VMx class. `ComponentVMBase` installs the seam to its private members from its static block,
  * and a view-model's registered state (`vmState.ts`) takes its own baselines, so a view-model that registered nothing
@@ -23,6 +24,7 @@ import type { IMessageHub } from "../services/messageHub.js";
 import { evaluationScope } from "./graph.js";
 import { containerChildren } from "./library.js";
 import { nativeTracking } from "./nativeSwitch.js";
+import { sequences } from "./sequenceSwitch.js";
 import type { VMState } from "./vmState.js";
 
 /** The private members of a view-model that `src/reactive/` reads and writes. `ComponentVMBase` installs it. */
@@ -42,6 +44,8 @@ export interface ViewModelSeam {
   /** The name given at construction, for labels. */
   nameOf(vm: ComponentVMBase): string;
   hubOf(vm: ComponentVMBase): IMessageHub;
+  /** The member list itself, in registration order: what `ownMember` and `member()` registered (R11.1). */
+  membersOf(vm: ComponentVMBase): ComponentVMBase[];
   /** The helper `_notifyPropertyChanged` (spec 05 §2.3): one hub message, then one VM-local emission. */
   notify(vm: ComponentVMBase, name: string): void;
 }
@@ -127,7 +131,8 @@ export function activateQuietly(vm: ComponentVMBase): void {
 /**
  * Trigger (c): activates `children`, which `container` has just committed, when the container is activated and its
  * disposal has not started. The container calls it after the commit and before its change send, also when the commit
- * reported a failure. A child's usage error does not fail the container operation.
+ * reported a failure. A child's usage error does not fail the container operation. A registered member is activated the
+ * same way when its owner registers it.
  */
 export function activateAttached(container: ComponentVMBase, children: Iterable<ComponentVMBase>): void {
   if (!seam.isActivated(container) || seam.isDisposalStarted(container)) return;
@@ -193,6 +198,9 @@ function begin(vm: ComponentVMBase): Level | null {
   // From here a read of a registered computed is memoized, also by a baseline of the cascade (R3.9).
   state?.markEager();
   let cascade: ComponentVMBase[] | null = null;
+  if (sequences !== null) {
+    for (const member of sequences.membersOf(vm)) (cascade ??= []).push(identityOf(member));
+  }
   for (const child of containerChildren(vm)) {
     (cascade ??= []).push(identityOf(child as ComponentVMBase));
   }

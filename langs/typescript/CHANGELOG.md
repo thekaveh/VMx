@@ -484,6 +484,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `ownMember` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, and an owner above the registering view-model, with an `Error`; a refused call registers nothing. Each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 
+- A container refuses a view-model that another view-model registered with `ownMember`. `add`, `insert`, `setAt`, a population and a transfer of `CompositeVM` and `GroupVM`, and `addChild`, `reparentChild` and the children factory of a `HierarchicalVM`, throw an `Error` that says that the child is a member of another view-model. `attachMany` rejects such an item with `BatchAttachRejectionReason.AttachmentFailed`. The container does not change, and the member keeps its owner and is not disposed. Before, the container took the member, and two view-models disposed it. The owner-cycle check of `ownMember` now also goes up through a hierarchical parent, so a node cannot register a node above it (ADR-0236 §2.1, #2142).
+
 - `DerivedProperty` keeps its last value and stays subscribed when its transform or source fails; the failure is reported on the stream-fed route (spec 15 §4.2, ADR-0358, #374).
 
 - The README states the `Observable<unknown>` return of `propertyValueChangedMessagesFor`.

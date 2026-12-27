@@ -2,7 +2,7 @@
  * The registration helpers of registered reactive state (internal until #2166): one module function per member of
  * proposal §4.2, with the view-model first. `observable` registers public state, `computed` wraps getters as computed
  * nodes, `signal` and `memo` make private nodes, `invalidate` writes the invalidation nodes of named computeds, and
- * `change` opens a change scope (R3, R6.1, R7). `relayCommand`, `relayCommandOf` and `asyncRelayCommand` create a
+ * `change` opens a change scope (R3, R6.1, R7). `member` registers a member (R11). `relayCommand`, `relayCommandOf` and `asyncRelayCommand` create a
  * command and own it in one call (R10.1).
  *
  * Each registration validates every name before it registers any (R3.3), and throws `ReactiveWriteError` inside an
@@ -13,6 +13,8 @@ import type { Observable } from "rxjs";
 import { AsyncRelayCommand, type AsyncTask } from "../commands/asyncRelayCommand.js";
 import { RelayCommand, RelayCommandOf } from "../commands/relayCommand.js";
 import type { ComponentVMBase } from "../components/componentVMBase.js";
+import type { IDispatcher } from "../services/dispatcher.js";
+import type { IMessageHub } from "../services/messageHub.js";
 import { disposalStarted, identityOf, viewModels } from "./activation.js";
 import { reportStreamFed } from "./diagnostics.js";
 import type { Equality } from "./equality.js";
@@ -30,6 +32,7 @@ import {
   writeSources,
 } from "./graph.js";
 import { libraryNames } from "./library.js";
+import { registerMember } from "./members.js";
 import { announcements } from "./nativeSwitch.js";
 import { isTrackedPredicatesEnabled, ownCommandFrame } from "./trackedPredicates.js";
 import { labelOf, stateOf, type VMState } from "./vmState.js";
@@ -320,6 +323,46 @@ export function invalidate<V extends ComponentVMBase>(vm: V, ...names: (keyof V 
 /** R7: runs `fn` as one change; the outermost scope settles and drains once when it exits. */
 export function change<R>(_vm: ComponentVMBase, fn: () => R): R {
   return changeScope(fn);
+}
+
+// ── Members (R11.1, R11.2) ───────────────────────────────────────────────────────────────────────────────────
+
+/** The services that an owner passes to a member that it creates (R11.2). */
+export interface MemberServices {
+  readonly hub: IMessageHub;
+  readonly dispatcher: IDispatcher;
+}
+
+/**
+ * R11.1: registers `vm` as a member of `owner` and returns it. A member follows the construct, destruct, dispose and
+ * activation of its owner, and the tree walks visit it. It gets no parent link and no selection. A forwarding decorator
+ * registers on the view-model that it wraps (R3.8). R11.3 lists the refusals, which throw a usage error and register
+ * nothing, and R11.4 what a late registration does.
+ */
+export function member<VM extends ComponentVMBase>(owner: ComponentVMBase, vm: VM): VM;
+/**
+ * R11.2: creates `new ctor({ ...options, hub, dispatcher })` with the hub and the dispatcher of `owner`, and registers
+ * the result as the other form does.
+ */
+export function member<O extends MemberServices, VM extends ComponentVMBase>(
+  owner: ComponentVMBase,
+  ctor: new (options: O) => VM,
+  options: Omit<O, "hub" | "dispatcher">,
+): VM;
+export function member(
+  owner: ComponentVMBase,
+  target: ComponentVMBase | (new (options: MemberServices) => ComponentVMBase),
+  options?: object,
+): ComponentVMBase {
+  assertWritable("member()");
+  return untracked(() => {
+    const identity = identityOf(owner);
+    const vm = typeof target === "function"
+      ? new target({ ...options, hub: identity.hub, dispatcher: identity["_dispatcher"] })
+      : target;
+    registerMember(identity, vm);
+    return vm;
+  });
 }
 
 // ── Commands (R10.1) ─────────────────────────────────────────────────────────────────────────────────────────
