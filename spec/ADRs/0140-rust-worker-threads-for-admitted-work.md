@@ -1,6 +1,6 @@
 # ADR 0140 — Start Rust command workers only for admitted work and wake resource waits on signals
 
-- **Status:** Accepted
+- **Status:** Accepted (clarified by ADR-0502)
 - **Date:** 2026-10-05
 - **Spec version:** 3.25.0 (Rust mapping; no normative change)
 - **Clarifies:** [ADR-0103](0103-rust-owned-hot-stream-facade.md),

@@ -1484,3 +1484,5 @@ v3.30.0 also makes a duplicate `Post` of a pending notification a normative join
 v3.30.0 also corrects chapter 18: §3 says that only an eager node constructs its children, §5 defers a time-to-live refresh without the old reason, §7 names the properties that publish `PropertyChangedMessage`, and §10.2 cites chapter 03 §3.3. `HIER-010` names the C# hub name `"HierarchicalParent"` (ADR-0500, #1777). No conformance ID is added.
 
 v3.30.0 also corrects `NULL-003`, which called `ILocalizer` a sub-package contract. `ILocalizer` and `IDialogService` are core contracts, covered by `LOC-002` and `DIA-005`. Chapter 17 lists the members that a localizer implements and the core package, per flavor (ADR-0501, #1778). No conformance ID is added.
+
+v3.30.0 also names the Rust threads of `AsyncResourceVM` in chapter 23 §10: the waiting worker publishes `Loading`, the loader worker publishes the settled state, and a direct cancel or reset publishes on the caller's thread (ADR-0502, #1779). No conformance ID is added.
