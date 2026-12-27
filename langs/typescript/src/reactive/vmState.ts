@@ -10,6 +10,7 @@
  */
 import type { ComponentVMBase } from "../components/componentVMBase.js";
 import { identityOf, viewModels } from "./activation.js";
+import { noteActivation, noteRead } from "./checks.js";
 import { hubDevelopmentDiagnostics } from "./diagnostics.js";
 import type { Equality } from "./equality.js";
 import { ReactiveCycleError } from "./errors.js";
@@ -18,6 +19,7 @@ import {
   DerivedNode,
   forgetFrame,
   type Frame,
+  outsideProbe,
   ReactiveNode,
   readDerived,
   readSource,
@@ -108,6 +110,11 @@ export class VMState implements ReactionOwner {
     return this.#identity === null || viewModels().isDisposalStarted(this.#identity);
   }
 
+  /** The view-model that `explain` names (R19.4), until the graph release. */
+  get target(): ComponentVMBase | null {
+    return this.#vm;
+  }
+
   get label(): string {
     return (this.#label ??= labelOf(this.vm));
   }
@@ -177,11 +184,15 @@ export class VMState implements ReactionOwner {
   /**
    * R4.1 step 3: the baselines in index order, each in its own evaluation frame. One that an earlier baseline brought
    * up to date is not evaluated again; a failing one leaves an error node with no report and no announcement (R16.3).
-   * Step 4: the start of the alive reactions, which only evaluates their selects (R12.5).
+   * Step 4: the start of the alive reactions, which only evaluates their selects (R12.5). Step 5: the check of the
+   * unpublished getters is queued (R19.2).
    */
   finishActivation(): void {
-    for (const entry of this.computeds) baseline(entry.node);
-    for (const reaction of [...this.reactions]) if (reaction.alive) reaction.start();
+    outsideProbe(() => {
+      for (const entry of this.computeds) baseline(entry.node);
+      for (const reaction of [...this.reactions]) if (reaction.alive) reaction.start();
+    });
+    noteActivation(this);
   }
 
   /** Takes a removed reaction off the list (R12.10). */
@@ -280,7 +291,11 @@ export class VMState implements ReactionOwner {
    */
   readComputed(entry: ComputedEntry): unknown {
     const node = entry.node;
-    if (this.activated && (node.evaluated || !this.disposing)) return readDerived(node);
+    if (this.activated && (node.evaluated || !this.disposing)) {
+      const value = readDerived(node);
+      noteRead(this, entry);
+      return value;
+    }
     readSource(entry.invalidation);
     if (entry.plainDepth > 0) {
       throw new ReactiveCycleError(`${this.label}.${entry.name} was read during its own evaluation`);

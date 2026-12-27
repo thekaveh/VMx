@@ -45,16 +45,16 @@ export class DecoratorCommand implements ICommand {
     if (!this.#readInner(() => this.#inner.canExecute())) return false;
     const extra = this.#extra;
     if (extra === null) return !this.#isDisposed();
-    const check = (): boolean => {
-      try {
-        // The extra predicate may dispose the decorator.
-        return extra() && !this.#isDisposed();
-      } catch {
-        return false;
-      }
-    };
-    if (commandTracking === null) return check();
-    return commandTracking.run(this, check, false, () => sendRaise(this, this.#changes));
+    // The extra predicate may dispose the decorator.
+    const check = (): boolean => extra() && !this.#isDisposed();
+    if (commandTracking !== null) {
+      return commandTracking.run(this, check, false, () => sendRaise(this, this.#changes));
+    }
+    try {
+      return check();
+    } catch {
+      return false;
+    }
   }
 
   /** The decorator forwards the inner command's raises, so the inner reads are not in its frame (R10.8). */

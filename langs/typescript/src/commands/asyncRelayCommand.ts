@@ -117,13 +117,16 @@ export class AsyncRelayCommand implements IAsyncCommand {
         if (this.#predicate !== null && !this.#predicate()) return false;
         // This reads `#isExecuting`, never the native node, which is no input of the predicate (R10.2).
         return this.#isAdmissionStillValid() && this.#reasonText() === null;
-      } catch {
-        return false;
       } finally {
         this.#evaluatingPredicate = false;
       }
     };
-    return commandTracking === null ? check() : commandTracking.run(this, check);
+    if (commandTracking !== null) return commandTracking.run(this, check);
+    try {
+      return check();
+    } catch {
+      return false;
+    }
   }
 
   /**

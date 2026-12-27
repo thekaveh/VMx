@@ -2,7 +2,8 @@
  * The reactive graph core of the registered reactive state layer (phase 1, internal): nodes and versions, tracking
  * frames, writes and settles, change scopes, the drain queue and the producer flush. Phase 3a adds library operations,
  * the publication hold and the commits of native nodes (R5.7, R15.2), which `native.ts` drives. Phase 6 adds the starts
- * of reactions (R12.9) and the release of nodes and frames (R17.1).
+ * of reactions (R12.9) and the release of nodes and frames (R17.1), and phase 8 the probe that a development check
+ * evaluates user code in (R19.1).
  *
  * The graph knows nothing about view-models. An owner supplies its state through `NodeOwner`, a published node through
  * its `publish` callback, and a command or a reaction through `Frame`.
@@ -28,6 +29,8 @@ export interface NodeOwner {
   readonly label: string;
   /** The owner's development switch (R19.11): on when its hub has development diagnostics on. */
   readonly developmentDiagnostics: boolean;
+  /** The view-model that `explain` names as the owner (R19.4); null or absent once there is none. */
+  readonly target?: object | null;
 }
 
 /** A native node is a version node of a VMx library property (R15.1): each commit adds one to its value. */
@@ -235,6 +238,10 @@ function unlink(node: ReactiveNode, consumer: Consumer): void {
  */
 function track(node: ReactiveNode): void {
   for (let t = tracker; t !== null; t = t.parent) {
+    if (t.consumer === PROBE) {
+      noteProbeRead();
+      return;
+    }
     if ((t.consumer as unknown) === node || t.seen.has(node)) continue;
     t.seen.add(node);
     // A union records a node that it has no edge from yet, so its set grows linearly (R10.2).
@@ -362,9 +369,10 @@ export function assertWritable(what: string): void {
  * Calls an equality, which is user code, in its own context (R6.10): untracked, so its reads are no dependency of the
  * frame that caused the comparison; as an evaluation frame, so a write inside it throws `ReactiveWriteError` instead of
  * re-entering the settle; and a throw counts as "not equal", reported once on the stream-fed route (R16.11).
- * `Object.is` and `shallowEqual` are library code and run directly.
+ * `Object.is` and `shallowEqual` are library code and run directly. A development check passes `report` false: it does
+ * not report a throwing equality again (R19.1).
  */
-export function compareValues(equals: Equality<unknown>, a: unknown, b: unknown): boolean {
+export function compareValues(equals: Equality<unknown>, a: unknown, b: unknown, report = true): boolean {
   if (equals === Object.is) return Object.is(a, b);
   if (equals === shallowEqual) return shallowEqual(a, b);
   const previous = tracker;
@@ -373,7 +381,7 @@ export function compareValues(equals: Equality<unknown>, a: unknown, b: unknown)
   try {
     return equals(a, b);
   } catch (error) {
-    reportStreamFed(error);
+    if (report) reportStreamFed(error);
     return false;
   } finally {
     evaluationDepth -= 1;
@@ -612,6 +620,10 @@ export function readDerived(node: DerivedNode, trackRead = true): unknown {
     if (node.hasError) throw node.error;
     return node.value;
   }
+  if (probing !== null) {
+    if (trackRead) track(node);
+    return readInProbe(probing, node);
+  }
   if (node.evaluating) {
     // R16.8: the reader that closes a cycle records its edge before the error, so that every node of the cycle
     // recovers when the cycle opens.
@@ -625,6 +637,108 @@ export function readDerived(node: DerivedNode, trackRead = true): unknown {
   }
   if (node.hasError) throw node.error;
   return node.value;
+}
+
+// ── Probes (R19.1, R19.2) ────────────────────────────────────────────────────────────────────────────────────
+
+/** What a probe keeps instead of changing the graph. */
+interface Probe {
+  /** The values of the nodes that were not up to date, each evaluated once and for the probe only. */
+  readonly values: Map<DerivedNode, unknown>;
+  /** The nodes whose functions run now, and whether a read closed a cycle through each (R16.8). */
+  readonly evaluating: Map<DerivedNode, boolean>;
+  /** The function read a node or a library property that is not exempt (R19.2). */
+  reads: boolean;
+  /** The function read something that a read would change, so the probe decides nothing. */
+  undecided: boolean;
+}
+
+/** The consumer of the reads that a probed function makes in its own frame: it takes no edge. */
+const PROBE: Consumer = { isDerived: false, sources: [] };
+let probing: Probe | null = null;
+
+/** True inside a probe. The library makes no node, frame or subscription for a read there. */
+export function isProbing(): boolean {
+  return probing !== null;
+}
+
+/** Notes a read of reactive state in the probe, unless it is untracked (R19.2). */
+export function noteProbeRead(): void {
+  if (probing !== null && tracker !== null) probing.reads = true;
+}
+
+/** Ends the probed function where a read would change a library object: the probe then decides nothing. */
+export function abortProbe(): never {
+  if (probing !== null) probing.undecided = true;
+  throw new Error("A development check does not read this property, because the read would change the object");
+}
+
+/** True for a read from outside every frame and probe, and so outside a settle, which reads in frames only (R19.1). */
+export function isConsumerRead(): boolean {
+  return tracker === null && evaluationDepth === 0;
+}
+
+/** True when a read of `node` returns its value without an evaluation (R19.1). */
+export function isMemoized(node: DerivedNode): boolean {
+  return node.evaluated && !node.hasError && node.color === CLEAN && !node.released;
+}
+
+/**
+ * Calls `fn`, user code that a development check runs on a later task, in a probe: an evaluation frame of no node. Its
+ * reads install no edge, and they leave every node, command and lazy tree as it is: a node that is not up to date is
+ * evaluated for the probe only. Returns null as `result` when `fn` threw or the probe decides nothing. `reads` tells
+ * whether `fn` read a node that is not exempt (R19.2).
+ */
+export function probe<T>(fn: () => T): { readonly reads: boolean; readonly result: { readonly value: T } | null } {
+  const run: Probe = { values: new Map(), evaluating: new Map(), reads: false, undecided: false };
+  const previous = tracker;
+  probing = run;
+  tracker = { consumer: PROBE, parent: null, union: false, recorded: [], versions: [], seen: new Set(), releases };
+  evaluationDepth += 1;
+  let result: { readonly value: T } | null = null;
+  try {
+    result = { value: fn() };
+  } catch {
+    // R19.1, R19.2: an error of the function is ignored.
+  } finally {
+    evaluationDepth -= 1;
+    tracker = previous;
+    probing = null;
+    leftEvaluation();
+  }
+  return { reads: run.reads, result: run.undecided ? null : result };
+}
+
+/** Runs `fn`, the evaluations of an activation that a probed function causes, outside the probe: they are the graph's. */
+export function outsideProbe(fn: () => void): void {
+  const outer = probing;
+  probing = null;
+  try {
+    fn();
+  } finally {
+    probing = outer;
+  }
+}
+
+function readInProbe(run: Probe, node: DerivedNode): unknown {
+  if (isMemoized(node)) return node.value;
+  if (run.values.has(node)) return run.values.get(node);
+  if (run.evaluating.has(node)) {
+    run.evaluating.set(node, true);
+    throw new ReactiveCycleError(`${describe(node)} was read during its own evaluation`);
+  }
+  run.evaluating.set(node, false);
+  let value: unknown;
+  let cycle: boolean | undefined;
+  try {
+    value = untracked(() => node.compute(node.value));
+  } finally {
+    cycle = run.evaluating.get(node);
+    run.evaluating.delete(node);
+  }
+  if (cycle === true) throw new ReactiveCycleError(`${describe(node)} was read during its own evaluation`);
+  run.values.set(node, value);
+  return value;
 }
 
 // ── Writes ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -656,10 +770,12 @@ export function writeSources(changes: Iterable<readonly [ReactiveNode, unknown]>
   return accepted;
 }
 
-/** One write that bumps version nodes: always accepted (R6.1, invalidation nodes). */
-export function bumpVersions(nodes: Iterable<ReactiveNode>): void {
+/** One write that bumps version nodes: accepted unless their owner is disposed (R6.1, invalidation nodes). */
+export function bumpVersions(nodes: Iterable<ReactiveNode>): boolean {
   assertWritable("An invalidation");
-  if (bump(nodes)) afterCommit();
+  const accepted = bump(nodes);
+  if (accepted) afterCommit();
+  return accepted;
 }
 
 /** Adds one to each version node and marks its dependents (R6.3). Returns true when a node was committed. */

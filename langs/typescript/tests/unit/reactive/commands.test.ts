@@ -37,6 +37,7 @@ import { captureRxUnhandledErrors } from "../../setup.js";
 import { StubEffect, tick } from "./support.js";
 import {
   base,
+  captureReports,
   countRaises,
   deferred,
   Gate,
@@ -296,6 +297,7 @@ describe("R10.4, R16.4, R16.8 a failing predicate", () => {
 
   it.each([true, false])("reads as false when it writes, and applies nothing (development=%s)", (development) => {
     setReactiveDevelopmentDiagnostics(development);
+    captureReports();
     class Writer extends ComponentVM {
       declare n: number;
       readonly command = relayCommand(
@@ -318,6 +320,7 @@ describe("R10.4, R16.4, R16.8 a failing predicate", () => {
   });
 
   it("does not hide a cycle with a computed (C1)", () => {
+    captureReports();
     captureRxUnhandledErrors();
     class Sharer extends ComponentVM {
       declare enabled: boolean;
@@ -345,6 +348,7 @@ describe("R10.4, R16.4, R16.8 a failing predicate", () => {
   });
 
   it("closes a cycle through a parameter's predicate, which recovers when the cycle opens (CC3)", () => {
+    captureReports();
     captureRxUnhandledErrors();
     const s = services();
     class Row extends ComponentVM {

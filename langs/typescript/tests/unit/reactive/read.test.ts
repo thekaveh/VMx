@@ -47,7 +47,17 @@ import { announcements } from "../../../src/reactive/nativeSwitch.js";
 import { read } from "../../../src/reactive/read.js";
 import { FakeScheduler } from "../notifications/fakeScheduler.js";
 import { tick } from "./support.js";
-import { base, Recorder, type Services, services, Source, useNativeTracking, Watch, watch } from "./vmSupport.js";
+import {
+  base,
+  captureReports,
+  Recorder,
+  type Services,
+  services,
+  Source,
+  useNativeTracking,
+  Watch,
+  watch,
+} from "./vmSupport.js";
 
 useNativeTracking();
 
@@ -347,6 +357,7 @@ describe("read() follows a view-model that notifies by hand (R15.3, R15.4)", () 
   });
 
   it("R16.7 a helper call inside an evaluation bumps no announcement node and is reported, so a getter that notifies runs once", async () => {
+    captureReports();
     const errors = captureRxUnhandledErrors();
     const s = services();
     const legacy = new Legacy(base(s, "legacy"));
@@ -995,6 +1006,7 @@ describe("a decorator's own sends of a name that is native below it (R15.1, R15.
       return [inner, "label", () => inner.rename("changed")];
     }],
   ])("R15.3 a decorator's computed over the property of the same name below it does not follow itself, also when the decorator sends it: %s", (_, make) => {
+    captureReports();
     setReactiveDevelopmentDiagnostics(true);
     const s = services();
     const [below, name, change] = make(s);
@@ -1160,6 +1172,7 @@ describe("the names that read() takes (R15.3)", () => {
 
 describe("with the switch off (proposal §7.1)", () => {
   it("R15.3 read() of a native name records nothing, and of a plain object still throws", () => {
+    captureReports();
     setNativeTrackingForTests(false);
     const s = services();
     const vm = new ComponentVM(base(s, "vm"));

@@ -7,6 +7,7 @@ import type { Subscription } from "rxjs";
 import type { ComponentVMBase } from "../components/componentVMBase.js";
 import { localChanges } from "../components/parentTransfer.js";
 import { type AsyncResourceRetention, AsyncResourceStatus, type AsyncResourceVM } from "../state/asyncResourceVM.js";
+import { noteEqualKey } from "./checks.js";
 import { reportStreamFed } from "./diagnostics.js";
 import { routeFaults } from "./driverSwitch.js";
 import type { Equality } from "./equality.js";
@@ -142,7 +143,7 @@ export class KeyedDriver<K> extends Reaction {
     // Rule 4: a key change while disabled does nothing here, and the next enable compares with `#startedKey`.
     if (enabled && !before) this.#enable();
     // Rule 2: the latest start wins.
-    else if (enabled && this.#startedBefore && this.#keyDiffers()) this.#startLoad();
+    else if (enabled && this.#startedBefore && this.#keyDiffers()) this.#startLoadByKey();
     else if (!enabled && before) this.#disable();
   }
 
@@ -175,9 +176,19 @@ export class KeyedDriver<K> extends Reaction {
   #enable(): void {
     const { autoLoad = false, retryOnEnable = true } = this.#options;
     const load = this.#startedBefore
-      ? this.#outdated || this.#keyDiffers() || (retryOnEnable && this.#status === AsyncResourceStatus.Error)
+      ? this.#outdated || (retryOnEnable && this.#status === AsyncResourceStatus.Error)
       : autoLoad;
     if (load) this.#startLoad();
+    else if (this.#startedBefore && this.#keyDiffers()) this.#startLoadByKey();
+  }
+
+  /** Only the key difference starts the load. In development, equal keys are reported (R19.8). */
+  #startLoadByKey(): void {
+    const { equals = Object.is } = this.#options;
+    if (this.#startedKey !== UNSET) {
+      noteEqualKey(this.owner, this.#startedKey, this.#lastKey, equals !== Object.is);
+    }
+    this.#startLoad();
   }
 
   /**

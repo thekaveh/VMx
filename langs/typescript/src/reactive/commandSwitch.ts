@@ -21,10 +21,11 @@ export interface CommandTracking {
    */
   track(command: object): void;
   /**
-   * R10.2, R10.7: tracks `command` and runs `check`, its predicate and its reason function, in its own frame. A settle
-   * that changes a node that the check read raises the command once (R10.3): it calls `raise`, or
+   * R10.2, R10.7, R19.6: tracks `command` and runs `check`, its predicate and its reason function, in its own frame. A
+   * settle that changes a node that the check read raises the command once (R10.3): it calls `raise`, or
    * `raiseCanExecuteChanged()` when there is none. With `union` the reads add up until then. The check of a library
-   * command runs untracked and keeps nothing (R10.10).
+   * command runs untracked and keeps nothing (R10.10). A check that raises reads as false, and development reports a
+   * reactive error (R16.7, R16.8).
    */
   run(command: object, check: () => boolean, union?: boolean, raise?: () => void): boolean;
   /**

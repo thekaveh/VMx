@@ -81,16 +81,17 @@ class RelayCore<A extends unknown[]> {
   canExecute(...args: A): boolean {
     if (this.#disposed) return false;
     const check = (): boolean => {
-      try {
-        const allowed = this.#predicate === null || this.#predicate(...args);
-        // A predicate that disposes the command still blocks execution.
-        return allowed && this.#reasonText(args) === null && !this.#disposed;
-      } catch {
-        return false;
-      }
+      const allowed = this.#predicate === null || this.#predicate(...args);
+      // A predicate that disposes the command still blocks execution.
+      return allowed && this.#reasonText(args) === null && !this.#disposed;
     };
     // The command's frame (R10.2). A command with a parameter keeps the reads of every evaluation since its last raise.
-    return commandTracking === null ? check() : commandTracking.run(this.#command, check, args.length > 0);
+    if (commandTracking !== null) return commandTracking.run(this.#command, check, args.length > 0);
+    try {
+      return check();
+    } catch {
+      return false;
+    }
   }
 
   /**

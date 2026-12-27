@@ -4,6 +4,7 @@
  * the reads that it made (R16.5).
  */
 import type { OwnedResource } from "../components/componentVMBase.js";
+import { noteAsyncEffect } from "./checks.js";
 import { reportStreamFed } from "./diagnostics.js";
 import type { Equality } from "./equality.js";
 import { compareValues, runFrame } from "./graph.js";
@@ -60,6 +61,7 @@ export class EffectReaction extends Reaction {
     const result: unknown = runFrame(this, fn, { evaluation: false });
     if (isThenable(result)) {
       // The effect was tracked up to its first await. Its promise is no cleanup.
+      noteAsyncEffect(this.owner);
       result.then(undefined, reportStreamFed);
       return;
     }

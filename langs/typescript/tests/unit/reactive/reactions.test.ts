@@ -14,7 +14,16 @@ import { setNativeTrackingForTests } from "../../../src/reactive/native.js";
 import { stateOf } from "../../../src/reactive/vmState.js";
 import { captureRxUnhandledErrors } from "../../setup.js";
 import { tick } from "./support.js";
-import { base, hubLog, type Services, services, Source, thrownBy, useTrackedPredicates } from "./vmSupport.js";
+import {
+  base,
+  captureReports,
+  hubLog,
+  type Services,
+  services,
+  Source,
+  thrownBy,
+  useTrackedPredicates,
+} from "./vmSupport.js";
 
 useTrackedPredicates();
 
@@ -135,6 +144,7 @@ describe("R12.3 effect", () => {
   });
 
   it("an asynchronous effect is tracked up to its first await, and its rejection goes to the stream-fed route", async () => {
+    captureReports();
     const reported = captureRxUnhandledErrors();
     const vm = new Host();
     let runs = 0;
