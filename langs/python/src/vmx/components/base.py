@@ -32,6 +32,7 @@ from reactivex.subject import Subject
 from vmx._disposal_scope import _DisposalScope
 from vmx._late_subscription import completes_after_dispose
 from vmx._reactive import commands as _commands
+from vmx._reactive import diagnostics as _diagnostics
 from vmx._reactive import native as _native
 from vmx._reactive import reactions as _reactions
 from vmx._reactive import registration as _registration
@@ -715,6 +716,8 @@ class ComponentVMBase(ABC, _DisposalScope):
         R15.2, R16.7). It bumps the announcement node of *property_name* first
         (R15.3).
         """
+        if self._reactive_state is not None:
+            _diagnostics.note_send(self, property_name, "_raise_property_changed")
         if _native.sends_tracked:
             _native.raise_local(self, property_name, partial(_emit_local, self, property_name))
             return
@@ -728,8 +731,11 @@ class ComponentVMBase(ABC, _DisposalScope):
         queued announcements go first, and the pair holds the drain (R9.8,
         R15.2). Inside an evaluation frame it still delivers, commits nothing
         and is reported (R16.7). Every call, the graph's own included, bumps the
-        announcement node of *property_name* first (R15.3).
+        announcement node of *property_name* first (R15.3). Development reports a
+        hand-written call for a registered name (R19.3).
         """
+        if self._reactive_state is not None:
+            _diagnostics.note_send(self, property_name, "_notify_property_changed")
         if _native.sends_tracked:
             _native.notify(self, property_name, _deliver_notification)
             return

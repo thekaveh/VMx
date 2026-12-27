@@ -26,6 +26,7 @@ from concurrent.futures import Future
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar
 
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive.diagnostics import note_equal_key
 from vmx._reactive.graph import (
     Equality,
     _report_stream_fed,
@@ -182,7 +183,7 @@ class KeyedDriver(Reaction):
         elif enabled:
             # The latest start wins (spec/23 §6).
             if self._started_before and self._differs(key):
-                self._start_load()
+                self._start_load(key)
         elif was:
             self._disable()
 
@@ -250,8 +251,10 @@ class KeyedDriver(Reaction):
                 self._start_load()
             return
         retry = self._retry_on_enable and self._status() is AsyncResourceStatus.ERROR
-        if self._outdated or retry or self._differs(key):
+        if self._outdated or retry:
             self._start_load()
+        elif self._differs(key):
+            self._start_load(key)
 
     def _disable(self) -> None:
         """Rule 3, with ``resume_cancelled_first_load`` (R14.6).
@@ -276,8 +279,14 @@ class KeyedDriver(Reaction):
 
     # ── The start (R14.4 rule 5) ─────────────────────────────────────────────
 
-    def _start_load(self) -> None:
-        """Schedule a load, unless one waits already: that one reads the key when it runs."""
+    def _start_load(self, key: Any = _UNSET) -> None:
+        """Schedule a load, unless one waits already: that one reads the key when it runs.
+
+        *key* is given when only its difference from the started key starts the
+        load. Development reports two keys with the same structure (R19.8).
+        """
+        if key is not _UNSET and self._started_key is not _UNSET:
+            note_equal_key(self.state, self._started_key, key, self._equals is operator.eq)
         if self._pending is not None:
             return
         start = self._pending = _Start()

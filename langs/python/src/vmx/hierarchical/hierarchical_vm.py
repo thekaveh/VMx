@@ -14,7 +14,7 @@ from typing import Any, Generic, TypeVar, overload
 
 from vmx._reactive import native as _native
 from vmx._reactive.activation import activate_attached
-from vmx._reactive.graph import untracked
+from vmx._reactive.graph import ProbeStop, is_probing, untracked
 from vmx._refusals import child_is_none
 from vmx.components.base import _ComponentVMBase
 from vmx.components.protocols import ViewModelType
@@ -1081,7 +1081,11 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         children, and inside an evaluation those commits wait until the
         outermost evaluation returns (R15.2). A getter or a hook runs it, so a
         failure of its drain goes to the stream-fed route.
+
+        A development check does not materialize the children: it ends here (R19.1).
         """
+        if is_probing():
+            raise ProbeStop
         if _native.active:
             return _native.run(None, self._materialize_and_activate_now, stream_fed=True)
         return self._materialize_and_activate_now()

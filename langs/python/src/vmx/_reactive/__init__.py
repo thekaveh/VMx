@@ -1,4 +1,4 @@
-"""Registered reactive state, internal phases 1 to 7.
+"""Registered reactive state, internal phases 1 to 8.
 
 ``graph`` is the reactive graph core: nodes and versions, per-thread tracking
 frames, the settle, change scopes, the drain, the producer-flush primitive,
@@ -12,7 +12,8 @@ property of another VMx object; ``command_tracking`` tracks the command
 predicates, behind a second switch, and ``commands`` holds the helpers that
 create and own a command; ``reactions`` holds the construct-scoped reactions and
 the release of a view-model's graph at its disposal; ``keyed`` holds the keyed
-resources and the driver that loads them
+resources and the driver that loads them; ``diagnostics`` holds the development
+reports
 (``spec/proposals/2026-11-15-registered-reactive-state.md``).
 Nothing here is public: the underscore keeps it out of the API baseline until
 #2166 renames it to ``vmx.reactive``.

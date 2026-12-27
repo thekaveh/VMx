@@ -9,7 +9,7 @@ each step that starts or ends a load.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from tests.unit.reactive.vm_support import services
@@ -28,8 +28,8 @@ async def settle() -> None:
 class Loads:
     """The calls of a loader: their keys, and the futures that end them, in call order."""
 
-    def __init__(self) -> None:
-        self.keys: list[Any] = []
+    def __init__(self, keys: Iterable[Any] = ()) -> None:
+        self.keys: list[Any] = list(keys)
         self.results: list[asyncio.Future[Any]] = []
         #: A stubborn load ignores its cancellation, so it can still end later.
         self.stubborn = False

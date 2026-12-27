@@ -71,6 +71,10 @@ class _SourceOwner:
         self._announcement = announcement
 
     @property
+    def source(self) -> ComponentVMBase | None:
+        return self._source()
+
+    @property
     def label(self) -> str:
         source = self._source()
         if source is None:
@@ -105,17 +109,21 @@ class _SourceOwner:
 # ── Native nodes (R15.1) ─────────────────────────────────────────────────────
 
 
-def track(vm: ComponentVMBase, name: str) -> None:
+def track(vm: ComponentVMBase, name: str, *, constant: bool = False) -> None:
     """Record a read of the native node *name* of *vm* in the running frame (R15.1, R5.1).
 
     The node is made at the first such read. Outside every frame, and once
     the view-model published Disposed (R5.6), nothing is recorded and nothing
-    is made.
+    is made. A probe frame records a node that the view-model does not keep
+    (R19.1); the probe skips a *constant* property, which never changes (R19.2).
     """
     if not graph.is_tracking():
         return
     identity = vm._ownership_identity
     if identity._status is ConstructionStatus.DISPOSED:
+        return
+    if graph.is_probing():
+        _track_in_probe(_SourceOwner(identity), name, constant)
         return
     state = identity._reactive_state
     if state is None:
@@ -129,6 +137,12 @@ def track(vm: ComponentVMBase, name: str) -> None:
     node = natives.get(name)
     if node is None:
         node = natives[name] = ReactiveNode("native", _SourceOwner(identity), name, 0)
+    graph.track(node)
+
+
+def _track_in_probe(owner: _SourceOwner | None, name: str, constant: bool = False) -> None:
+    node = ReactiveNode("native", owner, name, 0)
+    node.constant = constant
     graph.track(node)
 
 
@@ -249,6 +263,9 @@ def track_announcement(identity: ComponentVMBase, source: ComponentVMBase, name:
     global _announcements_used, sends_tracked
     if identity._status is ConstructionStatus.DISPOSED:
         return
+    if graph.is_probing():
+        _track_in_probe(_SourceOwner(source, announcement=True), name)
+        return
     from vmx._reactive.registration import state_of
 
     state = state_of(identity)
@@ -320,13 +337,18 @@ def forward(decorator: ComponentVMBase, name: str, send: Callable[[str], None]) 
         _sends.forwarded = saved
 
 
-def _take_source(vm: ComponentVMBase, name: str) -> ComponentVMBase:
+def source_of(vm: ComponentVMBase, name: str) -> ComponentVMBase:
     """The source of the emission of *name* that *vm* makes now: a decorator, or *vm* itself."""
     marker = _sends.forwarded
-    if marker is None or marker[0] is not vm or marker[1] != name:
-        return vm
-    _sends.forwarded = None
-    return marker[2]
+    return vm if marker is None or marker[0] is not vm or marker[1] != name else marker[2]
+
+
+def _take_source(vm: ComponentVMBase, name: str) -> ComponentVMBase:
+    """:func:`source_of`; the emission takes the mark of a decorator."""
+    source = source_of(vm, name)
+    if source is not vm:
+        _sends.forwarded = None
+    return source
 
 
 # ── Native nodes of the library objects that are no view-model (R15.1) ───────
@@ -348,10 +370,13 @@ def track_object(source: NodeSource, name: str) -> None:
     if not graph.is_tracking():
         return
     nodes = source._native_nodes
+    if nodes is _RELEASED:
+        return
+    if graph.is_probing():
+        _track_in_probe(None, name)
+        return
     if nodes is None:
         nodes = source._native_nodes = {}
-    elif nodes is _RELEASED:
-        return
     node = nodes.get(name)
     if node is None:
         node = nodes[name] = ReactiveNode("native", None, name, 0)
@@ -534,19 +559,27 @@ def _report_in_frame(vm: ComponentVMBase, name: str) -> None:
 def _graph_emission(vm: ComponentVMBase, name: str) -> ComponentVMBase | None:
     """The source of this call when it is the graph's own announcement of *name* (R8.3), or None.
 
-    The call is taken: a later send of *name* is a direct one. The node of a
-    registered name belongs to the record of *vm* or of a decorator of it; a
-    node of another owner is matched by its name alone.
+    The call is taken: a later send of *name* is a direct one.
+    """
+    if not is_graph_emission(vm, name):
+        return None
+    node = graph.current_emission()
+    graph.end_emission()
+    source: ComponentVMBase = getattr(node and node.owner, "vm", vm)
+    return source
+
+
+def is_graph_emission(vm: ComponentVMBase, name: str) -> bool:
+    """True when the graph makes the send of *name* on *vm* that runs now (R8.3).
+
+    The node of a registered name belongs to the record of *vm* or of a decorator
+    of it; a node of another owner is matched by its name alone.
     """
     node = graph.current_emission()
     if node is None or node.name != name:
-        return None
+        return False
     identity = getattr(node.owner, "identity", None)
-    if identity is not None and identity is not vm._ownership_identity:
-        return None
-    graph.end_emission()
-    source: ComponentVMBase = getattr(node.owner, "vm", vm)
-    return source
+    return identity is None or identity is vm._ownership_identity
 
 
 def notify(vm: ComponentVMBase, name: str, deliver: Callable[[ComponentVMBase, str], None]) -> None:
