@@ -55,8 +55,24 @@ abstract ForwardingComponentVM<M> : IComponentVM<M>:
     can_*() => _wrapped.can_*()
 ```
 
-A subclass overrides any subset of these. (The `abstract` keyword above
-describes the C# shape; see the flavor note at the top of this chapter.)
+A subclass customizes a forwarded member by overriding the member itself; there
+are no separate hook methods. The `abstract` keyword above describes the C#
+shape; the note at the top of this chapter gives each flavor's class shape. Each
+flavor overrides as follows (ADR-0495):
+
+| Flavor     | Mechanism                                    | `ForwardingComponentVM` examples        | `ForwardingCompositeVM` examples                 |
+| ---------- | -------------------------------------------- | --------------------------------------- | ------------------------------------------------ |
+| C#         | `override` of a `public virtual` member      | `Hint`, `ModeledHint`, `Type`           | `Hint`, `Type`, `Current`, `GetEnumerator()`     |
+| Python     | redefine the property or method              | `hint`, `modeled_hint`, `type`          | `hint`, `type`, `current`, `__iter__`            |
+| TypeScript | `override` of a getter or method             | `hint`, `modeledHint`, `type`           | `hint`, `type`, `current`, `[Symbol.iterator]()` |
+| Swift      | `override` of an `open` member               | `modeledHint`, `type`                   | `type`, `current`, `makeIterator()`              |
+| Rust       | no subclass overrides; builder-style methods | `with_hint_override`, `with_model_hint` | none                                             |
+
+Swift decorators cannot override `name` or `hint`: they are `let` constants on
+`ComponentVMBase`, and each decorator copies them from the wrapped VM when it is
+created (ADR-0059 §2.1). A Swift subclass that needs a computed hint overrides
+`modeledHint`, which `ComponentVMOf` declares and `ForwardingComponentVM` makes
+`open` (`FWD-002`).
 
 The decorator MAY be added to a composite or group anywhere its component type
 is accepted. The wrapped component and every forwarding decorator around it
@@ -104,15 +120,8 @@ register resources or report a property change, and the call fails.
 Same pattern, but additionally forwards the `IList<VM>` surface (Add, Remove,
 indexer, iterator, Count, …), the `Current` property, and the selection methods.
 
-Commonly-overridden hooks (these names are illustrative; each language flavor MAY adopt
-its own convention as long as the override surface is documented; Rust's
-`ForwardingCompositeVm` has none of these hooks):
-
-- `DoGetType()` → override to return a different `ViewModelType`.
-- `DoGetCurrent()` → override to alter selection semantics.
-- `DoGetName()` → override to compute a name.
-- `DoGetHint()` → override to compute a hint.
-- `DoGetEnumerator()` → override to alter iteration order.
+A subclass customizes the composite decorator the same way as §1 states, by
+overriding the forwarded member; the §1 table lists the composite members.
 
 Subclasses MUST forward `dispose()` to the wrapped instance unless they explicitly
 own the wrapped's lifetime. Repeated wrapper disposal can reach the wrapped
