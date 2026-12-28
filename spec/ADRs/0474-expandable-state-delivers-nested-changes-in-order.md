@@ -1,6 +1,6 @@
 # ADR 0474 — `ExpandableState` delivers nested changes in order
 
-- **Status:** Accepted
+- **Status:** Accepted (extended by ADR-0509)
 - **Date:** 2026-12-25
 - **Spec version:** 3.30.0 (chapter 05 §8 and §9; chapter 12 `EXP-011`)
 - **Extends:** [ADR-0015](0015-expand-collapse-state.md). Related:
