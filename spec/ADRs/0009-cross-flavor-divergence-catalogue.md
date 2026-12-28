@@ -206,7 +206,7 @@ ADR-0006 and require no further action:
 - **TypeScript**: adds `pop(): T | undefined` (mirrors `Array.prototype.pop`),
   emitting an `ItemRemoved` event.
 - **C# / Python**: no equivalent; consumers use `RemoveAt(Count - 1)` /
-  `del list[-1]` instead.
+  `list.remove_at(-1)` instead.
 - **Swift**: ships `removeLast() -> T?` with the same pop semantics (`nil` on an
   empty list, emits `ItemRemoved`) under the Swift-idiomatic name.
 - **Rationale**: JavaScript code reads `list.pop()` idiomatically. The additive
@@ -298,8 +298,7 @@ ADR-0006 and require no further action:
 - **Rationale**: the same idiomatic equality-operator split already catalogued for
   `DerivedProperty` distinct-emit — JavaScript has no built-in structural equality
   for objects. String/enum/number keys (the common case and the conformance
-  fixtures) converge in all four flavors; a caller with value-object keys can pass an
-  explicit comparer if strict parity is required. Non-normative (ADR-0006).
+  fixtures) converge in every flavor. Non-normative (ADR-0006).
 
 ### 2.17 `ObservableDictionary` remove/delete naming
 
@@ -468,86 +467,6 @@ major, the change rides in it.
   intentionally not introduced for v2.1 — readers should treat the
   two-line composition as the canonical idiom.
 
-The following are **known gaps to address in a future release** — documented
-here so audits don't reopen them prematurely:
-
-- **`Type(ViewModelType)` (C#) / `vm_type` (Python) on the modeled
-  ComponentVM builder.** Surface intentionally retained as an advanced escape
-  hatch — a non-leaf VM (e.g. an aggregate) that internally uses
-  `ComponentVMOf<M>` can declare its actual role via this setter. Documented
-  here so future audits don't re-flag it as vestigial.
-- **`HierarchicalVM` optional `hub`/`dispatcher` (TypeScript).** ADR-0052
-  (VMX-080) made these **required** in Python — and C#/Swift require them too —
-  so a tree can never silently fabricate an isolated hub/dispatcher. The
-  TypeScript `HierarchicalVMOptions` still marks them optional and defaults to a
-  fresh `MessageHub()` / `RxDispatcher.immediate()` when omitted, so a
-  raw-constructor subclass built without services gets an isolated subtree
-  (structural/property messages never reach the app hub). The builder path
-  (`HierarchicalVMBuilder`) always supplies services, so normal usage is safe;
-  tightening the raw constructor to required is a source-breaking signature
-  change deferred to the **next TypeScript major** (the conformance subclasses
-  currently spread `hub`/`dispatcher` conditionally). Until then the
-  constructor overload without services is `@deprecated`, which
-  `@typescript-eslint/no-deprecated` and editors report (#665). Documented here
-  so audits don't re-flag it as accidental drift. One 3.x exception to the
-  major-version deferral: TypeScript 3.31.0 types `hub` and `dispatcher` as
-  required on `HierarchicalVMConstructionContext`, the context that
-  `HierarchicalVMBuilder.build()` passes to `vmFactory` (#1354). In 3.30.0 the
-  type was an alias for `HierarchicalVMOptions`. The change breaks only code
-  that builds this context without both services. It is accepted in a minor
-  version because the builder is the only producer of the type and always
-  supplies both, the C# context also requires both, and keeping the alias would
-  bind the recommended builder path's `super(context)` to the deprecated
-  overload. The TypeScript CHANGELOG lists it as source-breaking, with a
-  migration line.
-- **Rust conveniences that build a private hub (ADR-0150).**
-  `ComponentVm::new`, `CompositeVm::new`, `GroupVm::new`,
-  `HierarchicalVm::new`, `FormVm::new`, `AggregateVm1::new` / `try_new` to
-  `AggregateVm6::new` / `try_new`, and `AsyncResourceVm::new` / `with_options`
-  each create a fresh `MessageHub`; those that take a dispatcher use
-  `NullDispatcher`. A VM built through one of them publishes to its own hub,
-  not the application hub. Each type also has a constructor that takes the
-  application hub: `with_services`, `try_with_services`,
-  `with_services_and_options`, `with_children_factory` or
-  `FormVm::with_options`. `NotificationVm::new` and `ConfirmationVm::new`
-  likewise build a private `NotificationHub`; `with_hub` takes the shared one.
-  Removing the conveniences would break Rust callers and is not scheduled.
-  Documented here so audits don't re-flag it as accidental drift.
-- **Rust `HierarchicalVmBuilder` keeps only the hub (ADR-0206).**
-  `HierarchicalVmBuilder::services(hub, dispatcher)` accepts any `Dispatcher`,
-  as the other Rust builders do, but the built hierarchy drops the dispatcher.
-  `HierarchicalVm<M>` has no dispatcher type parameter, and every node uses
-  `NullDispatcher`, because the hierarchy runs no dispatched work and has no
-  background option. C# `HierarchicalVM` passes the builder dispatcher to its
-  base class. No observable behavior differs today. Documented here so audits
-  don't re-flag it as accidental drift (#1268).
-- **Swift `TokenPagedComposition` default page-equality comparer.** Swift defaults
-  `pagesEqual` to `{ _, _ in false }` — the unconstrained generic `TVM` cannot
-  synthesize a universal equality — so a redundant `refresh()` of a byte-identical
-  head page always emits a coarse `.reset` instead of deduplicating (`COL-028`). The
-  other flavors default to a meaningful comparer (Python value-equality, C#
-  `EqualityComparer<TVM>.Default`, TypeScript `Object.is`). Safe: the collections
-  spec delegates dedup to "the flavor's equality/comparer hook", and a "never equal"
-  hook never corrupts the accumulator — but the *default* behaviour diverges (the
-  Swift `COL-028` test passes an explicit comparer, so conformance never exercises
-  the default). To reconcile, apply the ADR-0059 §2.2 `DerivedProperty` pattern: an
-  `Equatable`-constrained convenience initializer defaulting `pagesEqual` to `==`,
-  keeping the `{ _, _ in false }` default only on the fully-unconstrained designated
-  init. Recorded here so audits don't re-flag it as accidental drift.
-- **Python `.builder()` classmethod entry on `GroupVM` / `AggregateVM1..6`.** Python
-  exposes the `.builder()` classmethod convenience on `ComponentVM`/`ComponentVMOf`,
-  `CompositeVM`/`CompositeVMOf`, `FormVM`, `ReadonlyComponentVMOf`, and the command
-  types, but not on `GroupVM` or `AggregateVM1..6` — those are entered via their
-  standalone builder classes (`GroupVMBuilder`, `AggregateVMNBuilder`) or the
-  `create(...)` factory (ADR-0055). C#/TypeScript/Swift expose `.builder()` /
-  `.Builder()` on all of these, and the spec canonical entry (`10-builders.md`) is
-  `<Type>.Builder()`. Purely an API-surface convenience asymmetry — the standalone
-  builders and `create()` cover the full construction surface (the mkdocs primitives
-  tables document `GroupVMBuilder[VM]()` / `AggregateVM6Builder[...]()`). To
-  reconcile, add a `@staticmethod builder()` to the Python `GroupVM`/`AggregateVMn`
-  classes with a bottom-of-module import to break the builder↔VM circular dependency,
-  matching `CompositeVM`. Recorded here so audits don't re-flag it as accidental drift.
-
 ### 2.30 Command property declared types
 
 - **C#**: command properties on `ComponentVMBase`, `FormVM`, `NotificationVM`,
@@ -583,7 +502,7 @@ These Rust differences remain after ADR-0208 and are idiomatic (ADR-0006):
   `()` for `Reset`. The local `Count` notification is on `property_changed()`.
 - **Hub.** A list made with `with_hub` also publishes to the hub. The other
   flavors' list has no hub. The dictionary and container local streams return
-  a `MessageHub` of `CollectionChangedMessage`, as
+  a `MessageStream` of `CollectionChangedMessage` (ADR-0399), as
   `ServicedObservableCollection::collection_changed()` does.
   `ObservableList::collection_changed()` returns its local stream the same way.
   That message has no item or entry payload (§2.15); a subscriber reads
@@ -647,15 +566,19 @@ the waiting container remains (#1280).
 
 A Swift property setter cannot throw, and adding `throws` to a public method
 breaks every caller. These Swift operations therefore still trap on input that
-the other flavors reject with a catchable error. Each has a catchable form.
+the other flavors reject with a catchable error. The last column names the
+catchable form where one exists.
 
-| Operation                                                                                                                | Trapping input                          | Catchable form                                                |
-| ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------- | ------------------------------------------------------------- |
-| `CompositeVM.current` setter                                                                                             | any refused selection (chapter 06 §4.3) | `setCurrent(_:)` throws `CompositeMembershipError` (ADR-0053) |
-| `FilteredCompositeVM.current` setter and `setCurrent(_:)`                                                                | a non-`nil` item that is not visible    | `setCurrentResult(_:)`                                        |
-| `DerivedProperty.fromSources`                                                                                            | an empty source list                    | `fromSourcesResult(_:_:canSet:setAction:)`                    |
-| `ServicedObservableCollection`, `KeyedServicedObservableCollection` and `ObservableList` indexed removal and replacement | an index outside `[0, count)`           | none; the host array idiom of §2.14                           |
-| `HierarchicalVM.children` and `isLeaf`                                                                                   | invalid factory output                  | `tryChildren()` (chapter 18, ADR-0170)                        |
+| Operation                                                                                                                | Trapping input                                                                                                       | Catchable form                                                |
+| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `CompositeVM.current` setter                                                                                             | any refused selection (chapter 06 §4.3)                                                                              | `setCurrent(_:)` throws `CompositeMembershipError` (ADR-0053) |
+| `FilteredCompositeVM.current` setter and `setCurrent(_:)`                                                                | a non-`nil` item that is not visible                                                                                 | `setCurrentResult(_:)`                                        |
+| `DerivedProperty.fromSources`                                                                                            | an empty source list                                                                                                 | `fromSourcesResult(_:_:canSet:setAction:)`                    |
+| `ServicedObservableCollection`, `KeyedServicedObservableCollection` and `ObservableList` indexed removal and replacement | an index outside `[0, count)`                                                                                        | none; the host array idiom of §2.14                           |
+| `HierarchicalVM.children` and `isLeaf`                                                                                   | invalid factory output                                                                                               | `tryChildren()` (chapter 18, ADR-0170)                        |
+| `ObservableList.insert(_:at:)`                                                                                           | an index outside `[0, count]`                                                                                        | none; the host array idiom of §2.14                           |
+| `ComponentVMBase.ownMember(_:)`                                                                                          | the view-model itself, an owner above it, or a view-model that already has a container or an owner (chapter 02 §7.1) | none; a usage error                                           |
+| `ReadonlyComponentVMOf.model` setter                                                                                     | any external write                                                                                                   | none; the model is read-only (ADR-0053)                       |
 
 Rust `DerivedProperty::from_sources` keeps its documented panic on an empty
 source list.
@@ -924,6 +847,138 @@ both directions. C# cannot declare variance on a class.
 - **Reason**: `CollectionChanged` is the .NET binding contract
   (`INotifyCollectionChanged`). The other flavors bind to the granular streams,
   and Rust uses the stream shape of its containers (ADR-0208, ADR-0503).
+
+### 2.54 `Type(ViewModelType)` (C#) / `vm_type` (Python) on the modeled ComponentVM builder
+
+**Status:** kept on purpose.
+
+Surface intentionally retained as an advanced escape hatch — a non-leaf VM (e.g.
+an aggregate) that internally uses `ComponentVMOf<M>` can declare its actual
+role via this setter. Documented here so future audits don't re-flag it as
+vestigial.
+
+### 2.55 `HierarchicalVM` optional `hub`/`dispatcher` (TypeScript)
+
+**Status:** deferred to the next TypeScript major.
+
+ADR-0052
+(VMX-080) made these **required** in Python — and C#/Swift require them too —
+so a tree can never silently fabricate an isolated hub/dispatcher. The
+TypeScript `HierarchicalVMOptions` still marks them optional and defaults to a
+fresh `MessageHub()` / `RxDispatcher.immediate()` when omitted, so a
+raw-constructor subclass built without services gets an isolated subtree
+(structural/property messages never reach the app hub). The builder path
+(`HierarchicalVMBuilder`) always supplies services, so normal usage is safe;
+tightening the raw constructor to required is a source-breaking signature
+change deferred to the **next TypeScript major** (the conformance subclasses
+currently spread `hub`/`dispatcher` conditionally). Until then the
+constructor overload without services is `@deprecated`, which
+`@typescript-eslint/no-deprecated` and editors report (#665). Documented here
+so audits don't re-flag it as accidental drift. One 3.x exception to the
+major-version deferral: TypeScript 3.31.0 types `hub` and `dispatcher` as
+required on `HierarchicalVMConstructionContext`, the context that
+`HierarchicalVMBuilder.build()` passes to `vmFactory` (#1354). In 3.30.0 the
+type was an alias for `HierarchicalVMOptions`. The change breaks only code
+that builds this context without both services. It is accepted in a minor
+version because the builder is the only producer of the type and always
+supplies both, the C# context also requires both, and keeping the alias would
+bind the recommended builder path's `super(context)` to the deprecated
+overload. The TypeScript CHANGELOG lists it as source-breaking, with a
+migration line.
+
+### 2.56 Rust conveniences that build a private hub (ADR-0150)
+
+**Status:** kept on purpose.
+
+`ComponentVm::new`, `CompositeVm::new`, `GroupVm::new`,
+`HierarchicalVm::new`, `FormVm::new`, `AggregateVm1::new` / `try_new` to
+`AggregateVm6::new` / `try_new`, and `AsyncResourceVm::new` / `with_options`
+each create a fresh `MessageHub`; those that take a dispatcher use
+`NullDispatcher`. A VM built through one of them publishes to its own hub,
+not the application hub. Each type also has a constructor that takes the
+application hub: `with_services`, `try_with_services`,
+`with_services_and_options`, `with_children_factory` or
+`FormVm::with_options`. `NotificationVm::new` and `ConfirmationVm::new`
+likewise build a private `NotificationHub`; `with_hub` takes the shared one.
+Removing the conveniences would break Rust callers and is not scheduled.
+Documented here so audits don't re-flag it as accidental drift.
+
+### 2.57 Rust `HierarchicalVmBuilder` keeps only the hub (ADR-0206)
+
+**Status:** kept on purpose.
+
+`HierarchicalVmBuilder::services(hub, dispatcher)` accepts any `Dispatcher`,
+as the other Rust builders do, but the built hierarchy drops the dispatcher.
+`HierarchicalVm<M>` has no dispatcher type parameter, and every node uses
+`NullDispatcher`, because the hierarchy runs no dispatched work and has no
+background option. C# `HierarchicalVM` passes the builder dispatcher to its
+base class. No observable behavior differs today. Documented here so audits
+don't re-flag it as accidental drift (#1268).
+
+### 2.58 Swift `TokenPagedComposition` default page-equality comparer
+
+**Status:** deferred until the reconcile step below lands.
+
+Swift defaults
+`pagesEqual` to `{ _, _ in false }` — the unconstrained generic `TVM` cannot
+synthesize a universal equality — so a redundant `refresh()` of a byte-identical
+head page always emits a coarse `.reset` instead of deduplicating (`COL-028`). The
+other flavors default to a meaningful comparer (Python value-equality, C#
+`EqualityComparer<TVM>.Default`, TypeScript `Object.is`). Safe: the collections
+spec delegates dedup to "the flavor's equality/comparer hook", and a "never equal"
+hook never corrupts the accumulator — but the *default* behaviour diverges (the
+Swift `COL-028` test passes an explicit comparer, so conformance never exercises
+the default). To reconcile, apply the ADR-0059 §2.2 `DerivedProperty` pattern: an
+`Equatable`-constrained convenience initializer defaulting `pagesEqual` to `==`,
+keeping the `{ _, _ in false }` default only on the fully-unconstrained designated
+init. Recorded here so audits don't re-flag it as accidental drift.
+
+### 2.59 Python `.builder()` classmethod entry on `GroupVM` / `AggregateVM1..6`
+
+**Status:** deferred until the reconcile step below lands.
+
+Python
+exposes the `.builder()` classmethod convenience on `ComponentVM`/`ComponentVMOf`,
+`CompositeVM`/`CompositeVMOf`, `FormVM`, `ReadonlyComponentVMOf`, and the command
+types, but not on `GroupVM` or `AggregateVM1..6` — those are entered via their
+standalone builder classes (`GroupVMBuilder`, `AggregateVMNBuilder`) or the
+`create(...)` factory (ADR-0055). C#/TypeScript/Swift expose `.builder()` /
+`.Builder()` on all of these, and the spec canonical entry (`10-builders.md`) is
+`<Type>.Builder()`. Purely an API-surface convenience asymmetry — the standalone
+builders and `create()` cover the full construction surface (the mkdocs primitives
+tables document `GroupVMBuilder[VM]()` / `AggregateVM6Builder[...]()`). To
+reconcile, add a `@staticmethod builder()` to the Python `GroupVM`/`AggregateVMn`
+classes with a bottom-of-module import to break the builder↔VM circular dependency,
+matching `CompositeVM`. Recorded here so audits don't re-flag it as accidental drift.
+
+### 2.60 `ModalVM` completion awaitable name (Python and Swift)
+
+- **Spec / C# / TypeScript / Rust**: `completion` (chapter 19 §2): C#
+  `Completion` (`Task<T>`), TypeScript `completion` (`Promise<T>` getter), Rust
+  `completion()` (`AsyncValue<T>`).
+- **Python**: `async def wait_result() -> T`.
+- **Swift**: `func waitResult() async -> Result`.
+- **Rationale**: Python and Swift expose the awaitable as an `async` method, and
+  a verb name reads as the call it is. All five resolve once, with the dismiss
+  result or the cancellation result.
+
+### 2.61 Source breaks in a 3.x minor version
+
+README §6.1 points here. Each row is a flavor source break that this ADR
+accepts in a 3.x minor version. A flavor whose next release is a major does not
+use the exception; the break rides in the major.
+
+| Break                                                               | Flavors                                             | Record       |
+| ------------------------------------------------------------------- | --------------------------------------------------- | ------------ |
+| Read-only dictionary key views                                      | C# and TypeScript; Swift ships it in 4.0.0, a major | §2.21        |
+| `HierarchicalVMConstructionContext` requires `hub` and `dispatcher` | TypeScript 3.31.0                                   | §2.55, #1354 |
+
+The C# `WhenPropertyChanged` overload break (ADR-0160) and the C#
+protected-helper usage error (ADR-0162) are not exceptions here; #1392 records
+how they ship. §2.37, §2.47, §2.48 and §2.50 defer their TypeScript breaks to a
+major. Rust and the React adapter are at 0.x, where a minor step is the normal
+break (CONTRIBUTING.md §2.8). The Python break of ADR-0231 ships in a Python
+major.
 
 ## 3. Rationale
 
