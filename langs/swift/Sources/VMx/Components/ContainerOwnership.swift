@@ -263,12 +263,10 @@ func beginParentTransfer(
             throw ContainerOwnershipError.inconsistentParent
         }
 
-        var cursor: OwnershipParentVM? = destination
-        while let current = cursor {
-            guard current.ownershipOwner._ownershipIdentity !== identity else {
-                throw ContainerOwnershipError.cycle
-            }
-            cursor = current.ownershipOwnerParent
+        // The owner walk of registration (R11.3, spec/02 §7.1 rule 1) also refuses a
+        // cycle through a member owner or a hierarchical parent (LIFE-027, ADR-0510).
+        guard !destination.ownershipOwner._ownershipIdentity._wouldCloseOwnerCycle(identity) else {
+            throw ContainerOwnershipError.cycle
         }
 
         if let parent = child._transferOwnershipParent as? TransactionalOwnershipParentVM {

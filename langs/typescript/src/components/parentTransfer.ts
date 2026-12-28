@@ -9,7 +9,7 @@
  */
 import type { Subscription } from "rxjs";
 import type { ComponentVMBase, IOwningParentVM } from "./componentVMBase.js";
-import { refuseOwned } from "./memberOwners.js";
+import { closesOwnerCycle, refuseOwned } from "./memberOwners.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
 import { reportUnhandled } from "../services/reportUnhandled.js";
 
@@ -157,12 +157,10 @@ export function beginParentTransfer(
       throw new Error(`Cannot add '${child.name}': destination already contains that identity`);
     }
 
-    let cursor: IOwningParentVM | null = destination;
-    while (cursor !== null) {
-      if (cursor.owner._ownershipIdentity === identity) {
-        throw new Error(`Cannot add '${child.name}': operation would create a parent cycle`);
-      }
-      cursor = cursor.ownerParent;
+    // The owner walk of the registration (spec/02 §7.1 rule 1) also refuses a cycle that
+    // runs through a member owner (LIFE-027, ADR-0510).
+    if (closesOwnerCycle(destination.owner, identity)) {
+      throw new Error(`Cannot add '${child.name}': operation would create a parent cycle`);
     }
     staged = child._parent?.detachForTransfer(child) ?? null;
   } catch (error) {

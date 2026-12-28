@@ -1,6 +1,6 @@
 # ADR 0403 — Member registration refuses a view-model that has an owner
 
-- **Status:** Accepted
+- **Status:** Accepted (extended by ADR-0510)
 - **Date:** 2026-12-17
 - **Spec version:** 3.30.0 (chapter 02 §7.1, `LIFE-025`)
 - **Amends:** [ADR-0162](0162-supported-child-transition-helper.md) §2.2 and

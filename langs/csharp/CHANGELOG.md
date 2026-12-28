@@ -475,6 +475,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Fixed
 
+- Adding a view-model to a container refuses an owner that sits under one of its members. Before, the add checked only the container parents, so the owner cycle through the member was accepted. The refusal comes before any change (spec 02 §7.1, ADR-0510, `LIFE-027`, #3259).
+
 - A change that a `DerivedProperty.ValueChanged` or `DiscriminatorVM.ActiveChanged` subscriber makes while it receives a value is delivered after that value has reached every subscriber. Before, a later subscriber received the new value first and the old value last. A disposal inside such a delivery drops the waiting change (spec 15 §4.3, spec 22 §3, ADR-0509, `DPROP-021`, `DISC-011`, #3262).
 
 - A lifecycle call from another thread waits while the VM still publishes the settled status of its last transition, and the state after that transition decides it. Before, a thread that saw `Constructed` could get `StatusTransitionException` from its next `Destruct()` or `Reconstruct()`. The async methods wait in the same way before they return their task. A call on the delivering thread, and a call whose wait would close a wait-for cycle, are still refused at once (spec 02 §2.4, ADR-0487, `LIFE-026`, #3162).

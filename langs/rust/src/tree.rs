@@ -376,17 +376,13 @@ pub(crate) fn begin_parent_transfer<T: VmNode>(
             return Err(VmxError::DuplicateChild);
         }
 
-        let mut cursor = Some(destination.clone());
-        let mut visited = HashSet::new();
-        while let Some(parent) = cursor {
-            let parent_id = parent.id().ok_or(VmxError::InconsistentParent)?;
-            if parent_id == child_id {
-                return Err(VmxError::OwnershipCycle);
-            }
-            if !visited.insert(parent_id) {
-                return Err(VmxError::OwnershipCycle);
-            }
-            cursor = parent.parent();
+        // The owner walk of registration (R11.3, spec/02 §7.1) also refuses a cycle
+        // through a member owner or a hierarchy step (LIFE-027, ADR-0510).
+        let destination_id = destination.id().ok_or(VmxError::InconsistentParent)?;
+        if destination_id == child_id
+            || closes_owner_cycle(Arc::new(destination.clone()), destination_id, child_id)
+        {
+            return Err(VmxError::OwnershipCycle);
         }
 
         match child.parent_handle() {

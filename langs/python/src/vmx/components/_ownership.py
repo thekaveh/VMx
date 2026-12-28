@@ -233,13 +233,12 @@ def _begin_parent_transfer(
         if identity._member_owner is not None:
             raise ValueError(f"Cannot add {child.name!r}: it already has an owner")
 
-        cursor: _ParentCompositeVM | None = destination
-        while cursor is not None:
-            if cursor.owner._ownership_identity is identity:
-                raise ValueError(
-                    f"Cannot add {child.name!r}: operation would create a parent cycle"
-                )
-            cursor = cursor.owner_parent
+        # The owner walk of the registration (spec/02 §7.1 rule 1) also refuses a
+        # cycle that runs through a member owner (LIFE-027, ADR-0510).
+        if destination.owner._ownership_identity is identity or would_close_owner_cycle(
+            destination.owner, identity
+        ):
+            raise ValueError(f"Cannot add {child.name!r}: operation would create a parent cycle")
 
         ownership_parent = child._ownership_parent
         staged = None if ownership_parent is None else ownership_parent.detach_for_transfer(child)
@@ -257,3 +256,26 @@ def _begin_parent_transfer(
             _release_ownership_identity(identity)
 
     return _ParentTransfer(lambda: finish(True), lambda: finish(False))
+
+
+def would_close_owner_cycle(owner: _ComponentVMBase, identity: _ComponentVMBase) -> bool:
+    """True when *identity* is an owner above *owner*, at any depth (spec/02 §7.1, R11.3).
+
+    From each view-model the walk goes up to the owner of its container, else
+    to its parent in a hierarchy, else to the view-model that registered it.
+    """
+    cursor: _ComponentVMBase | None = owner
+    visited: set[int] = set()
+    while cursor is not None and id(cursor) not in visited:
+        visited.add(id(cursor))
+        link = cursor._ownership_parent
+        parent: _ComponentVMBase | None = getattr(cursor, "_hierarchical_parent", None)
+        if link is not None:
+            cursor = link.owner._ownership_identity
+        elif parent is not None:
+            cursor = parent._ownership_identity
+        else:
+            cursor = cursor._member_owner
+        if cursor is identity:
+            return True
+    return False

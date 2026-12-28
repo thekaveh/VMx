@@ -20,7 +20,10 @@ from typing import TYPE_CHECKING, Any
 
 from vmx._reactive.activation import activate_attached
 from vmx._reactive.graph import assert_writable, untracked
-from vmx.components._ownership import _exclusive_ownership_reservation_batch
+from vmx.components._ownership import (
+    _exclusive_ownership_reservation_batch,
+    would_close_owner_cycle,
+)
 from vmx.lifecycle.exceptions import StatusTransitionError
 from vmx.lifecycle.status import ConstructionStatus
 
@@ -31,29 +34,6 @@ if TYPE_CHECKING:
 # threads never both register one member (ADR-0403). It is a leaf lock, taken
 # inside the registering owner's lifecycle lock.
 _MEMBER_OWNER_LOCK = threading.Lock()
-
-
-def would_close_owner_cycle(owner: ComponentVMBase, identity: ComponentVMBase) -> bool:
-    """True when *identity* is an owner above *owner*, at any depth (spec/02 §7.1, R11.3).
-
-    From each view-model the walk goes up to the owner of its container, else
-    to its parent in a hierarchy, else to the view-model that registered it.
-    """
-    cursor: ComponentVMBase | None = owner
-    visited: set[int] = set()
-    while cursor is not None and id(cursor) not in visited:
-        visited.add(id(cursor))
-        link = cursor._ownership_parent
-        parent: ComponentVMBase | None = getattr(cursor, "_hierarchical_parent", None)
-        if link is not None:
-            cursor = link.owner._ownership_identity
-        elif parent is not None:
-            cursor = parent._ownership_identity
-        else:
-            cursor = cursor._member_owner
-        if cursor is identity:
-            return True
-    return False
 
 
 def registered_members(vm: ComponentVMBase) -> list[ComponentVMBase]:
