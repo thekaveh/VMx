@@ -730,9 +730,11 @@ open class GroupVM<Child: ComponentVMBase>:
     }
 
     open override func dispose() {
-        // R13.3 step 1: the disposal starts at this call, also when a
-        // membership transaction defers the rest.
-        _startReactiveDisposal()
+        // R13.3 steps 1 and 2: the disposal starts at this call, also when a
+        // membership transaction defers the rest, and the reactions that started
+        // are torn down here, while the children are still alive. No membership
+        // lock is held, because the cleanups are user code.
+        if _startReactiveDisposal() { _tearDownReactions() }
         let caller = ThreadWaitGraph.currentThread
         while true {
             var waitForTransaction: DispatchGroup?

@@ -622,7 +622,7 @@ final class ReactiveDisposeTests: ReactiveNativeTestCase {
     func testR13_3_aDeferredContainerDisposalClosesItsReactionsAtTheCall() throws {
         // R13.3 steps 1 and 2: a membership transaction defers the rest of
         // the disposal, and no reaction runs from the call on; the teardown
-        // comes with the deferred disposal, before the children
+        // comes at the call, before the children
         var log: [String] = []
         let shelf = CompositeVM<ComponentVMBase>(
             name: "shelf", hub: hub, dispatcher: ImmediateDispatcher.shared)
@@ -644,8 +644,37 @@ final class ReactiveDisposeTests: ReactiveNativeTestCase {
             log.append("after the call")
         }
         shelf.add(Host("late", hub: hub))
-        XCTAssertEqual(log, ["run:0", "after the call", "cleanup", "child:dispose"])
+        XCTAssertEqual(log, ["run:0", "cleanup", "after the call", "child:dispose"])
         XCTAssertEqual(shelf.status, .disposed)
+        observer.cancel()
+    }
+
+    func testR13_3_aDeferredGroupDisposalClosesItsReactionsAtTheCall() throws {
+        // The group case of R13.3 steps 1 and 2, as the composite case above:
+        // the teardown comes at the call, before the children
+        var log: [String] = []
+        let group = GroupVM<ComponentVM>(
+            name: "group", hub: hub, dispatcher: ImmediateDispatcher.shared)
+        let child = Host("child", hub: hub)
+        child.onDispose = { log.append("child:dispose") }
+        group.add(child)
+        let source = Host("source", hub: hub)
+        group.effect { () -> (() -> Void)? in
+            log.append("run:\(source.n)")
+            return { log.append("cleanup") }
+        }
+        try group.construct()
+        var deferred = false
+        let observer = group.collectionChanged.sink { _ in
+            guard !deferred else { return }
+            deferred = true
+            group.dispose()
+            source.n = 1
+            log.append("after the call")
+        }
+        group.add(Host("late", hub: hub))
+        XCTAssertEqual(log, ["run:0", "cleanup", "after the call", "child:dispose"])
+        XCTAssertEqual(group.status, .disposed)
         observer.cancel()
     }
 
