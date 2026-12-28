@@ -1496,3 +1496,5 @@ v3.30.0 also states that a modeled composite calls `ChildrenModels` once per com
 v3.30.0 also corrects chapter 10: it names the types without a builder, the child mapper of the modeled composite, the VM factory of `HierarchicalVM`, `AsyncRelayCommand`, seven more defaults and the public constructors beside the builder. `BLD-002` and `BLD-006` name the Rust builder error (ADR-0506, #1588). No conformance ID is added.
 
 v3.30.0 also states the return values and shapes of chapter 21 without release words, drops two history clauses, the private dictionary storage names and the Rust locking steps, and says that no helper of the chapter implements `IFilterable<TItem>` (ADR-0507, #2572). No conformance ID is added.
+
+v3.30.0 also removes release tags, history clauses and closed-issue citations from the spec chapters, except chapter 12, and labels the note in chapter 11 §4 as informative (ADR-0508, #1763). No rule changes, and no conformance ID is added.

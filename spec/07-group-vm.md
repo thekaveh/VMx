@@ -48,7 +48,7 @@ deferred, it publishes nothing, also for a change whose local event it has
 delivered (ADR-0190, `COMP-049`). An index replacement raises and publishes a
 `Remove`, then an `Add`, at the same index, as in chapter 06 §4 (`COMP-070`).
 
-### 1.1 Atomic child ownership transfer (spec v3.21)
+### 1.1 Atomic child ownership transfer
 
 Group membership follows chapter 06 §4.2 exactly:
 
@@ -82,7 +82,7 @@ Group membership follows chapter 06 §4.2 exactly:
    A nested structural call on the group made during that publication fails before
    it mutates anything (ADR-0264, `GRP-018`).
 
-### 1.2 Membership changes after disposal (spec v3.30)
+### 1.2 Membership changes after disposal
 
 A disposed group refuses `add`, `remove`, `clear` and `move` as chapter 06 §4.4
 states, with the same per-flavor results (ADR-0285, `COMP-057`).
@@ -94,7 +94,7 @@ Identical to `CompositeVM`: `construct()` waits for every child to reach
 walks skip a child that is `Disposed` (chapter 02 §6, ADR-0189). The order in
 which children are visited is unspecified by default.
 
-A group built with `DestructOrder(ChildOrder.Reverse)` (spec v3.30, ADR-0161)
+A group built with `DestructOrder(ChildOrder.Reverse)` (ADR-0161)
 destructs and disposes its children in reverse child order, last child first,
 as chapter 06 §5 says for composites. This covers the destruct phase of
 `reconstruct()`. The option does not change `construct()`. The default, `Insertion`,
@@ -119,7 +119,7 @@ Only the non-modeled variant currently ships.
 fields (`name`, services, `children`) and produces an identical VM. Its
 optional destruct-order field matches the builder setter.
 
-## 4. Auto-construct on add (spec v1.1)
+## 4. Auto-construct on add
 
 A group built with `AutoConstructOnAdd(true)` MUST automatically call
 `construct()` on any child added via `Add` / `Insert` after the group reaches
@@ -139,7 +139,7 @@ whichever starts it first; the other side joins it or leaves it, as chapter
 membership transaction, so the group publishes `Constructed` outside that
 transaction (ADR-0218).
 
-## 5. Batch updates (spec v1.1)
+## 5. Batch updates
 
 A group MUST expose an idiomatic scoped batch API: a returned disposable /
 context-manager handle, or a callback-taking method whose scope is the callback
@@ -160,7 +160,7 @@ move inside a batch contributes to the one outer `Reset`. `Clear()` on an empty
 group is not a mutation either: it raises no event and publishes nothing
 (ADR-0292).
 
-## 6. Search / filter (spec v2.0)
+## 6. Search / filter
 
 A group MAY opt into search/filter via the same `SearchableState` helper
 documented in `06-composite-vm.md` §"Search / filter". Behavior is identical

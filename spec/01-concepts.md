@@ -133,7 +133,7 @@ remain unchanged. Chapters 06 and 07 define the container-specific details;
 `COL-032..039` are normative.
 
 Both containers also publish their collection changes to their own message hub
-(spec v3.26, ADR-0142). Each effective local collection-change event is
+(ADR-0142). Each effective local collection-change event is
 followed by exactly one `CollectionChangedMessage` (chapter 21 §2.4) sent by the
 container, with the same action, positions, and (in typed flavors) items as the
 local event; an index replacement is a `Remove`, then an `Add`, at the same

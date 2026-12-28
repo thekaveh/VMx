@@ -285,7 +285,7 @@ See ADR-0023.
    behavior (typically a raised exception or a no-op, decided per
    implementation). Verb families defined as bound-safe need no predicate:
    `IPageable`'s `move_to_*` methods (§2.10) clamp at the page bounds by
-   contract, so every call is legal. (Scoped in v2.5.0 via ADR-0038.)
+   contract, so every call is legal (ADR-0038).
 1. **Per-language idiom.** Capability interfaces follow the per-language
    identifier convention from ADR-0006 (PascalCase members in C#, snake_case
    members in Python and Rust, and camelCase members in TypeScript and Swift).

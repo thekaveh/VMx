@@ -7,7 +7,7 @@ disposable.
 
 Derived properties are the modern equivalent of the 2012 VMx
 `TransformationProperty<S,P,V>` (which hard-capped at 5 sources). Per
-ADR-0011, the v2.0 contract supports **N sources** (with N ≥ 5 required of
+ADR-0011, the contract supports **N sources** (with N ≥ 5 required of
 every flavor).
 
 ## 1. Shape
@@ -112,7 +112,7 @@ When `Dispose()` is called:
 - `CanSet` returns false for every value, so `SetValue` raises the §5 rejection
   error (Rust `set_value` returns `VmxError::InvalidArgument`).
 
-### 4.1 Failing `ValueChanged` subscribers (spec v3.30)
+### 4.1 Failing `ValueChanged` subscribers
 
 `ValueChanged` follows chapter 03 §3.6 (ADR-0191). The property stores the new
 `Value` before it delivers the change. A failing subscriber does not stop the
@@ -124,7 +124,7 @@ has the failure type `Never`, and its subscribers cannot fail.
 
 A failing transform or source follows §4.2.
 
-### 4.2 Failing transform or source (spec v3.30, ADR-0358)
+### 4.2 Failing transform or source (ADR-0358)
 
 A transform that fails (throws, raises or panics) stops that recompute only. `Value`
 keeps its current value and instance, `ValueChanged` publishes nothing, and the property
@@ -144,7 +144,7 @@ later recompute. The property keeps its last value, the failure takes the same r
 Swift sources have the failure type `Never` and Swift transforms cannot throw; a Rust
 `ValueStream` carries no error.
 
-### 4.3 The `Values` stream (spec v3.30, ADR-0450)
+### 4.3 The `Values` stream (ADR-0450)
 
 `Values` lets a consumer follow the property with one subscription. It is named
 `values` in Python, TypeScript and Swift, and `values()` in Rust.
@@ -243,7 +243,7 @@ load. Each scenario has:
   whose recompute equals the previous value, so a `DerivedProperty` that
   omits the §6 gate fails DPROP-012.
 
-## 8. Recipe: avoiding double-subscription on lazy initialization (spec v2.1)
+## 8. Recipe: avoiding double-subscription on lazy initialization
 
 A common pattern in pre-Rx ViewModel code is to manage a per-property `IDisposable`
 token (an "initialization token") that is set on first access and disposed on

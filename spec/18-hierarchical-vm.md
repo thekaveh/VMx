@@ -356,8 +356,7 @@ ancestor cycle) raises the flavor's standard invalid-operation error
 `HierarchyError.invalidReparent`, thrown by `reparentChild` and returned as
 `.failure` by `addChild`, and Rust returns `Err(VmxError::InvalidArgument)`),
 leaves the tree
-unchanged, and publishes no message (HIER-018; added in v2.5.0 via
-ADR-0037 — previously the cycle silently corrupted `Depth`/`Path`/`walk`).
+unchanged, and publishes no message (HIER-018, ADR-0037).
 
 `AddChild` is an attach-or-transfer operation, not a raw list append. It MUST
 preflight the same cycle rule before mutation. Adding an existing child of the
@@ -383,7 +382,7 @@ the same cycle check and the same failure rules. It always reports
 `Change == Reparented` with `Index == -1`, also for a detached child. A child
 that already belongs to the receiver is a no-op and publishes nothing.
 
-### 7.1 Disposed nodes (spec v3.30)
+### 7.1 Disposed nodes
 
 Disposal freezes a node's child list. From the moment a node's `Status` is
 `Disposed`, these rules apply (ADR-0190, `HIER-041`):
@@ -541,7 +540,7 @@ moved node publishes its `Parent` change (§7), the invalidated node publishes
 its `Children` change (§5), and the disposed node publishes its status change
 (chapter 02). On any message from a node on the path, the helper repeats the
 §10.1 check. It clears the selection when the check fails, and it watches the
-new path when the check passes. Spec §7 gains no message from the old parent.
+new path when the check passes. The old parent publishes no message (§7).
 The helper clears when it receives the message, so inside a hub transaction
 (chapter 03 §3.3) the clear happens when the hub delivers it. A path node on a
 hub that delivers nothing, such as a null or disposed hub, cannot be watched.

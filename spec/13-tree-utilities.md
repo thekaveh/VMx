@@ -4,15 +4,13 @@ VMx instances form a tree rooted at any `IComponentVM`, with the children that
 §2 defines. Three helpers walk that tree without requiring knowledge of any
 specific container type, and `children_of` lists the children they read.
 
-This module shipped in spec v1.1.
-
 ## 1. Members
 
 ```
 walk(root: IComponentVM) -> Iterable<IComponentVM>
 find(root: IComponentVM, predicate: (IComponentVM) -> bool) -> IComponentVM?
-walk_expanded(root: IComponentVM) -> Iterable<IComponentVM>      # spec v2.0
-children_of(node: IComponentVM) -> Iterable<IComponentVM>        # spec v3.30
+walk_expanded(root: IComponentVM) -> Iterable<IComponentVM>
+children_of(node: IComponentVM) -> Iterable<IComponentVM>
 ```
 
 ## 2. `walk`
@@ -111,12 +109,12 @@ present components in slot order, `HierarchicalVm` lists its children, and
 `ForwardingCompositeVm` lists the children of the composite it wraps (ADR-0395).
 `TreeNodeRef::downcast` returns the concrete node (ADR-0207).
 
-`walk_expanded` (spec v2.0) shares the same return shape as `walk` per flavor.
+`walk_expanded` shares the same return shape as `walk` per flavor.
 Swift returns materialized `[ComponentVMBase]` arrays rather than lazy sequences
 (idiomatic per ADR-0059 §2.5; `find` still short-circuits, and the result is
 identical for the finite trees this API supports).
 
-## 5. Expand-aware traversal (spec v2.0)
+## 5. Expand-aware traversal
 
 `walk_expanded` is a variant of `walk` that only descends into children whose
 parent reports as expanded (per ADR-0015 and the `IExpandable` capability

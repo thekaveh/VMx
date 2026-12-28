@@ -35,8 +35,7 @@ the sender type, and identity filters compare `sender_id`. This preserves the
 same conceptual sender-identity contract without coupling a hot stream to
 object ownership or lifetimes (ADR-0009, ADR-0120).
 
-TypeScript exposes `sender` as its sole sender field as of v3.0.0, having
-removed an earlier redundant untyped alias (ADR-0054). C#, Python, and Swift
+TypeScript exposes `sender` as its sole sender field (ADR-0054). C#, Python, and Swift
 retain the untyped base members shown in the table until their next major.
 Concrete typed messages carry the same runtime instance through their canonical
 `Sender`/`sender` member; Rust uses `sender_id`.
@@ -75,8 +74,7 @@ wrapped in `Message::PropertyChanged`.
 The `PropertyName` payload follows the emitting flavor's naming idiom per
 ADR-0006 — `"IsValid"` (C#), `"is_valid"` (Python / Rust), `"isValid"`
 (TypeScript / Swift). Subscribers filter with the idiomatic string of the flavor they are
-written in (clarified in v2.5.0 via ADR-0037 after the TS and Swift flavors
-were found emitting mixed casings).
+written in (ADR-0037).
 
 ### 2.2 `ConstructionStatusChangedMessage`
 
@@ -220,7 +218,7 @@ A host application MAY create as many `IMessageHub` instances as it likes. The
 common pattern is one hub per VM tree (per "screen" or "feature"); shared root hubs
 across the whole app are also valid.
 
-### 3.6 Subscriber failures on library channels (spec v3.30)
+### 3.6 Subscriber failures on library channels
 
 A subscriber can fail: it throws, raises or panics while it handles a delivery.
 These rules apply to the hub and to the library channels below (ADR-0191):
@@ -313,7 +311,7 @@ These rules do not fix the order among the subscribers of one delivery. Only
 They do not cover `AggregateChangeStream` subscriber failures (chapter 21
 §9.5). A failing `DerivedProperty` transform or source follows chapter 15 §4.2.
 
-### 3.7 Sender-keyed route (spec v3.30)
+### 3.7 Sender-keyed route
 
 A library hub also offers a sender-keyed route (ADR-0323). For each message it
 delivers the message only to the keyed subscribers of the message's sender, once,
@@ -421,7 +419,7 @@ jobs using one hub are already serialized by the host event loop.
 Chapter 11 §3 states on which thread a VM publishes `PropertyChangedMessage` and its
 other notifications, and how a subscriber gets foreground delivery.
 
-### 4.1 One wait-for graph per flavor (spec v3.30)
+### 4.1 One wait-for graph per flavor
 
 Each threaded flavor (C#, Python, Swift, and Rust) records every blocking wait
 between VMx-owned resources in one process-wide wait-for graph (ADR-0172).
@@ -491,7 +489,7 @@ column instead of blocking.
    again. A stale edge never makes an operation take its refused-wait result,
    and a released owner never keeps a waiter blocked.
 
-### 4.2 Borrowed batch scopes (spec v3.30)
+### 4.2 Borrowed batch scopes
 
 A borrowed scope (§4) is open from the start of a cyclic batch's body to its
 exit. These rules apply in every threaded flavor (ADR-0172).
@@ -543,7 +541,7 @@ conformance tests load:
   message.
 - `unsubscribe-during-emit`: a subscriber disposing during delivery does not crash.
 
-## 6. Null variant — `NullMessageHub` (spec v2.0)
+## 6. Null variant — `NullMessageHub`
 
 Every service contract in VMx has a **null-object** variant per ADR-0017. For
 `IMessageHub`, the variant is `NullMessageHub`:
@@ -584,7 +582,7 @@ Rust ships no helper of §7.1 to §7.3 or §7.5. Rust consumers use
 `MessageHub::subscribe_sender`, `MessageHub::subscribe_value` or
 `MessageHub::subscribe`.
 
-### 7.1 `PropertyValueChangedMessagesFor` — project the value (spec v2.1)
+### 7.1 `PropertyValueChangedMessagesFor` — project the value
 
 Instead of filtering the full message stream and projecting the property value
 manually, this helper returns `IObservable<TProperty>` (or equivalent) directly by:
@@ -608,7 +606,7 @@ Rust ships no message-stream helper; consumers use `MessageHub::subscribe_value`
 for a selected value, or `MessageHub::subscribe` with the
 `Message::PropertyChanged` variant. See ADR-0032 for the rationale and full per-flavor signature table.
 
-### 7.2 `whenPropertyChanged` — observe the message (spec v3)
+### 7.2 `whenPropertyChanged` — observe the message
 
 `whenPropertyChanged(hub, sender, propertyName)` is the **canonical typed primitive
 for a cross-VM subscription**. It returns the stream of `PropertyChangedMessage`
@@ -631,7 +629,7 @@ The C# helper matches across the covariant `IPropertyChangedMessage<TSender>`, s
 message published under any concrete sender generic argument is captured; sender
 identity is always compared by reference, never by value. Null arguments raise.
 
-**Several names (spec v3.30, ADR-0160).** A multi-name form takes several
+**Several names (ADR-0160).** A multi-name form takes several
 property names for the same `sender`, for example
 `whenPropertyChanged(hub, chart, ["plot", "range"])`. It keeps the single-name
 rules for sender identity, exact name match and flavor-idiom names. In
@@ -665,7 +663,7 @@ in Swift). Rust consumers use `MessageHub::subscribe` with the `Message::Propert
 variant directly, for one name or several. See ADR-0050
 for the rationale and ADR-0160 for the multi-name form.
 
-### 7.3 TypeScript raw-message predicates (informative, spec v3.14)
+### 7.3 TypeScript raw-message predicates (informative)
 
 TypeScript additionally exports `isPropertyChanged`, `isCollectionChanged`,
 `isConstructionStatusChanged` and `isTreeStructureChanged` for narrowing mixed
@@ -792,7 +790,7 @@ The bridge does not perform dependency tracking, dynamic collection-member
 fan-in, or automatic resubscription. Use `AggregateChangeStream` (ADR-0098) for
 dynamic membership; see ADR-0095 for the fixed-source bridge.
 
-### 7.5 Python `messages_of` — typed stream of one message class (informative, spec v3.30)
+### 7.5 Python `messages_of` — typed stream of one message class (informative)
 
 Python additionally exports `messages_of(hub, message_type)` from `vmx.messages`
 and `vmx`. It returns the hub's `messages` stream filtered to the instances of

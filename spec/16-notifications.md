@@ -322,7 +322,7 @@ gantt
     Auto-dismiss (Approve)   :milestone, 60, 1
 ```
 
-### 6.2 Commands during disposal (spec v3.30, ADR-0196)
+### 6.2 Commands during disposal (ADR-0196)
 
 `Dispose()` first marks the VM disposed and then disposes the commands that
 the VM owns. These are `DismissCommand` and, for a `ConfirmationVM` (§7),

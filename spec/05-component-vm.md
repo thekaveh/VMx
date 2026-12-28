@@ -461,7 +461,7 @@ exist (`OnConstruct` / `OnDestruct` callbacks at build time) — see `10-builder
 the additive positional-options form (`Create`/`create` — see `10-builders.md §7`);
 both validate the same required fields and produce an identical VM.
 
-## 8. `IExpandable` integration (spec v2.0)
+## 8. `IExpandable` integration
 
 A consumer that wants a VM with expand/collapse semantics implements the
 `IExpandable` capability (see `14-capabilities.md` and ADR-0015) and
@@ -475,9 +475,9 @@ toggle + change notification for VMs that want to opt in:
 ExpandableState : IExpandable, ICollapsible, IExpansionTogglable:
     IsExpanded : bool                       # current state (read-only; mutate via Expand/Collapse/Toggle/SetExpanded)
     Expand() / Collapse() / ToggleExpansion()
-    SetExpanded(value)                      # true = Expand(), false = Collapse() (spec v3.30, ADR-0339)
+    SetExpanded(value)                      # true = Expand(), false = Collapse() (ADR-0339)
     IsExpandedChanged : Observable<bool>    # emits on every change
-    ExpandCommand : Command                 # CanExpand() / Expand()            (spec v3.30, ADR-0159)
+    ExpandCommand : Command                 # CanExpand() / Expand()            (ADR-0159)
     CollapseCommand : Command               # CanCollapse() / Collapse()
     ToggleExpansionCommand : Command        # CanToggleExpansion() / ToggleExpansion()
 ```
