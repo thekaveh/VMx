@@ -22,8 +22,8 @@
 //! gate evaluation is a plain call. #1580 turns the switch on.
 //!
 //! Locks: each command's slot has its own `Mutex`, a leaf lock that no user
-//! code runs under. Frames are per thread (R18.7); one command that two
-//! threads evaluate at once is #2165's.
+//! code runs under. Frames are per thread (R18.7). A command that two threads
+//! evaluate at once keeps the reads of both (`FrameData::overlapped`).
 
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};

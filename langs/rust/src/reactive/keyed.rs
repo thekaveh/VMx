@@ -21,8 +21,8 @@
 //! so the resource enters Loading after the start returns, and the Loading
 //! observer runs on the thread that publishes Loading. The driver's state has
 //! its own `Mutex`, which is never held while `key()`, `enabled()`, an
-//! equality, a loader or a VMx operation runs. The cross-thread rules of R18
-//! are #2165's.
+//! equality, a loader or a VMx operation runs. The driver itself runs on the
+//! thread that holds the drain gate, as every reaction does (R18.5).
 
 #[cfg(test)]
 use std::any::Any;
@@ -467,6 +467,10 @@ impl<K: NodeValue, T: Clone + Send + Sync + 'static, D: Dispatcher> KeyedDriver<
         let Some(Selection { enabled, key }) = self.select(reaction) else {
             return;
         };
+        // A driver that another thread stopped meanwhile applies no rule.
+        if !reaction.is_started() {
+            return;
+        }
         let was = std::mem::replace(&mut lock(&self.data).effective, enabled) && !first;
         let owner = &reaction.frame().owner;
         untracked(|| match (was, key) {

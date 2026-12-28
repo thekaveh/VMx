@@ -203,10 +203,12 @@ fn report_once(owner: &Arc<NodeOwner>, kind: Kind, name: &str, message: impl FnO
 /// Whether an evaluation frame or an equality runs on this thread, or a settle
 /// is in progress, with the comparisons that decide its changed set.
 fn runs_in_graph() -> bool {
-    native::in_evaluation() || {
-        let graph = graph();
-        graph.settling || graph.comparing
-    }
+    // Only the thread that holds the drain gate settles.
+    native::in_evaluation()
+        || super::gate::is_held() && {
+            let graph = graph();
+            graph.settling || graph.comparing
+        }
 }
 
 fn send(message: &str) {
@@ -275,8 +277,12 @@ fn run_waiting() {
         return;
     }
     let waiting = std::mem::replace(&mut lock(&STATE).waiting, Waiting::new());
-    // #2165: acquire the reactive drain here, before a check evaluates, so
-    // that no check runs during a settle of another thread (R18.1).
+    // On the thread that holds the drain gate, so that no check runs during a
+    // settle of another thread (R18.1, R19.12).
+    super::gate::perform(move || run_checks(waiting));
+}
+
+fn run_checks(waiting: Waiting) {
     for (message, owner) in waiting.reports {
         if development_diagnostics_for(Some(&*owner)) {
             send(&message);

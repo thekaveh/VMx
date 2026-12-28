@@ -13,6 +13,8 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::wait_for_graph::wait_registered_for_testing;
+
 use super::support::{is_cycle_error, is_write, observers, serial, Log, Names, ReactiveTestGuard};
 use crate::reactive::diagnostics::{
     explain, later, reset_reports, set_diagnostics_scheduler, set_report_sink, waiting_checks,
@@ -472,21 +474,34 @@ fn a_waiting_check_that_cannot_decide_reports_nothing() {
     assert_eq!(bench.reports.take(), [stale("value")]);
 }
 
+/// Waits until `worker` waits for the drain gate.
+fn wait_registered(worker: &thread::JoinHandle<()>) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !wait_registered_for_testing(worker.thread().id()) {
+        assert!(Instant::now() < deadline, "no wait for the drain");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
 #[test]
-fn a_node_that_another_thread_changes_during_its_check_is_not_reported() {
-    // R19.1: the memoized value that the check compares is not the current one
+fn a_write_of_another_thread_during_a_check_waits_for_it_and_is_not_reported() {
+    // R19.1, R19.12: the check holds the drain, so what it compares does not
+    // change
     let bench = Bench::new();
     let vm = bench.vm("race");
     let n = vm.reactive().observable("n", 1).unwrap();
     let writes = Arc::new(AtomicBool::new(false));
+    let writer = Arc::new(Mutex::new(None));
     let value = vm
         .reactive()
         .computed(
             "value",
-            with!(n, writes => move || {
+            with!(n, writes, writer => move || {
                 if writes.swap(false, Ordering::SeqCst) {
                     let n = n.clone();
-                    thread::spawn(move || n.set(2).unwrap()).join().unwrap();
+                    let started = thread::spawn(move || n.set(2).unwrap());
+                    wait_registered(&started);
+                    *lock(&writer) = Some(started);
                 }
                 n.get()
             }),
@@ -496,43 +511,30 @@ fn a_node_that_another_thread_changes_during_its_check_is_not_reported() {
     let _ = value.get();
     writes.store(true, Ordering::SeqCst);
     bench.pass();
-    assert!(
-        !writes.load(Ordering::SeqCst),
-        "the check called the function"
-    );
+    let writer = lock(&writer).take().expect("the check called the function");
+    writer.join().unwrap();
     assert_eq!(value.get(), 2);
     assert_eq!(bench.reports.take(), [""; 0]);
 }
 
 #[test]
-fn a_check_beside_an_open_write_of_another_thread_decides_nothing() {
-    // R19.1: a settle stored the new state, and the computed keeps its old
-    // value until its equality returned; also when the write starts while the
-    // check runs
+fn a_check_beside_an_open_settle_of_another_thread_waits_for_it() {
+    // R19.1, R19.12: a settle stored the new state, and the computed keeps
+    // its old value until its equality returned
     const WRITER: &str = "a writer";
     let bench = Bench::new();
     let vm = bench.vm("race");
     let n = vm.reactive().observable("n", 1).unwrap();
-    let writes = Arc::new(AtomicBool::new(false));
     let calls = Arc::new(AtomicUsize::new(0));
     let (inside, settling) = mpsc::channel();
     let (release, released) = mpsc::channel::<()>();
-    let (settling, released) = (Mutex::new(settling), Mutex::new(released));
-    let write = Arc::new(with!(n => move || {
-        let n = n.clone();
-        let writer = thread::Builder::new().name(WRITER.to_string());
-        let _detached = writer.spawn(move || n.set(n.peek() + 1).unwrap()).unwrap();
-        lock(&settling).recv_timeout(Duration::from_secs(10)).unwrap();
-    }));
+    let released = Mutex::new(released);
     let value = vm
         .reactive()
         .computed_with(
             "value",
-            with!(n, writes, write, calls => move || {
+            with!(n, calls => move || {
                 calls.fetch_add(1, Ordering::SeqCst);
-                if writes.swap(false, Ordering::SeqCst) {
-                    write();
-                }
                 n.get()
             }),
             move |a: &i32, b: &i32| {
@@ -545,29 +547,20 @@ fn a_check_beside_an_open_write_of_another_thread_decides_nothing() {
         )
         .unwrap();
     activate(&vm);
-    for during_the_check in [false, true] {
-        let before = value.get();
-        if during_the_check {
-            writes.store(true, Ordering::SeqCst);
-        } else {
-            write();
-        }
-        let evaluations = calls.load(Ordering::SeqCst);
-        bench.pass();
-        if !during_the_check {
-            assert_eq!(calls.load(Ordering::SeqCst), evaluations);
-        }
-        assert_eq!(value.peek(), before, "the settle is open");
-        let names = Names::of(&bench.hub);
-        release.send(()).unwrap();
-        // The announcement ends the write.
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while names.take().is_empty() && Instant::now() < deadline {
-            thread::yield_now();
-        }
-        assert_eq!(value.peek(), before + 1);
-        assert_eq!(bench.reports.take(), [""; 0], "{during_the_check}");
-    }
+    let _ = value.get();
+    let writer = thread::Builder::new().name(WRITER.to_string());
+    let writer = writer.spawn(with!(n => move || n.set(2).unwrap())).unwrap();
+    settling.recv_timeout(Duration::from_secs(10)).unwrap();
+    let evaluations = calls.load(Ordering::SeqCst);
+    let scheduler = bench.scheduler.inner.clone();
+    let checker = thread::spawn(move || scheduler.advance_by(Duration::ZERO));
+    wait_registered(&checker);
+    assert_eq!(calls.load(Ordering::SeqCst), evaluations);
+    release.send(()).unwrap();
+    writer.join().unwrap();
+    checker.join().unwrap();
+    assert_eq!(value.peek(), 2);
+    assert_eq!(bench.reports.take(), [""; 0]);
 }
 
 #[test]

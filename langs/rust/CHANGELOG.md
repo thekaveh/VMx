@@ -380,6 +380,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 - A fixed aggregate slot refuses a view model that another view model registered with `own_member`, with `VmxError::InconsistentParent`, before it changes any slot. A refused population, a panicking slot factory, and a refused or panicking `ModeledCompositeVm` projection no longer dispose such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
 
+- A composite, a group and a hierarchical node refuse a view model that another view model registered with `own_member`, before they change anything. An add, insert or replace on a composite or group, `HierarchicalVm::add_child` and `reparent_child`, and a children factory that returns such a view model fail with `VmxError::InvalidArgument`; `attach_many` rejects the item as `AttachmentFailed`. Before, the view model got a second owner. The owner-cycle check of `own_member` now also goes up through a hierarchical parent, so it returns `VmxError::OwnershipCycle` for every ancestor of the registering node (ADR-0236 §2.1, #2146).
+
 - `own_member` returns `VmxError::InconsistentParent` for a view model that has a composite, group or aggregate parent, or that another view model registered, and `VmxError::OwnershipCycle` for an owner above the registering view model, so an ancestor member no longer forms a strong reference cycle; a refused call registers nothing. Each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 
 - The shared child-transition helper joins a child construct that another

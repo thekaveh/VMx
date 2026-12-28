@@ -21,6 +21,8 @@
 //! The phase-8 file (`diagnostics`) ports `diagnostics` and the report cases
 //! of the `fix` and `attack` files: the development reports and checks. The
 //! report of an equal key is in `keyed_tests`.
+//! The phase-9 file (`threading`) has the drain gate; the prototype has no such
+//! case.
 //! Each test names the rules it checks.
 
 /// Clones the named handles into a closure: `with!(a, b => move || ...)`.
@@ -58,4 +60,5 @@ mod registration;
 mod sequences;
 mod settle;
 pub(crate) mod support;
+mod threading;
 mod tracking;
