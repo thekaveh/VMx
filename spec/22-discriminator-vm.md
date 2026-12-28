@@ -65,6 +65,12 @@ subscriber receives only later changes. In Rust, this holds for
   emitting through `ActiveChanged`.
 - `Dispose()` releases saved frames, completes the change stream, and makes
   later mutations no-ops.
+- An `ActiveChanged` subscriber may change the key while it receives a key. The new key is
+  `ActiveKey` at once, and its emission waits until the key in progress has reached every
+  subscriber, so every subscriber receives the keys in order (ADR-0509).
+- A `Dispose()` inside such a delivery completes the change stream once and drops the key
+  that waits. Rust keeps the order of its stream: a waiting key reaches the later
+  subscribers before the completion (ADR-0509 §2).
 
 This primitive does not own child VMs or routes. Consumers can store route
 tables externally and ask `IsActive(routeKey)` when projecting behavior.
@@ -78,6 +84,7 @@ this chapter, and chapter 12 states the behavior of each ID.
 | ---------------------- | --------------------------------------------- |
 | `DISC-001`..`DISC-009` | §3 semantics                                  |
 | `DISC-010`             | §2 no replay, §3 modal emissions and disposal |
+| `DISC-011`             | §3 order of a nested key change (ADR-0509)    |
 
 Repeated disposal follows the invariant in chapter 01 §4: the change stream
 completes at most once, and later mutations remain no-ops.

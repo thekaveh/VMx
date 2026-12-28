@@ -17,6 +17,13 @@ public sealed class DiscriminatorVM<TKey> : IDisposable, INativeNodeSource
     private TKey _activeKey;
     private bool _disposed;
 
+    // The key changes that wait for delivery, in order. A change that a subscriber
+    // makes while it receives a key waits here, so every subscriber receives the
+    // keys in order (ADR-0474, spec/22). _gate orders a change from another thread.
+    private readonly object _gate = new();
+    private readonly Queue<TKey> _pending = new();
+    private bool _delivering;
+
     /// <summary>Creates a discriminator with the initial active key.</summary>
     public DiscriminatorVM(TKey initial)
     {
@@ -118,6 +125,7 @@ public sealed class DiscriminatorVM<TKey> : IDisposable, INativeNodeSource
     {
         if (_disposed) return;
         _disposed = true;
+        lock (_gate) _pending.Clear();
         EmptyModalStack();
         if (ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
         // A throwing completion observer must not skip disposing the subject.
@@ -140,6 +148,30 @@ public sealed class DiscriminatorVM<TKey> : IDisposable, INativeNodeSource
         if (IsActive(key)) return;
         _activeKey = key;
         CommitNative(nameof(ActiveKey));
-        _activeChanged.OnNext(key);
+        lock (_gate) _pending.Enqueue(key);
+        DeliverPending();
+    }
+
+    // Delivers the waiting key changes in order, unless another call already does.
+    private void DeliverPending()
+    {
+        while (true)
+        {
+            TKey next;
+            lock (_gate)
+            {
+                if (_delivering || _pending.Count == 0) return;
+                _delivering = true;
+                next = _pending.Dequeue();
+            }
+            try
+            {
+                _activeChanged.OnNext(next);
+            }
+            finally
+            {
+                lock (_gate) _delivering = false;
+            }
+        }
     }
 }

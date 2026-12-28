@@ -158,13 +158,17 @@ Swift sources have the failure type `Never` and Swift transforms cannot throw; a
    order in which the property stored them, and each value once. When a subscriber of either
    stream changes a source during a delivery, the new value follows the one that is being
    delivered. So a subscriber never receives an older value last, and a subscription made
-   during a delivery starts with the current `Value`.
+   during a delivery starts with the current `Value`. The rule holds for `ValueChanged` too:
+   a change that a `ValueChanged` subscriber causes during a delivery waits until the change
+   being delivered has reached every subscriber (ADR-0509).
 1. **Failures.** A failing `Values` subscriber follows §4.1. A failing or completing source
    leaves `Values` open (§4.2).
 1. **Sources.** `Values` adds no subscription to a source.
 1. **Disposal.** `Dispose()` delivers the values that are already stored and then completes
    each subscriber once. The stream then holds no value, and a later subscription receives
-   completion only (chapter 01 §4).
+   completion only (chapter 01 §4). A `Dispose()` inside a `ValueChanged` delivery drops the
+   changes that wait and completes `ValueChanged` once; Rust keeps the order of its streams
+   (ADR-0509 §2).
 
 A Rust property always has a value, so each subscriber receives one at once. The Rust
 `values()` and `value_changes()` share one stream. ADR-0009 §2.49 describes it and its
@@ -283,4 +287,5 @@ of each ID.
 | `DPROP-016`              | §4.2 failing or completing source                                          |
 | `DPROP-017`              | §6 equality                                                                |
 | `DPROP-018`..`DPROP-020` | §4.3 the `Values` stream                                                   |
+| `DPROP-021`              | §4.3 order of `ValueChanged` (ADR-0509)                                    |
 | `DISP-005`               | §4 repeated disposal                                                       |

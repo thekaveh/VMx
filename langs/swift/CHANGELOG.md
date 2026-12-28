@@ -18,6 +18,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- Conformance tests `DPROP-021` and `DISC-011`: a nested change of `valueChanged` and of `activeChanged` reaches every subscriber in order, and a disposal inside a delivery drops the waiting change (ADR-0509, #3262).
+
 - Conformance test `COMP-071`: a composite, modeled or not, calls its children factory once per committed population (ADR-0505, #1896). No source change.
 
 - Conformance test `NOTIF-028`: a duplicate post of a pending notification joins the first waiter (ADR-0499, #1775). No behavior change.
@@ -525,6 +527,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 - `FilteredCursorPolicy.preserveIfVisible` is deprecated: it behaves exactly like `clear`, so use `clear`. `COMP-033` now covers all three policies (ADR-0443, #1764).
 
 ### Fixed
+
+- A change that a `DiscriminatorVM.activeChanged` subscriber makes while it receives a key is delivered after that key has reached every subscriber. Before, a later subscriber received the new key first and the old key last. A disposal inside a `DerivedProperty.valueChanged` or `DiscriminatorVM.activeChanged` delivery now drops the waiting change (spec 15 §4.3, spec 22 §3, ADR-0509, `DPROP-021`, `DISC-011`, #3262).
 
 - A lifecycle call from another thread waits while the VM still publishes the settled status of its last transition, and the state after that transition decides it. Before, a thread that saw `.constructed` could get `StatusTransitionError` from its next `destruct()` or `reconstruct()`. A call on the delivering thread, and a call whose wait would close a wait-for cycle, are still refused at once. A repeat of the settled operation from inside the delivery, such as `construct()` while `.constructed` is delivered, is a no-op and no longer throws (spec 02 §2.4 and §4, ADR-0487, `LIFE-026`, #3162).
 

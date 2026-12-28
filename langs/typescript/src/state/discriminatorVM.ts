@@ -11,6 +11,10 @@ export class DiscriminatorVM<TKey> {
   #activeKey: TKey;
   readonly #modalStack: TKey[] = [];
   readonly #activeChanged = new Subject<TKey>();
+  // Key changes made while a key is delivered wait here, so every subscriber receives
+  // the keys in order (ADR-0474, spec/22).
+  #pending: TKey[] = [];
+  #emitting = false;
   #disposed = false;
 
   constructor(initial: TKey) {
@@ -54,7 +58,20 @@ export class DiscriminatorVM<TKey> {
     if (this.isActive(key)) return;
     this.#activeKey = key;
     nativeTracking?.commit(this, ACTIVE_KEY);
-    this.#activeChanged.next(key);
+    this.#emitKey(key);
+  }
+
+  #emitKey(key: TKey): void {
+    this.#pending.push(key);
+    if (this.#emitting) return;
+    this.#emitting = true;
+    try {
+      while (this.#pending.length > 0) {
+        this.#activeChanged.next(this.#pending.shift() as TKey);
+      }
+    } finally {
+      this.#emitting = false;
+    }
   }
 
   #emptyModalStack(): void {
@@ -100,6 +117,8 @@ export class DiscriminatorVM<TKey> {
   static #dispose<K>(this: void, vm: DiscriminatorVM<K>): void {
     if (vm.#disposed) return;
     vm.#disposed = true;
+    // The key changes that wait are dropped (ADR-0474 §2).
+    vm.#pending = [];
     vm.#emptyModalStack();
     nativeTracking?.release(vm);
     vm.#activeChanged.complete();

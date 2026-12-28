@@ -1498,3 +1498,5 @@ v3.30.0 also corrects chapter 10: it names the types without a builder, the chil
 v3.30.0 also states the return values and shapes of chapter 21 without release words, drops two history clauses, the private dictionary storage names and the Rust locking steps, and says that no helper of the chapter implements `IFilterable<TItem>` (ADR-0507, #2572). No conformance ID is added.
 
 v3.30.0 also removes release tags, history clauses and closed-issue citations from the spec chapters, except chapter 12, and labels the note in chapter 11 §4 as informative (ADR-0508, #1763). No rule changes, and no conformance ID is added.
+
+v3.30.0 also makes `ValueChanged` of `DerivedProperty` and `ActiveChanged` of `DiscriminatorVM` deliver a change that a subscriber makes while it receives a value after that value has reached every subscriber, and makes a disposal inside a delivery drop the waiting change, as `ExpandableState` does (chapter 15 §4.3, chapter 22 §3, ADR-0509, #3262, `DPROP-021`, `DISC-011`).

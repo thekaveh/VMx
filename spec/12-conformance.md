@@ -2366,6 +2366,21 @@ subscribers A and B, and a `ValueChanged` subscriber C
 
 > Spec: `15-derived-properties.md` §4.3, ADR-0450.
 
+### DPROP-021 — `ValueChanged` delivers the changes in order, and disposal drops the waiting change
+
+**Given** a `DerivedProperty<int>` over one source, whose `Value` is `1`, and two `ValueChanged`
+subscribers A and B
+**When** the source emits `2`, and A makes it emit `3` while A receives `2`
+**Then** A and B each receive `2` and then `3`, and `Value` is `3`
+**Given** a `DerivedProperty<int>` over one source, whose `Value` is `1`, and two `ValueChanged`
+subscribers A and B
+**When** the source emits `2`, and A makes it emit `3` and then disposes the property while A
+receives `2`
+**Then** B does not receive `3`, and B receives its completion once
+
+> Spec: `15-derived-properties.md` §4.3, ADR-0509.
+> (Added in spec 3.30.0 per ADR-0509.)
+
 ______________________________________________________________________
 
 ## 18. Command decorators (`CMDD-NNN`) — spec v2.0
@@ -7156,6 +7171,23 @@ change
 **Then** the first subscriber receives exactly one completion
 
 (Added in spec 3.30.0 per ADR-0498.)
+
+### DISC-011 — `ActiveChanged` delivers the keys in order, and disposal drops the waiting key
+
+**Given** a `DiscriminatorVM<string>` with active key `a`, and two `ActiveChanged` subscribers A
+and B
+**When** `SetActiveKey("b")` is called, and A calls `SetActiveKey("c")` while A receives `b`
+**Then** A and B each receive `b` and then `c`, and `ActiveKey` is `c`
+**When** `SetActiveKey("b")` is called, and A calls `SetActiveKey("c")` and then `Dispose()` while A
+receives `b`
+**Then** B does not receive `c`, and B receives its completion once
+
+Rust: B receives `c` before its completion, because the Rust stream queues the completion after the
+keys it accepted (ADR-0509 §2).
+
+> Spec: `22-discriminator-vm.md` §3, ADR-0509.
+
+(Added in spec 3.30.0 per ADR-0509.)
 
 ## 29. THEME — Theme as a VM concern (spec v2.4 scenario contract)
 

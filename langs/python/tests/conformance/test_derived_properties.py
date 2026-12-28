@@ -1,4 +1,4 @@
-"""Conformance tests: DPROP-001..020 — derived properties.
+"""Conformance tests: DPROP-001..021 — derived properties.
 
 Per spec/15-derived-properties.md, ADR-0011, ADR-0191 and ADR-0450.
 """
@@ -696,3 +696,48 @@ def test_DPROP_020_values_keeps_the_stored_order_when_a_subscriber_changes_a_sou
     assert late == [6, 7]
     assert a[5:] == [6, 7]
     assert b[5:] == [6, 7]
+
+
+@pytest.mark.conformance("DPROP-021")
+def test_DPROP_021_value_changed_delivers_the_values_in_order_to_every_subscriber() -> None:
+    source: BehaviorSubject[int] = BehaviorSubject(1)
+    dp = from_one(source, lambda v: v)
+    first: list[int] = []
+    second: list[int] = []
+
+    def on_first(value: int) -> None:
+        first.append(value)
+        if value == 2:
+            source.on_next(3)
+
+    dp.value_changed.subscribe(on_first)
+    dp.value_changed.subscribe(second.append)
+
+    source.on_next(2)
+
+    assert first == [2, 3]
+    assert second == [2, 3]
+    assert dp.value == 3
+
+
+@pytest.mark.conformance("DPROP-021")
+def test_DPROP_021_disposal_inside_a_delivery_drops_the_waiting_change() -> None:
+    source: BehaviorSubject[int] = BehaviorSubject(1)
+    dp = from_one(source, lambda v: v)
+    second: list[int] = []
+    completions: list[bool] = []
+
+    def on_first(value: int) -> None:
+        if value == 2:
+            source.on_next(3)
+            dp.dispose()
+
+    dp.value_changed.subscribe(on_first)
+    dp.value_changed.subscribe(second.append, on_completed=lambda: completions.append(True))
+
+    source.on_next(2)
+
+    # Disposal completes the stream at once, so the current value does not reach the
+    # later subscriber, and the waiting change 3 is dropped (ADR-0474 §2).
+    assert 3 not in second
+    assert completions == [True]

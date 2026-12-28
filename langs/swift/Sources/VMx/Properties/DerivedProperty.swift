@@ -74,6 +74,11 @@ public final class DerivedProperty<TValue> {
     private var cachedValue: TValue?
     private var hasValue = false
     private let changesSubject = PassthroughSubject<TValue, Never>()
+    /// Guards the two fields below. It is never held while a value is delivered.
+    private let lock = NSLock()
+    /// The changes that wait for delivery, in order (ADR-0474, spec/15 §4.3).
+    private var pendingChanges: [TValue] = []
+    private var delivering = false
     private let valueStream = CurrentValueStream<TValue>()
     private var cancellables: Set<AnyCancellable> = []
     private var disposed = false
@@ -131,8 +136,28 @@ public final class DerivedProperty<TValue> {
             valueStream.set(next)
             _commitNative(["value"])
             // The seed is not a `valueChanged` emission (DPROP-009).
-            if !first { changesSubject.send(next) }
+            if !first { emitChange(next) }
             valueStream.deliver()
+        }
+    }
+
+    /// Delivers a change in order: one that a subscriber causes while a value is
+    /// delivered waits until that value has reached every subscriber.
+    private func emitChange(_ value: TValue) {
+        lock.withLock { pendingChanges.append(value) }
+        while let next = takePendingChange() {
+            changesSubject.send(next)
+            lock.withLock { delivering = false }
+        }
+    }
+
+    /// Takes the next waiting change and claims its delivery. Returns `nil` when none
+    /// waits or another call delivers.
+    private func takePendingChange() -> TValue? {
+        lock.withLock {
+            guard !delivering, !pendingChanges.isEmpty else { return nil }
+            delivering = true
+            return pendingChanges.removeFirst()
         }
     }
 
@@ -194,6 +219,8 @@ public final class DerivedProperty<TValue> {
         ReactiveLibrary.trapping("dispose()", .call) {
             guard !disposed else { return }
             disposed = true
+            // The changes that wait are dropped, so the stream completes once (ADR-0474 §2).
+            lock.withLock { pendingChanges.removeAll() }
             cancellables.removeAll()
             changesSubject.send(completion: .finished)
             valueStream.complete()

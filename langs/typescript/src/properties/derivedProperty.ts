@@ -48,6 +48,10 @@ export class DerivedProperty<TValue> {
   #value: TValue | undefined;
   #hasValue = false;
   readonly #changes = new Subject<TValue>();
+  // Changes made while a value is being delivered wait here, so every subscriber
+  // receives the values in order (ADR-0474, spec/15 §4.3).
+  #pending: TValue[] = [];
+  #emitting = false;
   readonly #values = new CurrentValueStream<TValue>();
   /** Signals the first value and every later change; carries no value. */
   readonly #states = new Subject<void>();
@@ -86,7 +90,7 @@ export class DerivedProperty<TValue> {
   // Static, so that an instance carries no private-method brand (no new per-instance memory).
   static #publish<T>(property: DerivedProperty<T>, value: T, first: boolean): void {
     // The first value is not a ValueChanged emission (DPROP-009).
-    if (!first) property.#changes.next(value);
+    if (!first) DerivedProperty.#emitChange(property, value);
     property.#values.deliver();
     property.#states.next();
   }
@@ -150,9 +154,26 @@ export class DerivedProperty<TValue> {
     operate("dispose()", this, DerivedProperty.#dispose);
   }
 
+  // Delivers a change in order: one that a subscriber causes while a value is delivered
+  // waits until that value has reached every subscriber.
+  static #emitChange<T>(property: DerivedProperty<T>, value: T): void {
+    property.#pending.push(value);
+    if (property.#emitting) return;
+    property.#emitting = true;
+    try {
+      while (property.#pending.length > 0) {
+        property.#changes.next(property.#pending.shift() as T);
+      }
+    } finally {
+      property.#emitting = false;
+    }
+  }
+
   static #dispose<T>(this: void, property: DerivedProperty<T>): void {
     if (property.#disposed) return;
     property.#disposed = true;
+    // The changes that wait are dropped, so the stream completes once (ADR-0474 §2).
+    property.#pending = [];
     nativeTracking?.release(property);
     property.#subscription.unsubscribe();
     property.#changes.complete();
