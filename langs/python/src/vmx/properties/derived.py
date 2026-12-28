@@ -6,8 +6,10 @@ See spec/15-derived-properties.md and ADR-0011.
 from __future__ import annotations
 
 import logging
+from collections import deque
 from collections.abc import Callable
 from functools import partial
+from threading import RLock
 from typing import Generic, TypeVar, cast
 
 import reactivex as rx
@@ -96,6 +98,13 @@ class DerivedProperty(Generic[TValue]):
         self._can_set = can_set
         self._set_action = set_action
         self._disposed = False
+        # The changes that wait for delivery, in order. A change that a subscriber
+        # causes while it receives a value waits here, so every subscriber receives
+        # the values in order (ADR-0474, spec/15 §4.3). The lock orders a change from
+        # another thread; it is never held while a value is delivered.
+        self._lock = RLock()
+        self._pending: deque[TValue] = deque()
+        self._delivering = False
 
         def _store(v: TValue) -> None:
             first = not self._has_value
@@ -115,13 +124,7 @@ class DerivedProperty(Generic[TValue]):
             try:
                 # The first value is not a value_changed emission (DPROP-009).
                 if not first:
-                    self._changes.on_next(v)
-            except DisposedException:
-                # dispose() on another thread can dispose the subject while a value
-                # is on its way here. The value is dropped, so the error does not
-                # reach the source. The subscribers are isolated, so only the
-                # subject raises here.
-                pass
+                    self._send_change(v)
             finally:
                 self._values.deliver()
 
@@ -188,10 +191,39 @@ class DerivedProperty(Generic[TValue]):
             return
         self.__dispose()
 
+    def _send_change(self, v: TValue) -> None:
+        with self._lock:
+            self._pending.append(v)
+        self._deliver_pending()
+
+    def _deliver_pending(self) -> None:
+        """Deliver the waiting changes in order, unless another call already does."""
+        while True:
+            with self._lock:
+                if self._delivering or not self._pending:
+                    return
+                self._delivering = True
+                v = self._pending.popleft()
+            try:
+                self._changes.on_next(v)
+            except DisposedException:
+                # dispose() on another thread can dispose the subject while a value
+                # is on its way here. The value is dropped, so the error does not
+                # reach the source. The subscribers are isolated, so only the
+                # subject raises here.
+                pass
+            finally:
+                with self._lock:
+                    self._delivering = False
+
     def __dispose(self) -> None:
         if self._disposed:
             return
         self._disposed = True
+        # The changes that wait are dropped, so the stream completes once and no value
+        # reaches a subscriber after disposal (ADR-0474 §2).
+        with self._lock:
+            self._pending.clear()
         if _native.active:
             _native.release_object(self)
         _run_disposal_steps(

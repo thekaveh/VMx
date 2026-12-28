@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Conformance tests `DPROP-021` and `DISC-011`: a nested change of `valueChanged` and of `activeChanged` reaches every subscriber in order, and a disposal inside a delivery drops the waiting change (ADR-0509, #3262).
+
 - Conformance test `LIFE-026` for a lifecycle call from inside the delivery of a settled status (ADR-0487, #3162). No source change: TypeScript already refused it.
 
 - Conformance test `COMP-071`: a composite, modeled or not, calls its children factory once per committed population (ADR-0505, #1896). No source change.
@@ -483,6 +485,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `FilteredCursorPolicy.PreserveIfVisible` is deprecated: it behaves exactly like `Clear`, so use `Clear`. `COMP-033` now covers all three policies (ADR-0443, #1764).
 
 ### Fixed
+
+- A change that a `DerivedProperty.valueChanged` or `DiscriminatorVM.activeChanged` subscriber makes while it receives a value is delivered after that value has reached every subscriber. Before, a later subscriber received the new value first and the old value last. A disposal inside such a delivery drops the waiting change (spec 15 §4.3, spec 22 §3, ADR-0509, `DPROP-021`, `DISC-011`, #3262).
 
 - A change that an `ExpandableState.isExpandedChanged` subscriber makes while it receives a value is delivered after that value has reached every subscriber. Before, a later subscriber received the new value first and the old value last. `isExpanded` still changes at once (spec 05 §8, ADR-0474, `EXP-011`, #3150).
 

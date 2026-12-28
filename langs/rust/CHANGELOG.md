@@ -16,6 +16,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Added
 
+- Conformance tests `DPROP-021` and `DISC-011`: the order of a nested change of `value_changes()` and `active_key_changes()`, and the disposal behavior of Rust, are pinned (ADR-0509, #3262). The library is unchanged.
+
 - Conformance test `COMP-071`: a composite, modeled or not, calls its children factory once per committed population (ADR-0505, #1896). No source change.
 
 - Conformance test `NOTIF-028`: a duplicate post of a pending notification joins the first waiter (ADR-0499, #1775). No behavior change.

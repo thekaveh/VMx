@@ -1,4 +1,4 @@
-// Conformance tests: DPROP-001..020 — derived properties.
+// Conformance tests: DPROP-001..021 — derived properties.
 // See spec/15-derived-properties.md, ADR-0011, ADR-0191 and ADR-0450.
 
 import { readFileSync } from "node:fs";
@@ -542,5 +542,46 @@ describe("DPROP-020", () => {
     expect(a.slice(5)).toEqual([6, 7]);
     expect(b.slice(5)).toEqual([6, 7]);
     dp.dispose();
+  });
+});
+
+describe("DPROP-021", () => {
+  it("valueChanged delivers the values in order to every subscriber", () => {
+    const s = new BehaviorSubject<number>(1);
+    const dp = fromOne(s, (v) => v);
+    const first: number[] = [];
+    const second: number[] = [];
+    dp.valueChanged.subscribe((v) => {
+      first.push(v);
+      if (v === 2) s.next(3);
+    });
+    dp.valueChanged.subscribe((v) => second.push(v));
+
+    s.next(2);
+
+    expect(first).toEqual([2, 3]);
+    expect(second).toEqual([2, 3]);
+    expect(dp.value).toBe(3);
+  });
+
+  it("disposal inside a delivery drops the waiting change", () => {
+    const s = new BehaviorSubject<number>(1);
+    const dp = fromOne(s, (v) => v);
+    const second: number[] = [];
+    let completions = 0;
+    dp.valueChanged.subscribe((v) => {
+      if (v === 2) {
+        s.next(3);
+        dp.dispose();
+      }
+    });
+    dp.valueChanged.subscribe({ next: (v) => second.push(v), complete: () => (completions += 1) });
+
+    s.next(2);
+
+    // Disposal completes the stream at once, so the current value does not reach the
+    // later subscriber, and the waiting change 3 is dropped (ADR-0474 §2).
+    expect(second).not.toContain(3);
+    expect(completions).toBe(1);
   });
 });

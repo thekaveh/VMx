@@ -379,3 +379,60 @@ fn active_key_changes_end_on_the_active_key_across_threads() {
     assert_eq!(vm.active_key().id, 2);
     assert_stream_ends_on_the_active_key(&vm, &seen);
 }
+
+/// DISC-011 — `active_key_changes` delivers the keys in order to every subscriber, also when
+/// a subscriber changes the key (spec/22, ADR-0474 §3).
+#[test]
+fn disc_011_active_key_changes_delivers_the_keys_in_order_to_every_subscriber() {
+    let vm = DiscriminatorVm::new("a");
+    let first = Arc::new(Mutex::new(Vec::new()));
+    let second = Arc::new(Mutex::new(Vec::new()));
+
+    let (seen, writer) = (first.clone(), vm.clone());
+    let _first = vm.active_key_changes().subscribe(move |key: &'static str| {
+        seen.lock().unwrap().push(key);
+        if key == "b" {
+            writer.set_active_key("c");
+        }
+    });
+    let seen = second.clone();
+    let _second = vm
+        .active_key_changes()
+        .subscribe(move |key: &'static str| seen.lock().unwrap().push(key));
+
+    vm.set_active_key("b");
+
+    assert_eq!(*first.lock().unwrap(), vec!["b", "c"]);
+    assert_eq!(*second.lock().unwrap(), vec!["b", "c"]);
+    assert_eq!(vm.active_key(), "c");
+}
+
+/// DISC-011 — Rust delivers a key that waits when the vm is disposed inside a delivery,
+/// before the completion, because its stream queues the completion after the keys it
+/// accepted (ADR-0474 §2).
+#[test]
+fn disc_011_rust_delivers_the_waiting_key_before_the_completion_on_disposal() {
+    let vm = DiscriminatorVm::new("a");
+    let second = Arc::new(Mutex::new(Vec::new()));
+    let completions = Arc::new(AtomicUsize::new(0));
+
+    let (writer, target) = (vm.clone(), vm.clone());
+    let _first = vm.active_key_changes().subscribe(move |key: &'static str| {
+        if key == "b" {
+            writer.set_active_key("c");
+            target.dispose();
+        }
+    });
+    let (seen, done) = (second.clone(), completions.clone());
+    let _second = vm.active_key_changes().subscribe_with_completion(
+        move |key: &'static str| seen.lock().unwrap().push(key),
+        move || {
+            done.fetch_add(1, Ordering::SeqCst);
+        },
+    );
+
+    vm.set_active_key("b");
+
+    assert_eq!(*second.lock().unwrap(), vec!["b", "c"]);
+    assert_eq!(completions.load(Ordering::SeqCst), 1);
+}

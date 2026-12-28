@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections import deque
 from functools import partial
+from threading import RLock
 from typing import Generic, TypeVar
 
 import reactivex as rx
@@ -28,6 +30,12 @@ class DiscriminatorVM(_DisposalScope, Generic[TKey]):
         self._modal_stack: list[TKey] = []
         self._active_changed: Subject[TKey] = Subject()
         self._disposed = False
+        # The key changes that wait for delivery, in order. A change that a subscriber
+        # makes while it receives a key waits here, so every subscriber receives the
+        # keys in order (ADR-0474, spec/22). The lock orders a change from another thread.
+        self._lock = RLock()
+        self._pending: deque[TKey] = deque()
+        self._delivering = False
 
     # active_key and modal_depth are native nodes of registered reactive state
     # (R15.1). A mutation is refused inside an evaluation frame (R5.7), and
@@ -77,9 +85,28 @@ class DiscriminatorVM(_DisposalScope, Generic[TKey]):
         self._active_key = key
         if _native.active:
             with _native.publication(self, "active_key"):
-                self._active_changed.on_next(key)
+                self._send_active_change(key)
             return
-        self._active_changed.on_next(key)
+        self._send_active_change(key)
+
+    def _send_active_change(self, key: TKey) -> None:
+        with self._lock:
+            self._pending.append(key)
+        self._deliver_pending()
+
+    def _deliver_pending(self) -> None:
+        """Deliver the waiting key changes in order, unless another call already does."""
+        while True:
+            with self._lock:
+                if self._delivering or not self._pending:
+                    return
+                self._delivering = True
+                key = self._pending.popleft()
+            try:
+                self._active_changed.on_next(key)
+            finally:
+                with self._lock:
+                    self._delivering = False
 
     def __empty_modal_stack(self) -> None:
         if _native.active and self._modal_stack:
@@ -137,6 +164,9 @@ class DiscriminatorVM(_DisposalScope, Generic[TKey]):
         if self._disposed:
             return
         self._disposed = True
+        # The key changes that wait are dropped (ADR-0474 §2).
+        with self._lock:
+            self._pending.clear()
         self.__empty_modal_stack()
         if _native.active:
             _native.release_object(self)

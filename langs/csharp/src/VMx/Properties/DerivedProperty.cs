@@ -30,6 +30,14 @@ public sealed class DerivedProperty<TValue> : IDisposable, INativeNodeSource
     private bool _hasValue;
     private bool _disposed;
 
+    // The changes that wait for delivery, in order. A change that a subscriber causes
+    // while it receives a value waits here, so every subscriber receives the values
+    // in order (ADR-0474, spec/15 §4.3). _gate orders a change from another thread.
+    // It is never held while a value is delivered.
+    private readonly object _gate = new();
+    private readonly Queue<TValue> _pending = new();
+    private bool _delivering;
+
     internal DerivedProperty(
         IObservable<Func<TValue>> computations,
         Func<TValue, bool>? canSet,
@@ -95,12 +103,33 @@ public sealed class DerivedProperty<TValue> : IDisposable, INativeNodeSource
     // reach the source. The subscribers are isolated, so only _changes throws here.
     private void SendChange(TValue v)
     {
-        try
+        lock (_gate) _pending.Enqueue(v);
+        DeliverPending();
+    }
+
+    // Delivers the waiting changes in order, unless another call already does.
+    private void DeliverPending()
+    {
+        while (true)
         {
-            _changes.OnNext(v);
-        }
-        catch (ObjectDisposedException)
-        {
+            TValue next;
+            lock (_gate)
+            {
+                if (_delivering || _pending.Count == 0) return;
+                _delivering = true;
+                next = _pending.Dequeue();
+            }
+            try
+            {
+                _changes.OnNext(next);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                lock (_gate) _delivering = false;
+            }
         }
     }
 
@@ -172,6 +201,9 @@ public sealed class DerivedProperty<TValue> : IDisposable, INativeNodeSource
     {
         if (_disposed) return;
         _disposed = true;
+        // The changes that wait are dropped, so the stream completes once and no
+        // value reaches a subscriber after disposal (ADR-0474 §2).
+        lock (_gate) _pending.Clear();
         if (ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
         // Best-effort teardown: a throwing completion observer must not skip
         // the later completion observers or disposing the subject. Run every

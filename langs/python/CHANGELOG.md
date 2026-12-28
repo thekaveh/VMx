@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- Conformance tests `DPROP-021` and `DISC-011`: a nested change of `value_changed` and of `active_changed` reaches every subscriber in order, and a disposal inside a delivery drops the waiting change (ADR-0509, #3262).
+
 - Conformance test `LIFE-026` for a lifecycle call while a settled status is delivered (ADR-0487, #3162). No source change: Python already followed the rule (ADR-0469).
 
 - Conformance test `COMP-071`: a composite, modeled or not, calls its children factory once per committed population (ADR-0505, #1896). No source change.
@@ -443,6 +445,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 - `FilteredCursorPolicy.PRESERVE_IF_VISIBLE` is deprecated: it behaves exactly like `CLEAR`, so use `CLEAR`. A filtered or scored view that takes it warns with `DeprecationWarning`. `COMP-033` now covers all three policies (ADR-0443, #1764).
 
 ### Fixed
+
+- A change that a `DerivedProperty.value_changed` or `DiscriminatorVM.active_changed` subscriber makes while it receives a value is delivered after that value has reached every subscriber. Before, a later subscriber received the new value first and the old value last. A disposal inside such a delivery drops the waiting change (spec 15 §4.3, spec 22 §3, ADR-0509, `DPROP-021`, `DISC-011`, #3262).
 
 - Two owners on two threads no longer both register one member, and a concurrent repeat by one owner no longer registers it twice or raises a false owned-member error. `_own_member` checks the member's owner and records the registration as one step, under a lock that all owners share (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
 

@@ -1083,3 +1083,60 @@ fn a_values_subscription_that_races_a_source_on_another_thread_ends_with_the_las
         assert_eq!(seen.last(), Some(&LAST));
     }
 }
+
+/// DPROP-021 — `value_changes` delivers the values in order to every subscriber, also when
+/// a subscriber changes a source (spec/15 §4.3, ADR-0474 §3: the Rust order is kept).
+#[test]
+fn dprop_021_value_changes_delivers_the_values_in_order_to_every_subscriber() {
+    let source = ValueStream::new(1);
+    let property = DerivedProperty::from_one(source.clone(), |value| value);
+    let first = Arc::new(Mutex::new(Vec::new()));
+    let second = Arc::new(Mutex::new(Vec::new()));
+
+    let (seen, writer) = (first.clone(), source.clone());
+    let _first = property.value_changes().subscribe(move |value| {
+        seen.lock().unwrap().push(value);
+        if value == 2 {
+            writer.send(3);
+        }
+    });
+    let seen = second.clone();
+    let _second = property
+        .value_changes()
+        .subscribe(move |value| seen.lock().unwrap().push(value));
+
+    source.send(2);
+
+    assert_eq!(*first.lock().unwrap(), vec![2, 3]);
+    assert_eq!(*second.lock().unwrap(), vec![2, 3]);
+    assert_eq!(property.value(), 3);
+}
+
+/// DPROP-021 — disposal inside a delivery completes `value_changes` once and drops the change
+/// that waits. In Rust the nested change waits in the source stream, so it reaches the disposed
+/// property only after the disposal and is dropped there (spec/15 §4.3).
+#[test]
+fn dprop_021_disposal_inside_a_delivery_drops_the_waiting_change() {
+    let source = ValueStream::new(1);
+    let property = DerivedProperty::from_one(source.clone(), |value| value);
+    let second = Arc::new(Mutex::new(Vec::new()));
+    let completions = Arc::new(Mutex::new(0));
+
+    let (writer, target) = (source.clone(), property.clone());
+    let _first = property.value_changes().subscribe(move |value| {
+        if value == 2 {
+            writer.send(3);
+            target.dispose();
+        }
+    });
+    let (seen, done) = (second.clone(), completions.clone());
+    let _second = property.value_changes().subscribe_with_completion(
+        move |value| seen.lock().unwrap().push(value),
+        move || *done.lock().unwrap() += 1,
+    );
+
+    source.send(2);
+
+    assert_eq!(*second.lock().unwrap(), vec![2]);
+    assert_eq!(*completions.lock().unwrap(), 1);
+}

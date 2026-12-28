@@ -10,9 +10,15 @@
 // mutation traps (R5.7).
 //
 import Combine
+import Foundation
 
 public final class DiscriminatorVM<Key: Equatable> {
     private var activeChangedSubject = PassthroughSubject<Key, Never>()
+    /// Guards the two fields below. It is never held while a key is delivered.
+    private let lock = NSLock()
+    /// The key changes that wait for delivery, in order (ADR-0474, spec/22).
+    private var pendingKeys: [Key] = []
+    private var delivering = false
     private var modalStack: [Key] = []
     private var disposed = false
     private var currentKey: Key
@@ -51,7 +57,25 @@ public final class DiscriminatorVM<Key: Equatable> {
         guard key != currentKey else { return }
         currentKey = key
         _commitNative(["activeKey"])
-        activeChangedSubject.send(key)
+        emitKey(key)
+    }
+
+    /// Delivers a key change in order: one that a subscriber makes while a key is
+    /// delivered waits until that key has reached every subscriber.
+    private func emitKey(_ key: Key) {
+        lock.withLock { pendingKeys.append(key) }
+        while let next = takePendingKey() {
+            activeChangedSubject.send(next)
+            lock.withLock { delivering = false }
+        }
+    }
+
+    private func takePendingKey() -> Key? {
+        lock.withLock {
+            guard !delivering, !pendingKeys.isEmpty else { return nil }
+            delivering = true
+            return pendingKeys.removeFirst()
+        }
     }
 
     public func modalOpen(_ modalKey: Key) {
@@ -82,6 +106,8 @@ public final class DiscriminatorVM<Key: Equatable> {
         ReactiveLibrary.trapping("dispose()", .mutation) {
             guard !disposed else { return }
             disposed = true
+            // The key changes that wait are dropped (ADR-0474 §2).
+            lock.withLock { pendingKeys.removeAll() }
             clearModalStack()
             activeChangedSubject.send(completion: .finished)
             _releaseNativeNodes()
