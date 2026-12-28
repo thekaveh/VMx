@@ -343,6 +343,35 @@ fn a_deferred_container_disposal_tears_its_reactions_down_at_the_call() {
     );
 }
 
+#[test]
+fn a_deferred_group_disposal_tears_its_reactions_down_at_the_call() {
+    // R13.3 steps 1 and 2, the group case of the composite test above: a dispose
+    // that the group's own publication defers starts at the call, and the
+    // teardown comes before the deferred run
+    let _serial = serial();
+    let log = Log::new();
+    let group = GroupVm::<ComponentVm>::new("group");
+    group
+        .reactive()
+        .while_constructed(with!(log => move || cleanup(&log, "teardown")))
+        .detach();
+    group.construct().unwrap();
+    let _dispose = group
+        .collection_changed()
+        .subscribe(with!(group, log => move |_| {
+            group.dispose().unwrap();
+            log.push(format!("deferred@{:?}", untracked(|| group.status())));
+        }));
+    group.add(ComponentVm::new("child")).unwrap();
+    assert_eq!(log.take(), ["teardown", "deferred@Constructed"]);
+    assert_eq!(group.status(), ConstructionStatus::Disposed);
+    assert_eq!(
+        reaction_count(&group.reactive()),
+        0,
+        "released at the deferred run"
+    );
+}
+
 // ── Disposal during propagation (attack-r1-dispose, attack-r2-dispose) ───────
 
 #[test]

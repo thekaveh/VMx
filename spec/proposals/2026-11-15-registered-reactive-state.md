@@ -1062,7 +1062,9 @@ Reference code: `prototype/src/reaction.ts`, `prototype/src/reactions.ts`
      (R3.4, R12.2), and activation is refused.
   1. The reactions of V that started, constructed-kind and alive, are torn
      down, last in first out, while the children and members that they used are
-     still alive.
+     still alive. When a membership transaction or a publication lease defers the
+     rest of the disposal (spec/06 §4.3 rule 5), this step still runs at the call,
+     and the rest runs when the deferral ends.
   1. V's container children are disposed in the container's dispose order
      (spec 02 §7: last child first when the container was built with the
      `Reverse` destruct order, ADR-0161), then its members in registration
