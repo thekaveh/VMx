@@ -54,7 +54,7 @@ enum ReactiveRequest {
     case work(() -> Void)
 
     /// The identity of these entries, which no report names.
-    private final class Source: ReactiveEntrySource {
+    private final class Source: ReactiveEntrySource, Sendable {
         let entryName = "request"
         static let shared = Source()
     }
