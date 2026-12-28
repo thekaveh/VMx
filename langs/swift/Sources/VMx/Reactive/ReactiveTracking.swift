@@ -1,7 +1,8 @@
 //
 // ReactiveTracking — per-thread tracking frames (R5.1 to R5.5, R18.7): the
 // running tracker, the stack of evaluation frames, equality contexts and
-// direct calls, and the open change scope.
+// direct calls, the open change scope, and this thread's part in the drain
+// (ReactiveGate.swift).
 //
 import Foundation
 
@@ -9,6 +10,20 @@ import Foundation
 /// are per-thread values, not task-local ones, so a closed frame or an open
 /// scope never flows into the tasks that a frame starts.
 final class ReactiveThread {
+    /// The thread's key in the wait-for graph and as the drainer (R18.1).
+    let id = ThreadWaitGraph.currentThread
+    /// How deep this thread's calls hold the drain; 0 when it does not
+    /// (R18.1, `ReactiveGate`).
+    var gateDepth = 0
+    /// The open calls whose wait for the drain was refused, with every call
+    /// inside them (R18.2).
+    var refusals = 0
+    /// Set when a refused call committed: its end requests a settle (R18.2).
+    var hasUngatedCommits = false
+    /// The derived nodes whose function runs on this thread now, by index: a
+    /// read of one closes a cycle (R16.8). Another thread may evaluate the
+    /// same node at the same time (R18.4).
+    var evaluating: Set<UInt64> = []
     /// The frame that records reads; `nil` when untracked (R5.1, R5.5).
     var tracker: ReactiveTracker?
     /// The running evaluation frames, equality contexts and direct calls,
@@ -63,10 +78,11 @@ enum ReactiveConsumer {
     }
 
     /// True once the consumer keeps no reads: the graph release removed it
-    /// (R17.1), or a reaction stopped during its run (R12.4).
+    /// (R17.1), or a reaction stopped during its run (R12.4). Read it under
+    /// the graph lock.
     var dropsReads: Bool {
         switch self {
-        case .derived(let node): return node.isReleased
+        case .derived(let node): return node.state.isReleased
         case .frame(let frame): return !frame.keepsReads
         }
     }
@@ -148,15 +164,20 @@ final class ReactiveTracker {
     init(_ consumer: ReactiveConsumer, enclosing: ReactiveTracker? = nil) {
         self.consumer = consumer
         self.enclosing = enclosing
+        if case .frame(let frame) = consumer {
+            ReactiveGraph.shared.withLock { _ in frame.beginRun() }
+        }
     }
 
     /// Records a read of `node` and installs the edge (R5.1), here and in
     /// the enclosing trackers that the read passes through (R10.2). The first
-    /// read decides the version. A node never depends on itself (R5.5).
+    /// read decides the version. A node never depends on itself (R5.5). Call
+    /// it under the graph lock, in the step that reads the value: a commit of
+    /// another thread then either comes before the read or finds the edge.
     func record(_ node: ReactiveNode) {
         if consumer.index != node.index, seen.insert(node.index).inserted {
             recorded.append(node)
-            versions.append(node.version)
+            versions.append(node.state.version)
             switch consumer {
             case .derived(let observer): node.link(observer)
             case .frame(let observer): node.link(observer)
@@ -170,30 +191,51 @@ final class ReactiveTracker {
     /// one more than its deepest source, or 1 with none (R6.8). A frame may
     /// keep its earlier sources (`ReactiveFrame.takeReads`).
     func commit() {
-        if consumer.dropsReads || recorded.contains(where: \.isReleased) { dropReleased() }
-        let old: [ReactiveNode]
-        switch consumer {
-        case .derived(let node):
-            old = node.sources
-            node.sources = recorded
-            node.height = (recorded.map(\.height).max() ?? 0) + 1
-        case .frame(let frame):
-            old = frame.takeReads(recorded, versions: versions)
+        ReactiveGraph.shared.releasing { _, released in
+            if consumer.dropsReads || recorded.contains(where: \.state.isReleased) {
+                released.append(recorded)
+                dropReleased()
+            }
+            let old: [ReactiveNode]
+            switch consumer {
+            case .derived(let node):
+                old = node.derived.sources
+                node.derived.sources = recorded
+                node.state.height = (recorded.map(\.state.height).max() ?? 0) + 1
+            case .frame(let frame):
+                old = frame.takeReads(recorded, versions: versions)
+                // A settle on the drainer's thread may have dropped the edges
+                // of a run on this one (R10.3).
+                if !ReactiveGate.isHeld { for node in recorded { node.link(frame) } }
+            }
+            for source in old where !seen.contains(source.index) {
+                source.unlink(consumer.index)
+            }
+            released.append(old)
         }
-        for source in old where !seen.contains(source.index) {
-            source.unlink(consumer.index)
+    }
+
+    /// True when a source changed or needs an evaluation since the run read
+    /// it: a thread without the drain committed during the run (R18.2). Call
+    /// it under the graph lock.
+    var isOutdated: Bool {
+        zip(recorded, versions).contains { node, version in
+            if node.state.version != version { return true }
+            guard let source = node as? ReactiveDerivedNode else { return false }
+            return source.derived.color != .clean
         }
     }
 
     /// R17.1, R17.2: a node that the graph release removed while the run read
     /// it is not kept, and a consumer that was released or stopped during its
-    /// run keeps nothing (R12.4). Their edges are removed.
+    /// run keeps nothing (R12.4). Their edges are removed. Call it under the
+    /// graph lock.
     private func dropReleased() {
         let all = consumer.dropsReads
         var kept: [ReactiveNode] = []
         var keptVersions: [UInt64] = []
         for (node, version) in zip(recorded, versions) {
-            if all || node.isReleased {
+            if all || node.state.isReleased {
                 node.unlink(consumer.index)
                 seen.remove(node.index)
             } else {
@@ -210,7 +252,8 @@ final class ReactiveTracker {
 enum ReactiveTracking {
     /// Records a read of `node` in the running frame, if any (R5.1).
     static func track(_ node: ReactiveNode) {
-        ReactiveThread.current.tracker?.record(node)
+        guard let tracker = ReactiveThread.current.tracker else { return }
+        ReactiveGraph.shared.withLock { _ in tracker.record(node) }
     }
 
     /// True while a frame records reads on this thread (R5.1, R5.5).
@@ -225,17 +268,19 @@ enum ReactiveTracking {
     /// True for a read now that no frame, equality or probe of this thread
     /// makes and no settle causes: a consumer read (R19.1).
     static var isConsumerRead: Bool {
-        !isTracking && !isEvaluating && !ReactiveGraph.shared.withLock { $0.settling }
+        if isTracking || isEvaluating { return false }
+        // Only the thread that holds the drain settles.
+        return !(ReactiveGate.isHeld && ReactiveGraph.shared.withLock { $0.settling })
     }
 
     /// Runs `body` in the frame of `consumer`; its reads become the consumer's
     /// sources (R5.2). An evaluation frame refuses writes (R16.7). With
     /// `passThrough`, the reads also count for the running frame (a command
-    /// predicate, R10.2). Returns the result with the error that failed the
-    /// frame, if any.
+    /// predicate, R10.2). `ended` receives the tracker after its commit.
+    /// Returns the result with the error that failed the frame, if any.
     static func run<T>(
         _ consumer: ReactiveConsumer, evaluation: Bool, passThrough: Bool = false,
-        _ body: () -> T
+        ended: (ReactiveTracker) -> Void = { _ in }, _ body: () -> T
     ) -> (T, ReactiveError?) {
         let thread = ReactiveThread.current
         // A command that a probe reads keeps its dependency set (R19.1).
@@ -255,7 +300,18 @@ enum ReactiveTracking {
         if evaluation { thread.records.removeLast() }
         thread.tracker = saved
         tracker.commit()
+        ended(tracker)
         return (result, record?.failure)
+    }
+
+    /// Runs `body`, the function of `node`, in an evaluation frame that
+    /// records no edge (R18.4): a read of a node that is not up to date, on a
+    /// thread that does not hold the drain. A write inside it fails it
+    /// (R16.7).
+    static func detached<T>(
+        _ node: ReactiveDerivedNode, _ body: () -> T
+    ) -> (T, ReactiveError?) {
+        isolated(.evaluation, node: node, body)
     }
 
     /// Calls a node's function directly (R5.6): no frame of its own, so its
@@ -283,6 +339,26 @@ enum ReactiveTracking {
         thread.tracker = nil
         defer { thread.tracker = saved }
         return try body()
+    }
+
+    /// Runs `body`, which delivers what other threads left to the drainer
+    /// (R18.2, R18.5), with the frames and the change scope of this thread
+    /// cleared (R18.7): a read inside an evaluation can be the last to leave
+    /// the drain, and these deliveries are no part of the evaluation.
+    static func asDrainer(_ body: () -> Void) {
+        let thread = ReactiveThread.current
+        let frames = (thread.tracker, thread.records, thread.evaluating, thread.probe)
+        let scopes = (thread.changeDepth, thread.libraryDepth, thread.deferredNative)
+        thread.tracker = nil
+        thread.records = []
+        thread.evaluating = []
+        thread.probe = nil
+        thread.changeDepth = 0
+        thread.libraryDepth = 0
+        thread.deferredNative = []
+        body()
+        (thread.changeDepth, thread.libraryDepth, thread.deferredNative) = scopes
+        (thread.tracker, thread.records, thread.evaluating, thread.probe) = frames
     }
 
     /// Runs the baselines of an activation (R4.1, R4.4): untracked, and
@@ -339,14 +415,15 @@ enum ReactiveTracking {
         thread.probe = saved
     }
 
-    /// Runs `body` untracked in a record of `kind` that belongs to no node;
-    /// with `probe`, as that probe frame or as a part of it.
+    /// Runs `body` untracked in a record of `kind` that belongs to `node`, or
+    /// to none; with `probe`, as that probe frame or as a part of it.
     private static func isolated<T>(
-        _ kind: ReactiveFrameRecord.Kind, in probe: ReactiveProbe? = nil, _ body: () -> T
+        _ kind: ReactiveFrameRecord.Kind, in probe: ReactiveProbe? = nil,
+        node: ReactiveDerivedNode? = nil, _ body: () -> T
     ) -> (T, ReactiveError?) {
         let thread = ReactiveThread.current
         let saved = (tracker: thread.tracker, probe: thread.probe)
-        let record = ReactiveFrameRecord(kind, node: nil)
+        let record = ReactiveFrameRecord(kind, node: node)
         thread.tracker = nil
         if let probe { thread.probe = probe }
         thread.records.append(record)

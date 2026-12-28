@@ -289,37 +289,48 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     /// further (ADR-0410, ARES-021).
     public func reset() {
         ReactiveLibrary.trap("reset()")
-        ReactiveLibrary.run(.mutation) { resetNow() }
+        ReactiveLibrary.run(stateChange) { resetNow() }
     }
 
-    private func resetNow() {
-        resourceLock.lock()
-        guard !resourceDisposed,
-            status != .disposed,
-            currentState.status != .idle
-        else {
-            resourceLock.unlock()
-            return
-        }
-        operationID &+= 1
-        let identity = operationID
-        let active = operation
-        operation = nil
-        let accepted = stableState.value
-        stableState = .idle
-        setStateLocked(.idle)
-        resourceLock.unlock()
+    /// The scope of a state change that can call `cleanupValue` between the
+    /// assignment and the publication. It is one write (R15.2). With a
+    /// `cleanupValue` it is a call, and the two are separate writes, of which
+    /// the second settles both: the cleanup is consumer code that can wait for
+    /// another thread, so it does not hold the drain (R18.3).
+    private var stateChange: ReactiveLibrary.Kind { cleanupValue == nil ? .mutation : .call }
 
-        active?.cancel()
+    private func resetNow() {
+        let reset = ReactiveLibrary.run(.batchedMutation) { assignIdle() }
+        guard let reset else { return }
+        reset.active?.cancel()
         loadCommand.cancel()
         reloadCommand.cancel()
-        accepted.map(cleanup)
-        // The cleanup may have started an operation or disposed the resource;
-        // that change publishes on its own, so the reset adds nothing (ADR-0410).
-        resourceLock.lock()
-        let shouldNotify = !resourceDisposed && operationID == identity
-        resourceLock.unlock()
-        if shouldNotify { notifyStateChanged() }
+        reset.accepted.map(cleanup)
+        ReactiveLibrary.run(.mutation) {
+            // The cleanup may have started an operation or disposed the resource;
+            // that change publishes on its own, so the reset adds nothing (ADR-0410).
+            let shouldNotify = resourceLock.withLock {
+                !resourceDisposed && operationID == reset.identity
+            }
+            if shouldNotify { notifyStateChanged() }
+        }
+    }
+
+    /// The assignment of a reset, or `nil` when there is nothing to reset.
+    private func assignIdle() -> (
+        identity: UInt64, active: AsyncResourceOperation?, accepted: Value?
+    )? {
+        resourceLock.withLock {
+            guard !resourceDisposed, status != .disposed, currentState.status != .idle
+            else { return nil }
+            operationID &+= 1
+            let active = operation
+            operation = nil
+            let accepted = stableState.value
+            stableState = .idle
+            setStateLocked(.idle)
+            return (operationID, active, accepted)
+        }
     }
 
     public override func _onDispose() {
@@ -395,7 +406,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         // R15.2: the intent is one write, settled before its loader starts,
         // so a loader that completes on another thread starts a write of its
         // own.
-        guard let admission = ReactiveLibrary.run(.mutation, { admitNow(intent) }) else {
+        guard let admission = ReactiveLibrary.run(stateChange, { admitNow(intent) }) else {
             return nil
         }
         if admission.published { startLoader(admission.operation) }
@@ -408,19 +419,38 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     private func admitNow(
         _ intent: StartIntent
     ) -> (operation: AsyncResourceOperation, published: Bool)? {
+        guard let start = ReactiveLibrary.run(.batchedMutation, { assignLoading(intent) }) else {
+            return nil
+        }
+        let admitted = start.admitted
+        start.superseded?.cancel()
+        start.discarded.map(cleanup)
+        return ReactiveLibrary.run(.mutation) {
+            let (shouldNotify, handlers) = resourceLock.withLock {
+                (isCurrentLocked(admitted), loadingHandlers)
+            }
+            guard shouldNotify else {
+                admitted.finish()
+                return (admitted, false)
+            }
+            publishLoading(handlers)
+            return (admitted, true)
+        }
+    }
+
+    /// The assignment of an admitted intent, or `nil` for one that starts
+    /// nothing.
+    private func assignLoading(_ intent: StartIntent) -> (
+        admitted: AsyncResourceOperation, superseded: AsyncResourceOperation?, discarded: Value?
+    )? {
         resourceLock.lock()
+        defer { resourceLock.unlock() }
         // `status` turns Disposed before observers of that publication run,
         // while `_onDispose` sets `resourceDisposed` only afterwards. Checking
         // both closes that window, so an intent from such an observer starts
         // no loader (ARES-011, ADR-0244).
-        let allowed =
-            !resourceDisposed
-            && status != .disposed
-            && admits(intent, from: currentState.status)
-        guard allowed else {
-            resourceLock.unlock()
-            return nil
-        }
+        guard !resourceDisposed, status != .disposed, admits(intent, from: currentState.status)
+        else { return nil }
 
         operationID &+= 1
         let admitted = AsyncResourceOperation(id: operationID)
@@ -436,21 +466,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         }
         let previous = retention == .retainPrevious ? stableState.value : nil
         setStateLocked(.loading(previous: previous))
-        resourceLock.unlock()
-
-        superseded?.cancel()
-        discarded.map(cleanup)
-
-        resourceLock.lock()
-        let shouldNotify = isCurrentLocked(admitted)
-        let handlers = shouldNotify ? loadingHandlers : []
-        resourceLock.unlock()
-        guard shouldNotify else {
-            admitted.finish()
-            return (admitted, false)
-        }
-        publishLoading(handlers)
-        return (admitted, true)
+        return (admitted, superseded, discarded)
     }
 
     /// The Loading publication of an admitted intent, then each of
@@ -581,31 +597,35 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     }
 
     private func completeSuccess(_ value: Value, operation admitted: AsyncResourceOperation) {
-        ReactiveLibrary.run(.mutation) { commitSuccess(value, operation: admitted) }
+        ReactiveLibrary.run(stateChange) { commitSuccess(value, operation: admitted) }
     }
 
     private func commitSuccess(_ value: Value, operation admitted: AsyncResourceOperation) {
-        resourceLock.lock()
-        guard isCurrentLocked(admitted) else {
-            resourceLock.unlock()
-            cleanup(value)
-            return
+        let success = ReactiveLibrary.run(.batchedMutation) {
+            assignSuccess(value, operation: admitted)
         }
-        let replaced = stableState.value
-        operation = nil
-        stableState = .ready(value)
-        setStateLocked(.ready(value))
-        let committedID = operationID
-        resourceLock.unlock()
+        guard let success else { return cleanup(value) }
+        success.replaced.map(cleanup)
+        ReactiveLibrary.run(.mutation) {
+            let shouldNotify = resourceLock.withLock {
+                !resourceDisposed && operationID == success.identity && operation == nil
+            }
+            if shouldNotify { notifyStateChanged() }
+        }
+    }
 
-        replaced.map(cleanup)
-        resourceLock.lock()
-        let shouldNotify =
-            !resourceDisposed
-            && operationID == committedID
-            && operation == nil
-        resourceLock.unlock()
-        if shouldNotify { notifyStateChanged() }
+    /// The assignment of a loaded value, or `nil` for a superseded load.
+    private func assignSuccess(
+        _ value: Value, operation admitted: AsyncResourceOperation
+    ) -> (identity: UInt64, replaced: Value?)? {
+        resourceLock.withLock {
+            guard isCurrentLocked(admitted) else { return nil }
+            let replaced = stableState.value
+            operation = nil
+            stableState = .ready(value)
+            setStateLocked(.ready(value))
+            return (operationID, replaced)
+        }
     }
 
     private func completeFailure(_ error: any Error, operation admitted: AsyncResourceOperation) {
@@ -638,7 +658,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     /// The state publication, whose three command raises are part of it
     /// (R15.2). Its helper call makes the producer flush (R9.8).
     private func notifyStateChanged() {
-        _libraryPublication(flushing: false) {
+        _libraryPublication {
             _notifyPropertyChanged("state")
             loadCommand.raiseCanExecuteChanged()
             reloadCommand.raiseCanExecuteChanged()

@@ -256,7 +256,7 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
             // 2. Hub publication (no-op when hub is nil). The position is read
             //    now, as for an Add: a local subscriber may have moved or
             //    removed the entry (COL-068, ADR-0193).
-            sendToHub {
+            sendToHub { [self] in
                 CollectionChangedMessage.forReplace(
                     sender: self, senderName: typeName,
                     newItem: DictionaryEntry(key1: key1, key2: key2, value: value),
@@ -318,7 +318,7 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
         itemRemovedSubject.send(
             DictionaryItemRemovedEvent(key1: key1, key2: key2, value: value))
         // 2. Hub publication (no-op when hub is nil).
-        sendToHub {
+        sendToHub { [self] in
             CollectionChangedMessage.forRemove(
                 sender: self, senderName: typeName,
                 item: DictionaryEntry(key1: key1, key2: key2, value: value),
@@ -351,7 +351,7 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
         // 1. Local event first (COL-022 ordering).
         resetSubject.send(())
         // 2. Hub publication (no-op when hub is nil).
-        sendToHub {
+        sendToHub { [self] in
             CollectionChangedMessage<DictionaryEntry<TKey1, TKey2, TValue>>.forReset(
                 sender: self, senderName: typeName)
         }
@@ -399,7 +399,7 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
             DictionaryItemAddedEvent(key1: key1, key2: key2, value: value))
         // 2. Hub publication (no-op when hub is nil). Index is the insertion
         //    position in the order list.
-        sendToHub {
+        sendToHub { [self] in
             CollectionChangedMessage.forAdd(
                 sender: self, senderName: typeName,
                 item: DictionaryEntry(key1: key1, key2: key2, value: value),
@@ -410,10 +410,9 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
     /// Sends `message()` to the hub, when there is one, after the sender's
     /// producer flush (R9.8). The message is made after the flush, so it
     /// reads the entries as they are then.
-    private func sendToHub(_ message: () -> any Message) {
+    private func sendToHub(_ message: @escaping () -> any Message) {
         guard let hub else { return }
-        ReactiveLibrary.flushSender(self)
-        hub.send(message())
+        ReactiveLibrary.send(from: self) { hub.send(message()) }
     }
 
     /// The key pair's position now: a subscriber may have removed an entry or

@@ -1,8 +1,10 @@
 //
 // ReactiveDrain — the process-wide drain (R9): one FIFO queue of announce,
 // raise and run entries, the drop and skip rules, re-entrant appends, the
-// development bound with its overflow report (R9.6, §4.5), and the producer
-// flush (R9.8).
+// development bound with its overflow report (R9.6, §4.5), the producer flush
+// (R9.8), and the entries that a thread without the drain leaves to the
+// drainer (R18.2, R18.8). Only the thread that holds the drain runs the queue
+// (R18.5, ReactiveGate.swift).
 //
 import Foundation
 
@@ -12,6 +14,13 @@ struct ReactiveEntry {
         case announce
         case raise
         case run
+        /// A settle that a commit without the drain requested (R18.2). It is
+        /// no announcement of a view-model (R9.8).
+        case settle
+        /// Work that a thread without the drain left to the drainer: a send
+        /// behind the queued announcements of its view-model (R18.8), or an
+        /// activation or a reaction's start (R18.5).
+        case work
     }
 
     let kind: Kind
@@ -31,6 +40,40 @@ struct ReactiveEntry {
 
     /// The owner published Disposed: the entry is not delivered (R9.2).
     var isDropped: Bool { owner?.hasPublishedDisposed ?? false }
+
+    /// Queued by a thread that does not hold the drain: the development bound
+    /// does not count it, and an overflow does not abandon it.
+    var isForeign: Bool { kind == .settle || kind == .work }
+}
+
+/// What a thread without the drain leaves to the drainer.
+enum ReactiveRequest {
+    /// The settle of what the thread committed (R18.2).
+    case settle
+    /// Work that runs on the drainer.
+    case work(() -> Void)
+
+    /// The identity of these entries, which no report names.
+    private final class Source: ReactiveEntrySource, Sendable {
+        let entryName = "request"
+        static let shared = Source()
+    }
+
+    fileprivate var entry: ReactiveEntry {
+        switch self {
+        case .settle:
+            return ReactiveEntry(kind: .settle, owner: nil, identity: Source.shared, deliver: run)
+        case .work:
+            return ReactiveEntry(kind: .work, owner: nil, identity: Source.shared, deliver: run)
+        }
+    }
+
+    fileprivate func run() {
+        switch self {
+        case .settle: ReactiveSettle.settleAndDrain()
+        case .work(let work): work()
+        }
+    }
 }
 
 enum ReactiveDrain {
@@ -39,13 +82,53 @@ enum ReactiveDrain {
         ReactiveGraph.shared.withLock { $0.enqueue(entries) }
     }
 
-    /// Runs the queue in FIFO order until it is empty (R9.2). A write made
-    /// while a drain is active only appends its entries (R9.3), so delivery
-    /// never recurses on the call stack. Entries run untracked (R5.8). The
-    /// bound owner is the owner that the starting write committed first
-    /// (R19.11); a write made during the drain does not change it. Past the
-    /// development bound the drain reports the overflow, never throws it, and
-    /// abandons the rest of the queue (R9.6, §4.5).
+    /// Leaves `request` to the drainer. When no thread holds the drain any
+    /// more, this thread takes it and runs the request now.
+    static func request(_ request: ReactiveRequest) {
+        if ReactiveGraph.shared.append(request.entry, or: ReactiveThread.current.id) { return }
+        ReactiveGate.runAcquired(request.run)
+    }
+
+    /// Asks for a settle that brings `node` up to date: a frame of this
+    /// thread, which does not hold the drain, read it (R6.4, R18.4).
+    static func requestUpdate(of node: ReactiveDerivedNode) {
+        if ReactiveGraph.shared.withLock({ $0.needsRequest(toUpdate: node) }) { request(.settle) }
+    }
+
+    /// Runs `send`, a send of `owner` outside the graph, after the queued
+    /// announcements of `owner` (R9.8, R18.8). A thread that does not hold the
+    /// drain waits for it as a write does. After a refused wait the send goes
+    /// behind the queued announcements, and this returns before it is made, as
+    /// `later` when given; with none queued it is made at once.
+    static func sendInOrder(
+        of owner: AnyObject, _ send: @escaping () -> Void, later: (() -> Void)? = nil
+    ) {
+        ReactiveGate.hold { entry in
+            if entry == .held {
+                flushProducer(owner)
+                send()
+                return
+            }
+            let key = ObjectIdentifier(owner)
+            let request = ReactiveRequest.work {
+                // A settle requested before can have queued more.
+                if ReactiveGate.isHeld { flushProducer(owner) }
+                (later ?? send)()
+                ReactiveGraph.shared.withLock { $0.endSend(of: key) }
+            }
+            let queued = ReactiveGraph.shared.withLock { $0.enqueueSend(request.entry, of: key) }
+            if !queued { send() }
+        }
+    }
+
+    /// Runs the queue in FIFO order until it is empty (R9.2). Call it on the
+    /// thread that holds the drain (R18.5). A write made while a drain is
+    /// active only appends its entries (R9.3), so delivery never recurses on
+    /// the call stack. Entries run untracked (R5.8). The bound owner is the
+    /// owner that the starting write committed first (R19.11); a write made
+    /// during the drain does not change it. Past the development bound the
+    /// drain reports the overflow, never throws it, and abandons the rest of
+    /// the queue (R9.6, §4.5).
     static func drain() {
         let begun = ReactiveGraph.shared.withLock { $0.beginDrain() }
         guard begun.started else { return }
@@ -58,6 +141,8 @@ enum ReactiveDrain {
                 if ReactiveGraph.shared.withLock({ $0.hasOverflow }) { break }
             }
         }
+        // An entry that another thread queues from here on is run when this
+        // thread leaves the drain (`ReactiveGate.leave`).
         let ended = ReactiveGraph.shared.withLock { $0.endDrain() }
         if let repeats = ended.overflow { report(repeats, boundTo: begun.bound) }
     }
@@ -111,10 +196,10 @@ enum ReactiveDrain {
     /// delivered too. Raises and runs keep their places. Each delivery counts
     /// toward the bound of the active drain; at the bound the entry stays
     /// queued, and the drain reports the overflow. Flushes nest at most 32
-    /// deep. The library publications of the view-model classes call it
-    /// (`ComponentVMBase._libraryPublication`), and so does a disposal before
-    /// Disposed (R9.5). The other library classes call it with the sender of
-    /// their messages (`ReactiveLibrary.flushSender`).
+    /// deep. Call it on the thread that holds the drain (R18.8). A send of a
+    /// view-model calls it through `sendInOrder`, and a status transition
+    /// before it assigns the status. The other library classes call it with
+    /// the sender of their messages (`ReactiveLibrary.flushSender`).
     static func flushProducer(_ owner: AnyObject) {
         let key = ObjectIdentifier(owner)
         guard ReactiveGraph.shared.withLock({ $0.beginFlush(of: key) }) else { return }

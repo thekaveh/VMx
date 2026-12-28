@@ -779,8 +779,7 @@ public final class FormVM<Model> {
                 _approveCanExecSubject.send(())
             case .message(let message):
                 // R9.8: the sender's queued announcements come first.
-                ReactiveLibrary.flushSender(message.senderObject)
-                hub.send(message)
+                ReactiveLibrary.send(from: message.senderObject) { [hub] in hub.send(message) }
             case .startApproval(let admission):
                 starts.append(admission)
             }

@@ -139,10 +139,8 @@ enum ReactiveActivation {
             // R4.1: activation runs untracked and as one evaluation frame, and
             // announces nothing, raises no command and calls no handler. The
             // other steps read no node and run no user code, so only the
-            // baselines enter the frame.
-            if !level.computeds.isEmpty {
-                ReactiveTracking.asActivation { for node in level.computeds { node.baseline() } }
-            }
+            // baselines enter the frame, and only they need the drain.
+            if !level.computeds.isEmpty { takeBaselines(level.computeds) }
             // Step 4: the alive reactions that have not started start, in
             // index order (R12.5). An alive reaction has no immediate run, and
             // its select runs in an evaluation frame of its own. A start is a
@@ -151,6 +149,27 @@ enum ReactiveActivation {
             for reaction in level.alive { reaction.start() }
             // Step 5, the development probe of the unpublished getters, has no
             // Swift case: Swift has no runtime list of getters (R19.2).
+        }
+    }
+
+    /// Takes the baselines of `nodes` on the thread that holds the drain
+    /// (R18.1), which does it later when the wait for it was refused (R18.2).
+    /// A commit in between changes what the nodes were when the activation
+    /// returned, so each node is then announced once.
+    private static func takeBaselines(_ nodes: [ReactiveDerivedNode]) {
+        ReactiveGate.hold { entry in
+            if entry == .held {
+                return ReactiveTracking.asActivation { for node in nodes { node.baseline() } }
+            }
+            let commits = ReactiveGraph.shared.withLock { $0.commits }
+            ReactiveDrain.request(
+                .work {
+                    let isSilent = ReactiveGraph.shared.withLock { $0.commits } == commits
+                    ReactiveTracking.asActivation {
+                        for node in nodes { node.baseline(isSilent: isSilent) }
+                    }
+                    ReactiveSettle.settleAndDrain()
+                })
         }
     }
 
