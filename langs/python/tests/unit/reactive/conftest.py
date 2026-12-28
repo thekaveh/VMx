@@ -16,7 +16,7 @@ from collections.abc import Iterator
 import pytest
 from reactivex.testing import TestScheduler
 
-from vmx._reactive import command_tracking, diagnostics, graph, native
+from vmx._reactive import command_tracking, diagnostics, gate, graph, native
 from vmx._reactive.activation import activate
 from vmx._reactive.development import set_development_diagnostics
 from vmx.components.base import ComponentVMBase
@@ -45,6 +45,8 @@ def _busy() -> list[str]:
         "deferred natives": state.deferred_natives is not None,
         "emission": state.emission is not None,
         "settle": state.in_settle,
+        "drain holder": gate.DRAIN.holder is not None,
+        "refused drain": state.refused is not None,
     }
     return [name for name, busy in checks.items() if busy]
 

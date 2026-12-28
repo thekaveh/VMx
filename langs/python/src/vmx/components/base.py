@@ -1388,10 +1388,6 @@ class ComponentVMBase(ABC, _DisposalScope):
         if not resume and not self._begin_disposal():
             return
         native = _native.active
-        # R9.5: while native tracking is on, this VM's queued announcements go
-        # before its Disposed; the drain drops what it queues after Disposed.
-        if native and _native.has_queued(self) and not _flush_before_disposed(self, resume):
-            return
         first_error: BaseException | None = None
         # The publication of Disposed is one status transition (R15.2).
         transition: LibraryOperation | None = None
@@ -1404,50 +1400,59 @@ class ComponentVMBase(ABC, _DisposalScope):
                 if first_error is None:
                     first_error = error
 
-        with self._lifecycle_lock:
-            # While the member cascade runs, any further dispose() (re-entrant
-            # or from another thread) returns at once: the first call finishes
-            # the teardown (spec/02 §7.1). ``resume`` is that first call.
-            if self._status == ConstructionStatus.DISPOSED or (
-                self._member_disposal_active and not resume
-            ):
+        # The drain is taken before the lock: its holder can need the lock (R13.4, R18.3). The
+        # transition keeps it until Disposed is published.
+        held = _native.enter_drain() if native else None
+        try:
+            # R9.5: while native tracking is on, this VM's queued announcements go
+            # before its Disposed; the drain drops what it queues after Disposed.
+            if native and _native.has_queued(self) and not _flush_before_disposed(self, resume):
                 return
+            with self._lifecycle_lock:
+                # While the member cascade runs, any further dispose() (re-entrant
+                # or from another thread) returns at once: the first call finishes
+                # the teardown (spec/02 §7.1). ``resume`` is that first call.
+                if self._status == ConstructionStatus.DISPOSED or (
+                    self._member_disposal_active and not resume
+                ):
+                    return
 
-            # From here on a new member is disposed at registration, also
-            # while a container disposes its own children (spec/02 §7.1).
-            self._members_released = True
-            if self._owned_members and not resume:
-                # The members join the cascade, after a container's own
-                # children, at the same admitted-hook boundary (LIFE-015).
-                self._member_disposal_active = True
-                cascade = self._with_member_cascade(cascade)
+                # From here on a new member is disposed at registration, also
+                # while a container disposes its own children (spec/02 §7.1).
+                self._members_released = True
+                if self._owned_members and not resume:
+                    # The members join the cascade, after a container's own
+                    # children, at the same admitted-hook boundary (LIFE-015).
+                    self._member_disposal_active = True
+                    cascade = self._with_member_cascade(cascade)
 
-            hook_lease = self._active_hook_lease
-            cascade_first = cascade is not None and (
-                hook_lease is None or hook_lease.owner_thread == threading.get_ident()
-            )
-            if cascade_first:
-                # No foreign hook is running, and none may start while the
-                # children are disposed: the cascade keeps its depth-first
-                # order ahead of this VM's terminal publication.
-                self._hook_admission_closed = True
-            else:
-                # Terminal notification is best-effort: an observer failure must
-                # not prevent the remaining channels or mandatory cleanup from
-                # running.
-                if native:
-                    transition = _native.begin_status(self, ConstructionStatus.DISPOSED)
-                self._status = ConstructionStatus.DISPOSED
-                self._construct_publication_pending = False
-                publication, should_drain = self._enqueue_lifecycle_publication_locked(
-                    ConstructionStatus.DISPOSED
+                hook_lease = self._active_hook_lease
+                cascade_first = cascade is not None and (
+                    hook_lease is None or hook_lease.owner_thread == threading.get_ident()
                 )
-                self._terminal_publication_pending = True
-                waiters = self._take_lifecycle_waiters_locked()
-                _waiter_publication, waiter_should_drain = self._enqueue_waiter_completion_locked(
-                    waiters
-                )
-                should_drain |= waiter_should_drain
+                if cascade_first:
+                    # No foreign hook is running, and none may start while the
+                    # children are disposed: the cascade keeps its depth-first
+                    # order ahead of this VM's terminal publication.
+                    self._hook_admission_closed = True
+                else:
+                    # Terminal notification is best-effort: an observer failure must
+                    # not prevent the remaining channels or mandatory cleanup from
+                    # running.
+                    if native:
+                        transition = _native.begin_status(self, ConstructionStatus.DISPOSED)
+                    self._status = ConstructionStatus.DISPOSED
+                    self._construct_publication_pending = False
+                    publication, should_drain = self._enqueue_lifecycle_publication_locked(
+                        ConstructionStatus.DISPOSED
+                    )
+                    self._terminal_publication_pending = True
+                    waiters = self._take_lifecycle_waiters_locked()
+                    _waiter, waiter_should_drain = self._enqueue_waiter_completion_locked(waiters)
+                    should_drain |= waiter_should_drain
+        finally:
+            if held is not None:
+                _native.leave_drain(held)
 
         if cascade_first and cascade is not None:
             cascade_error = cascade()
@@ -1542,11 +1547,11 @@ class ComponentVMBase(ABC, _DisposalScope):
                 return False
             if not _reactions.has_started(self):
                 return True
+            # A teardown starts no lifecycle transition, as in the cascade (spec/02 §7.2), and a
+            # hook that ends on another thread meanwhile publishes no status: Disposed is the
+            # next one (R13.4).
+            self._hook_admission_closed = True
             self._reaction_teardown_active = True
-            lease = self._active_hook_lease
-            if lease is None or lease.owner_thread == threading.get_ident():
-                # A teardown starts no lifecycle transition, as in the cascade (spec/02 §7.2).
-                self._hook_admission_closed = True
         try:
             _reactions.tear_down(self)
         finally:
@@ -2462,11 +2467,13 @@ class ComponentVMBase(ABC, _DisposalScope):
             # R13.1 step 5: a construct that rolls back after its starts (ADR-0484).
             self._stop_reactions()
         native = _native.active
-        if native:
-            _native.flush(self)
+        # Before the lifecycle lock: the holder of the drain can need the lock (R18.3).
+        held = _native.enter_drain() if native else None
         transition: LibraryOperation | None = None
         previous: ConstructionStatus | None = None
         try:
+            if native:
+                _native.flush(self)
             with self._lifecycle_lock:
                 if self._status is ConstructionStatus.DISPOSED or self._hook_admission_closed:
                     return False
@@ -2492,6 +2499,8 @@ class ComponentVMBase(ABC, _DisposalScope):
         finally:
             if transition is not None:
                 _native.end_status(transition)
+            if held is not None:
+                _native.leave_drain(held)
             if previous is not None:
                 self._reactions_after(previous, new_status)
 
