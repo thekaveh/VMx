@@ -528,6 +528,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Fixed
 
+- Adding a view-model to a container refuses an owner that sits under one of its members. Before, the add checked only the container parents, so the owner cycle through the member was accepted. The refusal comes before any change (spec 02 §7.1, ADR-0510, `LIFE-027`, #3259).
+
 - A deferred disposal of a `CompositeVM` or a `GroupVM` ends its reactions at the `dispose()` call, as the other flavors do. Before, Swift ended them when the deferred disposal started (spec proposal R13.3, #3311).
 
 - A change that a `DiscriminatorVM.activeChanged` subscriber makes while it receives a key is delivered after that key has reached every subscriber. Before, a later subscriber received the new key first and the old key last. A disposal inside a `DerivedProperty.valueChanged` or `DiscriminatorVM.activeChanged` delivery now drops the waiting change (spec 15 §4.3, spec 22 §3, ADR-0509, `DPROP-021`, `DISC-011`, #3262).

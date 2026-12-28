@@ -621,6 +621,9 @@ The member-disposal rules are:
    self-registration. The walk to find it goes up through container parents and,
    where a view-model has none, through the view-model that registered it.
    Registering a member again with the same view-model keeps one registration.
+   Adding a view-model to a container uses the same walk from the container's owner:
+   a view-model that is that owner, or an owner above it, is a usage error with the
+   error of an ownership cycle, and the container changes nothing (`LIFE-027`).
 1. **Lifecycle calls.** Member disposal follows the cascade rule of §7.2. A
    member dispose hook can call `construct()` or `destruct()` on its leaf.
    That call gets the lifecycle error, and the leaf commits no status other
@@ -700,6 +703,7 @@ of each ID.
 | `LIFE-018`                                     | §7.1 depth-first member disposal                           |
 | `LIFE-025`                                     | §7.1 member registration refusals (ADR-0403)               |
 | `LIFE-026`                                     | §2.4 calls while a settled status is delivered (ADR-0487)  |
+| `LIFE-027`                                     | §7.1 container add refuses an owner above it (ADR-0510)    |
 | `LIFE-021`                                     | §7.2 lifecycle calls during the inline cascade             |
 | `LIFE-022`                                     | §6 container walks and a `Disposed` child                  |
 | `DISP-001`                                     | §7 repeated parent disposal (chapter 01 §4, ADR-0084)      |

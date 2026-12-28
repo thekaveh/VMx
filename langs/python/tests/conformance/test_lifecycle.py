@@ -1,4 +1,4 @@
-"""Conformance tests: LIFE-001..026.
+"""Conformance tests: LIFE-001..027.
 
 Every LIFE id in this file drives a real ``ComponentVM`` instance and asserts
 its own normative behavior directly — transition sequence, emitted

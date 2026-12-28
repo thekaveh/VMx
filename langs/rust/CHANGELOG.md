@@ -374,6 +374,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Fixed
 
+- Adding a view-model to a container refuses an owner that sits under one of its members. Before, the add checked only the container parents, so the owner cycle through the member was accepted. The refusal comes before any change (spec 02 §7.1, ADR-0510, `LIFE-027`, #3259).
+
 - Two owners on two threads no longer both register one member. `own_member` holds the member's ownership claim, and returns `VmxError::OwnershipTransactionInProgress` when another ownership transaction holds it. The members of an owner that is dropped without `dispose()` are free again, so another owner or a container can take them. Before, such a member stayed owned for the life of the process (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
 
 - A subscription of `observe_property` delivers one value at a time and no older value after a newer one when the property changes on more than one thread, and its last value equals the property when no notification is in progress. Before, it could deliver an older value last, or call the handler on two threads at once. A change that a subscriber makes is delivered after the value that it handles (spec 05 §2.4 rule 8, ADR-0478, #3025).

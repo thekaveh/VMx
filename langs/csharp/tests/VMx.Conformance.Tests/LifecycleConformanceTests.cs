@@ -10,7 +10,7 @@ using Xunit;
 namespace VMx.Conformance.Tests;
 
 /// <summary>
-/// LIFE-001..026 — see spec/12-conformance.md. LIFE-015 lives in the container
+/// LIFE-001..027 — see spec/12-conformance.md. LIFE-015 lives in the container
 /// conformance files, LIFE-016..020 in LIFE_016_to_020_ChildTransitionHelper_Tests,
 /// LIFE-021 in LIFE_021_InlineDisposeCascade_Tests, LIFE-025 in
 /// LIFE_025_MemberRegistrationRefusals_Tests, and LIFE-026 in

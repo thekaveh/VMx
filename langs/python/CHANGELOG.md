@@ -446,6 +446,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Fixed
 
+- Adding a view-model to a container refuses an owner that sits under one of its members. Before, the add checked only the container parents, so the owner cycle through the member was accepted. The refusal comes before any change (spec 02 §7.1, ADR-0510, `LIFE-027`, #3259).
+
 - A change that a `DerivedProperty.value_changed` or `DiscriminatorVM.active_changed` subscriber makes while it receives a value is delivered after that value has reached every subscriber. Before, a later subscriber received the new value first and the old value last. A disposal inside such a delivery drops the waiting change (spec 15 §4.3, spec 22 §3, ADR-0509, `DPROP-021`, `DISC-011`, #3262).
 
 - Two owners on two threads no longer both register one member, and a concurrent repeat by one owner no longer registers it twice or raises a false owned-member error. `_own_member` checks the member's owner and records the registration as one step, under a lock that all owners share (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).

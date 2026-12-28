@@ -46,7 +46,7 @@ from vmx.commands.async_relay_command import AsyncRelayCommand
 from vmx.commands.relay_command import RelayCommand, RelayCommandOf
 from vmx.components import _members
 from vmx.components._members import _MEMBER_OWNER_LOCK
-from vmx.components._ownership import _ParentCompositeVM
+from vmx.components._ownership import _ParentCompositeVM, would_close_owner_cycle
 from vmx.lifecycle.exceptions import StatusTransitionError
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.lifecycle.transition_validator import require
@@ -1892,7 +1892,7 @@ class ComponentVMBase(ABC, _DisposalScope):
         identity: _ComponentVMBase | None = None
         if isinstance(member, _ComponentVMBase):
             identity = member._ownership_identity
-            if _members.would_close_owner_cycle(self, identity):
+            if would_close_owner_cycle(self, identity):
                 raise RuntimeError("member registration would create an ownership cycle")
         owned = False
         with self._lifecycle_lock, _MEMBER_OWNER_LOCK:

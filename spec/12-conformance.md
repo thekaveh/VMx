@@ -481,6 +481,17 @@ ends. The call then raises nothing, and the hub delivers `Constructing`,
 
 > Exemptions: TypeScript single-thread.
 
+### LIFE-027 — A container add refuses an owner that sits under its member
+
+**Given** a leaf VM `owner` that registers a composite `member` as a member (`owner` owns
+`member`), and a composite `inner`, which is added to `member`
+**When** `owner` is added to `inner`
+**Then** the add raises the ownership-cycle error (`ValueError` in Python, a cycle error in each
+flavor) before it changes anything
+**And** `owner` is in no container afterward, and `inner` does not contain `owner`
+
+> Normatively defined in `02-lifecycle.md §7.1`. See ADR-0510.
+
 ______________________________________________________________________
 
 ## 4. Message hub (`HUB-NNN`)

@@ -87,6 +87,7 @@ mod conformance {
     mod hub_collection_changes;
     mod hub_disposal_during_publication;
     // Every case here observes the wait-for graph through a test seam.
+    mod container_add_owner_cycle;
     #[cfg(feature = "test-seams")]
     mod hub_membership_wait_cycle;
     mod inline_dispose_cascade;

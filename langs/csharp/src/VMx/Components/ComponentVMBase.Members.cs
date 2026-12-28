@@ -172,19 +172,8 @@ public abstract partial class ComponentVMBase
     /// view-model to the owner of its container, else to its hierarchical parent,
     /// else to its member owner, and stops at a view-model that it visited.
     /// </summary>
-    private bool WouldCloseOwnerCycle(IComponentVM identity)
-    {
-        var visited = new HashSet<IComponentVM>(ChildReferenceComparer.Instance);
-        IComponentVM? cursor = this;
-        while (cursor is not null && visited.Add(cursor))
-        {
-            if (ReferenceEquals(cursor, identity)) return true;
-            cursor = cursor.GetParent() is { } parent
-                ? parent.Owner?.GetOwnershipIdentity()
-                : (cursor as ComponentVMBase)?.HierarchicalParentNode ?? cursor.GetMemberOwner();
-        }
-        return false;
-    }
+    private bool WouldCloseOwnerCycle(IComponentVM identity) =>
+        ComponentOwnership.OwnerWalkReaches(this, identity);
 
     /// <summary>
     /// R11.5: <paramref name="member"/>, an ownership identity that this

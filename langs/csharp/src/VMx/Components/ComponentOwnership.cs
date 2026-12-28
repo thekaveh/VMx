@@ -165,12 +165,23 @@ internal static class ComponentOwnership
 
     // True when an owner on the chain from parent up through OwnerParent has the
     // given canonical identity (ADR-0124). A link with no Owner is skipped.
-    internal static bool IsOwnerOnChain(IParentCompositeVM? parent, IComponentVM identity)
+    internal static bool IsOwnerOnChain(IParentCompositeVM? parent, IComponentVM identity) =>
+        OwnerWalkReaches(parent?.Owner?.GetOwnershipIdentity(), identity);
+
+    // True when `identity` is `start` or an owner above it: the walk goes up through the
+    // container owner, else the hierarchical parent, else the view-model that registered it
+    // (spec/02 §7.1 rule 1, LIFE-027). Registration and a container add both use it.
+    internal static bool OwnerWalkReaches(IComponentVM? start, IComponentVM identity)
     {
-        for (IParentCompositeVM? cursor = parent; cursor is not null; cursor = cursor.OwnerParent)
-            if (cursor.Owner is not null &&
-                ReferenceEquals(cursor.Owner.GetOwnershipIdentity(), identity))
-                return true;
+        var visited = new HashSet<IComponentVM>(ComponentVMBase.ChildReferenceComparer.Instance);
+        IComponentVM? cursor = start;
+        while (cursor is not null && visited.Add(cursor))
+        {
+            if (ReferenceEquals(cursor, identity)) return true;
+            cursor = cursor.GetParent() is { } parent
+                ? parent.Owner?.GetOwnershipIdentity()
+                : (cursor as ComponentVMBase)?.HierarchicalParentNode ?? cursor.GetMemberOwner();
+        }
         return false;
     }
 
