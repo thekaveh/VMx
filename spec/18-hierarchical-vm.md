@@ -51,6 +51,9 @@ HierarchicalVM<TModel, TVM>:
     IsFirst  : bool                    # Parent.Children[0] == self (false when IsRoot)
     IsLast   : bool                    # Parent.Children[^1] == self (false when IsRoot)
 
+    AddChild(child)      -> void       # attach a detached child or transfer one (§7)
+    RemoveChild(child)   -> void       # detach a child; no-op for a non-child (§7)
+    ReparentChild(child) -> void       # attach or transfer; reports Reparented (§7)
     InvalidateChildren() -> void       # drop this node's materialized child cache
     InvalidateSubtree() -> void        # drop this node + materialized descendants
     IsChildrenMaterialized : bool      # true when this node holds a child cache (§4.1)
@@ -120,10 +123,10 @@ direct children through the child-transition walk of chapter 02 §6.1
   until that child settles, and it reaches `Constructed` only after every child has.
 - If a child fails, the node rolls back to its prior status (chapter 02 §2.5).
 
-Lazy children do NOT participate in construction order until materialized. A node
-with un-materialized children is `Constructed` once it has called `construct()`
-itself. First access to `Children` builds the lazy children and sets their
-parents. It does not construct them.
+A lazy node's `construct()` constructs none of its children, materialized or not;
+only an eager node constructs its children. A node with un-materialized children is
+`Constructed` once it has called `construct()` itself. First access to `Children`
+builds the lazy children and sets their parents. It does not construct them.
 
 Sequence for a two-level eager tree:
 
@@ -222,9 +225,9 @@ children are detached silently: their parent becomes null, and no per-child
 `Parent` message is published. The §7 `Parent` message rule applies to
 structural mutations, not to invalidation.
 
-Time-to-live refresh is intentionally deferred. A TTL contract needs a
-cross-flavor clock/test-scheduler abstraction to be deterministic; explicit
-invalidation is the v3.1 cache contract.
+Time-to-live refresh is deferred. A future TTL contract can build on the
+scheduler and `DelayedTask` of chapter 11 §6 (ADR-0219). Explicit invalidation is
+the cache refresh rule.
 
 ## 6. Key-aware batch attachment
 
@@ -326,9 +329,15 @@ and parent link back before returning `AttachmentFailed`.
 
 Two messages flow on `IMessageHub`:
 
-- **`PropertyChangedMessage`** — emitted on `Parent` change, child-cache
-  invalidation, and any other `IReadable<T>` properties on the node, per chapter
-  03 rules.
+- **`PropertyChangedMessage`** — emitted when the node's parent changes
+  (`HIER-010`), when its child cache is invalidated (§5), and for each name a
+  subclass publishes through the hub-publishing helper of its base class
+  (C# `NotifyPropertyChanged`, Python `_notify_property_changed`, TypeScript
+  and Swift `_notifyPropertyChanged`, Rust `notify_property_changed`).
+  `PropertyName` follows chapter 03 §2.1: the parent change publishes
+  `"HierarchicalParent"` in C# (ADR-0009 §2.4) and `"parent"` in Python,
+  TypeScript, Swift and Rust; invalidation publishes `"Children"` in C# and
+  `"children"` in the other flavors.
 - **`TreeStructureChangedMessage`** (defined in §8) — emitted on structural
   mutations: add, remove, or reparent of descendants.
 
@@ -347,8 +356,7 @@ ancestor cycle) raises the flavor's standard invalid-operation error
 `HierarchyError.invalidReparent`, thrown by `reparentChild` and returned as
 `.failure` by `addChild`, and Rust returns `Err(VmxError::InvalidArgument)`),
 leaves the tree
-unchanged, and publishes no message (HIER-018; added in v2.5.0 via
-ADR-0037 — previously the cycle silently corrupted `Depth`/`Path`/`walk`).
+unchanged, and publishes no message (HIER-018, ADR-0037).
 
 `AddChild` is an attach-or-transfer operation, not a raw list append. It MUST
 preflight the same cycle rule before mutation. Adding an existing child of the
@@ -361,7 +369,20 @@ reference remain unchanged. Swift reports `AddChild` rejection through its
 idiomatic `Result`; Rust uses `VmxResult`; the other flavors throw their
 standard invalid-operation error (ADR-0105).
 
-### 7.1 Disposed nodes (spec v3.30)
+`RemoveChild(child)` first materializes the receiver's children (§4). It finds
+`child` in `Children` by identity, not by equality. If `child` is not a child of
+the receiver, the call changes nothing else and publishes no message. Otherwise
+it removes `child`, sets the child's parent to null, publishes one
+`TreeStructureChangedMessage` with `Change == Removed` and `Index` equal to the
+child's old index, and publishes the child's parent `PropertyChangedMessage`
+(`HIER-010`).
+
+`ReparentChild(child)` runs the same attach-or-transfer path as `AddChild`, with
+the same cycle check and the same failure rules. It always reports
+`Change == Reparented` with `Index == -1`, also for a detached child. A child
+that already belongs to the receiver is a no-op and publishes nothing.
+
+### 7.1 Disposed nodes
 
 Disposal freezes a node's child list. From the moment a node's `Status` is
 `Disposed`, these rules apply (ADR-0190, `HIER-041`):
@@ -404,7 +425,9 @@ TreeStructureChangedMessage:
     Source   : HierarchicalVM          # the node whose subtree changed
     Change   : Added | Removed | Reparented
     Affected : HierarchicalVM          # the node added/removed/reparented
-    Index    : int                     # index in Children list (-1 for Reparented if N/A)
+    Index    : int                     # Added: the new index in Children
+                                       # Removed: the old index in Children
+                                       # Reparented: always -1
 ```
 
 ## 9. Integration
@@ -517,9 +540,9 @@ moved node publishes its `Parent` change (§7), the invalidated node publishes
 its `Children` change (§5), and the disposed node publishes its status change
 (chapter 02). On any message from a node on the path, the helper repeats the
 §10.1 check. It clears the selection when the check fails, and it watches the
-new path when the check passes. Spec §7 gains no message from the old parent.
+new path when the check passes. The old parent publishes no message (§7).
 The helper clears when it receives the message, so inside a hub transaction
-(chapter 03 §7) the clear happens when the hub delivers it. A path node on a
+(chapter 03 §3.3) the clear happens when the hub delivers it. A path node on a
 hub that delivers nothing, such as a null or disposed hub, cannot be watched.
 
 ### 10.3 Change stream and ownership

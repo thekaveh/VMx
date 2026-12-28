@@ -7,19 +7,31 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from functools import partial
-from typing import Any
+from typing import Any, TypeVar
 
 from reactivex import Observable
 
+from vmx._reactive import command_tracking as _tracked
 from vmx._reactive import native as _native
-from vmx._reactive.graph import in_frame
+from vmx._reactive.graph import in_frame, untracked
 from vmx.commands._disposal_signal import DisposalSignal
 from vmx.commands.protocols import Command, ReasonedCommand
+
+T = TypeVar("T")
+
+
+def _forwarded(read: Callable[[], T]) -> T:
+    """Read the inner command: untracked, because the decorator forwards its raises (R10.8)."""
+    return untracked(read) if _tracked.active else read()
 
 
 class DecoratorCommand:
     """Wraps a single inner command with optional pre/post actions and a
-    can-execute gate."""
+    can-execute gate.
+
+    While tracked predicates are on, the extra predicate runs in the
+    decorator's frame, and a change of a node it read raises the decorator once.
+    """
 
     def __init__(
         self,
@@ -33,28 +45,41 @@ class DecoratorCommand:
         self._post = post_execute
         self._extra = extra_predicate
         self._disposed = False
-        self._disposal = DisposalSignal()
+        self._disposal = DisposalSignal("DecoratorCommand", lambda: inner.can_execute_changed)
 
     @property
     def can_execute_changed(self) -> Observable[None]:
-        """The inner command's stream plus one notification at disposal.
+        """The inner command's stream, the raises of the tracked extra predicate, and one
+        notification at disposal.
 
         A subscriber of the inner command receives no disposal notification.
         The inner completion passes through (spec §8.4).
         """
-        return self._disposal.wrap(self._inner.can_execute_changed)
+        return self._disposal.changes
 
     def can_execute(self, parameter: Any = None) -> bool:
-        if self._disposed or not self._inner.can_execute(parameter):
+        allowed = self._check(parameter)
+        if _tracked.active:
+            self._disposal.record()
+        return allowed
+
+    def _check(self, parameter: Any) -> bool:
+        if self._disposed or not _forwarded(lambda: self._inner.can_execute(parameter)):
             return False
         if self._extra is None:
             return not self._disposed
-        try:
-            allowed = self._extra()
-        except Exception:
-            return False
+        if _tracked.active:
+            allowed = self._disposal.tracking.evaluate(self._extra_allows)
+        else:
+            allowed = self._extra_allows()
         # The extra predicate may dispose the decorator.
         return allowed and not self._disposed
+
+    def _extra_allows(self) -> bool:
+        try:
+            return self._extra is None or self._extra()
+        except Exception:
+            return False
 
     def blocked_reason(self, parameter: Any = None) -> str | None:
         """Return the inner command's reason (spec §8.2, ADR-0331).
@@ -62,10 +87,12 @@ class DecoratorCommand:
         ``None`` when the decorator is disposed, without reading the inner command,
         and ``None`` when the inner reason read disposes it (spec §8.4).
         """
-        if self._disposed:
-            return None
         inner = self._inner
-        reason = inner.blocked_reason(parameter) if isinstance(inner, ReasonedCommand) else None
+        reason: str | None = None
+        if not self._disposed and isinstance(inner, ReasonedCommand):
+            reason = _forwarded(lambda: inner.blocked_reason(parameter))
+        if _tracked.active:
+            self._disposal.record()
         return None if self._disposed else reason
 
     def execute(self, parameter: Any = None) -> None:

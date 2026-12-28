@@ -1,3 +1,6 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
 use vmx::DiscriminatorVm;
 
 /// DISC-001 — Initial active key and IsActive
@@ -164,6 +167,44 @@ fn non_modal_set_abandons_history_including_same_key() {
     vm.set_active_key("modal");
     assert_eq!(vm.modal_depth(), 0);
     assert_eq!(vm_active_changed_record.messages().len(), change_count);
+}
+
+/// DISC-010 — modal calls emit only key changes, without replay, and dispose completes once
+#[test]
+fn modal_calls_emit_key_changes_without_replay_and_complete_once() {
+    let vm = DiscriminatorVm::new("k0");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let completions = Arc::new(AtomicUsize::new(0));
+    let _subscription = {
+        let (seen, completions) = (Arc::clone(&seen), Arc::clone(&completions));
+        vm.active_key_changes().subscribe_with_completion(
+            move |key| seen.lock().unwrap().push(key),
+            move || {
+                completions.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+    };
+
+    vm.modal_open("m");
+    vm.modal_open("m");
+    vm.modal_close();
+    vm.modal_close();
+
+    assert_eq!(*seen.lock().unwrap(), ["m", "k0"]);
+
+    let late = Arc::new(Mutex::new(Vec::new()));
+    let _late_subscription = {
+        let late = Arc::clone(&late);
+        vm.active_key_changes()
+            .subscribe(move |key| late.lock().unwrap().push(key))
+    };
+    assert!(late.lock().unwrap().is_empty());
+    vm.set_active_key("k1");
+    assert_eq!(*late.lock().unwrap(), ["k1"]);
+
+    vm.dispose();
+    vm.dispose();
+    assert_eq!(completions.load(Ordering::SeqCst), 1);
 }
 
 /// Arbitrary keys are valid, and disposal makes later mutations inert.

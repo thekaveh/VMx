@@ -384,11 +384,14 @@ describe("HIER-011", () => {
     expect(remMsg.change).toBe("removed");
     expect(remMsg.index).toBe(0);
 
-    treeMsgs.length = 0;
-
-    // Reparent
+    // Remove a node that is not a child: no message and no change.
     parentVm.addChild(child);
     treeMsgs.length = 0;
+    parentVm.removeChild(new MyNode({ hub, dispatcher }));
+    expect(treeMsgs).toHaveLength(0);
+    expect(parentVm.children).toEqual([child]);
+
+    // Reparent
     const newParent = new MyNode({ hub, dispatcher });
     newParent.reparentChild(child);
     expect(treeMsgs).toHaveLength(1);

@@ -21,6 +21,7 @@ from reactivex.subject import Subject
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
 from vmx._reactive import native as _native
+from vmx._reactive.command_tracking import mark_library_command
 from vmx._reactive.graph import ReactiveNode
 from vmx.capabilities.pageable import Pageable
 from vmx.commands.relay_command import RelayCommand
@@ -389,7 +390,7 @@ class PagedComposition(Pageable, Generic[TVM]):
                 ops.filter(lambda name: name in _COMMAND_TRIGGER_NAMES)
             )
             builder = builder.triggers(trigger)
-        command = builder.build()
+        command = mark_library_command(builder.build())
         if self._disposed:
             command.dispose()
         return command

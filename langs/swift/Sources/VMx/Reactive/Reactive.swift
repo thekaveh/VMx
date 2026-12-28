@@ -24,9 +24,10 @@
 // version of each node it reads (R9.2).
 //
 // Threads: frames and the open change scope are per thread (R18.7). The
-// process-wide state lives in `ReactiveGraph`, behind one leaf lock that is
-// never held while user code runs (R18.3). Phase 1 supports one writing
-// thread at a time; #2164 adds the threading rules of R18.
+// process-wide state and the state of the nodes are behind the lock of
+// `ReactiveGraph`, which is never held while user code runs (R18.3). One
+// thread at a time holds the drain, and only it settles and delivers (R18.1,
+// R18.5, ReactiveGate.swift).
 //
 import Foundation
 
@@ -97,19 +98,22 @@ enum Reactive {
     /// is rethrown after the drain (R7.3). Nested scopes flatten. A change scope
     /// never opens or closes `hub.batch` (R7.5). Inside an evaluation frame it
     /// throws `ReactiveError.write` and runs nothing (R7.4, R16.7).
+    ///
+    /// The scope holds the drain, so it waits while another thread does
+    /// (R18.1). After a refused wait each write commits at once, and one
+    /// settle is requested when the scope exits (R18.2, `ReactiveGate`).
     @discardableResult
     static func change<T>(_ body: () throws -> T) throws -> T {
         try ReactiveTracking.assertWritable("change()")
-        let thread = ReactiveThread.current
-        thread.changeDepth += 1
-        ReactiveGraph.shared.withLock { $0.openEpoch() }
-        let result = Result { try body() }
-        thread.changeDepth -= 1
-        if thread.changeDepth == 0 {
-            ReactiveSettle.settle()
-            ReactiveDrain.drain()
+        return try ReactiveGate.hold { entry in
+            let thread = ReactiveThread.current
+            thread.changeDepth += 1
+            if entry == .held { ReactiveGraph.shared.withLock { $0.openEpoch() } }
+            let result = Result { try body() }
+            thread.changeDepth -= 1
+            if entry == .held { ReactiveSettle.settleAndDrain() }
+            return try result.get()
         }
-        return try result.get()
     }
 
     /// One write of several source nodes (R6.1, R6.2). An assignment whose

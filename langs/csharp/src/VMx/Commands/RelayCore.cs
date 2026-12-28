@@ -1,6 +1,7 @@
 using System.Reactive;
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
+using VMx.Reactive;
 
 namespace VMx.Commands;
 
@@ -14,16 +15,21 @@ namespace VMx.Commands;
 /// <remarks>
 /// The owning command supplies <c>raiseToHandlers</c>, which runs its
 /// <c>CanExecuteChanged</c> handlers and returns the first failure. The core
-/// never touches the public event itself.
+/// never touches the public event itself. With tracked predicates on, the
+/// predicate and the reason function run together in the command's frame, and a
+/// change of a node that they read raises the command once (R10.2, R10.3; see
+/// <see cref="CommandTracking"/>).
 /// </remarks>
 /// <typeparam name="TParam">The parameter passed to the task and the predicate.</typeparam>
-internal sealed class RelayCore<TParam>
+internal sealed class RelayCore<TParam> : ITrackedCommand
 {
     private readonly Action<TParam>? _task;
     private readonly Func<TParam, bool>? _predicate;
     private readonly Func<TParam, string?>? _blockedReason;
     private readonly Func<ExceptionDispatchInfo?> _raiseToHandlers;
+    private readonly PredicateTracking _tracking;
     private readonly List<IDisposable> _triggerSubscriptions = [];
+    private CommandFrame? _frame;
     private int _disposed;
 
     internal RelayCore(
@@ -31,18 +37,26 @@ internal sealed class RelayCore<TParam>
         Func<TParam, bool>? predicate,
         Func<TParam, string?>? blockedReason,
         IReadOnlyList<IObservable<Unit>> triggers,
-        Func<ExceptionDispatchInfo?> raiseToHandlers)
+        Func<ExceptionDispatchInfo?> raiseToHandlers,
+        PredicateTracking tracking)
     {
         _task = task;
         _predicate = predicate;
         _blockedReason = blockedReason;
+        _tracking = tracking;
         // Set before subscribing: a BehaviorSubject trigger emits during Subscribe.
         _raiseToHandlers = raiseToHandlers;
         foreach (var t in triggers)
             _triggerSubscriptions.Add(t.Subscribe(_ => RaiseFromTrigger()));
     }
 
-    internal bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+    public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+    string ITrackedCommand.ClassName => nameof(RelayCommand);
+
+    CommandFrame? ITrackedCommand.Frame(INodeOwner? owner) => CommandTracking.FrameOf(this, _tracking, ref _frame, owner);
+
+    void ITrackedCommand.RaiseTracked() => Raise();
 
     /// <summary>
     /// Returns false when disposed. Otherwise returns true when neither a predicate nor a
@@ -52,16 +66,17 @@ internal sealed class RelayCore<TParam>
     /// </summary>
     internal bool CanExecute(TParam parameter)
     {
+        CommandTracking.RecordRaise(this);
         if (IsDisposed) return false;
         if (_predicate is null && _blockedReason is null) return true;
-        try
-        {
-            if (_predicate is not null && !_predicate(parameter)) return false;
-            if (_blockedReason is not null && _blockedReason(parameter) is not null) return false;
-            return !IsDisposed;
-        }
-        catch { return false; }
+        var allowed = CommandTracking.Check(this, (Core: this, Parameter: parameter),
+            static s => s.Core.PassesPredicateAndReason(s.Parameter));
+        return allowed && !IsDisposed;
     }
+
+    private bool PassesPredicateAndReason(TParam parameter) =>
+        (_predicate is null || _predicate(parameter)) &&
+        (_blockedReason is null || _blockedReason(parameter) is null);
 
     /// <summary>
     /// Returns the reason function's result, or null when disposed (the function is not
@@ -70,6 +85,7 @@ internal sealed class RelayCore<TParam>
     /// </summary>
     internal string? BlockedReason(TParam parameter)
     {
+        CommandTracking.RecordRaise(this);
         if (IsDisposed || _blockedReason is null) return null;
         try
         {
@@ -79,22 +95,23 @@ internal sealed class RelayCore<TParam>
         catch { return null; }
     }
 
-    /// <summary>Invokes the task if (and only if) <see cref="CanExecute"/> is true.</summary>
+    /// <summary>Invokes the task if (and only if) <see cref="CanExecute"/> is true. A library operation (R5.7); its task is no change scope (R10.6).</summary>
     internal void Execute(TParam parameter)
-    {
-        if (IsDisposed) return;
-        if (!CanExecute(parameter)) return;
-        _task?.Invoke(parameter);
-    }
+        => ReactiveGraph.CommandOperation("Execute()", (Core: this, Parameter: parameter), static s =>
+        {
+            if (s.Core.IsDisposed) return;
+            if (!s.Core.CanExecute(s.Parameter)) return;
+            s.Core._task?.Invoke(s.Parameter);
+        });
 
     /// <summary>
-    /// Imperative raise. Returns the first handler failure for the owner to rethrow
-    /// (ADR-0191); returns null when disposed.
+    /// Imperative raise. Rethrows the first handler failure (ADR-0191). Does
+    /// nothing when disposed.
     /// </summary>
-    internal ExceptionDispatchInfo? Raise()
+    internal void Raise()
     {
-        if (IsDisposed) return null;
-        return _raiseToHandlers();
+        if (IsDisposed) return;
+        CommandTracking.Publish(this, this, static core => core._raiseToHandlers()?.Throw());
     }
 
     // A trigger emission is stream-fed: a handler failure is discarded so it
@@ -102,17 +119,22 @@ internal sealed class RelayCore<TParam>
     private void RaiseFromTrigger()
     {
         if (IsDisposed) return;
-        _ = _raiseToHandlers();
+        CommandTracking.Publish(this, this, static core => _ = core._raiseToHandlers(), streamFed: true);
     }
 
     /// <summary>
     /// Sets the disposed flag, raises once, disposes each trigger subscription and
-    /// rethrows the first failure. Idempotent.
+    /// rethrows the first failure. Idempotent. It runs untracked, and it takes
+    /// effect inside an evaluation frame too (ADR-0479).
     /// </summary>
-    internal void Dispose()
+    internal void Dispose() => ReactiveGraph.CommandOperation(null, this, static core => core.DisposeOnce());
+
+    private void DisposeOnce()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        ExceptionDispatchInfo? firstError = _raiseToHandlers();
+        ExceptionDispatchInfo? firstError = null;
+        FirstFailure.Capture(ref firstError, this, static core => CommandTracking.PublishFinal(
+            core, Volatile.Read(ref core._frame), core, static c => c._raiseToHandlers()?.Throw()));
         foreach (var subscription in _triggerSubscriptions)
             FirstFailure.Capture(ref firstError, subscription.Dispose);
         firstError?.Throw();

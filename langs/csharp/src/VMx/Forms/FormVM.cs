@@ -176,11 +176,13 @@ public sealed class FormVM<TM> : IDisposable, INativeNodeSource
         _errors = errors;
 
         DenyCommand = RelayCommand.Builder()
+            .UntrackedPredicate()
             .Task(() => ReactiveGraph.LibraryOperation("DenyCommand", LibraryOperationKind.Publication, this,
                 static form => form.Deny()))
             .Build();
 
         _approveCommand = RelayCommand.Builder()
+            .UntrackedPredicate()
             .Task(() => ReactiveGraph.LibraryOperation("ApproveCommand", LibraryOperationKind.Call, this,
                 static form => form.ApproveCommandExecute()))
             .Predicate(CanApprove)

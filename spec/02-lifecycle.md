@@ -62,6 +62,14 @@ operations in the matching state is a no-op (§4), not an error. The predicate
 signals "the operation is safe to call", not "the operation will produce a
 state change".
 
+Two windows qualify this rule. During a container's construct commit step
+(§2.4, chapter 06 §5.1), `Status` reads `Constructed` but the transition is
+in flight: the predicates return `false`, and the operations raise as for an
+in-flight transition (`LIFE-008`). TypeScript has no such window. During the
+inline dispose cascade (§7.2), the predicates still read `Status`, which does
+not read `Disposed` yet, so a predicate can return `true` while the matching
+call raises.
+
 Calling an operation when its predicate returns `false` MUST raise
 `StatusTransitionError` (Python / TS / Swift) / `StatusTransitionException` (C#).
 Rust returns an `Err`: every illegal call returns
@@ -69,18 +77,15 @@ Rust returns an `Err`: every illegal call returns
 name the state and the operation, also from `Disposed` and during another
 transition (ADR-0203).
 The exception's message MUST include the current state and the attempted
-operation. As of v3 the Swift flavor **throws** a catchable
-`StatusTransitionError` here — the same recoverable contract as the other
-flavors — converging from its v2 trap (`preconditionFailure`) per ADR-0053,
-which supersedes the documented divergence in ADR-0037 §2.5. The throwing
+operation. The Swift flavor **throws** a catchable `StatusTransitionError`
+here, the same recoverable contract as the other flavors (ADR-0053). The throwing
 surface covers the three lifecycle operations (`construct` / `destruct` /
 `reconstruct`) and the concurrent-re-invocation guard (`LIFE-008`); these are
 `throws` in Swift, so legal call sites use `try`. Swift property setters that
 cannot be `throws` — the `CompositeVM.current` slot and the
 `ReadonlyComponentVMOf.model` read-only setter — retain a `preconditionFailure`
 trap for misuse, and expose a catchable companion where a recoverable path
-exists (`CompositeVM.setCurrent(_:)` / `canSetCurrent(_:)`, VMX-026). See
-ADR-0053.
+exists (`CompositeVM.setCurrent(_:)` / `canSetCurrent(_:)`, ADR-0053).
 
 ### 2.2 Subclass lifecycle hooks (`OnConstruct` / `OnDestruct` / `OnDispose`)
 
@@ -102,7 +107,9 @@ hook with a closure returning `VmxResult<()>`. `HierarchicalVm`,
   `OnConstruct`.
 - `OnDispose` — invoked once during `dispose()`. Perform subclass-specific
   terminal work. Long-lived resources SHOULD use the owned-resource helper in
-  §2.3 when their cleanup fits an accepted resource shape.
+  §2.3 when their cleanup fits an accepted resource shape. It runs after the
+  VM publishes `Disposed` (§7), so inside the hook `Status` reads `Disposed`
+  and the notification helpers of chapter 05 §2.3 do nothing.
 
 A Rust view-model releases its stored hooks, and a Rust `CompositeVm` its current selector and current-changed callback, when disposal completes; a closure set after that is dropped. A hook may therefore capture a clone of its own view-model: `dispose()` breaks the reference cycle (ADR-0289).
 
@@ -151,8 +158,8 @@ Implementations MUST serialize this admission behind a per-VM synchronization
 primitive: a per-VM lock/monitor and FIFO publication queue in C#, Python, Swift,
 and Rust (Rust's `ComponentCore` is mutex-backed); and the single-threaded event
 loop in TypeScript. This guarantees
-that a transition completing on the background scheduler (§4 background
-construct/destruct, `11-threading.md §4`) cannot interleave with `dispose()`:
+that a transition completing on the background scheduler (chapter 11 §4,
+background construct and destruct) cannot interleave with `dispose()`:
 the completion observes `Disposed`, or an inline dispose cascade in progress
 (§7.2), under the guard and aborts instead of resurrecting the VM or reserving
 a post-terminal publication (invariant 6).
@@ -180,10 +187,19 @@ same primitive together with an in-flight guard: a second `construct()` /
 than rely on an unsynchronized `Status` read. The enforcement primitive is
 named normatively so flavors do not detect re-entrancy with a racy status read.
 
-In Python, the guard stays set until the settled status is published. A lifecycle
-call on the thread that delivers that publication raises, unless §4 makes it a
-no-op. A call on another thread waits until the transition has ended, and the state
-that it then finds decides it (chapter 03 §4.1, ADR-0469).
+The guard stays set until the settled status is published (ADR-0469, ADR-0487,
+`LIFE-026`):
+
+- A lifecycle call on the thread that delivers that publication raises, unless §4
+  makes it a no-op. So an observer of a settled status cannot start the next
+  transition from inside the delivery.
+- In C#, Python, Swift and Rust, a call on another thread waits until the
+  transition has ended, and the state that it then finds decides it. A wait that
+  would close a wait-for cycle raises instead (chapter 03 §4.1). A C# async method
+  waits in the same way before it returns its task.
+- While the hook or the child walk runs, a call on another thread raises at once
+  (`LIFE-008`). The same holds between the two phases of `reconstruct()` (§5), unless §4
+  makes the call a no-op: that `Destructed` does not end the transition.
 
 Hook admission is part of the same atomic transition decision. Once a
 construct/destruct hook is admitted, foreign `dispose()` publishes the terminal
@@ -289,7 +305,7 @@ These hold for every VM at every point in its lifetime:
 
    A `select()` or `deselect()` call on the VM itself after `Disposed` is a
    silent no-op. It does not raise and emits no `PropertyChangedMessage`,
-   unlike the lifecycle operations, which raise (VMX-006). The composite's
+   unlike the lifecycle operations, which raise (ADR-0047). The composite's
    `Current` setter is a different path: it raises the non-member error for a
    `Disposed` child (chapter 06 §4.3 rule 2).
 
@@ -300,7 +316,12 @@ These hold for every VM at every point in its lifetime:
 1. Every `Status` change publishes exactly one `ConstructionStatusChangedMessage`
    on the VM's message hub before the operation returns (synchronous) or before the
    awaiter resumes (asynchronous). A transactional rollback (§2.5) is itself a
-   status change and so publishes its own message.
+   status change and so publishes its own message. Two cases of §2.4 qualify
+   this invariant. A container's construct commit step reserves the
+   `Constructed` message, and a `Disposed` publication can replace it, so that
+   `Constructed` message is never published. A foreign call MAY enqueue its
+   publication and return before delivery when waiting would close a thread
+   wait cycle (ADR-0117).
 
 1. A VM in `Constructing` or `Destructing` MUST NOT have its operation re-invoked
    concurrently. Implementations MUST raise on the second invocation, detected via
@@ -386,7 +407,7 @@ respect to other lifecycle operations on the same VM.
   background children in those containers can run concurrently (ADR-0299). The parent
   observes its children's `ConstructionStatusChangedMessage` emissions to know
   when to finalize its own state. Because the default order is unspecified,
-  subscribers MUST NOT rely on a particular child visitation order (VMX-046).
+  subscribers MUST NOT rely on a particular child visitation order (ADR-0047).
 - A `GroupVM` or `CompositeVM` built with the `Reverse` destruct order
   (chapter 06 §5, chapter 07 §2, ADR-0161) MUST destruct and dispose its
   children in reverse child order, last child first. This covers the destruct
@@ -428,7 +449,8 @@ ordered list of children, a direction, and an optional `after` callback:
   The parent rolls back to its prior settled status, as in §2.5, and the
   failure surfaces from the call or through the flavor's background-failure
   path (`LIFE-017`). The helper does not undo a sibling that already reached
-  the target. Whether a walk should undo it is an open question.
+  the target. Whether a walk should undo it is an open question; see
+  [open decisions §1.3](../docs/maintenance/2026-10-18-open-cross-flavor-decisions.md#13-rollback-failure-loses-the-original-failure-in-swift-and-rust).
 - It runs `after` exactly once, after every child settled at the target and
   before the parent publishes its terminal status. A failing `after` rolls the
   parent back like a failing child.
@@ -501,13 +523,27 @@ when `dispose()` starts (ADR-0179). A *foreign dispose* is a `dispose()` call
 while a construct or destruct hook of the parent is admitted on another thread
 (§2.4).
 
-- **Not foreign.** The parent disposes its children inline, under the rules of
-  §7.2. Every child reaches `Disposed` before the parent publishes `Disposed`
-  (`LIFE-013`). A dispose from the hook's own thread is not foreign.
-- **Foreign.** The parent publishes `Disposed` first. It then waits for the
-  hook, or defers its terminal cleanup to the hook's completion when the wait
-  would close a cycle (§2.4). After that, it disposes its children, before its
-  subclass dispose hook runs (`LIFE-015`).
+- **Not foreign.** A dispose from the hook's own thread is not foreign. The
+  parent runs, in order:
+
+  1. its children, under the rules of §7.2, then its registered members
+     (§7.1); every child reaches `Disposed` before the parent publishes
+     `Disposed` (`LIFE-013`);
+  1. the `Disposed` publication;
+  1. its subclass dispose hook (§2.2), then its owned resources in LIFO
+     order (§2.3);
+  1. stream completion, then command teardown.
+
+- **Foreign.** The parent runs, in order:
+
+  1. the `Disposed` publication;
+  1. the wait for the admitted hook, or the deferral of the remaining steps
+     to the hook's completion when the wait would close a cycle (§2.4);
+  1. its children, then its registered members (`LIFE-015`);
+  1. its subclass dispose hook, then its owned resources in LIFO order;
+  1. stream completion, then command teardown.
+
+A VM with no children and no members skips the step that disposes them.
 
 TypeScript runs its hooks on one thread, so a foreign dispose cannot occur
 there.
@@ -663,6 +699,7 @@ of each ID.
 | `LIFE-023`, `LIFE-024`                         | §6.1 walk that waits on itself (ADR-0255)                  |
 | `LIFE-018`                                     | §7.1 depth-first member disposal                           |
 | `LIFE-025`                                     | §7.1 member registration refusals (ADR-0403)               |
+| `LIFE-026`                                     | §2.4 calls while a settled status is delivered (ADR-0487)  |
 | `LIFE-021`                                     | §7.2 lifecycle calls during the inline cascade             |
 | `LIFE-022`                                     | §6 container walks and a `Disposed` child                  |
 | `DISP-001`                                     | §7 repeated parent disposal (chapter 01 §4, ADR-0084)      |

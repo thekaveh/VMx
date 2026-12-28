@@ -11,8 +11,8 @@ use crate::reactive::diagnostics::{
     drop_waiting, reset_reports, set_diagnostics_scheduler, set_report_sink,
 };
 use crate::reactive::{
-    activate_node, graph, payload_text, set_development_diagnostics, take_reports, Derived, Frame,
-    Node, NodeOwner, NodeValue, OwnerCore, Reactive, Source,
+    activate_node, graph, payload_text, set_development_diagnostics, take_reports, with_local,
+    Derived, Frame, Node, NodeOwner, NodeValue, OwnerCore, Reactive, Source,
 };
 use crate::{
     lock, ComponentVm, Dispatcher, Message, MessageHub, MessageRecorder, NullDispatcher,
@@ -28,7 +28,9 @@ static SERIAL: Mutex<()> = Mutex::new(());
 /// every build: a test that needs either one, or the `None` default, sets the
 /// override itself. The later tasks of the diagnostics go to `scheduler`,
 /// which the test advances. The guard resets every setting when it drops,
-/// also after a panic.
+/// also after a panic. While it lives, the library operations of its thread
+/// take the drain gate, as they do on every thread once #2168 turns native
+/// tracking on.
 pub(crate) struct ReactiveTestGuard {
     pub(crate) scheduler: VirtualTimeScheduler,
     _guard: MutexGuard<'static, ()>,
@@ -42,6 +44,7 @@ pub(crate) fn serial() -> ReactiveTestGuard {
     set_report_sink(None);
     reset_reports();
     take_reports();
+    take_library_gate(true);
     ReactiveTestGuard {
         scheduler,
         _guard: guard,
@@ -50,12 +53,18 @@ pub(crate) fn serial() -> ReactiveTestGuard {
 
 impl Drop for ReactiveTestGuard {
     fn drop(&mut self) {
+        take_library_gate(false);
         set_development_diagnostics(None);
         set_diagnostics_scheduler(None);
         set_report_sink(None);
         reset_reports();
         drop_waiting();
     }
+}
+
+/// Makes the library operations of this thread take the drain gate, or not.
+pub(crate) fn take_library_gate(gated: bool) {
+    with_local(|local| local.gated = gated);
 }
 
 /// A shared list that closures append to.

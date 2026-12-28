@@ -3,6 +3,12 @@
 // evaluation, error state and cycles (R6.4, R16), and their reads (R5.4,
 // R5.6).
 //
+// Threads: only the thread that holds the drain stores an outcome (R18.1). A
+// read on another thread takes the drain when it is free. Otherwise it returns
+// the value of a clean node, and calls the function of any other node without
+// storing the result (R18.4). The state is under the graph lock, as every
+// node's is (ReactiveNode.swift).
+//
 import Foundation
 
 /// The bookkeeping of a computed or memo node: a node that is also a
@@ -14,25 +20,36 @@ class ReactiveDerivedNode: ReactiveNode {
         case dirty
     }
 
-    /// The nodes that the last evaluation read, in read order (R5.2).
-    var sources: [ReactiveNode] = []
-    var color = Color.dirty
-    /// True once the node has an outcome, a value or an error (R6.5).
-    var evaluated = false
-    /// True while the node's function runs: a read of the node then closes a
-    /// cycle (R16.8).
-    var evaluating = false
-    /// The settle that last failed the node: a failed node is evaluated again
-    /// at most once per settle (R3.9).
-    var errorSettle: UInt64 = 0
+    /// The state of a derived node, under the graph lock.
+    final var derived = DerivedState()
+
+    struct DerivedState {
+        /// The nodes that the last evaluation read, in read order (R5.2).
+        var sources: [ReactiveNode] = []
+        var color = Color.dirty
+        /// True once the node has an outcome, a value or an error (R6.5).
+        var evaluated = false
+        /// The settle that last failed the node: a failed node is evaluated
+        /// again at most once per settle (R3.9).
+        var errorSettle: UInt64 = 0
+        var isActivated = false
+    }
+
+    var sources: [ReactiveNode] { ReactiveGraph.shared.withLock { _ in derived.sources } }
+    var color: Color { ReactiveGraph.shared.withLock { _ in derived.color } }
+    var evaluated: Bool { ReactiveGraph.shared.withLock { _ in derived.evaluated } }
+
     /// A published computed of an activated owner (R6.4 i). The owner's
     /// activation sets it before the cascade, so that from then on a read is
     /// memoized (R3.9, `ReactiveActivation`).
-    var isActivated = false
+    var isActivated: Bool {
+        get { ReactiveGraph.shared.withLock { _ in derived.isActivated } }
+        set { ReactiveGraph.shared.withLock { _ in derived.isActivated = newValue } }
+    }
 
     override var isPublished: Bool { kind == .computed && isActivated && hasOwner }
 
-    override var hasOutcome: Bool { evaluated }
+    override var hasOutcome: Bool { derived.evaluated }
 
     /// An eager node is brought up to date by every settle that marks it
     /// (R6.4): a published computed of an activated owner, or a node that a
@@ -41,10 +58,19 @@ class ReactiveDerivedNode: ReactiveNode {
         !isOwnerDisposed && (isActivated || !liveFrameObservers.isEmpty)
     }
 
+    /// True while the node's function runs on this thread: a read of the node
+    /// then closes a cycle (R16.8).
+    var isEvaluating: Bool { ReactiveThread.current.evaluating.contains(index) }
+
     /// True while a read returns a stored value without evaluating the node
     /// (R3.9): what the staleness check compares (R19.1).
     var isMemoized: Bool {
-        evaluated && color == .clean && error == nil && !isReleased
+        ReactiveGraph.shared.withLock { _ in isUpToDate && !state.isReleased }
+    }
+
+    /// A read returns the stored value. Runs under the graph lock.
+    final var isUpToDate: Bool {
+        derived.evaluated && derived.color == .clean && state.error == nil
     }
 
     /// Evaluates the node and commits its outcome (R3.9, R6.4, R16.1).
@@ -58,88 +84,100 @@ class ReactiveDerivedNode: ReactiveNode {
     func changedUntracked() -> Bool { false }
 
     /// Removes `node` from the sources: the graph release of `node` (R17.1).
+    /// Runs under the graph lock.
     func dropSource(_ node: ReactiveNode) {
-        sources.removeAll { $0 === node }
+        derived.sources.removeAll { $0 === node }
     }
 
     /// R17.1: the edges to the sources are removed. A node of a disposed
     /// owner is never evaluated again (R5.6).
-    override func releaseSources() {
-        for source in sources { source.unlink(index) }
-        sources = []
-        color = .clean
-    }
-
-    /// Marks the transitive dependents "check" (R6.3).
-    func propagateCheck() {
-        let observers = liveDerivedObservers
-        ReactiveGraph.shared.withLock { $0.addPending(observers) }
-        for observer in observers where observer.color == .clean {
-            observer.color = .check
-            observer.propagateCheck()
-        }
+    override func releaseSources(_ released: inout [Any]) {
+        for source in derived.sources { source.unlink(index) }
+        released.append(derived.sources)
+        derived.sources = []
+        derived.color = .clean
     }
 
     /// Brings the node up to date: verifies "check" sources first, and
-    /// evaluates when dirty (R6.4, R3.9). Returns the cycle when the node, or
-    /// a source it checks, is evaluating (R16.8).
+    /// evaluates when dirty (R6.4, R3.9). Call it on the thread that holds the
+    /// drain. Returns the cycle when the node, or a source it checks, is
+    /// evaluating (R16.8).
     @discardableResult
     func refresh(forRead: Bool) -> ReactiveReadFailure? {
         if isOwnerDisposed { return nil }
-        if evaluating { return ReactiveReadFailure.closingCycle(at: self) }
-        if color == .check {
+        if isEvaluating { return ReactiveReadFailure.closingCycle(at: self) }
+        let checked = ReactiveGraph.shared.withLock { graph in
+            derived.color == .check ? (derived.sources, graph.commits) : nil
+        }
+        if let (sources, commits) = checked {
             for case let source as ReactiveDerivedNode in sources {
                 if let cycle = source.refresh(forRead: false) { return cycle }
                 if color != .check { break }
             }
-            if color == .check { color = .clean }
+            ReactiveGraph.shared.withLock { graph in
+                guard derived.color == .check else { return }
+                // A commit without the drain can have marked a source again
+                // after its check (R18.2): the node is then evaluated.
+                derived.color = graph.commits == commits ? .clean : .dirty
+            }
         }
-        // A node in error state is evaluated again on every read, at most once
-        // per settle (R3.9, R6.4).
-        if color == .clean, forRead, error != nil, !failedInThisSettle { color = .dirty }
-        if color == .dirty { evaluate() }
+        if ReactiveGraph.shared.withLock({ mustEvaluate($0, forRead: forRead) }) { evaluate() }
         return nil
     }
 
-    private var failedInThisSettle: Bool {
-        let settle = errorSettle
-        return ReactiveGraph.shared.withLock { $0.settling && settle == $0.settleCounter }
+    /// True for a dirty node, and for one in error state on a read, at most
+    /// once per settle (R3.9, R6.4).
+    private func mustEvaluate(_ graph: ReactiveGraphState, forRead: Bool) -> Bool {
+        if derived.color == .clean, forRead, state.error != nil {
+            let failedInThisSettle =
+                graph.settling && derived.errorSettle == graph.settleCounter
+            if !failedInThisSettle { derived.color = .dirty }
+        }
+        return derived.color == .dirty
     }
 
     /// Commits an evaluation that failed with `failure` (R16.1, R16.2). The
     /// change into error state, or to a different error, is a change. Swift
-    /// has no stream-fed route (§4.7), so it is not reported (R16.3).
-    func fail(with failure: ReactiveError, hadError: Bool) {
-        errorSettle = ReactiveGraph.shared.withLock { $0.settling ? $0.settleCounter : 0 }
+    /// has no stream-fed route (§4.7), so it is not reported (R16.3). Runs
+    /// under the graph lock.
+    final func fail(
+        with failure: ReactiveError, _ graph: inout ReactiveGraphState, _ released: inout [Any]
+    ) {
+        derived.errorSettle = graph.settling ? graph.settleCounter : 0
         // An error is an outcome, as a value is: without this flag a node that
         // only ever fails would be announced on every settle (R6.5, R16.2).
-        evaluated = true
-        let changed = !hadError || error != failure
-        error = failure
-        if changed {
-            version += 1
-            markObservers()
-        }
+        derived.evaluated = true
+        let changed = state.error != failure
+        state.error = failure
+        guard changed else { return }
+        state.version += 1
+        markObservers(&graph, &released)
     }
 
     /// Evaluates the baseline of an activated computed: no change and no
-    /// announcement (R4.1 step 3, R16.3).
-    func baseline() {
+    /// announcement (R4.1 step 3, R16.3), or, when not `isSilent`, a change
+    /// that the next settle announces. Call it on the thread that holds the
+    /// drain.
+    func baseline(isSilent: Bool = true) {
         if isOwnerDisposed { return }
         // An earlier baseline of the same activation may have pulled the node
         // already (at most once, R6.4).
-        if !(evaluated && color == .clean) {
-            color = .dirty
-            evaluate()
+        let isDue = ReactiveGraph.shared.withLock { graph -> Bool in
+            if !isSilent { graph.openEpoch() }
+            if derived.evaluated && derived.color == .clean { return false }
+            derived.color = .dirty
+            return true
         }
-        rebase()
+        if isDue { evaluate() }
+        if isSilent { rebase() }
     }
 }
 
 /// A computed or a memo with its value (R3.2, R3.11).
 final class ReactiveDerived<Value>: ReactiveDerivedNode {
     /// The last value; `nil` until the first evaluation that returns one.
-    private(set) var value: Value?
+    /// Under the graph lock, as every stored property below.
+    private var stored: Value?
     let equality: ReactiveEquality<Value>
     /// The node's function. It receives the previous value (R3.11). The
     /// graph release drops it once the node has an outcome (R17.1): a node of
@@ -164,50 +202,96 @@ final class ReactiveDerived<Value>: ReactiveDerivedNode {
         self.init(kind, owner: owner, name: name, equality: .equatable, compute: compute)
     }
 
-    override func releaseSources() {
-        super.releaseSources()
-        if evaluated { compute = nil }
+    var value: Value? { ReactiveGraph.shared.withLock { _ in stored } }
+
+    override func releaseSources(_ released: inout [Any]) {
+        super.releaseSources(&released)
+        guard derived.evaluated, let function = compute else { return }
+        released.append(function)
+        compute = nil
+    }
+
+    /// What one evaluation starts from.
+    private struct Start {
+        let compute: (Value?) -> Value
+        let previous: Value?
+        /// The previous outcome is a value, so an equality decides.
+        let hadValue: Bool
+        /// The commits so far (R18.2).
+        let commits: UInt64
     }
 
     override func evaluate() {
-        // A released node has no function; its owner is disposed, so it is
-        // never evaluated (R5.6).
-        guard let compute else { return }
+        let start = ReactiveGraph.shared.releasing { graph, released -> Start? in
+            // A released node has no function; its owner is disposed, so it is
+            // never evaluated (R5.6).
+            guard let compute else { return nil }
+            touch(&graph, &released)
+            return Start(
+                compute: compute, previous: stored,
+                hadValue: derived.evaluated && state.error == nil, commits: graph.commits)
+        }
+        guard let start else { return }
         // A library change that the function made commits once the outermost
         // evaluation returned (R15.2, `ReactiveLibrary`).
         defer { ReactiveLibrary.commitDeferredNatives() }
-        touch()
-        let hadValue = evaluated
-        let hadError = error != nil
-        let previous = value
-        evaluating = true
-        let (next, failure) = ReactiveTracking.run(.derived(self), evaluation: true) {
-            compute(previous)
+        var reads: ReactiveTracker?
+        let (next, failure) = evaluating {
+            ReactiveTracking.run(.derived(self), evaluation: true, ended: { reads = $0 }) {
+                start.compute(start.previous)
+            }
         }
-        evaluating = false
         // Clean before the equality runs: a read of the node inside it returns
         // the previous value instead of evaluating the node again (R6.10).
-        color = .clean
+        ReactiveGraph.shared.withLock { _ in derived.color = .clean }
         // R16.7, R16.8: a frame that a write or a cycle failed ends in error
         // state, and the value that its function returned is discarded.
-        if let failure {
-            fail(with: failure, hadError: hadError)
-            return
-        }
-        var compared = false
-        var changed = true
-        if hadValue, !hadError, let previous {
-            compared = true
+        var outcome = Result<Value, ReactiveError>.success(next)
+        if let failure { outcome = .failure(failure) }
+        var changed: Bool?
+        if failure == nil, start.hadValue, let previous = start.previous {
             changed = !equality.compare(previous, next)
         }
-        evaluated = true
-        error = nil
-        guard changed else { return }
-        let from = version
-        value = next
-        version += 1
-        if compared { noteComparedChange(from: from, to: version) }
-        markObservers()
+        ReactiveGraph.shared.releasing { graph, released in
+            store(outcome, compared: changed, &graph, &released)
+            // R18.2: a source that another thread committed during the run is
+            // not in the outcome. The node stays dirty, and the settle that
+            // the commit requests evaluates it again.
+            if graph.commits != start.commits, reads?.isOutdated == true {
+                derived.color = .dirty
+            }
+        }
+        withExtendedLifetime(reads) {}
+    }
+
+    /// Stores the outcome of an evaluation; `compared` is what the equality
+    /// found, `nil` when none ran. Runs under the graph lock.
+    private func store(
+        _ outcome: Result<Value, ReactiveError>, compared: Bool?,
+        _ graph: inout ReactiveGraphState, _ released: inout [Any]
+    ) {
+        switch outcome {
+        case .failure(let failure):
+            fail(with: failure, &graph, &released)
+        case .success(let next):
+            derived.evaluated = true
+            state.error = nil
+            guard compared ?? true else { return }
+            if let stored { released.append(stored) }
+            stored = next
+            state.version += 1
+            if compared != nil { state.comparedChange = (state.version - 1, state.version) }
+            markObservers(&graph, &released)
+        }
+    }
+
+    /// Runs `body`, which calls the node's function, as an evaluation of the
+    /// node on this thread (R16.8).
+    private func evaluating<T>(_ body: () -> T) -> T {
+        let thread = ReactiveThread.current
+        thread.evaluating.insert(index)
+        defer { thread.evaluating.remove(index) }
+        return body()
     }
 
     /// The function runs in a probe frame, and so do the comparisons, so what
@@ -221,7 +305,11 @@ final class ReactiveDerived<Value>: ReactiveDerivedNode {
     /// a `Mirror` child of an `unowned` property traps once its object is
     /// released, and the check must not end the process.
     override func changedUntracked() -> Bool {
-        guard isMemoized, let value, let compute else { return false }
+        let current = ReactiveGraph.shared.withLock { _ in
+            isUpToDate
+                ? stored.flatMap { value in compute.map { (value: value, compute: $0) } } : nil
+        }
+        guard let (value, compute) = current else { return false }
         // The results are released after the frame closed, as those of an
         // evaluation are: a `deinit` may write registered state.
         var results: [Value] = []
@@ -301,27 +389,63 @@ final class ReactiveDerived<Value>: ReactiveDerivedNode {
         // R5.6: a node of a disposed owner returns its last outcome, with no
         // edge.
         if isOwnerDisposed { return lastOutcome(tracked: tracked) }
-        if evaluating {
+        if isEvaluating {
             // R16.8: the reader that closes a cycle records its edge first, so
             // every node of the cycle recovers when the cycle opens.
             if tracked { ReactiveTracking.track(self) }
             return .failure(.closingCycle(at: self))
         }
+        let tracker = tracked ? ReactiveThread.current.tracker : nil
+        if let value = upToDateValue(tracker) { return .value(value) }
         // R19.1: a probe changes no version and marks no dependent. It calls a
         // node that this read would evaluate directly, and keeps the value.
-        if color != .clean || error != nil, let probe = ReactiveThread.current.probe {
+        if let probe = ReactiveThread.current.probe {
             if let known = probe.values[index], let value = known as? Value { return .value(value) }
             let outcome = callDirectly(tracked: false)
             if case .value(let value) = outcome { probe.values.updateValue(value, forKey: index) }
             return outcome
         }
-        let cycle = refresh(forRead: true)
-        if tracked { ReactiveTracking.track(self) }
-        if let cycle { return .failure(cycle) }
-        return lastOutcome(tracked: tracked)
+        let stored = ReactiveGate.tryHold { () -> Outcome in
+            let cycle = refresh(forRead: true)
+            if tracked { ReactiveTracking.track(self) }
+            if let cycle { return .failure(cycle) }
+            return lastOutcome(tracked: tracked)
+        }
+        return stored ?? foreignOutcome(tracker)
+    }
+
+    /// The value of a node that is up to date, on any thread, or `nil`. The
+    /// read is recorded in the same step.
+    private func upToDateValue(_ tracker: ReactiveTracker?) -> Value? {
+        ReactiveGraph.shared.withLock { _ in
+            guard isUpToDate, let stored else { return nil }
+            tracker?.record(self)
+            return stored
+        }
+    }
+
+    /// R18.4: a read of a node that is not up to date while another thread
+    /// holds the drain. Its function runs here, and the result is not stored,
+    /// so no edge and no version changes. A frame that encloses the read
+    /// records the node first, so a later change finds the frame; the drainer
+    /// is asked to bring the node up to date, which the frame now needs (R6.4).
+    private func foreignOutcome(_ tracker: ReactiveTracker?) -> Outcome {
+        if let tracker {
+            ReactiveGraph.shared.withLock { _ in tracker.record(self) }
+            ReactiveDrain.requestUpdate(of: self)
+            if let value = upToDateValue(nil) { return .value(value) }
+        }
+        let start = ReactiveGraph.shared.withLock { _ in (stored, compute) }
+        guard let compute = start.1 else { return lastOutcome(tracked: false) }
+        let (result, failure) = evaluating {
+            ReactiveTracking.detached(self) { compute(start.0) }
+        }
+        if let failure { return .failure(ReactiveReadFailure(error: failure, cycle: nil)) }
+        return .value(result)
     }
 
     private func lastOutcome(tracked: Bool) -> Outcome {
+        let (error, value) = ReactiveGraph.shared.withLock { _ in (state.error, stored) }
         if let error { return .failure(ReactiveReadFailure(error: error, cycle: nil)) }
         if let value { return .value(value) }
         return callDirectly(tracked: tracked)
@@ -334,25 +458,25 @@ final class ReactiveDerived<Value>: ReactiveDerivedNode {
     /// its reads belong to the caller's frame. A read of the node during the
     /// call is a cycle (R16.8).
     private func callDirectly(tracked: Bool) -> Outcome {
-        if evaluating { return .failure(.closingCycle(at: self)) }
+        if isEvaluating { return .failure(.closingCycle(at: self)) }
+        let (value, function) = ReactiveGraph.shared.withLock { _ in (stored, compute) }
         // The graph release keeps the function of a node with no outcome.
-        guard let compute else { preconditionFailure("\(entryName) has no value") }
-        evaluating = true
-        let (result, failure) = ReactiveTracking.runDirectly(self, tracked: tracked) {
-            compute(value)
+        guard let function else { preconditionFailure("\(entryName) has no value") }
+        let (result, failure) = evaluating {
+            ReactiveTracking.runDirectly(self, tracked: tracked) { function(value) }
         }
-        evaluating = false
         if let failure { return .failure(ReactiveReadFailure(error: failure, cycle: nil)) }
         return .value(result)
     }
 
-    override func keepSnapshotValue() { snapshotValue = value }
+    override func exchangeSnapshotValue(keeping: Bool) -> Any? {
+        defer { snapshotValue = keeping ? stored : nil }
+        return snapshotValue
+    }
 
-    override func releaseSnapshotValue() { snapshotValue = nil }
-
-    override func snapshotMatchesValue() -> Bool {
-        guard let snapshotValue, let value else { return false }
-        return equality.compare(snapshotValue, value)
+    override func snapshotComparison() -> () -> Bool {
+        guard let snapshotValue, let stored else { return { false } }
+        return { [equality] in equality.compare(snapshotValue, stored) }
     }
 }
 

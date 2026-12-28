@@ -397,11 +397,14 @@ def test_hier_011_tree_structure_changed_message() -> None:
     assert rem_msg.change == TreeStructureChange.REMOVED
     assert rem_msg.index == 0
 
-    tree_msgs.clear()
-
-    # Reparent
+    # Remove a node that is not a child: no message and no change.
     parent_vm.add_child(child)
     tree_msgs.clear()
+    parent_vm.remove_child(MyNode(hub=hub, dispatcher=dispatcher))
+    assert tree_msgs == []
+    assert list(parent_vm.children) == [child]
+
+    # Reparent
     new_parent = MyNode(hub=hub, dispatcher=dispatcher)
     new_parent.reparent_child(child)
     assert len(tree_msgs) == 1

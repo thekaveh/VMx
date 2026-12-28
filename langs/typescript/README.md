@@ -172,7 +172,7 @@ Key exports:
 | `StatusTransitionError`         | Raised on illegal lifecycle operations           |
 | `BuilderValidationError`        | Raised when a builder is missing required fields |
 | `walk(root)`                    | DFS pre-order tree traversal generator           |
-| `walkExpanded(root)`            | DFS walk gated on `IExpandable.isExpanded` |
+| `walkExpanded(root)`            | DFS walk gated on `isExpanded` of a node that declared `IExpandable` (`declareCapabilities`) |
 | `find(root, predicate)`         | Short-circuit tree search                        |
 | `childrenOf(node)`              | The children the walks visit below one node      |
 | `DerivedProperty<TValue>` / `fromSources` | N-source computed value   |

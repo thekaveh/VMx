@@ -32,12 +32,14 @@ namespace VMx.Commands;
 ///   was raised (spec/04 §10.7, ADR-0468).
 /// - Builder is IMMUTABLE (BLD-001): every setter returns a NEW builder instance.
 /// </summary>
-public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDisposable, INativeNodeSource
+public sealed class AsyncRelayCommand
+    : IAsyncCommand, IReasonedCommand, IDisposable, INativeNodeSource, ITrackedCommand
 {
     private readonly Func<CancellationToken, Task>? _task;
     private readonly Func<bool>? _predicate;
     private readonly Func<string?>? _blockedReason;
     private readonly bool _throwOnCancel;
+    private readonly PredicateTracking _tracking;
     private readonly List<IDisposable> _triggerSubscriptions = [];
     private readonly Subject<Exception> _errors = new();
     private readonly object _gate = new();
@@ -55,18 +57,22 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     // The settlement of the run that was admitted last (spec/04 §10.7). Each run has
     // its own: a CanExecuteChanged handler of the completion can start the next run.
     private TaskCompletionSource<bool>? _settled;
+    // The frame of the predicate, made with tracked predicates on (R10.2).
+    private CommandFrame? _frame;
 
     internal AsyncRelayCommand(
         Func<CancellationToken, Task>? task,
         Func<bool>? predicate,
         Func<string?>? blockedReason,
         bool throwOnCancel,
-        IReadOnlyList<IObservable<Unit>> triggers)
+        IReadOnlyList<IObservable<Unit>> triggers,
+        bool untrackedPredicate)
     {
         _task = task;
         _predicate = predicate;
         _blockedReason = blockedReason;
         _throwOnCancel = throwOnCancel;
+        _tracking = untrackedPredicate ? PredicateTracking.Untracked : PredicateTracking.Tracked;
         foreach (var t in triggers)
             _triggerSubscriptions.Add(t.Subscribe(_ => RaiseFromTrigger()));
     }
@@ -106,15 +112,33 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     }
 
     // One change of IsExecuting: its commit, outside the gate, then the raise
-    // that follows it (R10.5, R15.2). The execution reports through its task,
-    // so a failure of an observer of a dependent does not fail it.
+    // that follows it (R10.5, R15.2), in one publication. The execution reports
+    // through its task, so a failure of an observer of a dependent does not fail it.
     private void PublishIsExecuting(Action<AsyncRelayCommand> raise)
-        => ReactiveGraph.LibraryOperation(null, LibraryOperationKind.Publication, (Self: this, Raise: raise),
+    {
+        if (!ReactiveGraph.TracksCommands)
+        {
+            raise(this);
+            return;
+        }
+        ReactiveGraph.RunOperation(null, LibraryOperationKind.Publication, (Self: this, Raise: raise),
             static s =>
             {
                 if (ReactiveGraph.NativeTracking) NativeNodes.Commit(s.Self, nameof(IsExecuting));
                 s.Raise(s.Self);
             }, streamFed: true);
+    }
+
+    string ITrackedCommand.ClassName => nameof(AsyncRelayCommand);
+
+    bool ITrackedCommand.IsDisposed
+    {
+        get { lock (_gate) return _disposed; }
+    }
+
+    CommandFrame? ITrackedCommand.Frame(INodeOwner? owner) => CommandTracking.FrameOf(this, _tracking, ref _frame, owner);
+
+    void ITrackedCommand.RaiseTracked() => RaiseCanExecuteChanged();
 
     /// <summary>
     /// Surfaces a fault from the fire-and-forget <see cref="Execute"/> path (a throwing
@@ -131,14 +155,12 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     /// </summary>
     public bool CanExecute(object? parameter)
     {
+        CommandTracking.RecordRaise(this);
         lock (_gate)
         {
             if (_disposed || _isAdmitting || _isExecuting) return false;
         }
-        if (_predicate is null && _blockedReason is null) return true;
-        bool allowed;
-        try { allowed = PassesPredicateAndReason(); }
-        catch { return false; }
+        var allowed = PassesPredicateAndReason();
         lock (_gate)
         {
             return allowed && !_disposed && !_isAdmitting && !_isExecuting;
@@ -152,6 +174,7 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     /// </summary>
     public string? BlockedReason()
     {
+        CommandTracking.RecordRaise(this);
         if (_blockedReason is null) return null;
         lock (_gate)
         {
@@ -171,9 +194,13 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     string? IReasonedCommand.BlockedReason(object? parameter) => BlockedReason();
 
     // The predicate gates first. The reason function runs only once the predicate holds, and a
-    // non-null reason blocks the command (spec/04 §5.1, rule 2). A throw is the caller's to catch.
+    // non-null reason blocks the command (spec/04 §5.1, rule 2). A throw reads false. Both run in
+    // the command's frame (R10.2), which leaves out the in-flight state.
     private bool PassesPredicateAndReason() =>
-        (_predicate is null || _predicate()) && (_blockedReason is null || _blockedReason() is null);
+        (_predicate is null && _blockedReason is null) ||
+        CommandTracking.Check(this, this, static self =>
+            (self._predicate is null || self._predicate()) &&
+            (self._blockedReason is null || self._blockedReason() is null));
 
     /// <summary>
     /// Fire-and-forget entry-point: starts <see cref="ExecuteAsync"/> and returns
@@ -181,8 +208,15 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     /// already swallowed by the non-throwing default).
     /// </summary>
     /// <param name="parameter">Ignored; the task receives only the cancellation token (spec 04 §10.1).</param>
-    public void Execute(object? parameter) =>
-        _ = ExecuteAsync(parameter).ContinueWith(
+    public void Execute(object? parameter) => ReportFaultOf(StartAsync("Execute()", default));
+
+    /// <summary>
+    /// Routes a fault of <paramref name="run"/>, which nobody awaits, to
+    /// <see cref="Errors"/>: a run of this command, or an intent that a keyed
+    /// driver started in its place (R14.7).
+    /// </summary>
+    internal void ReportFaultOf(Task run) =>
+        _ = run.ContinueWith(
             t => EmitError(t.Exception!.GetBaseException()),
             CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
@@ -216,7 +250,16 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     /// <inheritdoc/>
     /// <param name="parameter">Ignored; the task receives only the cancellation token (spec 04 §10.1).</param>
     /// <param name="cancellationToken">A caller token linked to the task's token (spec 04 §10.1).</param>
-    public async Task ExecuteAsync(object? parameter = null, CancellationToken cancellationToken = default)
+    public Task ExecuteAsync(object? parameter = null, CancellationToken cancellationToken = default)
+        => StartAsync("ExecuteAsync()", cancellationToken);
+
+    // A library operation (R5.7): inside an evaluation frame it throws at the call, before the
+    // admission. The writes of the task settle as they happen (R10.6).
+    private Task StartAsync(string operation, CancellationToken cancellationToken)
+        => ReactiveGraph.CommandOperation(operation, (Self: this, Token: cancellationToken),
+            static s => s.Self.RunAsync(s.Token));
+
+    private async Task RunAsync(CancellationToken cancellationToken)
     {
         if (_task is null) return;
         var cts = TryBeginExecution(cancellationToken, out var externalRegistration);
@@ -292,7 +335,9 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     }
 
     /// <inheritdoc/>
-    public void Cancel()
+    public void Cancel() => ReactiveGraph.CommandOperation("Cancel()", this, static self => self.CancelRun());
+
+    private void CancelRun()
     {
         CancellationTokenSource? cts;
         lock (_gate)
@@ -333,7 +378,9 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     /// completes the <see cref="Errors"/> channel. Idempotent: a repeated disposal
     /// sends no notification (spec/04 §10.2, ADR-0311).
     /// </summary>
-    public void Dispose()
+    public void Dispose() => ReactiveGraph.CommandOperation(null, this, static self => self.DisposeOnce());
+
+    private void DisposeOnce()
     {
         CancellationTokenSource? cts;
         bool executing;
@@ -349,14 +396,14 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
                     CommandCancellation,
                     NoCancellation);
         }
-        if (!executing && ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
         ExceptionDispatchInfo? firstError = null;
         if (cts is not null)
             FirstFailure.Capture(ref firstError, () => CancelIgnoringDisposed(cts));
         // Raised directly, not through RaiseCanExecuteChanged, which returns early
         // once _disposed is set. Mirrors RelayCore.Dispose (ADR-0222, ADR-0311).
-        var raiseError = FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty));
-        firstError ??= raiseError;
+        FirstFailure.Capture(ref firstError, this, static self => CommandTracking.PublishFinal(
+            self, Volatile.Read(ref self._frame), self, static command => command.RaiseToHandlers()));
+        if (!executing && ReactiveGraph.NativeTracking) NativeNodes.Drop(this);
         foreach (var subscription in _triggerSubscriptions)
             FirstFailure.Capture(ref firstError, subscription.Dispose);
         FirstFailure.Capture(ref firstError, _errors.OnCompleted);
@@ -375,9 +422,7 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
             _isAdmitting = true;
         }
 
-        bool allowed;
-        try { allowed = PassesPredicateAndReason(); }
-        catch { allowed = false; }
+        var allowed = PassesPredicateAndReason();
 
         lock (_gate)
         {
@@ -407,20 +452,26 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     /// runs, even when an earlier one throws; the first failure is then
     /// rethrown (spec/03 §3.6, ADR-0191).
     /// </summary>
-    public void RaiseCanExecuteChanged()
+    public void RaiseCanExecuteChanged() => Raise(streamFed: false);
+
+    private void Raise(bool streamFed)
     {
         lock (_gate)
         {
             if (_disposed) return;
         }
-        FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty))?.Throw();
+        CommandTracking.Publish(this, this, static self => self.RaiseToHandlers(), streamFed);
     }
+
+    // Every handler runs; the first failure is then rethrown.
+    private void RaiseToHandlers()
+        => FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty))?.Throw();
 
     // A trigger emission is stream-fed: a handler failure is discarded so it
     // never reaches the trigger publisher (spec/03 §3.6, ADR-0191).
     private void RaiseFromTrigger()
     {
-        try { RaiseCanExecuteChanged(); }
+        try { Raise(streamFed: true); }
         catch { /* stream-fed route: discard (spec/03 §3.6) */ }
     }
 
@@ -428,7 +479,7 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IReasonedCommand, IDispos
     // discarded and the run still starts (spec/03 §3.6, ADR-0276).
     private void RaiseStartNotification()
     {
-        try { RaiseCanExecuteChanged(); }
+        try { Raise(streamFed: true); }
         catch { /* stream-fed route: discard (spec/03 §3.6, ADR-0276) */ }
     }
 
@@ -447,49 +498,52 @@ public sealed class AsyncRelayCommandBuilder
     private readonly Func<string?>? _blockedReason;
     private readonly bool _throwOnCancel;
     private readonly IReadOnlyList<IObservable<Unit>> _triggers;
+    private readonly bool _untrackedPredicate;
 
     /// <summary>Creates an empty builder (no task, predicate, reason, or triggers).</summary>
     [Obsolete("Use AsyncRelayCommand.Builder(). The public constructor is removed in the next major version (#1586).")]
     public AsyncRelayCommandBuilder()
-        : this(null, null, null, false, Array.Empty<IObservable<Unit>>())
+        : this(null, null, null, false, Array.Empty<IObservable<Unit>>(), false)
     {
     }
 
     // The static Builder() entry point uses this, not the obsolete public constructor.
-    internal static AsyncRelayCommandBuilder CreateEmpty() => new(null, null, null, false, Array.Empty<IObservable<Unit>>());
+    internal static AsyncRelayCommandBuilder CreateEmpty() => new(null, null, null, false, Array.Empty<IObservable<Unit>>(), false);
 
     private AsyncRelayCommandBuilder(
         Func<CancellationToken, Task>? task,
         Func<bool>? predicate,
         Func<string?>? blockedReason,
         bool throwOnCancel,
-        IReadOnlyList<IObservable<Unit>> triggers)
+        IReadOnlyList<IObservable<Unit>> triggers,
+        bool untrackedPredicate)
     {
         _task = task;
         _predicate = predicate;
         _blockedReason = blockedReason;
         _throwOnCancel = throwOnCancel;
         _triggers = triggers;
+        _untrackedPredicate = untrackedPredicate;
     }
 
     /// <summary>Sets the cancellable async task. Returns a new builder.</summary>
     public AsyncRelayCommandBuilder Task(Func<CancellationToken, Task> task)
-        => new(task, _predicate, _blockedReason, _throwOnCancel, _triggers);
+        => new(task, _predicate, _blockedReason, _throwOnCancel, _triggers, _untrackedPredicate);
 
     /// <summary>Sets the predicate gating <c>CanExecute</c>. Returns a new builder.</summary>
     public AsyncRelayCommandBuilder Predicate(Func<bool> predicate)
-        => new(_task, predicate, _blockedReason, _throwOnCancel, _triggers);
+        => new(_task, predicate, _blockedReason, _throwOnCancel, _triggers, _untrackedPredicate);
 
     /// <summary>
     /// Sets the reason function gating <c>CanExecute</c> and returned by <c>BlockedReason()</c>.
     /// A non-null result blocks the command (spec/04 §5.1, ADR-0330). Returns a new builder.
     /// </summary>
     public AsyncRelayCommandBuilder BlockedReason(Func<string?> blockedReason)
-        => new(_task, _predicate, blockedReason, _throwOnCancel, _triggers);
+        => new(_task, _predicate, blockedReason, _throwOnCancel, _triggers, _untrackedPredicate);
 
     /// <summary>Adds a trigger observable (additive). Returns a new builder.</summary>
     public AsyncRelayCommandBuilder Triggers(IObservable<Unit> trigger)
-        => new(_task, _predicate, _blockedReason, _throwOnCancel, _triggers.Append(trigger).ToArray());
+        => new(_task, _predicate, _blockedReason, _throwOnCancel, _triggers.Append(trigger).ToArray(), _untrackedPredicate);
 
     /// <summary>
     /// Opts into the throwing-on-cancel mode (default off): when enabled, a cancelled
@@ -497,9 +551,17 @@ public sealed class AsyncRelayCommandBuilder
     /// <c>ExecuteAsync</c> rather than completing normally. Returns a new builder.
     /// </summary>
     public AsyncRelayCommandBuilder ThrowOnCancel(bool throwOnCancel = true)
-        => new(_task, _predicate, _blockedReason, throwOnCancel, _triggers);
+        => new(_task, _predicate, _blockedReason, throwOnCancel, _triggers, _untrackedPredicate);
+
+    /// <summary>
+    /// Returns a new builder whose command runs its predicate untracked and keeps
+    /// no dependency set: a command that a VMx library class builds for itself
+    /// (R10.10). Its raises stay the ones that its chapter names.
+    /// </summary>
+    internal AsyncRelayCommandBuilder UntrackedPredicate()
+        => new(_task, _predicate, _blockedReason, _throwOnCancel, _triggers, untrackedPredicate: true);
 
     /// <summary>Builds the <see cref="AsyncRelayCommand"/> (succeeds even with no task).</summary>
     public AsyncRelayCommand Build()
-        => new(_task, _predicate, _blockedReason, _throwOnCancel, _triggers);
+        => new(_task, _predicate, _blockedReason, _throwOnCancel, _triggers, _untrackedPredicate);
 }

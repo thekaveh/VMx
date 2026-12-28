@@ -278,6 +278,18 @@ open class ComponentVMBase {
         }
     }
 
+    /// A transition that publishes its settled status: its generation and the
+    /// thread that committed the status and ends the transition.
+    private struct LifecycleSettlement {
+        let generation: UInt64
+        let ownerThread: UInt64
+        /// Left when the transition ends. The first call that waits makes it.
+        var ended: DispatchGroup?
+    }
+
+    /// Present while the transition in flight publishes its settled status.
+    /// Another thread's lifecycle call waits for its end (`_admit`).
+    private var settlement: LifecycleSettlement?
     private var lifecyclePublications: [LifecyclePublication] = []
     private var lifecyclePublicationHead = 0
     private var lifecycleDrainerThread: UInt64 = 0
@@ -489,8 +501,9 @@ open class ComponentVMBase {
     /// Delivers one notification reserved by `_commitIsCurrent`, then re-raises
     /// the selection commands (ADR-0242).
     func _publishIsCurrent() {
-        _publishAdmittedPropertyChanged(
-            ReactiveSend(name: "isCurrent", tracking: Reactive.nativeTracking), flushing: true)
+        let send = ReactiveSend(name: "isCurrent", tracking: Reactive.nativeTracking)
+        // R9.8: a send of this view-model.
+        _librarySend { self._publishAdmittedPropertyChanged(send) }
         _raiseSelectionInputsChanged()
     }
 
@@ -554,22 +567,33 @@ open class ComponentVMBase {
     /// `protected RaisePropertyChanged`).
     public func _raisePropertyChanged(_ propertyName: String) {
         // R9.8, R19.3: the queued announcements are delivered before the send
-        // is admitted.
+        // is admitted, so a disposal during them drops it.
         let send = _prepareSend(of: propertyName, byHelper: false)
+        guard send.followsAnnouncements else { return _raiseAdmitted(send) }
+        ReactiveDrain.sendInOrder(of: self) { self._raiseAdmitted(send) }
+    }
+
+    /// Admits the local-only raise `send` and makes it.
+    private func _raiseAdmitted(_ send: ReactiveSend) {
         guard _beginPropertyPublication() else { return }
         defer { _endPropertyPublication() }
         // R15.3: the name's announcement node commits before the emission.
-        _libraryPublication(flushing: false, announcing: send) {
-            propertyChangedSubject.send(propertyName)
-        }
+        _libraryPublication(announcing: send) { propertyChangedSubject.send(send.name) }
     }
 
     /// Publishes one hub message followed by one VM-local property change for
     /// state that a subclass has already equality-gated and assigned.
     public func _notifyPropertyChanged(_ propertyName: String) {
         // R9.8, R19.3: unless the graph makes this call, the queued
-        // announcements are delivered before the call is admitted.
+        // announcements are delivered before the call is admitted, so a
+        // disposal during them drops it (spec/05 §2.3).
         let send = _prepareSend(of: propertyName, byHelper: true)
+        guard send.followsAnnouncements else { return _notifyAdmitted(send) }
+        ReactiveDrain.sendInOrder(of: self) { self._notifyAdmitted(send) }
+    }
+
+    /// Admits the helper's send `send` and makes it.
+    private func _notifyAdmitted(_ send: ReactiveSend) {
         lifecycleLock.lock()
         guard !disposalRequested,
             _status != .disposed,
@@ -581,19 +605,18 @@ open class ComponentVMBase {
         activePropertyNotifications += 1
         lifecycleLock.unlock()
 
-        _publishAdmittedPropertyChanged(send, flushing: false)
+        _publishAdmittedPropertyChanged(send)
     }
 
-    /// The helper's publication, and `isCurrent`'s. With `flushing`, the
-    /// queued announcements come first (R9.8). The name's announcement node
-    /// commits before anything is delivered, also for the graph's own
+    /// The helper's publication, and `isCurrent`'s. The name's announcement
+    /// node commits before anything is delivered, also for the graph's own
     /// announcement (R15.3, §6 question 1).
-    private func _publishAdmittedPropertyChanged(_ send: ReactiveSend, flushing: Bool) {
+    private func _publishAdmittedPropertyChanged(_ send: ReactiveSend) {
         defer {
             _endPropertyPublication()
         }
 
-        _libraryPublication(flushing: flushing, announcing: send) {
+        _libraryPublication(announcing: send) {
             hub.send(
                 PropertyChangedMessage(
                     sender: self, senderName: name, propertyName: send.name
@@ -672,44 +695,130 @@ open class ComponentVMBase {
         let current: ConstructionStatus
         let generation: UInt64
         let plan: LifecyclePublicationPlan
+        /// There are reactions to stop (R13.2 step 3).
+        var stopsReactions = false
+    }
+
+    /// Admits a lifecycle call and publishes its transient status, after a
+    /// transition that only publishes has ended. A transition keeps the
+    /// in-flight guard while it publishes its settled status. Another thread's
+    /// call waits until that transition ends, and the state it then finds
+    /// decides it (spec/02 §2.4). The thread that delivers the publication
+    /// never waits, nor does a call whose wait would close a wait-for cycle:
+    /// the guard decides those at once. No call waits for a transition while
+    /// it holds the drain of the graph for its own publication.
+    private func _admit(
+        _ operation: String,
+        transient: ConstructionStatus,
+        idempotent: ConstructionStatus?
+    ) throws -> _Admission? {
+        let caller = ThreadWaitGraph.currentThread
+        // The transition whose end this call must not wait for.
+        var refused: UInt64?
+        while true {
+            if let ended = lifecycleLock.withLock({ _beginSettlementWaitLocked(caller, &refused) })
+            {
+                ended.wait()
+                ThreadWaitGraph.shared.endWait(caller: caller)
+                continue
+            }
+            // `nil` when a transition began to publish its settled status since
+            // the check above: this call then waits for its end too.
+            let decided = try _inReactiveDrain { () throws -> _Admission?? in
+                let decided = try lifecycleLock.withLock { () throws -> _Admission?? in
+                    if let ending = _settlementToAwaitLocked(caller), ending.generation != refused {
+                        return .none
+                    }
+                    return .some(
+                        try _admitLocked(
+                            operation, transient: transient, idempotent: idempotent))
+                }
+                guard case .some(.some(var admission)) = decided else { return decided }
+                // R13.2 step 2: before Destructing is published, the reactions
+                // pause and the reaction scope closes.
+                admission.stopsReactions = transient == .destructing && _pauseReactions()
+                _publishLifecycle(admission.plan)
+                return admission
+            }
+            if let decided { return decided }
+        }
+    }
+
+    /// Runs `body`, which commits a status and publishes it, on the thread
+    /// that holds the drain of the graph (R15.2, R18.8), after the queued
+    /// announcements of this view-model: no user code of the graph runs
+    /// between the commit and the publication. They stay queued after a
+    /// refused wait, and the publication then goes behind them. The flush
+    /// settles nothing, so an open change scope is not settled here (R17.4).
+    /// With the switch off it runs `body` directly. Call it holding no lock.
+    private func _inReactiveDrain<T>(_ body: () throws -> T) rethrows -> T {
+        guard Reactive.nativeTracking else { return try body() }
+        return try ReactiveGate.hold { entry in
+            if entry == .held { ReactiveDrain.flushProducer(self) }
+            return try body()
+        }
+    }
+
+    /// The transition that publishes its settled status now, when a call of
+    /// `caller` waits for its end. Call under `lifecycleLock`.
+    private func _settlementToAwaitLocked(_ caller: UInt64) -> LifecycleSettlement? {
+        lifecycleDrainerThread == caller || hookAdmissionClosed || disposalRequested
+            ? nil : settlement
+    }
+
+    /// Records that `caller` waits for the end of a transition that publishes
+    /// its settled status, and returns the group that ends the wait. Returns
+    /// `nil` when `caller` does not wait; `refused` is then that transition,
+    /// when the wait would close a wait-for cycle. Call under `lifecycleLock`.
+    private func _beginSettlementWaitLocked(
+        _ caller: UInt64, _ refused: inout UInt64?
+    ) -> DispatchGroup? {
+        guard let current = _settlementToAwaitLocked(caller), current.generation != refused
+        else { return nil }
+        let ended = current.ended ?? DispatchGroup()
+        guard
+            ThreadWaitGraph.shared.beginWait(
+                caller: caller, owner: current.ownerThread, resource: ObjectIdentifier(ended))
+        else {
+            refused = current.generation
+            return nil
+        }
+        if current.ended == nil {
+            ended.enter()
+            settlement?.ended = ended
+        }
+        return ended
     }
 
     /// Admits one lifecycle transition under the lifecycle lock (spec/02 §2.4,
     /// §7.2). Returns `nil` for an idempotent no-op, when the VM already has the
     /// status the transition settles at. Construct and destruct pass that status;
     /// reconstruct passes `nil`.
-    private func _admit(
+    private func _admitLocked(
         _ operation: String,
         transient: ConstructionStatus,
         idempotent: ConstructionStatus?
     ) throws -> _Admission? {
-        return try lifecycleLock.withLock {
-            // During the inline dispose cascade the call fails as it fails from
-            // `.disposed`, before the idempotent, legality and in-flight checks
-            // (spec/02 §7.2, LIFE-021).
-            if hookAdmissionClosed {
-                throw StatusTransitionError(
-                    currentStatus: .disposed, attemptedOperation: operation
-                )
-            }
-            let current = _status
-            if disposalRequested || inFlight {
-                throw StatusTransitionError(
-                    currentStatus: current, attemptedOperation: operation
-                )
-            }
-            if current == idempotent { return nil }
-            guard _isLegalTransition(from: current, operation: operation) else {
-                throw StatusTransitionError(
-                    currentStatus: current, attemptedOperation: operation
-                )
-            }
-            inFlight = true
-            transitionGeneration &+= 1
-            let generation = transitionGeneration
-            let plan = _enqueueStatusLocked(transient, generation: generation)
-            return _Admission(current: current, generation: generation, plan: plan)
+        // During the inline dispose cascade the call fails as it fails from
+        // `.disposed`, before the idempotent, legality and in-flight checks
+        // (spec/02 §7.2, LIFE-021).
+        if hookAdmissionClosed {
+            throw StatusTransitionError(currentStatus: .disposed, attemptedOperation: operation)
         }
+        let current = _status
+        // Also a no-op while that status is delivered (spec/02 §4). A sealed
+        // `.constructed` whose publication has not started is still in flight.
+        if current == idempotent, !disposalRequested, !commitPending { return nil }
+        guard !disposalRequested, !inFlight,
+            _isLegalTransition(from: current, operation: operation)
+        else {
+            throw StatusTransitionError(currentStatus: current, attemptedOperation: operation)
+        }
+        inFlight = true
+        transitionGeneration &+= 1
+        let generation = transitionGeneration
+        let plan = _enqueueStatusLocked(transient, generation: generation)
+        return _Admission(current: current, generation: generation, plan: plan)
     }
 
     /// Inside an evaluation frame it throws `ReactiveError.write` and changes
@@ -734,7 +843,6 @@ open class ComponentVMBase {
         _ transition: _Transition,
         hook: @escaping (ComponentVMBase) throws -> Void
     ) throws {
-        _flushProducer()
         guard
             let admission = try _admit(
                 transition.operation,
@@ -747,10 +855,6 @@ open class ComponentVMBase {
             if transition.settled == .constructed { ReactiveActivation.activate(self) }
             return
         }
-        // R13.2 step 2: before Destructing is published, the reactions pause
-        // and the reaction scope closes.
-        let stopsReactions = transition.settled == .destructed && _pauseReactions()
-        _publishLifecycle(admission.plan)
         let generation = admission.generation
         let current = admission.current
         // R4.2 a, R13.1 step 2: the first construct activates this view-model
@@ -760,7 +864,7 @@ open class ComponentVMBase {
         // R13.2 step 3: the constructed-kind reactions stop, outside the hook
         // lease and on this thread, also for a background hook. A cleanup that
         // disposed this view-model ends the destruct here.
-        if stopsReactions {
+        if admission.stopsReactions {
             _stopConstructedReactions()
             guard _isTransition(generation) else { return }
         }
@@ -828,7 +932,6 @@ open class ComponentVMBase {
     }
 
     private func _reconstruct() throws {
-        _flushProducer()
         guard
             let admission = try _admit(
                 "reconstruct",
@@ -836,11 +939,9 @@ open class ComponentVMBase {
                 idempotent: nil
             )
         else { return }
-        // R13.2 steps 2 and 3, as in `_runTransition`.
-        let stopsReactions = _pauseReactions()
-        _publishLifecycle(admission.plan)
         let generation = admission.generation
-        if stopsReactions {
+        // R13.2 step 3, as in `_runTransition`.
+        if admission.stopsReactions {
             _stopConstructedReactions()
             guard _isTransition(generation) else { return }
         }
@@ -1167,6 +1268,8 @@ open class ComponentVMBase {
     /// Publishes the terminal status, then releases the in-flight guard, then
     /// resumes any parent waiting on this transition — so a resumed parent
     /// observes the fully published status and may start the next transition.
+    /// Last, this thread wakes the lifecycle calls that wait for the end
+    /// (`_admit`).
     private func _completeTransition(
         _ status: ConstructionStatus,
         generation: UInt64
@@ -1178,51 +1281,36 @@ open class ComponentVMBase {
         if status == .constructed, Reactive.nativeTracking, _isConstructing(generation) {
             _startConstructedReactions()
         }
-        // Before the seal can flip the status (R9.8, R15.2), also what the
-        // starts queued: no user code runs between that commit and its
-        // publication.
-        _flushProducer()
-        if status == .constructed, let walker = _sealWalker(generation) {
-            // Commit or keep walking (spec/06 §5.1): the seal joins each late
-            // child an add attached since the walk's last pull, then flips the
-            // state under the membership gate; only then is it published.
-            switch walker.seal() {
-            case .sealed:
-                break
-            case .pending(let deferral):
-                deferral.onSettle { [weak self] succeeded in
-                    self?._completeTransition(
-                        succeeded ? .constructed : .destructed,
-                        generation: generation
-                    )
-                }
-                return
-            case .failed:
-                _clearSealWalker(walker)
-                _completeTransition(.destructed, generation: generation)
-                return
-            case .abandoned:
-                // A stopped or abandoned walk commits nothing (ADR-0186): the
-                // disposal or the raising hook settles the transition.
-                return
-            }
-            _clearSealWalker(walker)
-        }
-        lifecycleLock.lock()
         // The status the transition leaves: a construct, or a destruct.
-        var from: ConstructionStatus?
-        if transitionGeneration == generation {
-            activeChildWalker = nil
-            sealWalker = nil
-            from = _status
-        }
-        lifecycleLock.unlock()
+        let from = lifecycleLock.withLock { transitionGeneration == generation ? _status : nil }
         // R13.1 step 5: a construct that rolls back stops the reactions that
         // it started, last in first out.
         if status == .destructed, from == .constructing { _stopConstructedReactions() }
-        let committed = _commitStatus(status, generation: generation)
+        let committed: Bool
+        switch _sealAndCommit(status, generation: generation) {
+        case .committed(let succeeded):
+            committed = succeeded
+        case .pending(let deferral):
+            deferral.onSettle { [weak self] succeeded in
+                self?._completeTransition(
+                    succeeded ? .constructed : .destructed, generation: generation)
+            }
+            return
+        case .failed:
+            _completeTransition(.destructed, generation: generation)
+            return
+        case .abandoned:
+            // A stopped or abandoned walk commits nothing (ADR-0186): the
+            // disposal or the raising hook settles the transition.
+            return
+        }
         lifecycleLock.lock()
         var waiters: [(id: UInt64, callback: () -> Void)] = []
+        var ended: DispatchGroup?
+        if let settlement, settlement.generation == generation {
+            ended = settlement.ended
+            self.settlement = nil
+        }
         if transitionGeneration == generation {
             inFlight = false
             commitPending = false
@@ -1239,6 +1327,51 @@ open class ComponentVMBase {
             if status == .destructed { _removeConstructScopedReactions() }
         }
         for waiter in waiters { waiter.callback() }
+        if let ended {
+            // The edges end before the calls wake (spec/03 §4.1 rule 4).
+            ThreadWaitGraph.shared.release(resource: ObjectIdentifier(ended))
+            ended.leave()
+        }
+    }
+
+    /// What the commit step of a transition did.
+    private enum _Completion {
+        /// `status` was committed and published; `false` when a disposal or a
+        /// later transition dropped it.
+        case committed(Bool)
+        /// The seal of a container joined a late child that has not settled.
+        case pending(LifecycleDeferral)
+        case failed
+        case abandoned
+    }
+
+    /// Commits `status` and publishes it. A container first commits or keeps
+    /// walking (spec/06 §5.1): the seal joins each late child an add attached
+    /// since the walk's last pull, then flips the state under the membership
+    /// gate; only then is it published. The flip and its publication are one
+    /// step in the drain of the graph (`_inReactiveDrain`), after what the
+    /// starts of the reactions queued.
+    private func _sealAndCommit(
+        _ status: ConstructionStatus, generation: UInt64
+    ) -> _Completion {
+        _inReactiveDrain {
+            if status == .constructed, let walker = _sealWalker(generation) {
+                switch walker.seal() {
+                case .sealed: _clearSealWalker(walker)
+                case .pending(let deferral): return .pending(deferral)
+                case .failed:
+                    _clearSealWalker(walker)
+                    return .failed
+                case .abandoned: return .abandoned
+                }
+            }
+            lifecycleLock.withLock {
+                guard transitionGeneration == generation else { return }
+                activeChildWalker = nil
+                sealWalker = nil
+            }
+            return .committed(_commitStatus(status, generation: generation, settles: true))
+        }
     }
 
     /// True while the transition `generation` is in flight (R13.2 step 3: a
@@ -1616,11 +1749,9 @@ open class ComponentVMBase {
             // first out, while the children and members that they used are
             // still alive. A teardown that disposes this view-model returns at
             // once, and one that starts a lifecycle call fails as during the
-            // inline cascade below (spec/02 §7.2).
-            if activeHookLease == nil || activeHookLease?.threadID == ThreadWaitGraph.currentThread
-            {
-                hookAdmissionClosed = true
-            }
+            // inline cascade below (spec/02 §7.2). A hook of another thread
+            // that returns meanwhile commits no status (R13.4).
+            hookAdmissionClosed = true
             lifecycleLock.unlock()
             _tearDownReactions()
             lifecycleLock.lock()
@@ -1648,27 +1779,43 @@ open class ComponentVMBase {
             // Depth-first, before this VM publishes Disposed. Swift dispose
             // does not throw, so every child and member is attempted.
             for vm in cascade() { vm.dispose() }
-            // R9.5: while this view-model can still announce, before
-            // disposal is requested.
-            _flushProducer()
             lifecycleLock.lock()
         } else {
             deferredDisposalCascade = cascade
-            if _hasQueuedAnnouncements() {
-                // R9.5, as above. As in the cascade branch, no hook is
-                // admitted while the lock is released for the flush.
-                if lease == nil || lease?.threadID == ThreadWaitGraph.currentThread {
-                    hookAdmissionClosed = true
-                }
-                lifecycleLock.unlock()
-                _flushProducer()
-                lifecycleLock.lock()
-            }
         }
 
+        guard Reactive.nativeTracking else {
+            _publishDisposedLocked()()
+            return
+        }
+        // R9.5: the queued announcements are delivered while this view-model
+        // can still announce, before its disposal is requested. No status is
+        // committed while the lock is released for that (R13.4).
+        hookAdmissionClosed = true
+        lifecycleLock.unlock()
+        var end: (() -> Void)?
+        ReactiveDrain.sendInOrder(
+            of: self,
+            {
+                self.lifecycleLock.lock()
+                end = self._publishDisposedLocked()
+            },
+            later: {
+                self.lifecycleLock.lock()
+                self._publishDisposedLocked(waitsForHook: false)()
+            })
+        // The rest runs outside the drain: it can wait for a hook.
+        end?()
+    }
+
+    /// Requests the disposal and publishes Disposed. Returns the rest of the
+    /// disposal. Without `waitsForHook`, a hook that runs on another thread
+    /// disposes the children and members when it returns, as after a refused
+    /// wait for it. Call under `lifecycleLock`, which it releases.
+    private func _publishDisposedLocked(waitsForHook: Bool = true) -> () -> Void {
         if disposalRequested || _status == .disposed {
             lifecycleLock.unlock()
-            return
+            return {}
         }
         disposalRequested = true
         transitionGeneration &+= 1
@@ -1682,11 +1829,21 @@ open class ComponentVMBase {
         let sealing = _takeSealWalkerLocked()
         let waiters = settleWaiters
         settleWaiters.removeAll()
+        // With the switch on, a delivery that this call makes leaves the
+        // cleanup to the rest of the disposal. Both flags are used only on
+        // this thread.
+        let caller = ThreadWaitGraph.currentThread
+        var keepsCleanup = Reactive.nativeTracking
+        var cleansUp = false
         let publication = _enqueueStatusLocked(
             .disposed,
             isDisposal: true,
             afterDelivery: { [weak self] in
-                self?._scheduleDisposalFinish(waitingFor: hookLease)
+                if ThreadWaitGraph.currentThread == caller, keepsCleanup {
+                    cleansUp = true
+                } else {
+                    self?._scheduleDisposalFinish(waitingFor: hookLease, waits: waitsForHook)
+                }
             }
         )
         // The parent that holds this VM: its own, or, for a VM wrapped by a
@@ -1698,35 +1855,22 @@ open class ComponentVMBase {
         walker?.cancel()
         sealing?.cancel()
         _publishLifecycle(publication)
-        // A parent walk waiting on this VM observes Disposed and stops
-        // waiting for it (spec/02 §6, ADR-0189).
-        for waiter in waiters { waiter.callback() }
-        // The dispose clear runs after Disposed, in both disposal orders, and
-        // before `dispose()` returns (spec/06 §4.3 rule 9, ADR-0189).
-        (holder as? ChildDisposalObserver)?.childDisposed(self)
-        // R11.5: a member that reaches Disposed leaves its owner's list,
-        // whoever disposed it.
-        _memberOwner?._memberDidDispose(self)
-        // R17.1: the native nodes are released last, after the dispose clear
-        // committed `isCurrent`.
-        releaseNativeNodes()
-    }
-
-    /// The producer flush of this view-model (R9.8): its queued
-    /// announcements are delivered before it assigns a status, so no user
-    /// code runs between the status commit and its publication (R15.2), and
-    /// before it requests its disposal, while it can still announce (R9.5).
-    /// The flush settles nothing, so inside an open change scope the scope is
-    /// not settled here (R17.4). Call it holding no lock.
-    private func _flushProducer() {
-        guard Reactive.nativeTracking else { return }
-        ReactiveDrain.flushProducer(self)
-    }
-
-    /// True when this view-model has announcements queued in the drain (R9.8).
-    private func _hasQueuedAnnouncements() -> Bool {
-        guard Reactive.nativeTracking else { return false }
-        return ReactiveGraph.shared.withLock { $0.queuedAnnouncements(of: self) > 0 }
+        keepsCleanup = false
+        return { [self] in
+            if cleansUp { _scheduleDisposalFinish(waitingFor: hookLease, waits: waitsForHook) }
+            // A parent walk waiting on this VM observes Disposed and stops
+            // waiting for it (spec/02 §6, ADR-0189).
+            for waiter in waiters { waiter.callback() }
+            // The dispose clear runs after Disposed, in both disposal orders, and
+            // before `dispose()` returns (spec/06 §4.3 rule 9, ADR-0189).
+            (holder as? ChildDisposalObserver)?.childDisposed(self)
+            // R11.5: a member that reaches Disposed leaves its owner's list,
+            // whoever disposed it.
+            _memberOwner?._memberDidDispose(self)
+            // R17.1: the native nodes are released last, after the dispose clear
+            // committed `isCurrent`.
+            releaseNativeNodes()
+        }
     }
 
     // ── Selection ───────────────────────────────────────────────────────
@@ -2168,12 +2312,21 @@ open class ComponentVMBase {
         }
     }
 
+    /// Commits `status` of the transition `generation` and publishes it. With
+    /// `settles` the status ends the transition: another thread's lifecycle
+    /// call then waits until the caller cleared the in-flight guard (`_admit`).
     @discardableResult
     private func _commitStatus(
         _ status: ConstructionStatus,
-        generation: UInt64
+        generation: UInt64,
+        settles: Bool = false
     ) -> Bool {
-        _flushProducer()
+        _inReactiveDrain { _commitStatusNow(status, generation: generation, settles: settles) }
+    }
+
+    private func _commitStatusNow(
+        _ status: ConstructionStatus, generation: UInt64, settles: Bool
+    ) -> Bool {
         lifecycleLock.lock()
         // Once the inline dispose cascade has started, the next and last
         // status is `.disposed`: a settled commit, a rollback, a queued
@@ -2190,6 +2343,10 @@ open class ComponentVMBase {
         // The sealed commit's publication starts: subscribers see a completed
         // transition, as without the seal.
         commitPending = false
+        if settles {
+            settlement = LifecycleSettlement(
+                generation: generation, ownerThread: ThreadWaitGraph.currentThread)
+        }
         let publication = _enqueueStatusLocked(
             status,
             generation: generation
@@ -2426,30 +2583,38 @@ open class ComponentVMBase {
         }
     }
 
-    /// The status publication, a library publication (R15.2). Its producer
-    /// flush ran before the status was assigned (`_flushProducer`), so no
-    /// user code runs between the commit and the publication. A status that
-    /// another thread queued is delivered here after that thread's flush;
-    /// what may be queued meanwhile is #2164's (threading).
-    private func _deliverLifecyclePublication(
-        _ publication: LifecyclePublication
-    ) {
-        let delivered = _libraryPublication(flushing: false) { () -> Bool in
-            hub.send(
-                ConstructionStatusChangedMessage(
-                    sender: self,
-                    senderName: name,
-                    status: publication.status
-                ))
-            guard _publicationIsCurrent(publication) else { return false }
-            _publishStatusProperty("status")
-            guard _publicationIsCurrent(publication) else { return false }
-            _publishStatusProperty("isConstructed")
-            guard _publicationIsCurrent(publication) else { return false }
-            statusTriggerSubject.send(())
-            return _publicationIsCurrent(publication)
-        }
+    /// The status publication, a library publication (R15.2) and a send of
+    /// this view-model: it comes after the queued announcements, which the
+    /// thread that holds the drain delivered before it assigned the status
+    /// (`_inReactiveDrain`). After a refused wait they are still queued, and
+    /// the publication goes behind them (R18.8).
+    private func _deliverLifecyclePublication(_ publication: LifecyclePublication) {
+        guard Reactive.nativeTracking else { return _deliverStatus(publication) }
+        ReactiveDrain.sendInOrder(of: self) { self._deliverStatus(publication) }
+    }
+
+    private func _deliverStatus(_ publication: LifecyclePublication) {
+        var delivered = false
+        _libraryPublication { delivered = _sendStatus(publication) }
         if delivered { publication.afterDelivery() }
+    }
+
+    /// Sends the messages of a status publication. Returns `false` when an
+    /// observer made another status current.
+    private func _sendStatus(_ publication: LifecyclePublication) -> Bool {
+        hub.send(
+            ConstructionStatusChangedMessage(
+                sender: self,
+                senderName: name,
+                status: publication.status
+            ))
+        guard _publicationIsCurrent(publication) else { return false }
+        _publishStatusProperty("status")
+        guard _publicationIsCurrent(publication) else { return false }
+        _publishStatusProperty("isConstructed")
+        guard _publicationIsCurrent(publication) else { return false }
+        statusTriggerSubject.send(())
+        return _publicationIsCurrent(publication)
     }
 
     private func _publicationIsCurrent(
@@ -2471,7 +2636,7 @@ open class ComponentVMBase {
     }
 
     private func _scheduleDisposalFinish(
-        waitingFor lease: LifecycleHookLease?
+        waitingFor lease: LifecycleHookLease?, waits: Bool
     ) {
         if let lease {
             if lease.threadID == ThreadWaitGraph.currentThread {
@@ -2488,7 +2653,7 @@ open class ComponentVMBase {
                 // `_finishHook` releasing it.
                 lifecycleLock.lock()
                 if activeHookLease === lease {
-                    guard
+                    guard waits,
                         ThreadWaitGraph.shared.beginWait(
                             caller: caller,
                             owner: lease.threadID,

@@ -34,6 +34,7 @@ internal static class ReactiveRegistration
         };
         if (host.EnsureRegistry().Add(host, name, node, invalidation: null))
         {
+            ReactiveDiagnostics.NoteLateState(host, name);
             var invalidations = host.Registry!.Invalidations();
             try
             {
@@ -52,7 +53,9 @@ internal static class ReactiveRegistration
     internal static Signal<T> Signal<T>(IReactiveHost host, T initial, IEqualityComparer<T>? comparer)
     {
         ReactiveGraph.AssertWritable("Signal()");
-        return new Signal<T>(new SourceNode<T>(ReactiveNodeKind.Signal, PrivateOwner(host), "signal", initial, comparer));
+        var node = new SourceNode<T>(ReactiveNodeKind.Signal, PrivateOwner(host), "signal", initial, comparer);
+        KeepPrivateNode(host, node);
+        return new Signal<T>(node);
     }
 
     /// <summary>
@@ -102,6 +105,8 @@ internal static class ReactiveRegistration
             invalidation.Read();
             return evaluate(previous);
         }, comparer);
+        KeepPrivateNode(host, node);
+        KeepPrivateNode(host, invalidation);
         return new Memo<T>(node, invalidation);
     }
 
@@ -124,6 +129,7 @@ internal static class ReactiveRegistration
                 ?? throw UsageError(host, names[i], "is not a registered computed");
         }
         ReactiveGraph.Bump(nodes);
+        ReactiveDiagnostics.NoteWrite(host);
     }
 
     /// <summary>The usage error for <paramref name="name"/> (R3.3, §4.7): <c>Class(name): 'x' &lt;reason&gt;</c>.</summary>
@@ -134,11 +140,14 @@ internal static class ReactiveRegistration
     internal static string LabelOf(object target, string name) => $"{ClassNameOf(target)}({name})";
 
     /// <summary>The class name of <paramref name="target"/>, without a generic arity.</summary>
-    internal static string ClassNameOf(object target)
+    internal static string ClassNameOf(object target) => ClassNameOf(target.GetType());
+
+    /// <summary>The name of <paramref name="type"/>, without a generic arity.</summary>
+    internal static string ClassNameOf(Type type)
     {
-        var type = target.GetType().Name;
-        var arity = type.IndexOf('`');
-        return arity < 0 ? type : type.Substring(0, arity);
+        var name = type.Name;
+        var arity = name.IndexOf('`');
+        return arity < 0 ? name : name.Substring(0, arity);
     }
 
     /// <summary>
@@ -167,6 +176,12 @@ internal static class ReactiveRegistration
     /// <summary>The owner of a signal or a memo: the host, or a released owner once its disposal started (R3.4).</summary>
     private static INodeOwner PrivateOwner(IReactiveHost host)
         => host.DisposalStarted ? new ReleasedOwner(host) : host;
+
+    /// <summary>Keeps a private node for the host's graph release (R17.1). A released one has no edge to remove.</summary>
+    private static void KeepPrivateNode(IReactiveHost host, ReactiveNode node)
+    {
+        if (!node.OwnerDisposing) host.EnsureRegistry().KeepPrivateNode(node);
+    }
 
     /// <summary>A null or empty name is a bad argument (§4.7).</summary>
     private static void RequireName(string name)

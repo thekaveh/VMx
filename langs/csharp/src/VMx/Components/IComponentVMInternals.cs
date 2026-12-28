@@ -12,8 +12,9 @@ internal interface IComponentVMInternals
     IComponentVM OwnershipIdentity { get; }
 
     /// <summary>
-    /// The view-model that registered this one with <c>OwnMember</c>, until
-    /// that view-model takes its members for disposal (spec/02 §7.1, ADR-0403).
+    /// The view-model that registered this one with <c>OwnMember</c> or
+    /// <c>Member</c>, until that view-model takes its members for disposal or
+    /// this one reaches Disposed (spec/02 §7.1, ADR-0403).
     /// </summary>
     IComponentVM? MemberOwner { get; set; }
     void SetParent(IParentCompositeVM? parent);

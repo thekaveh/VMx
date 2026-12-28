@@ -109,6 +109,9 @@ enum ReactiveLibrary {
         /// the outermost publication returns, so the entries that its
         /// observers queue are delivered after the library's own messages
         /// (R15.2). Its deliveries run untracked (R5.8).
+        ///
+        /// A mutation and a publication hold the drain as a write does, so
+        /// they wait while another thread has it (R18.8).
         case publication
     }
 
@@ -117,6 +120,9 @@ enum ReactiveLibrary {
         /// `nil` when the switch was off at `begin`.
         let thread: ReactiveThread?
         let kind: Kind
+        /// How a mutation or a publication entered the drain (R18.8); `nil`
+        /// for a call, which does not enter it.
+        var entry: ReactiveGate.Entry?
         /// The tracker that `end` restores.
         let tracker: ReactiveTracker?
     }
@@ -139,14 +145,17 @@ enum ReactiveLibrary {
     /// A library operation that cannot throw, `operation`: inside an
     /// evaluation frame it traps before it runs (R5.7, R16.7, §4.5);
     /// otherwise `body` runs in a scope of `kind`. It reads the switch once.
+    /// Without `waits` it runs as after a refused wait (R18.2) when another
+    /// thread holds the drain.
     static func trapping<T>(
-        _ operation: String, _ kind: Kind, _ body: () throws -> T
+        _ operation: String, _ kind: Kind, waits: @autoclosure () -> Bool = true,
+        _ body: () throws -> T
     ) rethrows -> T {
         guard Reactive.nativeTracking else { return try body() }
         if let refusal = Reactive.writeRefusal(operation) {
             preconditionFailure(refusal.description)
         }
-        let scope = begin(kind, tracking: true)
+        let scope = begin(kind, tracking: true, waits: waits())
         defer { end(scope) }
         return try body()
     }
@@ -162,24 +171,34 @@ enum ReactiveLibrary {
         return try body()
     }
 
-    private static func begin(_ kind: Kind, tracking: Bool) -> Scope {
+    private static func begin(_ kind: Kind, tracking: Bool, waits: Bool = true) -> Scope {
         guard tracking else { return Scope(thread: nil, kind: kind, tracker: nil) }
         let thread = ReactiveThread.current
-        let scope = Scope(thread: thread, kind: kind, tracker: thread.tracker)
+        var scope = Scope(thread: thread, kind: kind, tracker: thread.tracker)
         thread.tracker = nil
-        if kind != .call { thread.libraryDepth += 1 }
-        if kind == .publication { ReactiveGraph.shared.withLock { $0.holdDrain() } }
+        guard kind != .call else { return scope }
+        scope.entry = ReactiveGate.enter(waits: waits)
+        thread.libraryDepth += 1
+        if scope.entry == .held, kind == .publication {
+            ReactiveGraph.shared.withLock { $0.holdDrain() }
+        }
         return scope
     }
 
     /// Closes `scope`. The outermost mutation settles its native commits and
     /// the drain runs once no publication holds it, unless a change scope is
-    /// open (R7.1, R17.4) or a settle is evaluating.
+    /// open (R7.1, R17.4) or a settle is evaluating. A scope whose wait for the
+    /// drain was refused leaves both to the drainer (R18.2).
     private static func end(_ scope: Scope) {
         guard let thread = scope.thread else { return }
         thread.tracker = scope.tracker
-        guard scope.kind != .call else { return }
+        guard let entry = scope.entry else { return }
         thread.libraryDepth -= 1
+        if entry == .held { settleAndDrain(scope, thread) }
+        ReactiveGate.leave(entry)
+    }
+
+    private static func settleAndDrain(_ scope: Scope, _ thread: ReactiveThread) {
         let outermost = thread.libraryDepth == 0
         let (settle, drain) = ReactiveGraph.shared.withLock { state -> (Bool, Bool) in
             if scope.kind == .publication { state.releaseDrain() }
@@ -214,12 +233,12 @@ enum ReactiveLibrary {
 
     /// Producer order (R9.8) at a send of a library object that is not a
     /// view-model (`FormVM`, the serviced collections, `ObservableDictionary`):
-    /// the queued announcements of the message's sender are delivered first.
-    /// Such a sender queues none, so the flush costs one lookup; R9.8 names
+    /// `send` runs after the queued announcements of `sender`, the message's
+    /// sender. Such a sender queues none, so this costs one lookup; R9.8 names
     /// these send paths, so they call it.
-    static func flushSender(_ sender: AnyObject) {
-        guard Reactive.nativeTracking else { return }
-        ReactiveDrain.flushProducer(sender)
+    static func send(from sender: AnyObject, _ send: @escaping () -> Void) {
+        guard Reactive.nativeTracking else { return send() }
+        ReactiveDrain.sendInOrder(of: sender, send)
     }
 
     /// Marks the native nodes that library changes committed inside the

@@ -1454,3 +1454,47 @@ v3.30.0 also records that the constructed-kind reactions of a container start be
 v3.30.0 also records that a value read inside an open batch or change scope can be stale after it, and that a hub batch goes outside a collection batch (ADR-0485, #3097). No conformance ID is added.
 
 v3.30.0 also records that the filtered view, the tree selection, the modal and the notification view-models have native nodes in all five flavors, and which VMx internals `VMx.Notifications` may call for them (ADR-0486, #3105). No conformance ID is added.
+
+v3.30.0 also gives every flavor one rule for a lifecycle call while a settled status is delivered: an observer cannot start the next transition from inside the delivery, and a call from another thread waits until the transition has ended (chapter 02 §2.4, ADR-0487, #3162, `LIFE-026`).
+
+v3.30.0 also states the full dispose order in chapter 02 §7, places the dispose hook after the `Disposed` publication in §2.2, and names the exceptions to the §2.1 predicate rule and to invariant 4 (ADR-0488, #1754). No conformance ID is added.
+
+v3.30.0 also makes chapter 01 §1.2 describe the `Current` contract and point to chapter 06 §3 for its rules, and names the read-only leaf and the modeled composite in the naming table of chapter 01 §1.5 (ADR-0489, #1757). No conformance ID is added.
+
+v3.30.0 also corrects chapters 02 to 06, 10 and 11: two section references, three examples that named members that no flavor ships, and three statements that omitted facts. The chapters now cite the ADR of a decision instead of a `VMX-NNN` ID (ADR-0490, #1758). No conformance ID is added.
+
+v3.30.0 also states that a `Status` change sends no hub `PropertyChangedMessage`, and chapter 03 §4 points to chapter 11 §3 for the thread of a notification instead of restating the rule (ADR-0491, #1759). No conformance ID is added.
+
+v3.30.0 also rewrites chapter 11 §3. VMx publishes property, collection and `IsCurrent` notifications on the changing thread, and delivers only four listed notifications on the foreground. A consumer mutates a composite or a group on the foreground (ADR-0492, #1765). No conformance ID is added.
+
+v3.30.0 also states that every aggregate `construct()`, not only `reconstruct()`, runs the population transaction, so a slot instance read before a `construct()` is `Disposed` after it (Rust: lazy slots only; chapter 08 §2, ADR-0493, #1766, `AGG-010`). Chapters 06, 07 and 08 no longer say that a child's `construct()` always completes first, that containers drive their children sequentially, or that a group has no selection commands.
+
+v3.30.0 also states each flavor's capability test in chapter 14 §4, with the TypeScript `declareCapabilities` rule that `walkExpanded` follows, and the constructor arguments of `SearchableState` in chapter 06 §8 (ADR-0494, #1768). No conformance ID is added.
+
+v3.30.0 also replaces the `DoGet…` hooks of chapter 09, which no flavor has, with the override surface of each flavor for both forwarding decorators, and states that Swift decorators cannot override `name` or `hint` (ADR-0495, #1769). No conformance ID is added.
+
+v3.30.0 also states the collection-change events of an index replacement in a composite or a group: a `Remove`, then an `Add`, at the same index in every flavor (chapter 06 §4, ADR-0496, #1770, `COMP-070`). Rust published one `Replace`; it now publishes the pair.
+
+v3.30.0 also defines `RemoveChild` and `ReparentChild` in chapter 18 §2 and §7, and states the `Index` of each `TreeStructureChangedMessage` in §8. `HIER-011` also checks the index and the removal of a node that is not a child (ADR-0497, #1773). No conformance ID is added.
+
+v3.30.0 also states that the modal calls of `DiscriminatorVM` emit the new key only when it changes, and that `ActiveChanged` does not replay (chapter 22 §2 and §3, ADR-0498, #1774, `DISC-010`). `DISC-010` also checks that disposal completes the stream once.
+
+v3.30.0 also makes a duplicate `Post` of a pending notification a normative join of the first waiter, as every flavor already did (chapter 16 §2.1, ADR-0499, #1775, `NOTIF-028`). Chapter 16 also names Rust `pending_changed()` in §2, requires `make_confirm` in §4, and draws the §6.1 decay from time 0.
+
+v3.30.0 also corrects chapter 18: §3 says that only an eager node constructs its children, §5 defers a time-to-live refresh without the old reason, §7 names the properties that publish `PropertyChangedMessage`, and §10.2 cites chapter 03 §3.3. `HIER-010` names the C# hub name `"HierarchicalParent"` (ADR-0500, #1777). No conformance ID is added.
+
+v3.30.0 also corrects `NULL-003`, which called `ILocalizer` a sub-package contract. `ILocalizer` and `IDialogService` are core contracts, covered by `LOC-002` and `DIA-005`. Chapter 17 lists the members that a localizer implements and the core package, per flavor (ADR-0501, #1778). No conformance ID is added.
+
+v3.30.0 also names the Rust threads of `AsyncResourceVM` in chapter 23 §10: the waiting worker publishes `Loading`, the loader worker publishes the settled state, and a direct cancel or reset publishes on the caller's thread (ADR-0502, #1779). No conformance ID is added.
+
+v3.30.0 also lists the local channels of `ObservableDictionary` per flavor in chapter 21 §4.1, with a table of the event of each mutation, and orders the hub message after the last local event that each flavor has (ADR-0503, #1780, `COL-022`). No conformance ID is added.
+
+v3.30.0 also corrects chapter 21 and the catalog: §2.5 gives the notification order per collection type, §3.3 names `"Count"` as the one literal notification name, §5.1 and §6.1 show the page size and the page-equality hook with its defaults, and `COL-028`, `COL-071`, `COL-072` and `HUB-006` match the rules that they test (ADR-0504, #1784). No conformance ID is added.
+
+v3.30.0 also states that a modeled composite calls `ChildrenModels` once per committed population, as the non-modeled composite calls its factory: a later construct or reconstruct keeps the children (chapter 06 §6, ADR-0505, #1896, `COMP-071`).
+
+v3.30.0 also corrects chapter 10: it names the types without a builder, the child mapper of the modeled composite, the VM factory of `HierarchicalVM`, `AsyncRelayCommand`, seven more defaults and the public constructors beside the builder. `BLD-002` and `BLD-006` name the Rust builder error (ADR-0506, #1588). No conformance ID is added.
+
+v3.30.0 also states the return values and shapes of chapter 21 without release words, drops two history clauses, the private dictionary storage names and the Rust locking steps, and says that no helper of the chapter implements `IFilterable<TItem>` (ADR-0507, #2572). No conformance ID is added.
+
+v3.30.0 also removes release tags, history clauses and closed-issue citations from the spec chapters, except chapter 12, and labels the note in chapter 11 §4 as informative (ADR-0508, #1763). No rule changes, and no conformance ID is added.

@@ -70,8 +70,7 @@ export class NotificationHub implements INotificationHub {
     // dispose()'s shutdown semantics (NOTIF-017).
     if (this.#disposed) return Promise.resolve(NotificationReaction.Pending);
     // Re-posting the same still-pending notification returns the existing
-    // awaitable rather than orphaning the first waiter (double-post SHOULD,
-    // ADR-0020 §2.3; mirrors the C# hub).
+    // awaitable rather than orphaning the first waiter (spec/16 §2.1, NOTIF-028).
     const existing = this.#waiters.get(notification);
     if (existing) return existing.promise;
     let resolve!: (reaction: NotificationReaction) => void;

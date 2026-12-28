@@ -6,16 +6,16 @@ namespace VMx.Reactive;
 
 /// <summary>
 /// Activation (R4): the steps of R4.1, idempotence and the disposal window
-/// (R4.3), and the cascade over materialized container children and the
-/// forwarding decorators that follow a view-model (R3.8, R4.1 step 2).
+/// (R4.3), and the cascade over registered members, materialized container
+/// children and the forwarding decorators that follow a view-model (R3.8, R4.1
+/// step 2).
 /// </summary>
 /// <remarks>
 /// The cascade uses an explicit stack, so neither a composite nesting nor a
 /// hierarchical subtree is bounded by the call stack (ADR-0247 D3). Step 1,
 /// the shadowing check, is TypeScript only (R3.12). Activation runs no user
 /// code other than the baselines, and a baseline failure is an error node, so
-/// no usage error of a child is collected (R4.1 step 2). Steps 4 and 5 (alive
-/// reactions, #2148; the development probe, #2158) join the baselines later.
+/// no usage error of a member or a child is collected (R4.1 step 2).
 /// </remarks>
 internal static class ReactiveActivation
 {
@@ -50,7 +50,7 @@ internal static class ReactiveActivation
     }
 
     /// <summary>
-    /// Adds the hosts of container child <paramref name="child"/> to a
+    /// Adds the hosts of <paramref name="child"/>, a container child or a member, to a
     /// cascade: its ownership identity, then the child itself when it is a
     /// forwarding decorator with registrations (R3.8).
     /// </summary>
@@ -59,6 +59,9 @@ internal static class ReactiveActivation
         if (child.GetOwnershipIdentity() is IReactiveHost identity) cascade.Add(identity);
         if (DecoratorHost(child) is { } decorator) cascade.Add(decorator);
     }
+
+    /// <summary>The host of <paramref name="vm"/>: itself, or that of a forwarding decorator that registered (R3.8); otherwise null.</summary>
+    internal static IReactiveHost? HostOf(IComponentVM vm) => vm as IReactiveHost ?? DecoratorHost(vm);
 
     /// <summary>The host of a forwarding decorator that registered, or null (R3.8).</summary>
     private static IReactiveHost? DecoratorHost(IComponentVM vm) => (vm as IComponentVMInternals)?.DecoratorHost;
@@ -70,7 +73,7 @@ internal static class ReactiveActivation
     internal static void ActivateLate(DerivedNode node)
     {
         node.EagerPublished = true;
-        ReactiveGraph.RunActivation(node, ReactiveGraph.Baseline);
+        ReactiveGraph.RunActivation<DerivedNode[]>([node], ReactiveGraph.Baselines);
     }
 
     /// <summary>
@@ -97,7 +100,12 @@ internal static class ReactiveActivation
             // frame. One that an earlier baseline brought up to date is not
             // evaluated again; a failing one leaves an error node with no
             // report and no announcement (R16.3).
-            foreach (var node in top.Computeds) ReactiveGraph.Baseline(node);
+            ReactiveGraph.Baselines(top.Computeds);
+            // Step 4. A failing select is reported and does not stop the activation (R16.5).
+            if (top.Host is not { } activated) continue;
+            activated.StartAliveReactions();
+            // Step 5: the development probe runs on a later task.
+            ReactiveDiagnostics.NoteActivation(activated);
         }
     }
 
@@ -116,7 +124,7 @@ internal static class ReactiveActivation
             if (host.Registry is not { HasPendingDecorators: true } registry) return null;
             var decorators = new List<IReactiveHost>();
             registry.TakeDecorators(decorators);
-            return decorators.Count == 0 ? null : new Level(Array.Empty<DerivedNode>(), decorators);
+            return decorators.Count == 0 ? null : new Level(host: null, Array.Empty<DerivedNode>(), decorators);
         }
         var computeds = host.Registry?.Computeds() ?? Array.Empty<DerivedNode>();
         // From here a read of these computeds is memoized, also from the
@@ -124,12 +132,14 @@ internal static class ReactiveActivation
         foreach (var node in computeds) node.EagerPublished = true;
         var cascade = new List<IReactiveHost>();
         host.AddCascade(cascade);
-        return new Level(computeds, cascade);
+        return new Level(host, computeds, cascade);
     }
 
-    /// <summary>One host being activated: its computeds and the rest of its cascade.</summary>
-    private sealed class Level(DerivedNode[] computeds, List<IReactiveHost> cascade)
+    /// <summary>One host being activated: its computeds and the rest of its cascade. The host is null when it was activated before.</summary>
+    private sealed class Level(IReactiveHost? host, DerivedNode[] computeds, List<IReactiveHost> cascade)
     {
+        internal IReactiveHost? Host { get; } = host;
+
         internal DerivedNode[] Computeds { get; } = computeds;
 
         internal List<IReactiveHost> Cascade { get; } = cascade;

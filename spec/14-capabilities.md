@@ -146,8 +146,8 @@ ICancelable:
 
 ```
 ISearchable:
-    SearchTerm : string      # read/write; emits PropertyChangedMessage on
-                             # change
+    SearchTerm : string      # read/write; the implementing class decides
+                             # whether a change publishes a message (§3 rule 6)
     can_search() : bool
     search() : void          # apply current SearchTerm
 ```
@@ -165,7 +165,8 @@ observable, a paged slice, a snapshot) — that is the concrete collection's
 responsibility. `SearchableState<TItem>` (per ADR-0014) is a separate helper,
 not an `IFilterable` implementation and not a builder over it. It takes a
 search term and an `(item, term)` predicate and publishes the filtered items of
-its source (chapter 06 §8).
+its source (chapter 06 §8). No VMx type implements `IFilterable<TItem>`:
+`FilteredCompositeVM` (chapter 06 §9) does not, and no helper in chapter 21 does.
 
 See ADR-0022.
 
@@ -284,13 +285,14 @@ See ADR-0023.
    behavior (typically a raised exception or a no-op, decided per
    implementation). Verb families defined as bound-safe need no predicate:
    `IPageable`'s `move_to_*` methods (§2.10) clamp at the page bounds by
-   contract, so every call is legal. (Scoped in v2.5.0 via ADR-0038.)
+   contract, so every call is legal (ADR-0038).
 1. **Per-language idiom.** Capability interfaces follow the per-language
    identifier convention from ADR-0006 (PascalCase members in C#, snake_case
    members in Python and Rust, and camelCase members in TypeScript and Swift).
    Swift protocols and Rust traits drop the `I` prefix (`Filterable`,
-   `Expandable`; ADR-0006, and ADR-0059 §2.4 for Swift). The
-   conceptual surface is identical.
+   `Expandable`; ADR-0006, and ADR-0059 §2.3 for Swift). Python drops it for
+   `Filterable` and `Pageable` only (ADR-0009 §2.6). The conceptual surface is
+   identical.
 1. **Capabilities do not subscribe to the hub on their own.** Capability
    interfaces define member contracts only. Any change-notification side
    effects (e.g., `PropertyChangedMessage` when `SearchTerm` mutates) come
@@ -312,6 +314,16 @@ if vm is ICurrentDeletable:     actions.append("Delete current")
 
 Each branch is independent. The consumer needs no knowledge of the VM's
 concrete type.
+
+`vm is X` stands for each flavor's capability test (ADR-0494):
+
+| Flavor     | Capability test                                                                                                                                                                                                                                                                                                                         |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C#         | `vm is ISelectable selectable`                                                                                                                                                                                                                                                                                                          |
+| Python     | `isinstance(vm, ISelectable)` on the capability ABCs                                                                                                                                                                                                                                                                                    |
+| TypeScript | `hasCapability(vm, "ISelectable")`, or `asCapability(vm, "ISelectable")`, which returns the typed interface or `undefined` (ADR-0345). A class implements a capability only after its constructor calls `declareCapabilities(this, "ISelectable")`; a matching shape without the declaration is not the capability (rule 2, `CAP-020`). |
+| Swift      | `vm as? Selectable`                                                                                                                                                                                                                                                                                                                     |
+| Rust       | A trait bound such as `T: Selectable`, checked at compile time. Rust has no general runtime capability query; `walk_expanded` reads the node's `TreeNode::expandable()` hook (chapter 13 §5).                                                                                                                                           |
 
 ## 5. ChoiceState helper
 

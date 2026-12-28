@@ -71,7 +71,7 @@ of the node that the view shows.
 
 The important differences from manual recursive composites are:
 
-- lazy children do not participate until materialized
+- a lazy node constructs none of its children; only an eager node does
 - structural mutations publish `TreeStructureChangedMessage`
 - cache invalidation publishes property-changed for the children property
 

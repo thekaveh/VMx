@@ -9,14 +9,16 @@ import asyncio
 import dataclasses
 import logging
 from collections.abc import Awaitable, Callable
+from concurrent.futures import Future
 from enum import Enum
 from functools import partial
 from threading import RLock
 from typing import Final, Generic, Literal, TypeAlias, TypeVar
 
-from vmx._asyncio_runner import post_to_loop
+from vmx._asyncio_runner import post_to_loop, submit_background
 from vmx._disposal import _run_disposal_steps
 from vmx._reactive import native as _native
+from vmx._reactive.command_tracking import mark_library_command
 from vmx._subscriber_failures import log_stream_fed_failure
 from vmx.commands.async_relay_command import AsyncRelayCommand
 from vmx.commands.relay_command import RelayCommand
@@ -211,13 +213,13 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
         self._resource_disposed = False
         self._resource_gate = RLock()
 
-        self._load_command = (
+        self._load_command = mark_library_command(
             AsyncRelayCommand.builder().task(self.load).predicate(self._can_load).build()
         )
-        self._reload_command = (
+        self._reload_command = mark_library_command(
             AsyncRelayCommand.builder().task(self.reload).predicate(self._can_reload).build()
         )
-        self._cancel_command = (
+        self._cancel_command = mark_library_command(
             RelayCommand.builder().task(self.cancel).predicate(self._can_cancel).build()
         )
         # A seed is the accepted value of a VM that was never loaded (ARES-018, ARES-019).
@@ -273,6 +275,57 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
         Never waits for the current operation. Silent no-op when disposed.
         """
         await self._start(_StartIntent.ENSURE_LOADED)
+
+    def _start_for_driver(
+        self, begin: Callable[[], bool] = lambda: True, end: Callable[[], None] = lambda: None
+    ) -> asyncio.Task[None] | Future[None] | None:
+        """Schedule the load of a keyed driver and return its task (R14.4 rule 5, R14.7).
+
+        It is scheduled as ``AsyncRelayCommand.execute()`` schedules a run. When
+        it runs, it does nothing if *begin* returns False; otherwise it awaits
+        :meth:`load` from Idle and :meth:`reload` from any other state. *end* is
+        called when it ended, also when it was cancelled before it ran; it can
+        be called twice. A failure of the intent, or of the scheduling, goes to
+        the ``errors`` of the intent's command, which drops it once this VM is
+        disposed. A disposed VM schedules nothing and calls neither.
+        """
+        if self._is_inert():
+            return None
+
+        def is_idle() -> bool:
+            return self._state.status is AsyncResourceStatus.IDLE
+
+        async def run() -> None:
+            command = self._load_command
+            try:
+                if not begin():
+                    return
+                if is_idle():
+                    await self.load()
+                else:
+                    command = self._reload_command
+                    await self.reload()
+            except Exception as error:
+                command._emit_error(error)
+            finally:
+                end()
+
+        coroutine = run()
+        try:
+            loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        task: asyncio.Task[None] | Future[None]
+        try:
+            task = loop.create_task(coroutine) if loop else submit_background(coroutine)
+        except Exception as error:
+            coroutine.close()
+            end()
+            (self._load_command if is_idle() else self._reload_command)._emit_error(error)
+            return None
+        # A task that is cancelled before its first step never runs its body.
+        task.add_done_callback(lambda _task: end())
+        return task
 
     def cancel(self) -> None:
         if _native.active:

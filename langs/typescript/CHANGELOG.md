@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Conformance test `LIFE-026` for a lifecycle call from inside the delivery of a settled status (ADR-0487, #3162). No source change: TypeScript already refused it.
+
+- Conformance test `COMP-071`: a composite, modeled or not, calls its children factory once per committed population (ADR-0505, #1896). No source change.
+
+- Conformance test `NOTIF-028`: a duplicate post of a pending notification joins the first waiter (ADR-0499, #1775). No behavior change.
+
+- Conformance test `DISC-010`: the modal calls of the discriminator emit only key changes, the stream does not replay, and disposal completes it once (ADR-0498, #1774). No source change.
+
+- Conformance test `AGG-010`: a `construct()` after `destruct()` disposes the slot instances it replaces (ADR-0493, #1766). No source change.
+
 - Conformance test `COL-102` for a failed token-pager load or refresh that a later run superseded (ADR-0476, #3152). No source change: TypeScript already sent the failure to the command of the superseded run.
 
 - `childrenOf(node)` yields the children that `walk`, `find` and `walkExpanded` visit below one node, in walk order. The walks read children only through it, so a custom tree view or parent map needs no copy of the child rule (spec/13 §2.1, ADR-0464, #1653, `UTIL-007`).
@@ -313,6 +323,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The `HIER-011` conformance tests also check the removal of a node that is not a child (ADR-0497, #1773). No source change.
+
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
 
 - The conformance subpath uses a validator compiled at build time; `ajv` is no longer a runtime dependency (ADR-0349, #1720).
@@ -481,6 +493,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A fixed aggregate slot refuses a view-model that another view-model registered with `ownMember`, with the `Error` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
 
 - `ownMember` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, and an owner above the registering view-model, with an `Error`; a refused call registers nothing. Each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
+
+- A container refuses a view-model that another view-model registered with `ownMember`. `add`, `insert`, `setAt`, a population and a transfer of `CompositeVM` and `GroupVM`, and `addChild`, `reparentChild` and the children factory of a `HierarchicalVM`, throw an `Error` that says that the child is a member of another view-model. `attachMany` rejects such an item with `BatchAttachRejectionReason.AttachmentFailed`. The container does not change, and the member keeps its owner and is not disposed. Before, the container took the member, and two view-models disposed it. The owner-cycle check of `ownMember` now also goes up through a hierarchical parent, so a node cannot register a node above it (ADR-0236 §2.1, #2142).
 
 - `DerivedProperty` keeps its last value and stays subscribed when its transform or source fails; the failure is reported on the stream-fed route (spec 15 §4.2, ADR-0358, #374).
 
@@ -1108,6 +1122,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A `CompositeVM` or `GroupVM` batch `Reset` that waited for a membership transaction, and whose publication failed after the operation that ended the transaction failed, is now reported through rxjs `config.onUnhandledError`. The operation's own error is still the one thrown. Before, the publication failure, such as a hub `send` that throws, was dropped (spec 06 §4.1, spec 07 §5, ADR-0408, `COMP-066`, `GRP-019`, #2592).
 
 - `attachMany` rejects a repeated incoming instance once when a key selector fails while the existing tree is indexed. Before, each copy of the instance got a `SelectorFailed` rejection; the classify phase already rejected it once (`HIER-029`, ADR-0281 rule 2, #2983).
+
+- `NotificationVM.opacity` stays within [0.0, 1.0], and `remainingMs` stays
+  within \[0, `lifespanMs`\] (ADR-0262, spec/16 §6, #1860). Before, a scheduler
+  clock that read before the start instant gave an `opacity` above 1.0.
 
 ### Documentation
 

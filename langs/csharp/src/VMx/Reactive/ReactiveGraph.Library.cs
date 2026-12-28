@@ -49,6 +49,14 @@ internal static partial class ReactiveGraph
     /// </summary>
     private static bool s_nativeTracking;
 
+    /// <summary>
+    /// The internal switch of tracked command predicates (proposal §7.1): off
+    /// by default. While it is on, every command tracks its predicate (R10.2),
+    /// except the library commands (R10.10), and has a raise node (R10.7).
+    /// Until #1580 turns it on, only tests do.
+    /// </summary>
+    private static bool s_trackedPredicates;
+
     /// <summary>The library mutations and publications open on this thread (R15.2).</summary>
     [ThreadStatic] private static int t_operationDepth;
 
@@ -75,6 +83,19 @@ internal static partial class ReactiveGraph
         set => s_nativeTracking = value;
     }
 
+    /// <summary>Tracked command predicates are on (proposal §7.1). A test that sets it resets it.</summary>
+    internal static bool TrackedPredicates
+    {
+        get => s_trackedPredicates;
+        set => s_trackedPredicates = value;
+    }
+
+    /// <summary>
+    /// True when a command execution, disposal or change of its execution state
+    /// is a library operation (R5.7, R15.2): either switch is on.
+    /// </summary>
+    internal static bool TracksCommands => s_nativeTracking || s_trackedPredicates;
+
     /// <summary>
     /// True when a helper call or a local raise of a view-model has something
     /// to commit: native tracking is on, or a frame follows an announced name (R15.3).
@@ -88,7 +109,10 @@ internal static partial class ReactiveGraph
     internal static bool InEvaluation => t_evaluationDepth > 0;
 
     /// <summary>True when any announcement is queued: a producer flush has something to look up (R9.8).</summary>
-    internal static bool HasQueuedAnnouncements => s_queuedAnnouncements.Count > 0;
+    internal static bool HasQueuedAnnouncements
+    {
+        get { lock (s_gate) return s_queuedAnnouncements.Count > 0; }
+    }
 
     /// <summary>Records a read of a native node in the running frame (R15.1, R5.1). The caller checked the owner's disposal (R5.6).</summary>
     internal static void TrackNative(VersionNode node) => Track(node);
@@ -115,7 +139,13 @@ internal static partial class ReactiveGraph
     /// </summary>
     private static void LeftEvaluation()
     {
-        if (t_evaluationDepth != 0 || t_deferredNatives is not { Count: > 0 } deferred) return;
+        if (t_evaluationDepth != 0) return;
+        if (t_deferredNatives is not { Count: > 0 } deferred)
+        {
+            // An evaluation that held the drain delivers nothing, so what another thread appended then goes now.
+            if (s_head < s_queue.Count && t_tracker is null && !HoldsDrain && TryEnterDrain()) ExitDrain();
+            return;
+        }
         var nodes = deferred.ToArray();
         deferred.Clear();
         try
@@ -158,6 +188,23 @@ internal static partial class ReactiveGraph
         string? operation, LibraryOperationKind kind, TState state, Func<TState, TResult> body, bool streamFed = false)
         => s_nativeTracking ? RunOperation(operation, kind, state, body, streamFed) : body(state);
 
+    /// <summary>
+    /// Runs <paramref name="body"/>, a command execution or a command disposal,
+    /// as a library call (R5.7) while either switch is on, and as a plain call
+    /// otherwise. An execution passes its <paramref name="operation"/> name and
+    /// is refused inside an evaluation frame. A disposal passes null: it takes
+    /// effect in every frame (ADR-0479).
+    /// </summary>
+    internal static TResult CommandOperation<TState, TResult>(string? operation, TState state, Func<TState, TResult> body)
+        => TracksCommands ? RunOperation(operation, LibraryOperationKind.Call, state, body) : body(state);
+
+    /// <summary>The form of <see cref="CommandOperation{TState, TResult}"/> that returns nothing.</summary>
+    internal static void CommandOperation<TState>(string? operation, TState state, Action<TState> body)
+    {
+        if (TracksCommands) RunOperation(operation, LibraryOperationKind.Call, state, body);
+        else body(state);
+    }
+
     /// <summary>Runs one library operation; see <see cref="RunOperation{TState, TResult}"/>.</summary>
     internal static void RunOperation<TState>(
         string? operation, LibraryOperationKind kind, TState state, Action<TState> body, bool streamFed = false)
@@ -182,6 +229,9 @@ internal static partial class ReactiveGraph
     /// With <paramref name="streamFed"/>, an operation that does not throw (or
     /// that reports through its task) sends a failure of its drain to the
     /// stream-fed route instead; its refusal still throws.
+    /// A mutation and a publication hold the drain when it is free (R18.8). They
+    /// never wait for it here: while another thread holds it, their commits are
+    /// settled by that thread.
     /// </summary>
     internal static TResult RunOperation<TState, TResult>(
         string? operation, LibraryOperationKind kind, TState state, Func<TState, TResult> body,
@@ -201,6 +251,7 @@ internal static partial class ReactiveGraph
                 t_tracker = saved;
             }
         }
+        var held = TryEnterDrain();
         t_operationDepth++;
         if (kind == LibraryOperationKind.Publication) t_holdDepth++;
         var result = default(TResult)!;
@@ -216,22 +267,36 @@ internal static partial class ReactiveGraph
         t_operationDepth--;
         if (kind == LibraryOperationKind.Publication) t_holdDepth--;
         t_tracker = saved;
-        if (t_changeDepth == 0 && t_evaluationDepth == 0 && !s_settling && !t_inSettle)
+        try
         {
-            try
-            {
-                if (t_operationDepth == 0 && kind != LibraryOperationKind.Batched) Settle();
-                if (t_holdDepth == 0 && (s_head < s_queue.Count || s_drainOwner is not null || s_drainCountsOpen))
-                    Drain();
-            }
-            catch (Exception error) when (failure is not null || streamFed)
-            {
-                // The operation's error wins over an overflow and a delivery failure (R7.3).
-                if (failure is null) DiscardStreamFed(error);
-            }
+            if (DeliversAtReturn) DeliverOperation(kind, held);
+        }
+        catch (Exception error) when (failure is not null || streamFed)
+        {
+            // The operation's error wins over an overflow and a delivery failure (R7.3).
+            if (failure is null) DiscardStreamFed(error);
+        }
+        finally
+        {
+            if (held) ExitDrain();
         }
         failure?.Throw();
         return result;
+    }
+
+    /// <summary>Settles the commits of an operation that returns, and delivers unless a publication around it holds the drain.</summary>
+    private static void DeliverOperation(LibraryOperationKind kind, bool held)
+    {
+        var settles = t_operationDepth == 0 && kind != LibraryOperationKind.Batched;
+        if (!held)
+        {
+            bool requested;
+            lock (s_gate) requested = s_requests.Count > 0;
+            if (settles && requested) SettleOrRequest();
+            return;
+        }
+        if (settles) Settle();
+        if (t_holdDepth == 0 && (s_head < s_queue.Count || s_drainOwner is not null || s_drainCountsOpen)) Drain();
     }
 
     /// <summary>Runs <paramref name="body"/> without recording its reads in the running frame (R5.5, R5.8).</summary>

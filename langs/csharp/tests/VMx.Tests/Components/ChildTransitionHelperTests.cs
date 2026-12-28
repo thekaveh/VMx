@@ -30,7 +30,7 @@ public class ChildTransitionHelperTests
 
         public void Defer(Task task) => CompleteLifecycleHookAfter(task);
 
-        public T Member<T>(T member) where T : IComponentVM => OwnMember(member);
+        public new T Member<T>(T member) where T : IComponentVM => OwnMember(member);
 
         protected override void OnConstruct()
         {

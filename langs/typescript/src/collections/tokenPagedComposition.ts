@@ -10,6 +10,7 @@ import {
   ContainerRollbackError,
 } from "../components/parentTransfer.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
+import { markLibraryCommand } from "../reactive/commandSwitch.js";
 import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
 import {
   makeCollectionChangedEvent,
@@ -62,16 +63,20 @@ export class TokenPagedComposition<TVM, TToken> {
     this.#autoConstructOnAdd = options.autoConstructOnAdd ?? false;
     this.#pagesEqual = options.pagesEqual ?? shallowEqual;
     this.#cleanupItem = options.cleanupItem ?? null;
-    this.#loadMoreCommand = AsyncRelayCommand.builder()
-      .predicate(() => this.hasMore && !this.#disposed)
-      .triggers(this.#commandChanged)
-      .task(async () => { await this.#loadMore(); })
-      .build();
-    this.#refreshCommand = AsyncRelayCommand.builder()
-      .predicate(() => !this.#disposed)
-      .triggers(this.#commandChanged)
-      .task(async () => { await this.#refresh(); })
-      .build();
+    this.#loadMoreCommand = markLibraryCommand(
+      AsyncRelayCommand.builder()
+        .predicate(() => this.hasMore && !this.#disposed)
+        .triggers(this.#commandChanged)
+        .task(async () => { await this.#loadMore(); })
+        .build(),
+    );
+    this.#refreshCommand = markLibraryCommand(
+      AsyncRelayCommand.builder()
+        .predicate(() => !this.#disposed)
+        .triggers(this.#commandChanged)
+        .task(async () => { await this.#refresh(); })
+        .build(),
+    );
   }
 
   get items(): TVM[] {

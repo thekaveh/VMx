@@ -275,6 +275,48 @@ fn modeled_composite_over(
         .unwrap()
 }
 
+/// COMP-071 — a composite calls its children factory once per committed population
+#[test]
+fn children_factory_runs_once_per_committed_population() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let model_calls = Arc::new(AtomicUsize::new(0));
+    let composite = {
+        let calls = Arc::clone(&calls);
+        vmx::CompositeVm::<Child>::builder()
+            .name("composite")
+            .services(MessageHub::new(), NullDispatcher::new())
+            .children(move || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                vec![child("a")]
+            })
+            .build()
+            .unwrap()
+    };
+    let modeled = {
+        let model_calls = Arc::clone(&model_calls);
+        modeled_composite_over(move || {
+            model_calls.fetch_add(1, Ordering::SeqCst);
+            vec![1]
+        })
+    };
+    composite.construct().unwrap();
+    modeled.construct().unwrap();
+    let first = composite.get(0).unwrap();
+    let first_modeled = modeled.get(0).unwrap();
+
+    composite.destruct().unwrap();
+    composite.construct().unwrap();
+    composite.reconstruct().unwrap();
+    modeled.destruct().unwrap();
+    modeled.construct().unwrap();
+    modeled.reconstruct().unwrap();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(model_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(composite.items(), vec![first]);
+    assert_eq!(modeled.items(), vec![first_modeled]);
+}
+
 /// COMP-007 — The construct hook runs before the modeled children are projected
 #[test]
 fn modeled_composite_construct_hook_runs_before_projection() {

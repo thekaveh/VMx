@@ -56,6 +56,9 @@ public sealed class ReadonlyComponentVM<M> : ComponentVMBase, IReadonlyComponent
     private protected override string? NativeNodeOf(string name)
         => name is nameof(Model) or nameof(ModeledHint) ? name : base.NativeNodeOf(name);
 
+    /// <summary>The model and its hint are fixed at build time (R15.1, R19.2).</summary>
+    internal override bool IsImmutableNode(string name) => name is nameof(Model) or nameof(ModeledHint);
+
     internal ReadonlyComponentVM(ReadonlyComponentVMBuilder<M>.State state)
         : base(state.Name!, state.Hint, state.Hub!, state.Dispatcher!,
             state.OnConstruct, state.OnDestruct, state.Background)

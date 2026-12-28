@@ -196,18 +196,14 @@ Each flavor uses its idiomatic value-equality, which is overridable:
 
 The TypeScript default deep-equal is the dirty-tracking counterpart of the
 default `structuredClone` snapshotter — it compares to the same depth the
-snapshotter clones, so snapshot and comparison stay internally consistent. Unlike
-the `JSON.stringify` comparison used before v3 it:
+snapshotter clones, so snapshot and comparison stay internally consistent. It:
 
 - **never throws** on `BigInt` (compared with `===`) or on circular references
-  (guarded with a visited-pair set) — the previous `JSON.stringify` path *crashed*
-  on both;
+  (guarded with a visited-pair set);
 - compares `Date` by instant, `Map`/`Set` by contents, `RegExp` by source/flags,
   binary buffers/views by concrete constructor and visible bytes, and arrays and
-  plain objects by value — the previous path was *silently wrong* on several of
-  these (`JSON.stringify` renders every `Map`/`Set` as `{}` and stringifies
-  `Date`, so distinct values compared equal); binary comparison closes the
-  empty-enumerable `ArrayBuffer`/`DataView` gap clarified by ADR-0113;
+  plain objects by value; binary comparison covers the empty-enumerable
+  `ArrayBuffer`/`DataView` case of ADR-0113;
 - compares `Error` values by what `structuredClone` keeps (ADR-0135): the
   error kind (the standard error named by `name`, otherwise `Error`), the own
   `message`, and the own `cause`, compared recursively. The stack, custom
@@ -233,9 +229,9 @@ the `JSON.stringify` comparison used before v3 it:
 - preserves an `undefined`-valued key as distinct from a missing key (matching what
   `structuredClone` preserves), and treats `NaN` as equal to `NaN` and `+0`/`-0` as
   equal, for stable dirty-tracking;
-- is no longer **key-order sensitive**: two objects with the same fields/values
-  compare as clean regardless of key-insertion order (the pre-v3 `JSON.stringify`
-  caveat in ADR-0037 is retired by ADR-0048). For two values of one kind,
+- is not **key-order sensitive**: two objects with the same fields/values
+  compare as clean regardless of key-insertion order (ADR-0048). For two
+  values of one kind,
   FORM-003's structurally-equal guarantee ("same fields/values, different object
   reference") holds in TypeScript, scoped as the `Blob`, `File`, and `CryptoKey`
   bullet above states (ADR-0253 §3). A `File` against a `Blob` is the exception
@@ -282,7 +278,7 @@ notification. The model, snapshot, errors, dirty/valid state, and command state
 remain unchanged. A call admitted before disposal retains the ordinary behavior
 described above.
 
-### 5.1 Declarative reset after approval (spec v3.7, ADR-0087)
+### 5.1 Declarative reset after approval (ADR-0087)
 
 The builder and constructor accept an optional flavor-idiomatic
 `resetOnApproved` / `reset_on_approved` callback. It receives the model captured
@@ -336,7 +332,7 @@ The callback does not run for invalid approval, persister failure or
 cancellation, disposal before or during persistence, or deny/revert. When the
 option is absent, existing approval semantics remain unchanged.
 
-### 5.2 Model assignment transaction (spec v3.12, ADR-0092)
+### 5.2 Model assignment transaction (ADR-0092)
 
 `SetModel` applies one synchronous transaction in this order:
 
@@ -361,7 +357,7 @@ The same transaction governs `SetModel`, deny, or `Reset`, with these
 differences: a deny publishes in the order of §8, and a `Reset` never
 short-circuits at step 4 and also installs its snapshot in step 7 (§5.6).
 
-**Dirty comparisons (spec v3.30, ADR-0216).** Only strict mode reads dirty
+**Dirty comparisons (ADR-0216).** Only strict mode reads dirty
 state during an update (§9). A strict `SetModel` runs three equality
 comparisons: the candidate with the live `Model`, the live `Model` with
 `Snapshot`, and the candidate with `Snapshot`. A strict deny runs the last
@@ -384,7 +380,7 @@ the nested call completes its own state work and publishes once; the outer call
 performs no state work after its send returns. One message is published for each
 accepted unequal assignment and for each `Reset`.
 
-**Approve-command notification for updates (spec v3.30, ADR-0196).** An
+**Approve-command notification for updates (ADR-0196).** An
 accepted unequal `SetModel`, a deny, a `Reset`, and a Rust validator
 registration's revalidation each raise `ApproveCommand.CanExecuteChanged` exactly once when
 the update changes `IsValid`. In strict mode they also raise it exactly once
@@ -405,7 +401,7 @@ settles and no exception is raised. A callback that fails during the transaction
 leaves the form unchanged (§5.4). Intentional publication of an equal/current
 FormVM model is outside this method by decision (ADR-0093).
 
-### 5.3 Approval admission (spec v3.27, ADR-0143)
+### 5.3 Approval admission (ADR-0143)
 
 A form runs at most one approval at a time. An approve call (`ApproveAsync` or
 `ApproveCommand.Execute`) is **admitted** when the form is not disposed, is
@@ -461,7 +457,7 @@ independently of the settled approval's remaining notifications. Because no two
 approvals overlap, snapshots advance in admission order and each persister
 result is routed exactly once.
 
-**Updates during approval publication (spec v3.30, ADR-0174).** After the
+**Updates during approval publication (ADR-0174).** After the
 persister of an approval succeeds, the approval's *pre-publication window* runs
 on the approving thread. It starts when the post-persist commit starts: the `resetOnApproved` call
 (§5.1), or the snapshot advance when no reset is configured. It ends when
@@ -530,7 +526,7 @@ Flavor notes:
 
 - Rust's failure is a panic. Each replay runs under its own unwind guard. After
   the last replay, the first replay panic resumes, unless the approval already
-  carries a panic, which wins (#740). It resumes from `approve()` and, on the
+  carries a panic, which wins (ADR-0174). It resumes from `approve()` and, on the
   command path, from `approve_command().execute()`. `approve_errors` receives
   no replay panic: it carries only the `Err` that `approve()` returns
   (ADR-0185).
@@ -559,7 +555,7 @@ supersedes this call's commit (§5.6), which leaves the commit unapplied. Its
 failures are those of `ApproveAsync`. In Rust, a nested call is queued for the
 outermost update and returns false (ADR-0009, ADR-0334).
 
-### 5.4 Failure-atomic model updates (spec v3.28, ADR-0144)
+### 5.4 Failure-atomic model updates (ADR-0144)
 
 `SetModel`, deny, and `Reset` prepare before they commit. Preparation runs every
 consumer callback the update needs. These are the equality comparisons (§4,
@@ -584,7 +580,7 @@ A failure is never converted into a validation error. Construction runs the
 same preparation for the initial model, so a failing validator fails
 construction and produces no form.
 
-**Callbacks run with no form lock held (spec v3.30, ADR-0215).** A form holds
+**Callbacks run with no form lock held (ADR-0215).** A form holds
 no lock while a consumer callback runs: an equality comparison, a validator,
 the snapshotter, or `resetOnApproved`. This covers an update's preparation,
 the call-time preparation of a queued call (§5.3), a Rust revalidation
@@ -634,7 +630,7 @@ own.
 A nested approve call only admits the approval. Its persister starts after the
 outermost update, so its commit never interrupts a preparation.
 
-**Nested updates (spec v3.30, ADR-0180).** A call is *nested* when its thread
+**Nested updates (ADR-0180).** A call is *nested* when its thread
 is running a `SetModel`, deny, or `Reset` and the call comes from a preparation
 callback of that update (an equality comparison, a validator, or the
 snapshotter of deny or `Reset`), or from an `ErrorsChanged` observer that the
@@ -706,7 +702,7 @@ Flavor notes:
 - Rust `approve()` is synchronous. A nested `approve()` returns `Ok(())` once
   it is admitted. Its deferred approval routes a failure to `approve_errors`,
   as the command path does. A panic resumes from the outermost update after
-  its queue and replays, unless an earlier panic wins (#740).
+  its queue and replays, unless an earlier panic wins (ADR-0180).
 - Rule 7 needs a failure that reaches the send. The Rust hub discards
   subscriber panics, so only an internal panic, such as the debug-build drain
   limit, fails a Rust send. An `rxjs` subscriber failure does not reach a
@@ -717,7 +713,7 @@ The approval reset of §5.1 already prepares before it commits and is unchanged.
 A `SetModel`, deny, or `Reset` that one of its callbacks makes is queued (§5.3). This
 section adds no public member.
 
-### 5.5 Publication scopes and cross-thread waits (spec v3.30, ADR-0176)
+### 5.5 Publication scopes and cross-thread waits (ADR-0176)
 
 These rules apply to C#, Python, Swift, and Rust. TypeScript runs on one
 thread, so no form call waits for another thread.
@@ -768,7 +764,7 @@ form. The registration takes effect at once, and its revalidation is an update.
 It waits like `SetModel`, delivers `errors_changed` in an update scope, and
 counts as a delivery outside a scope until it returns. When its wait is
 refused, the revalidation joins the publisher's queue and replays there as a
-new revalidation (#1231). In its own thread's pre-publication window, the
+new revalidation (ADR-0176). In its own thread's pre-publication window, the
 revalidation commits at once, as before. A registration from a preparation
 callback, or from an `errors_changed` observer that the outermost update
 delivers, is a nested call (§5.4, ADR-0216). Its revalidation commits at once,
@@ -825,7 +821,7 @@ callback's wait is consumer code, so the wait-for graph cannot see the cycle
 
 This section adds no public member.
 
-### 5.6 Reset without persisting (spec v3.30, ADR-0332)
+### 5.6 Reset without persisting (ADR-0332)
 
 `Reset(initial)` gives a form a new target, for example when the user selects
 another record. It replaces `Model` and `Snapshot` together with `initial`,
@@ -970,20 +966,18 @@ FormRevertedMessage:
 
 ### 8.2 Approve signals: `OnApproved` and `ApproveErrors`
 
-- **`OnApproved`** — fires exactly once after a *successful* persist and post-persist commit (§5.1). It carries
-  the value that was **actually persisted**: the `Model` captured at the start of
-  the approve flow, *before* the persister await. If `SetModel` is called while a
-  persist is in flight, the snapshot still advances to the persisted value (leaving
-  the form `IsDirty` against the newer, un-persisted model), and `OnApproved`
-  reports the persisted value — never the racing newer one. This is **uniform
-  across flavors**: before v3, C# emitted the captured (pre-await) value while
-  Python and TypeScript emitted the live post-await `Model`; C#, Python,
-  TypeScript, Swift, and Rust now emit the
-  captured persisted value (ADR-0048 resolves the ADR-0009 divergence note for
-  `OnApproved`). With `resetOnApproved`, the authoritative reset replaces the
+- **`OnApproved`** — fires exactly once after a *successful* persist and
+  post-persist commit (§5.1). It carries the value that was **actually
+  persisted**: the `Model` captured at the start of the approve flow, *before*
+  the persister await. If `SetModel` is called while a persist is in flight, the
+  snapshot still advances to the persisted value (leaving the form `IsDirty`
+  against the newer, un-persisted model), and `OnApproved` reports the persisted
+  value — never the racing newer one. This is **uniform across flavors**: C#,
+  Python, TypeScript, Swift, and Rust emit the captured persisted value
+  (ADR-0048). With `resetOnApproved`, the authoritative reset replaces the
   racing model before this event and the observer sees the pristine reset state
-  while still receiving the captured persisted value (§5.1, ADR-0087).
-  When the post-persist commit fails, `OnApproved` does not fire (§5.1).
+  while still receiving the captured persisted value (§5.1, ADR-0087). When the
+  post-persist commit fails, `OnApproved` does not fire (§5.1).
 - **`ApproveErrors`** (`ApproveErrors` / `approve_errors` / `approveErrors`) — an
   observable that surfaces an approval failure on the **fire-and-forget
   command path** (`ApproveCommand.Execute()`, §2): a persister failure, a failed
@@ -1019,8 +1013,7 @@ Default mode (strict = false):
 `ErrorsChanged` observables and the command surface. Rust disposes the
 `errors_changed` and `approve_errors` hubs, which completes each
 `subscribe_with_completion` subscriber, and completes its approval
-subscribers (ADR-0210). A disposed form is **inert** (added in
-v2.5.0 via ADR-0038; the guards shipped in all flavors as v2.5.0 maintenance):
+subscribers (ADR-0210). A disposed form is **inert** (ADR-0038):
 
 - `ApproveCommand.Execute()` / the awaitable approve entry point are full
   no-ops — in particular the **persister delegate is never invoked**, since

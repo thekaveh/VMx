@@ -1248,3 +1248,27 @@ def test_NOTIF_027_post_from_synchronous_code_needs_no_event_loop() -> None:
     assert null_result.done()
     assert null_result.result() is NotificationReaction.APPROVE
     hub.dispose()
+
+
+# ---------------------------------------------------------------------------
+# NOTIF-028 — A duplicate Post of a pending notification joins the first waiter
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("NOTIF-028")
+async def test_NOTIF_028_duplicate_post_joins_the_first_waiter() -> None:
+    hub = NotificationHub()
+    snapshots: list[list[Notification]] = []
+    hub.pending.subscribe(on_next=lambda snapshot: snapshots.append(list(snapshot)))
+    n = Notification(NotificationType.CONFIRMATION, "same")
+
+    first = hub.post(n)
+    second = hub.post(n)
+
+    assert snapshots == [[], [n]], "the second post adds no entry and emits no value"
+
+    hub.resolve(n, NotificationReaction.REJECT)
+
+    assert await first == NotificationReaction.REJECT
+    assert await second == NotificationReaction.REJECT
+    assert snapshots == [[], [n], []]

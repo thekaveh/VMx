@@ -257,7 +257,7 @@ public sealed class ChoiceState<T> : IDisposable, INativeNodeSource
     // subject and disposed at once, so it is inert like the others (ADR-0068).
     private RelayCommand<T> BuildSelectCommand()
     {
-        var builder = RelayCommand<T>.Builder().Predicate(CanSelect).Task(Select);
+        var builder = RelayCommand<T>.Builder().UntrackedPredicate().Predicate(CanSelect).Task(Select);
         if (!_disposed) builder = builder.Triggers(_changes.Select(static _ => Unit.Default));
         var command = builder.Build();
         if (_disposed) command.Dispose();

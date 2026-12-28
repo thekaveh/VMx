@@ -54,7 +54,10 @@ extension Reactive {
     /// Returns `get()`, and inside a frame records a dependency on `name` of
     /// `source` (R15.3, R15.4): the nodes that `ReactiveInterop.dependency`
     /// decides, also when `get` reads something else. `get` runs as part of
-    /// the frame, so its own reads are recorded too (R5.3). A source that has
+    /// the frame, so its own reads are recorded too (R5.3). The dependency is
+    /// recorded before `get` reads the value, so a commit of another thread in
+    /// between finds the frame (R18.4); a computed is recorded after it, with
+    /// the version that `get` brought up to date. A source that has
     /// no dependency for `name`, such as a plain object, is a usage error and
     /// traps, inside or outside a frame (§4.5, §4.7). With the switch off, or
     /// outside every frame, it records nothing and makes no node.
@@ -64,10 +67,11 @@ extension Reactive {
         guard let dependency = ReactiveInterop.dependency(of: source, name) else {
             preconditionFailure(ReactiveInterop.usage(source, name))
         }
+        guard case .nodes(let nodes) = dependency else { return get() }
+        let live = nodes.filter { !$0.isOwnerDisposed }
+        for node in live where !(node is ReactiveDerivedNode) { ReactiveTracking.track(node) }
         let value = get()
-        if case .nodes(let nodes) = dependency {
-            for node in nodes where !node.isOwnerDisposed { ReactiveTracking.track(node) }
-        }
+        for case let node as ReactiveDerivedNode in live { ReactiveTracking.track(node) }
         return value
     }
 }

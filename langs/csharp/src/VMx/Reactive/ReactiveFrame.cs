@@ -7,6 +7,9 @@ internal interface IReactiveConsumer
 {
     /// <summary>The nodes that the last run read, in read order (R5.2).</summary>
     IReadOnlyList<ReactiveNode> Sources { get; set; }
+
+    /// <summary>Forgets a node that was released (R17.1). The graph removes the edge.</summary>
+    void DropSource(ReactiveNode node);
 }
 
 /// <summary>The two kinds of frame that a settle can affect (R6.6 b, c).</summary>
@@ -78,34 +81,69 @@ internal abstract class ReactiveFrame : IReactiveConsumer
     /// <summary>Commands are raised before reactions run (R6.6, R8.1).</summary>
     internal ReactiveFrameKind FrameKind { get; }
 
+    /// <summary>True once the frame was released: it keeps no read again (R10.9, R17.1).</summary>
+    internal bool Released { get; private set; }
+
+    /// <summary>Grows at each <see cref="Forget"/>, so that a run that was in progress then keeps no read.</summary>
+    internal int Generation { get; private set; }
+
+    /// <summary>Forgets the dependency set, also the reads of a run in progress (R12.4).</summary>
+    private protected void Forget()
+    {
+        lock (ReactiveGraph.Gate)
+        {
+            Generation++;
+            ReactiveGraph.ReleaseConsumer(this);
+        }
+    }
+
+    /// <summary>Forgets the dependency set and keeps none again (R10.9, R17.1).</summary>
+    internal virtual void Release()
+    {
+        Released = true;
+        Forget();
+    }
+
+    /// <inheritdoc/>
+    public virtual void DropSource(ReactiveNode node)
+    {
+        var index = ReactiveGraph.RemoveSource(Sources, node);
+        if (index >= 0) ((List<long>)SourceVersions).RemoveAt(index);
+    }
+
+    /// <summary>Forgets the reads; the graph removed their edges.</summary>
+    internal virtual void ClearSources()
+    {
+        Sources = Array.Empty<ReactiveNode>();
+        SourceVersions = Array.Empty<long>();
+    }
+
     /// <summary>A settle changed a node that the frame read: returns the entry to queue, or null (R6.6 b, c).</summary>
     internal abstract QueueEntry? Affected();
 
     /// <summary>True when a node that the frame read changed after the frame read it (R9.2).</summary>
     internal bool ChangedSinceRead()
     {
-        for (var i = 0; i < Sources.Count; i++)
+        lock (ReactiveGraph.Gate)
         {
-            if (Sources[i].Version != SourceVersions[i]) return true;
+            for (var i = 0; i < Sources.Count; i++)
+            {
+                if (Sources[i].Version != SourceVersions[i]) return true;
+            }
+            return false;
         }
-        return false;
     }
 }
 
 /// <summary>
 /// A frame whose user code runs as a run entry of the drain (R6.6 c, R9.2):
-/// the graph level of an effect or a reaction. A settle that changes a node
-/// that the frame read marks it dirty and queues one run entry.
+/// the graph level of a reaction. A settle that changes a node that the frame
+/// read marks it dirty and queues one run entry.
 /// </summary>
-/// <remarks>
-/// Phase 1 scaffolding: the start and the failure routes of a reaction (R12.9,
-/// R16.5, R16.6) are not met yet. A failing run reaches the writer by the
-/// drain rule (R16.10), and <see cref="Start"/> follows
-/// <see cref="ReactiveGraph.RunAsDrainEntry"/>. The reactions of #2148
-/// complete them.
-/// </remarks>
 internal abstract class ReactionFrame : ReactiveFrame
 {
+    private string? _key;
+
     private protected ReactionFrame(INodeOwner owner, string kind) : base(ReactiveFrameKind.Reaction)
     {
         Owner = owner;
@@ -122,40 +160,79 @@ internal abstract class ReactionFrame : ReactiveFrame
     internal bool Dirty { get; set; }
 
     /// <summary><c>&lt;Class&gt;(&lt;vm name&gt;):&lt;kind&gt;#&lt;index&gt;</c>: the run entry's name (R9.6).</summary>
-    internal string Key => $"{Owner.Label}:{Kind}#{Index.ToString(CultureInfo.InvariantCulture)}";
+    internal string Key => _key ??= $"{Owner.Label}:{Kind}#{Index.ToString(CultureInfo.InvariantCulture)}";
 
-    internal override QueueEntry Affected()
+    /// <summary>False while a changed node does not mark the frame and its queued run is dropped (R9.2).</summary>
+    private protected virtual bool IsActive => true;
+
+    /// <summary>True while a changed node only marks the frame (R13.2 step 2).</summary>
+    private protected virtual bool IsPaused => false;
+
+    internal override QueueEntry? Affected()
     {
+        if (!IsActive) return null;
         Dirty = true;
-        return RunEntry();
+        return IsPaused ? null : new QueueEntry(Owner, Key, this, isAnnouncement: false, Process);
     }
 
     /// <summary>
-    /// Starts the frame with its first run as a drain entry whose bound owner
-    /// is the frame's owner: the writes of the run settle at once, and the runs
-    /// that they queue come after it. Scaffolding; see the remarks.
+    /// The first run, as one drain entry (R12.9): the writes of the run settle at
+    /// once, and the runs that they queue come after it. A failure is thrown after
+    /// that drain, and it leaves no pending run.
     /// </summary>
-    internal void Start()
-    {
-        Dirty = true;
-        ReactiveGraph.RunAsDrainEntry(RunEntry());
-    }
+    internal virtual void Start()
+        => ReactiveGraph.RunAsDrainEntry(Owner, this, static frame =>
+        {
+            try
+            {
+                frame.Run(first: true);
+            }
+            catch
+            {
+                frame.Dirty = false;
+                throw;
+            }
+        });
 
     /// <summary>
-    /// One run (R9.2): a run clears the dirty flag first, and afterwards the
-    /// frame stays dirty only when a node it read changed after it read it. A
-    /// queued run of a frame that is no longer dirty is skipped.
+    /// One queued run (R9.2): dropped while the frame is not active or is paused,
+    /// and skipped when it is no longer dirty. A failure goes to the stream-fed
+    /// route, and the frame keeps the reads that it made (R16.5).
     /// </summary>
     internal void Process()
     {
-        if (!Dirty) return;
-        Dirty = false;
-        Body();
-        if (Dirty && !ChangedSinceRead()) Dirty = false;
+        if (!Dirty || !IsActive || IsPaused) return;
+        try
+        {
+            Run(first: false);
+        }
+        catch (Exception error)
+        {
+            ReactiveGraph.DiscardStreamFed(error);
+        }
     }
 
-    /// <summary>The user code of one run. It reads and writes through the graph (R5, R6).</summary>
-    protected abstract void Body();
+    /// <summary>
+    /// The start or a run. It clears the dirty flag first, and afterwards the
+    /// frame stays dirty only when a node it read changed after it read it (R9.2).
+    /// </summary>
+    private protected virtual void Run(bool first)
+    {
+        Dirty = false;
+        try
+        {
+            Body(first);
+        }
+        finally
+        {
+            if (Dirty && !ChangedSinceRead()) Dirty = false;
+        }
+    }
 
-    private QueueEntry RunEntry() => new(Owner, Key, this, isAnnouncement: false, Process);
+    /// <summary>
+    /// The user code of the start (<paramref name="first"/>) or of a run. It is
+    /// called outside every frame, so only what it runs in this frame records
+    /// reads (R5.8).
+    /// </summary>
+    private protected abstract void Body(bool first);
 }

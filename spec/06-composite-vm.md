@@ -53,9 +53,10 @@ CompositeVM<VM> : ISelectableVmCollection<VM>:
 ### 2.1 The `ICompositeVM<VM>` contract
 
 `ICompositeVM<VM>` is the compatibility name every `CompositeVM<VM>` realizes.
-It extends the shared selectable VM collection capability (chapter 01 §1.4,
-ADR-0085), which combines the non-selecting collection surface with
-the members above describe:
+It extends the shared selectable VM collection capability,
+`ISelectableVmCollection<VM>` (chapter 01 §1.4, ADR-0085), which adds `Current`
+and the three `*_component` selection methods to the non-selecting collection
+surface:
 
 ```
 ICompositeVM<VM> : ISelectableVmCollection<VM>:
@@ -131,7 +132,7 @@ holds and delegates to.
   there changes nothing and raises nothing, in every flavor (chapter 05 §6,
   ADR-0188).
 
-### 3.2 Initial `Current` selection and change callback (spec v2.6.0)
+### 3.2 Initial `Current` selection and change callback
 
 `CompositeVMBuilder<VM>` and `CompositeVMOfMBuilder<M, VM>` accept two
 optional declarative hooks for `Current`. Without a selector, construct selects
@@ -208,6 +209,9 @@ The collection raises `INotifyCollectionChanged.CollectionChanged` events:
 - `Remove(vm)` → `CollectionChanged(action=Remove, oldItems=[vm], oldIndex=where vm was)`.
 - `Insert(i, vm)` → `CollectionChanged(action=Add, newItems=[vm], newIndex=i)`.
 - `RemoveAt(i)` → `CollectionChanged(action=Remove, oldItems=[old], oldIndex=i)`.
+- `Replace(i, vm)` (index replacement) → `CollectionChanged(action=Remove, oldItems=[old], oldIndex=i)`,
+  then `CollectionChanged(action=Add, newItems=[vm], newIndex=i)`, in every flavor (ADR-0496, `COMP-070`).
+  A serviced collection's named replacement emits one `Replace` instead (chapter 21 §2.3.2).
 - `Move(from, to)` → one `CollectionChanged(action=Move, oldItems=[vm], newItems=[vm], oldIndex=from, newIndex=to)`.
 - `Clear()` → `CollectionChanged(action=Reset)` when it removes at least one child.
   `Clear()` on an empty composite raises nothing, publishes nothing and does not
@@ -228,12 +232,12 @@ stream as `collection_changed()`, the name that `ServicedObservableCollection`
 uses. It returns a `MessageStream` that receives each `CollectionChangedMessage`
 before the container's hub. A hub batch never defers it (ADR-0208).
 
-### 4.1 Batch updates (spec v1.1)
+### 4.1 Batch updates
 
 A composite MUST expose an idiomatic scoped batch API: a returned disposable /
 context-manager handle, or a callback-taking method whose scope is the callback
 invocation. While at least one batch scope is active, mutations (`Add`, `Insert`,
-`Remove`, `RemoveAt`, `Clear`, indexer set) MUST NOT raise individual
+`Remove`, `RemoveAt`, `Clear`, index replacement) MUST NOT raise individual
 `CollectionChanged` events. Move participates as one mutation. When the
 outermost scope completes normally:
 
@@ -253,7 +257,7 @@ hub message are deferred until that transaction ends. When the operation that en
 transaction failed, its own failure is raised, and a failure of the deferred `Reset`
 goes to the stream-fed route of chapter 03 §3.6 rule 4 (ADR-0408).
 
-### 4.2 Atomic child ownership transfer (spec v3.21)
+### 4.2 Atomic child ownership transfer
 
 Child identity is exclusive. `Add`, `Insert`, index replacement, and builder
 population MUST validate destination indices, same-container duplicate
@@ -295,7 +299,7 @@ another container. A callback observes the selected child still constructed;
 any deferred disposal cascade begins only after the callback returns.
 
 A membership change never waits for another thread's membership transaction
-(spec v3.30, ADR-0187). The membership changes are `Add`, `Insert`, index
+(ADR-0187). The membership changes are `Add`, `Insert`, index
 replacement, population, the detach of a child that moves out of the
 container, `Remove`, `RemoveAt`, `Clear` and `Move`.
 
@@ -338,7 +342,7 @@ order if a later child fails. Lifecycle compensation is attempted. If a
 consumer lifecycle hook makes compensation fail, that failure MUST be surfaced
 and MUST NOT be swallowed; exact lifecycle restoration is then not claimed.
 The reported failure MUST give access to the original operation failure and
-to the first compensation failure (spec v3.30, ADR-0218):
+to the first compensation failure (ADR-0218):
 
 - C# throws an `AggregateException`. `InnerExceptions[0]` is the original
   failure, and the compensation failures follow in order.
@@ -412,7 +416,7 @@ decorator instance supplied by the caller, while parent ownership, lifecycle,
 current flags, and the built-in selection commands behave transparently through
 the wrapped component (ADR-0123).
 
-### 4.3 Selection during membership transactions (spec v3.30)
+### 4.3 Selection during membership transactions
 
 The selection calls are the `Current` setter, synchronous or asynchronous,
 `select_component`, `deselect_component` and the child `Select` and `Deselect`
@@ -500,7 +504,7 @@ case. The Swift `current` property setter cannot throw, so it traps
 every flavor: a refused child `select()` or `deselect()` (chapter 05 §6), and a
 selection that only rule 8 refuses (ADR-0188).
 
-### 4.4 Membership changes after disposal (spec v3.30)
+### 4.4 Membership changes after disposal
 
 After `Disposed`, a composite or group refuses `add`, `remove`, `clear` and
 `move` (ADR-0285). A refused call changes no member, order, parent link or
@@ -519,7 +523,7 @@ channel:
 `docs/content/primitives/disposal-contract.md` §6.8.5 and are not part of
 `COMP-057`.
 
-### 4.5 Keyed reconcile (spec v3.30, ADR-0451)
+### 4.5 Keyed reconcile (ADR-0451)
 
 A keyed reconcile makes the children of a composite or a group equal a snapshot
 of items, matched by key. It adds the children of new keys, updates the known
@@ -634,13 +638,12 @@ an identical VM.
 `CompositeVM` overrides the base `construct()` and `destruct()` to coordinate
 children:
 
-- `construct()` proceeds through `Destructed → Constructing`. It calls `construct()`
-  on every child; each call returns once that child has reached `Constructed`
-  (per the synchronous lifecycle contract — ADR-0008). Once every child is
-  `Constructed`, the composite transitions to `Constructed` and emits its own
-  status message. An asynchronous flavor MAY instead observe the children's
-  `ConstructionStatusChangedMessage(Constructed)` on the hub; the synchronous
-  default is a strict subset of that behavior.
+- `construct()` proceeds through `Destructed → Constructing`. It calls
+  `construct()` on every child. Without `Background(true)`, a child's
+  `construct()` completes before it returns. With `Background(true)`, it
+  returns at once, and the composite waits on status for the child to settle
+  (chapter 02 §6, chapter 11 §4). Once every child is `Constructed`, the
+  composite transitions to `Constructed` and emits its own status message.
 - `destruct()` proceeds through `Constructed → Destructing`. If `Current != null`,
   the composite first sets `Current = null`. It then calls `destruct()` on every
   child; each call returns once that child reaches `Destructed`. Once every
@@ -659,11 +662,12 @@ children:
   thread. `COMP-005` therefore holds when `destruct()` returns (`COMP-051`).
 
 The order in which children are visited is unspecified by default. Chapter 02
-§6 says which reference implementations drive container children sequentially
-and which start factory-populated children during population.
+§6 says that the reference implementations drive aggregate slots sequentially
+and that every flavor's composites and groups start factory-populated children
+during population (ADR-0299).
 
 Both composite builders, and the options form of the non-modeled composite,
-accept an optional `DestructOrder(ChildOrder)` (spec v3.30, ADR-0161):
+accept an optional `DestructOrder(ChildOrder)` (ADR-0161):
 
 - `Insertion` is the default. The composite keeps the current behavior, and
   every reference implementation walks the children first child first.
@@ -684,7 +688,7 @@ attachment first. The order is fixed when the composite is built.
 A child added via `Add` AFTER the composite has reached `Constructed` does NOT
 automatically `construct()` by default — the host MUST invoke it.
 
-A composite built with `AutoConstructOnAdd(true)` (added in spec v1.1) MUST
+A composite built with `AutoConstructOnAdd(true)` MUST
 automatically call `construct()` on any child added via `Add` / `Insert` after
 the composite reaches `Constructed`, completing the child's transition to
 `Constructed` BEFORE the `CollectionChanged` event fires. Builds default to
@@ -701,7 +705,7 @@ member, the composite rolls back.
 
 A child added before the snapshot has two possible starters: the add and the
 walk. Each starts the child only when no construct of the child is in flight,
-and checks this together with its start call (spec v3.30, ADR-0218). When the
+and checks this together with its start call (ADR-0218). When the
 walk finds the construct in flight, it joins it. When the add finds it in
 flight, it does not start it again and does not wait for it. So neither the
 add nor the composite fails because the other side started the child.
@@ -712,7 +716,7 @@ its rollback. A walk that waits on the attempt resumes only then, so the
 composite publishes `Constructed` outside that transaction. A resumed walk
 continues on the composite's foreground dispatcher (chapter 02 §6).
 
-The construct walk counts members only (spec v3.30, ADR-0186). A member is a
+The construct walk counts members only (ADR-0186). A member is a
 child in the composite's membership when the walk checks it. These rules hold
 for snapshot children and late children, with and without
 `AutoConstructOnAdd(true)`:
@@ -765,8 +769,12 @@ Identical to `CompositeVM<VM>` except the children come from a model factory:
 - Builder accepts:
   - `ChildrenModels : () -> Iterable<M>`
   - `ChildModelToChildViewModel : (M) -> VM`
-- On `construct()`, the composite first evaluates `ChildrenModels()`, then maps
-  each `M` to a `VM`, then orchestrates children construction as above.
+- On the first `construct()` that commits a population, the composite evaluates
+  `ChildrenModels()`, maps each `M` to a `VM`, and orchestrates children
+  construction as above. A later `construct()` or `reconstruct()` keeps the
+  children and does not call `ChildrenModels()`. A population that fails attaches
+  nothing, so the next `construct()` calls it again. A disposed composite never
+  calls it (`COMP-071`, ADR-0505).
 - When the projector throws, the composite disposes the children it already
   projected for that population and keeps no children. It applies the
   candidate-cleanup rule of chapter 08 §2 (ADR-0224): it skips a child that has
@@ -789,7 +797,7 @@ The model values themselves are NOT exposed on the composite; the composite is a
 container of VMs, not models. Each child VM is responsible for holding its own
 model.
 
-## 7. Modeled CRUD commands (spec v2.0)
+## 7. Modeled CRUD commands
 
 A modeled composite (`CompositeVM<M, VM>`) MAY opt into a CRUD command set via
 the `ModeledCrudCommands<M, VM>` helper (designed in ADR-0016):
@@ -809,10 +817,11 @@ The helper takes:
 - A `delete_current` action (a callable taking the current VM).
 - Optional `confirm_update` / `confirm_delete` async delegates that gate
   execution via `ConfirmationDecoratorCommand` (see chapter 04 §8.3).
-- An optional `current_changed` trigger (`Observable<Unit>`) — typically the
-  owning composite's current-child-changed stream — that raises the
+- An optional `current_changed` trigger (`Observable<Unit>`) — typically derived
+  from the `PropertyChangedMessage("Current")` that the owning composite sends on
+  the hub (chapter 04 §4.2) — that raises the
   Update/Delete `CanExecuteChanged` when the selection changes, so consumers
-  re-read `CanExecute` (spec v3, ADR-0049).
+  re-read `CanExecute` (ADR-0049).
 
 Behavior:
 
@@ -836,7 +845,7 @@ Behavior:
   RECOMMENDED whenever the commands are bound to UI; omitting it leaves
   `CanExecute` correct on demand but non-reactive. Exposing the optional
   `current_changed` parameter is, per ADR-0049, a clarification first realized in
-  C# (VMX-011). All five flavors accept the trigger: C# (`currentChanged`),
+  C#. All five flavors accept the trigger: C# (`currentChanged`),
   Python (`current_changed`), TypeScript (the `currentChanged` option field),
   Swift (`currentChanged`), and Rust (`ModeledCrudCommands::with_options`, which
   also takes the confirm gates, and `ModeledCrudCommands::with_current_changed`).
@@ -858,31 +867,39 @@ on each item gives the item its own `AsyncRelayCommand` (chapter 04 §10) instea
 for confirmation inside the command's task (ADR-0361, ADR-0431). Each such command acts on its own item,
 so the current-item check of ADR-0283 does not apply to it.
 
-## 8. Search / filter (spec v2.0, source reactivity v3.19)
+## 8. Search / filter
 
 A composite (or group) MAY opt into search/filter via the `SearchableState`
 helper, which implements `ISearchable` from chapter 14 (designed in ADR-0014):
 
 ```
-SearchableState<TItem>:
-    SearchTerm : string                          # read/write; debounced
-                                                 # (default 1s, configurable)
-    Predicate : (TItem, string) -> bool           # user-supplied
-    Items : Iterable<TItem>                       # current source set
-    SourceChanged : Observable<void>?             # optional invalidation signal
-    Filtered : Observable<list<TItem>>            # filtered set, recomputed on
-                                                 # debounced SearchTerm change,
-                                                 # SourceChanged, or search()
+SearchableState<TItem>(                       # constructor arguments
+    Items : () -> Iterable<TItem>,            # supplier; read at each recompute
+    Predicate : (TItem, string) -> bool,      # user-supplied
+    Debounce?,                                # default 1 second
+    Scheduler?,                               # chapter 11 §6
+    SourceChanged? : Observable<void>)        # optional invalidation signal
+
+members:
+    SearchTerm : string                       # read/write; debounced
+    Filtered : Observable<list<TItem>>        # filtered set, recomputed on a
+                                              # debounced SearchTerm change,
+                                              # SourceChanged, or search()
     can_search() : bool
-    search() : void                              # force immediate recompute
+    search() : void                           # force immediate recompute
 ```
+
+C#, Python, TypeScript (one options object) and Swift take the arguments in their
+constructor; no flavor ships a builder. Rust has four constructors: `new` takes a
+`Vec` snapshot, `from_items` a supplier, and `new_with_changes` and
+`from_items_with_changes` add a source-change `MessageHub`.
 
 Behavior:
 
 - Setting `SearchTerm` to a new value starts an internal debounce. The default
-  debounce is **1 second**; consumers may override via builder/constructor. No
-  flavor exposes the debounced term as a public stream; consumers observe
-  `Filtered`.
+  debounce is **1 second**; consumers may override it through the constructor
+  (Rust: `with_debounce`). No flavor exposes the debounced term as a public
+  stream; consumers observe `Filtered`.
 - Construction starts no debounce, whatever the debounce length. The initial
   empty term is not a new value. After construction, `Filtered` emits only
   for a term change after its debounce, a `search()` call, or a source signal
@@ -914,7 +931,7 @@ Python and TypeScript helpers skip the debounce for zero. A `search()` call
 sends its message at once and does not cancel a pending term delivery
 (ADR-0219).
 
-### 8.1 Source-change timing and batching (spec v3.19)
+### 8.1 Source-change timing and batching
 
 The source-change signal is independent of the search-term debounce. A signal
 uses the current term immediately and MUST NOT cancel, restart, or otherwise
@@ -933,7 +950,7 @@ The item supplier remains authoritative and MAY return a different collection
 instance. The next source signal or explicit `search()` reads that replacement.
 The signal subscription itself is fixed for the helper's lifetime.
 
-### 8.2 Setup, termination, and ownership (spec v3.19)
+### 8.2 Setup, termination, and ownership
 
 When `SourceChanged` is present, construction MUST install its subscription and
 then reconcile from `Items` again before returning. This closes the ordinary
@@ -949,7 +966,7 @@ is not forwarded to `Filtered`. Term changes and explicit `search()` remain
 operational until helper disposal. Swift encodes the signal with
 `Failure == Never`; Rust's message-hub signal likewise has no error channel.
 
-**Failing predicate or subscriber (spec v3.30, ADR-0191).** A predicate or
+**Failing predicate or subscriber (ADR-0191).** A predicate or
 item supplier that fails during a recompute stops that recompute. `Filtered`
 keeps its last snapshot and emits nothing. The failure is stream-fed under
 chapter 03 §3.6, even for a zero debounce or a `search()` call, so it never
@@ -971,14 +988,15 @@ makes later source signals inert. Omitting `SourceChanged` preserves the
 supplier-only compatibility path: source mutation alone emits nothing and an
 explicit `search()` refreshes the view.
 
-Consumers wire `SearchableState` to a composite by passing
-`composite as Iterable<TItem>` as `Items`. The helper is opt-in; the base
+Consumers wire `SearchableState` to a composite by passing a supplier of its
+children, such as `() => composite`, as `Items`. The helper is opt-in; the base
 `CompositeVM<VM>` retains its current shape unchanged.
 
-## 9. Filtered composite views (spec v3.1)
+## 9. Filtered composite views
 
 `FilteredCompositeVM<VM>` provides a cursor-owning visible projection over a
-source `CompositeVM<VM>`.
+source `CompositeVM<VM>`. It does not implement `IFilterable<TItem>` (chapter 14
+§2.6).
 
 ```
 FilteredCompositeVM<VM>:
@@ -1085,7 +1103,7 @@ runs neither the predicate nor the scorer of the unreachable view. A C#
 `ScoredFilteredCompositeVM` with a null scorer detaches the same way. Swift and
 Rust predicates and scorers return plain values and cannot fail.
 
-## 10. Keyed composite (spec v3.30, ADR-0452)
+## 10. Keyed composite (ADR-0452)
 
 `KeyedCompositeVM<TKey, VM>` is a composite that opens one child per key, for example one page per tab or one
 inspector per selected kind:
@@ -1189,7 +1207,7 @@ chapter, and chapter 12 states the behavior of each ID.
 | `COMP-003`, `COMP-008`, `COMP-009`, `COMP-011` | §3 `Current` contract, §3.1 `select_component` / `deselect_component`                           |
 | `COMP-004`, `COMP-005`                         | §5 children construction orchestration                                                          |
 | `COMP-006`, `COMP-010`                         | §3 `IsCurrent` changes and `AsyncSelection(true)`                                               |
-| `COMP-007`                                     | §6 modeled variant                                                                              |
+| `COMP-007`, `COMP-071`                         | §6 modeled variant; §1 and §6 one population (ADR-0505)                                         |
 | `COMP-012`, `COMP-047`                         | §5.1 add after `Constructed` and the construct walk (ADR-0186)                                  |
 | `COMP-013`                                     | §4.1 batch updates                                                                              |
 | `COMP-014`..`COMP-018`                         | §8 search / filter (ADR-0014)                                                                   |
@@ -1213,6 +1231,7 @@ chapter, and chapter 12 states the behavior of each ID.
 | `COMP-062`..`COMP-065`                         | §9 first, last and wrap moves (ADR-0333)                                                        |
 | `COMP-066`                                     | §4.1 batch exit after a failed operation (ADR-0408)                                             |
 | `COMP-067`..`COMP-069`                         | §4.5 keyed reconcile (ADR-0451)                                                                 |
+| `COMP-070`                                     | §4 index replacement (ADR-0496)                                                                 |
 | `KEYED-001`                                    | §10 rules 2, 3, 7 and 10: opening and finding a child by key                                    |
 | `KEYED-002`                                    | §10 rules 4, 5 and 10: the leave of the previous child                                          |
 | `KEYED-003`                                    | §10 rules 3 and 4: failures of an open                                                          |

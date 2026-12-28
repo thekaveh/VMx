@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Windows.Input;
 using VMx.Internal;
+using VMx.Reactive;
 
 namespace VMx.Commands;
 
@@ -66,8 +67,11 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IReasonedCommand, I
     /// <inheritdoc/>
     /// <remarks>Re-checks disposal after the call-out, because the inner predicate
     /// may dispose this wrapper (spec/04 §8.4).</remarks>
-    public bool CanExecute(object? parameter) =>
-        !_disposed && _inner.CanExecute(parameter) && !_disposed;
+    public bool CanExecute(object? parameter)
+    {
+        _changes.RecordRaise();
+        return !_disposed && _inner.CanExecute(parameter) && !_disposed;
+    }
 
     /// <summary>
     /// Returns the inner command's blocked reason for <paramref name="parameter"/>, or null when
@@ -77,6 +81,7 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IReasonedCommand, I
     /// <param name="parameter">The parameter that the inner command's reason receives.</param>
     public string? BlockedReason(object? parameter)
     {
+        _changes.RecordRaise();
         if (_disposed) return null;
         var reason = (_inner as IReasonedCommand)?.BlockedReason(parameter);
         // The inner reason function may dispose the decorator.
@@ -97,7 +102,7 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IReasonedCommand, I
     /// <see cref="ExecuteAsync"/> to await the full sequence and observe the failure inline.
     /// </remarks>
     public void Execute(object? parameter) =>
-        _ = RunAsync(parameter, awaitInner: false).ContinueWith(
+        _ = StartAsync("Execute()", parameter, awaitInner: false).ContinueWith(
             t =>
             {
                 EmitError(t.Exception!.GetBaseException());
@@ -122,7 +127,13 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IReasonedCommand, I
     /// inner reports it. The decorator passes no cancellation token of its own, and
     /// disposing it neither cancels nor disposes an inner operation already started.
     /// </remarks>
-    public Task ExecuteAsync(object? parameter = null) => RunAsync(parameter, awaitInner: true);
+    public Task ExecuteAsync(object? parameter = null) => StartAsync("ExecuteAsync()", parameter, awaitInner: true);
+
+    // A library operation (R5.7): inside an evaluation frame it throws at the call, before the
+    // confirm delegate runs.
+    private Task StartAsync(string operation, object? parameter, bool awaitInner)
+        => ReactiveGraph.CommandOperation(operation, (Self: this, Parameter: parameter, AwaitInner: awaitInner),
+            static s => s.Self.RunAsync(s.Parameter, s.AwaitInner));
 
     private async Task RunAsync(object? parameter, bool awaitInner)
     {
@@ -193,7 +204,9 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IReasonedCommand, I
     /// runs no inner command and emits nothing; the inner command stays owned by its
     /// creator.
     /// </summary>
-    public void Dispose()
+    public void Dispose() => ReactiveGraph.CommandOperation(null, this, static self => self.DisposeOnce());
+
+    private void DisposeOnce()
     {
         EventHandler? handlers;
         lock (_errorGate)
@@ -204,8 +217,8 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IReasonedCommand, I
         }
 
         // One change notification for this decorator's handlers (spec §8.4).
-        ExceptionDispatchInfo? firstError =
-            FanOut.Raise(handlers, handler => handler(this, EventArgs.Empty));
+        ExceptionDispatchInfo? firstError = null;
+        FirstFailure.Capture(ref firstError, () => _changes.RaiseFinal(handlers));
         FirstFailure.Capture(ref firstError, _errors.OnCompleted);
         FirstFailure.Capture(ref firstError, _errors.Dispose);
         firstError?.Throw();

@@ -16,6 +16,7 @@ from reactivex import Observable
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
 from vmx._reactive import native as _native
+from vmx._reactive.command_tracking import mark_library_command
 from vmx._reactive.graph import ReactiveNode
 from vmx._subscriber_failures import FanOutSubject, isolated
 from vmx.capabilities.expansion import (
@@ -213,7 +214,7 @@ class ExpandableState(IExpandable, ICollapsible, IExpansionTogglable):
         if not self._disposed:
             trigger: Observable[object] = self._changes
             builder = builder.triggers(trigger)
-        command = builder.build()
+        command = mark_library_command(builder.build())
         if self._disposed:
             command.dispose()
         return command

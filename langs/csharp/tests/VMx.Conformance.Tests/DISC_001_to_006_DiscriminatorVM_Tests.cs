@@ -4,7 +4,7 @@ using Xunit;
 
 namespace VMx.Conformance.Tests;
 
-public class DISC_001_to_009_DiscriminatorVM_Tests
+public class DISC_001_to_010_DiscriminatorVM_Tests
 {
     [Fact, Trait("Conformance", "DISC-001")]
     public void DISC_001_Initial_Active_Key_And_IsActive()
@@ -122,5 +122,31 @@ public class DISC_001_to_009_DiscriminatorVM_Tests
         sut.SetActiveKey("modal");
         sut.ModalDepth.Should().Be(0);
         seen.Should().HaveCount(changeCount);
+    }
+
+    [Fact, Trait("Conformance", "DISC-010")]
+    public void DISC_010_Modal_Calls_Emit_Key_Changes_Without_Replay_And_Complete_Once()
+    {
+        using var sut = new DiscriminatorVM<string>("k0");
+        var seen = new List<string>();
+        var completions = 0;
+        using var sub = sut.ActiveChanged.Subscribe(seen.Add, () => completions++);
+
+        sut.ModalOpen("m");
+        sut.ModalOpen("m");
+        sut.ModalClose();
+        sut.ModalClose();
+
+        seen.Should().Equal("m", "k0");
+
+        var late = new List<string>();
+        using var lateSub = sut.ActiveChanged.Subscribe(late.Add);
+        late.Should().BeEmpty();
+        sut.SetActiveKey("k1");
+        late.Should().Equal("k1");
+
+        sut.Dispose();
+        sut.Dispose();
+        completions.Should().Be(1);
     }
 }

@@ -1,4 +1,6 @@
 using System.Collections.Specialized;
+using System.Reactive.Concurrency;
+using Microsoft.Reactive.Testing;
 using VMx.Components;
 using VMx.Composites;
 using VMx.Groups;
@@ -16,23 +18,37 @@ namespace VMx.Tests.Reactive;
 
 /// <summary>
 /// The base of a test class whose tests run with native tracking on: each test
-/// turns the switch on and restores it, with the stream-fed seam, at its end,
-/// and fails when it leaves the graph busy, so that the next test does not
-/// inherit its state. The classes run in the "Reactive" collection, one test at
-/// a time.
+/// turns the switch on and restores both switches, with the stream-fed seam, at
+/// its end, and fails when it leaves the graph busy, so that the next test does
+/// not inherit its state. The classes run in the "Reactive" collection, one test
+/// at a time.
 /// </summary>
 public abstract class NativeTrackingTests : IDisposable
 {
     private readonly bool _previous = ReactiveGraph.NativeTracking;
+    private readonly bool _previousPredicates = ReactiveGraph.TrackedPredicates;
 
-    protected NativeTrackingTests() => ReactiveGraph.NativeTracking = true;
+    protected NativeTrackingTests()
+    {
+        ReactiveGraph.NativeTracking = true;
+        // In a Debug build the later tasks of the diagnostics would run on another thread during the test.
+        ReactiveGraph.DiagnosticsScheduler = new TestScheduler();
+    }
+
+    /// <summary>Restores what a test class set besides the switches, at the end of each test.</summary>
+    protected virtual void Reset()
+    {
+    }
 
     public void Dispose()
     {
+        Reset();
         var idle = ReactiveGraph.IsIdle;
         ReactiveGraph.NativeTracking = _previous;
+        ReactiveGraph.TrackedPredicates = _previousPredicates;
         ReactiveGraph.StreamFedObserver = null;
         ReactiveGraph.DevelopmentDiagnostics = null;
+        ReactiveGraph.DiagnosticsScheduler = DefaultScheduler.Instance;
         GC.SuppressFinalize(this);
         if (!idle) throw new InvalidOperationException("The test left the reactive graph busy.");
     }
@@ -170,6 +186,21 @@ internal static class NativeSupport
         catch (Exception error)
         {
             return error;
+        }
+    }
+
+    /// <summary>Runs <paramref name="complete"/> without a synchronization context, so a continuation runs inline.</summary>
+    internal static void Inline(Action complete)
+    {
+        var context = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+        try
+        {
+            complete();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
         }
     }
 

@@ -20,7 +20,7 @@ import { ReactiveCycleError, ReactiveOverflowError, ReactiveWriteError } from ".
 import { change, computed, invalidate, memo, observable, signal } from "../../../src/reactive/helpers.js";
 import { StubEffect, tick } from "./support.js";
 import { stateOf } from "../../../src/reactive/vmState.js";
-import { base, Recorder, type Services, services, Source, thrownBy } from "./vmSupport.js";
+import { base, captureReports, Recorder, type Services, services, Source, thrownBy } from "./vmSupport.js";
 
 class Pair extends ComponentVM {
   declare a: number;
@@ -396,6 +396,7 @@ describe("reads (R3.9, R3.10, R3.11, R5.6)", () => {
   });
 
   it("R3.9, R3.11 an activated computed returns its memoized value while clean; a signal read is tracked and peek() records nothing; a memo is lazy and receives its previous value", () => {
+    captureReports();
     const s = services();
     const source = new Source(s);
     const previous: unknown[] = [];
@@ -444,6 +445,7 @@ describe("reads (R3.9, R3.10, R3.11, R5.6)", () => {
   });
 
   it("R3.10 before activation a read calls the getter, memoizes nothing and announces nothing, and its reads belong to the caller's frame", () => {
+    captureReports();
     const s = services();
     const inner = new Pair(s, "inner");
     const rec = new Recorder(s.hub);
@@ -519,6 +521,8 @@ describe("reads (R3.9, R3.10, R3.11, R5.6)", () => {
     }
     const watcher = new Watcher();
     activate(watcher);
+    const twiceNode = stateOf(activated).computeds[0]!.node;
+    expect(twiceNode.observers.size).toBe(1);
     activated.dispose();
     activated.evaluations = 0;
     watcher.evaluations = 0;
@@ -526,9 +530,8 @@ describe("reads (R3.9, R3.10, R3.11, R5.6)", () => {
     expect(activated.twice).toBe(2);
     expect(activated.evaluations).toBe(0);
     expect(watcher.evaluations).toBe(0);
-    // The watcher's next evaluation reads the last value and records nothing for the disposed computed.
-    const twiceNode = stateOf(activated).computeds[0]!.node;
-    expect(twiceNode.observers.size).toBe(1);
+    // The graph release took the edge (R17.1). The watcher's next evaluation reads the last value and records nothing.
+    expect(twiceNode.observers.size).toBe(0);
     invalidate(watcher, "seen");
     expect(watcher.seen).toBe(2);
     expect(watcher.evaluations).toBe(1);
@@ -661,6 +664,7 @@ describe("writes and announcements (R3.5, R3.13, R4.3, R6.1, R6.2, R8.1)", () =>
   });
 
   it("R3.13, R4.3 a state registration on an activated VM evaluates each registered computed again and announces each changed one; a computed registered then takes its baseline at once, silently", () => {
+    captureReports();
     const s = services();
     class Late extends ComponentVM {
       declare late: number | undefined;
@@ -704,6 +708,7 @@ describe("writes and announcements (R3.5, R3.13, R4.3, R6.1, R6.2, R8.1)", () =>
   });
 
   it("R3.13 a late state registration whose drain overflows is registered in full; the overflow goes to the stream-fed route", async () => {
+    captureReports();
     const reports = captureRxUnhandledErrors();
     setReactiveDevelopmentDiagnostics(true);
     try {
@@ -800,6 +805,7 @@ describe("invalidation (R3.10, R3.11, R6.1)", () => {
   });
 
   it("R3.10, R3.11, R6.1 invalidate reaches the readers of a computed of a view-model that is not activated", () => {
+    captureReports();
     const s = services();
     const store = new Store();
     const bookmark = new Bookmark(s, store);

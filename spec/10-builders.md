@@ -1,7 +1,15 @@
 # 10 — Builders
 
-Every VMx VM and command can be constructed via a fluent immutable builder, except the types that their chapters name as constructor-only, such as `AsyncResourceVM` (chapter 23 §3). This
-document describes the shared builder semantics; specific builder fields are
+The component, composite, group, aggregate, form and hierarchical VMs and the
+relay and async relay commands can each be constructed via a fluent immutable builder.
+`AsyncResourceVM` is constructor-only (chapter 23 §3). `KeyedCompositeVM`,
+`DiscriminatorVM`, `ModalVM`, `NotificationVM`, `ConfirmationVM`,
+`FilteredCompositeVM`, `ScoredFilteredCompositeVM`, `ForwardingComponentVM`,
+`ForwardingCompositeVM`, `CompositeCommand`, `DecoratorCommand` and
+`ConfirmationDecoratorCommand` have no builder either; their chapters define their
+constructors.
+
+This document describes the shared builder semantics; specific builder fields are
 documented in each VM's spec file. The common leaf/container VMs additionally
 offer a positional-options construction form (§7) as an additive shortcut over the
 builder — the builder remains the canonical, fully-general path.
@@ -45,16 +53,17 @@ A flavor whose type system cannot infer a generic builder's type arguments from 
 
 `Build()` MUST validate required fields:
 
-| VM type                                                                        | Required fields                                                                                                                 |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| `ComponentVM`, `ReadonlyComponentVM`, `CompositeVM`, `GroupVM`, `AggregateVMN` | `Name`, `Services(IMessageHub, IDispatcher)`                                                                                    |
-| `ComponentVM<M>`, `ReadonlyComponentVM<M>`, `CompositeVM<M, VM>`               | additionally: a model source (model setter for modeled; `Model(...)` for readonly; `ChildrenModels(...)` for modeled composite) |
-| `CompositeVM<VM>`, `GroupVM<VM>`                                               | additionally: `Children(() -> ...)` factory                                                                                     |
-| `AggregateVMN`                                                                 | additionally: every `ComponentI` factory for `I = 1..N`                                                                         |
-| `FormVM<TM>`                                                                   | `Initial(TM)`, `Persister(Func<TM, Task>)` (the typed `IFormPersister<TM>` overload is offered via a Wither in C#)              |
-| `HierarchicalVM<M, VM>`                                                        | `Model(M)`, `ChildrenFactory(self -> children)`, `Services(IMessageHub, IDispatcher)`                                           |
-| `AsyncResourceVM<T>`                                                           | no builder; constructor-only (chapter 23 §3)                                                                                    |
-| `RelayCommand`, `RelayCommand<T>`                                              | (no required fields; a no-op command is valid)                                                                                  |
+| VM type                                                                        | Required fields                                                                                                                                                       |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ComponentVM`, `ReadonlyComponentVM`, `CompositeVM`, `GroupVM`, `AggregateVMN` | `Name`, `Services(IMessageHub, IDispatcher)`                                                                                                                          |
+| `ComponentVM<M>`, `ReadonlyComponentVM<M>`, `CompositeVM<M, VM>`               | additionally: a model source (model setter for modeled; `Model(...)` for readonly; `ChildrenModels(...)` and `ChildModelToChildViewModel(...)` for modeled composite) |
+| `CompositeVM<VM>`, `GroupVM<VM>`                                               | additionally: `Children(() -> ...)` factory                                                                                                                           |
+| `AggregateVMN`                                                                 | additionally: every `ComponentI` factory for `I = 1..N`                                                                                                               |
+| `FormVM<TM>`                                                                   | `Initial(TM)`, `Persister(Func<TM, Task>)` (the typed `IFormPersister<TM>` overload is offered via a Wither in C#)                                                    |
+| `HierarchicalVM<M, VM>`                                                        | `Model(M)`, `ChildrenFactory(self -> children)`, `Services(IMessageHub, IDispatcher)`; the VM factory where the flavor has one (chapter 18 §2.1)                      |
+| `AsyncResourceVM<T>`                                                           | no builder; constructor-only (chapter 23 §3)                                                                                                                          |
+| `RelayCommand`, `RelayCommand<T>`                                              | (no required fields; a no-op command is valid)                                                                                                                        |
+| `AsyncRelayCommand`                                                            | (no required fields; a no-op command is valid)                                                                                                                        |
 
 If a required field is missing, `Build()` raises a `BuilderValidationError`
 (Python / TS / Swift) / `BuilderValidationException` (C#, sealed subclass of
@@ -70,19 +79,26 @@ Optional fields have these defaults if not set:
 - `Hint` → empty string
 - `Type` → derived from the VM class (e.g., `Composite` for `CompositeVM.Builder()`)
 - `AsyncSelection` → false (composites only)
+- `AutoConstructOnAdd` → `false` (composite and group builders)
+- `OnCurrentChanged` → no callback (composite builders)
 - `DestructOrder` → `Insertion` (`GroupVM` and both `CompositeVM` builders;
   `Reverse` makes destruct and dispose walk the children last child first,
   ADR-0161)
 - `Background` → `false` (component VM builders, including modeled/read-only
   variants; enables async `construct()`/`destruct()` on
   `IDispatcher.Background`)
+- `EagerChildren` → `false` (`HierarchicalVM`, chapter 18 §2.1)
 - `OnConstruct`, `OnDestruct` → no-op callbacks
 - `ModeledHinter` → `(m) -> ""` (modeled variants only)
 - `OnModelChanged` → no-op callback (modeled variants only)
+- `Strict` → `false`, `Snapshotter` → the flavor's copy of chapter 20 §3,
+  `ResetOnApproved` → no reset (`FormVM`, chapter 20 §2 and §5.1)
 - `ModelEquals` → the flavor's default equality (writable modeled variants; Rust uses `M: PartialEq` and has no step; chapter 05 §3.4)
 - `Predicate` (commands) → returns `true`
 - `Task` (commands) → no-op
 - `Triggers` (commands) → empty set
+- `ThrowOnCancel` (async commands) → off; a cancellation does not throw (chapter 04
+  §10.3)
 
 ## 5. Repeated identical calls
 
@@ -110,9 +126,12 @@ The fluent builder's four-call-plus-`Build()` happy path is heavy ceremony for t
 trivial case. For the **common VM types** — `ComponentVM` / `ComponentVM<M>`,
 `CompositeVM<VM>`, and `GroupVM<VM>` — implementations therefore offer an
 **additive positional-options construction form** alongside the builder. The
-builder is **not** removed or deprecated; it remains the canonical path and the
-only form for the less-common VMs (readonly/modeled-composite/aggregate/form/
-hierarchical) until each gains an options form of its own.
+builder is **not** removed or deprecated; it remains the canonical path. The
+less-common VMs (readonly, modeled-composite, aggregate, form and hierarchical)
+have no options form. §7.1 covers the public constructors of Python, TypeScript
+and Swift. The public `FormVM` constructors of every flavor, Rust `FormVm::new`
+and `FormVm::with_options` included, are a supported path beside the builder
+(chapter 20 §2, ADR-0327).
 
 Each flavor exposes the form idiomatically:
 
@@ -155,10 +174,8 @@ counterpart in flavors with field-specific service errors; flavors whose builder
 uses one combined `services` error retain that combined diagnostic. Validation
 order remains identical to `Build()` / `build()` (ADR-0112).
 
-This is a public-surface addition only (ADR-0055 / VMX-020). No behaviour of the
-existing builders changes, and the equivalence above is pinned by the `BLD-006`
-conformance ID (added in ADR-0079; it was originally left to per-flavor
-construction-equivalence tests before Swift parity required an explicit catalog ID).
+This is a public-surface addition only (ADR-0055). No behaviour of the
+existing builders changes, and `BLD-006` checks the equivalence above (ADR-0079).
 
 ### 7.1 Constructors
 

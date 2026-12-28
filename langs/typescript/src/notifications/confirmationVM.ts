@@ -5,6 +5,7 @@
  */
 import type { SchedulerLike } from "rxjs";
 import { RelayCommand } from "../commands/relayCommand.js";
+import { markLibraryCommand } from "../reactive/commandSwitch.js";
 import { nativeTracking } from "../reactive/nativeSwitch.js";
 import type { Notification } from "./notification.js";
 import { NotificationReaction } from "./notification.js";
@@ -45,15 +46,19 @@ export class ConfirmationVM extends NotificationVM {
       tickIntervalMs,
     );
 
-    this.approveCommand = RelayCommand.builder()
-      .task(() => this.resolveWith(NotificationReaction.Approve))
-      .predicate(() => !this.#disposing)
-      .build();
+    this.approveCommand = markLibraryCommand(
+      RelayCommand.builder()
+        .task(() => this.resolveWith(NotificationReaction.Approve))
+        .predicate(() => !this.#disposing)
+        .build(),
+    );
 
-    this.rejectCommand = RelayCommand.builder()
-      .task(() => this.resolveWith(NotificationReaction.Reject))
-      .predicate(() => !this.#disposing)
-      .build();
+    this.rejectCommand = markLibraryCommand(
+      RelayCommand.builder()
+        .task(() => this.resolveWith(NotificationReaction.Reject))
+        .predicate(() => !this.#disposing)
+        .build(),
+    );
   }
 
   /**

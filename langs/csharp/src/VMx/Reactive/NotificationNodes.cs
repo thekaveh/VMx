@@ -1,8 +1,10 @@
+using VMx.Commands;
+
 namespace VMx.Reactive;
 
 /// <summary>
-/// What the <c>VMx.Notifications</c> assembly calls for the native nodes of
-/// its view-models (R15.1, R15.2). With <see cref="INativeNodeSource"/>, it is
+/// What the <c>VMx.Notifications</c> assembly calls for the native nodes and
+/// the commands of its view-models (R10.10, R15.1, R15.2). With <see cref="INativeNodeSource"/>, it is
 /// the only part of the reactive layer that the assembly uses, so the rest of
 /// the layer can change within a VMx major.
 /// </summary>
@@ -34,6 +36,9 @@ internal static class NotificationNodes
     {
         if (ReactiveGraph.NativeTracking) NativeNodes.Drop(source);
     }
+
+    /// <summary>The builder of a command that these view-models build for themselves: its predicate runs untracked (R10.10).</summary>
+    internal static RelayCommandBuilder Command() => RelayCommand.Builder().UntrackedPredicate();
 
     /// <summary>
     /// Runs <paramref name="body"/> as one library publication (R15.2). With an

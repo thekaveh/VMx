@@ -12,5 +12,6 @@ internal sealed class LifecycleProbes
     internal Action? ConstructOrJoin;
     internal Action? DestructOrJoin;
     internal Action? AfterLifecycleWaitWoken;
+    internal Action? AfterStatusCommitted;
     internal Action? BeforeCommitUnlessDisposing;
 }

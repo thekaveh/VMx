@@ -357,7 +357,7 @@ public sealed class PagedComposition<TVM> : IPageable, INotifyPropertyChanged, I
     // once, so it is inert (ADR-0214, ADR-0068).
     private RelayCommand BuildCommand(Func<bool> predicate, Action task)
     {
-        var builder = RelayCommand.Builder().Predicate(predicate).Task(task);
+        var builder = RelayCommand.Builder().UntrackedPredicate().Predicate(predicate).Task(task);
         if (!_disposed)
             builder = builder.Triggers(_pagerChanges);
         var command = builder.Build();

@@ -16,6 +16,7 @@ import { DecoratorCommand } from "./decoratorCommand.js";
 import { RelayCommand } from "./relayCommand.js";
 import type { ICommand, ICommandOf } from "./types.js";
 import type { IDialogService } from "../dialogs/dialogService.js";
+import { markLibraryCommand } from "../reactive/commandSwitch.js";
 
 /**
  * Returns a {@link ConfirmationDecoratorCommand} that gates execution of
@@ -97,9 +98,13 @@ export function withParameter<T>(
   command: ICommandOf<T>,
   parameter: () => T,
 ): RelayCommand {
-  return RelayCommand.builder()
-    .predicate(() => command.canExecute(parameter()))
-    .task(() => command.execute(parameter()))
-    .triggers(command.canExecuteChanged)
-    .build();
+  // Its predicate runs untracked, as a library command's does (R10.10): a tracked one would raise the result when the
+  // source of `parameter` changes.
+  return markLibraryCommand(
+    RelayCommand.builder()
+      .predicate(() => command.canExecute(parameter()))
+      .task(() => command.execute(parameter()))
+      .triggers(command.canExecuteChanged)
+      .build(),
+  );
 }

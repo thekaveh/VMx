@@ -490,6 +490,38 @@ final class ReactiveObjectNodeTests: ReactiveNativeTestCase {
         XCTAssertEqual(viewed.peek(), 0)
     }
 
+    func testAWriteInsideAListBatchIsAnnouncedBeforeTheWriteReturns() {
+        // R6.7, R15.2: only the list's own messages hold the announcements.
+        let list = ObservableList<Int>()
+        let watcher = ReactiveTestVM("w", hub: hub)
+        let size = watcher.state("size", 1)
+        let double = watcher.computed("double") { size.read() * 2 }
+        let count = watcher.computed("count") { list.count }
+        watcher.activate()
+        let log = reactiveMessageLog(hub)
+        record(list.reset, in: log) { _ in
+            size.set(5)
+            return "reset"
+        }
+
+        list.withBatch {
+            size.set(3)
+            XCTAssertEqual(log.take(), ["w.size", "w.double"])
+            list.append(1)
+            size.set(4)
+            XCTAssertEqual(
+                log.take(), ["w.size", "w.double", "w.count"],
+                "the write settles the commit before it")
+            list.append(2)
+        }
+
+        XCTAssertEqual(
+            log.take(), ["reset", "w.size", "w.double", "w.count"],
+            "a write of an observer waits until the list sent its messages")
+        XCTAssertEqual(double.peek(), 10)
+        XCTAssertEqual(count.peek(), 2)
+    }
+
     func testAViewThatAHubBatchReachesInsideAContainerBatchKeepsWhatItRead() throws {
         // R7.2, R9.4: the view reads the title only when the hub delivers its
         // announcement. A value that is back at its settled value when the

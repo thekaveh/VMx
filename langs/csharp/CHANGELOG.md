@@ -21,6 +21,14 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+- Conformance test `COMP-071`: a composite, modeled or not, calls its children factory once per committed population (ADR-0505, #1896). No source change.
+
+- Conformance test `NOTIF-028`: a duplicate post of a pending notification joins the first waiter (ADR-0499, #1775). No behavior change.
+
+- Conformance test `DISC-010`: the modal calls of the discriminator emit only key changes, the stream does not replay, and disposal completes it once (ADR-0498, #1774). No source change.
+
+- Conformance test `AGG-010`: a `construct()` after `destruct()` disposes the slot instances it replaces (ADR-0493, #1766). No source change.
+
 - Conformance test `COL-102` for a failed token-pager load or refresh that a later run superseded (ADR-0476, #3152). No source change: C# already sent the failure to the command of the superseded run.
 
 - Conformance test `HUB-018` for a hub that a subscriber disposes during a delivery (ADR-0473, #3153). No source change: C# already delivered the current message first.
@@ -281,6 +289,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Changed
 
+- The `HIER-011` conformance tests also check the removal of a node that is not a child (ADR-0497, #1773). No source change.
+
 - `AttachMany` walks a snapshot of the materialized subtree. A key selector that materializes children during the walk no longer extends the walk (ADR-0337).
 
 - `ComponentVMBase.Type` is virtual and returns `ViewModelType.Component`; a subclass no longer needs to override it (spec/01 §1.3, ADR-0465, #1654). It was abstract, and every existing override still compiles and wins. `HIER-053` and `ARES-022` conformance tests: a `HierarchicalVM` node and an `AsyncResourceVM` report `Component`.
@@ -463,6 +473,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Fixed
 
+- A lifecycle call from another thread waits while the VM still publishes the settled status of its last transition, and the state after that transition decides it. Before, a thread that saw `Constructed` could get `StatusTransitionException` from its next `Destruct()` or `Reconstruct()`. The async methods wait in the same way before they return their task. A call on the delivering thread, and a call whose wait would close a wait-for cycle, are still refused at once (spec 02 §2.4, ADR-0487, `LIFE-026`, #3162).
+
 - Two owners on two threads no longer both register one member. `OwnMember` checks the member's owner and records the registration as one step, under a lock that all owners share (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
 
 - A subscription of `ObserveProperty` delivers one value at a time and no older value after a newer one when the property changes on more than one thread, and its last value equals the property when no notification is in progress. Before, it called the getter and the subscriber under a lock, so a subscriber that waited for a thread which changed the property blocked forever. A change that a subscriber makes is delivered after the value that it handles (spec 05 §2.4 rule 8, ADR-0478, #3025).
@@ -474,6 +486,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 - `ChangeSet.Pending` reaches every subscriber when one throws, and a failing subscriber stays attached. The mark or `Dispose` call rethrows the first failure after every subscriber ran, as `SelectionSet` already did. Before, the first failure stopped the later subscribers, detached the failing one, and left a host's flush unscheduled (spec/03 §3.6, ADR-0398, `COL-098`, #2783).
 
 - A fixed aggregate slot refuses a view-model that another view-model registered with `OwnMember`, with the `InvalidOperationException` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
+
+- A container refuses a view-model that another view-model registered with `OwnMember`, with `InvalidOperationException`: `CompositeVM` and `GroupVM` on add, insert, index assignment and population, and `HierarchicalVM` on `AddChild`, `ReparentChild` and in the result of its children factory. `HierarchicalVM.AttachMany` does not throw and rejects such an item with `AttachmentFailed`. The container does not change, and the member keeps its owner and is not disposed. Before, the container took the member, which then had two owners. The cycle check of `OwnMember` also goes up through hierarchical parents, so a view-model refuses a node above its owner with `InvalidOperationException` (ADR-0236 §2.1, #2143).
 
 - `OwnMember` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, and an owner above the registering view-model, with `InvalidOperationException`; a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 
@@ -1402,6 +1416,12 @@ was published. Its earlier changes are recorded inside the `VMx` sections of
 - Changed: the declared `MinSpecVersion` is 3.30.0, not 2.6.0. The package
   implements `NOTIF-018` to `NOTIF-020`, which spec 3.30.0 added (#1812). The
   value is assembly metadata, and the public API does not change.
+
+- Fixed: `NotificationVM.Opacity` stays within [0.0, 1.0], and `RemainingTime`
+  stays within \[0, `Lifespan`\] (ADR-0262, spec/16 §6, #1860). Before, a
+  scheduler clock that read before the start instant gave a `RemainingTime`
+  above `Lifespan` and an `Opacity` above 1.0. A clock before the start
+  instant now counts as the start instant.
 
 ## [VMx.Extensions.DependencyInjection 2.1.1] — unreleased source version
 

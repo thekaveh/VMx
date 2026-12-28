@@ -28,6 +28,22 @@ fn duplicate_add_returns_invalid_argument_and_changes_nothing() {
     let _local = dictionary.collection_changed().subscribe(move |_| {
         *local_sink.lock().unwrap() += 1;
     });
+    let bump = || {
+        let sink = messages.clone();
+        move || *sink.lock().unwrap() += 1
+    };
+    let (keys1, keys2) = (dictionary.keys1(), dictionary.keys2());
+    let (added1, removed1, reset1) = (bump(), bump(), bump());
+    let (added2, removed2, reset2) = (bump(), bump(), bump());
+    // Named bindings: a dropped subscription ends at once.
+    let _key_views = (
+        keys1.item_added().subscribe(move |_| added1()),
+        keys1.item_removed().subscribe(move |_| removed1()),
+        keys1.reset().subscribe(move |()| reset1()),
+        keys2.item_added().subscribe(move |_| added2()),
+        keys2.item_removed().subscribe(move |_| removed2()),
+        keys2.reset().subscribe(move |()| reset2()),
+    );
 
     let result = dictionary.add("a", 1, "uno");
 

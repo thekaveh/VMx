@@ -9,6 +9,7 @@
  */
 import type { Subscription } from "rxjs";
 import type { ComponentVMBase, IOwningParentVM } from "./componentVMBase.js";
+import { refuseOwned } from "./memberOwners.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
 import { reportUnhandled } from "../services/reportUnhandled.js";
 
@@ -68,7 +69,7 @@ export class ContainerRollbackError extends Error {
 /** Set by the `ComponentVMBase` static block: runs `continuation` once `vm` is released. */
 let runWhenReleased: (vm: ComponentVMBase, continuation: () => void) => void;
 /** Set by the `ComponentVMBase` static block: the local surface of `vm`, read without activating it (R4.2 b). */
-let localChanges: (vm: ComponentVMBase) => ComponentVMBase["propertyChanged"];
+export let localChanges: (vm: ComponentVMBase) => ComponentVMBase["propertyChanged"];
 
 /** @internal Install the seam that `compensateAutoConstruct` calls. */
 export function setRunWhenReleased(
@@ -151,6 +152,7 @@ export function beginParentTransfer(
   identity._ownershipInProgress = true;
   let staged: ParentTransfer | null;
   try {
+    refuseOwned(child);
     if (destination.containsChild(child)) {
       throw new Error(`Cannot add '${child.name}': destination already contains that identity`);
     }

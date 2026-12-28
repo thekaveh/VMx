@@ -3,14 +3,16 @@
 // waits that another thread resolves (spec/03 §4.1, ADR-0172): message-hub
 // drain, batch and borrowed-scope ownership (spec/03, ADR-0119), container
 // membership transactions (#551), lifecycle publication turns and hook
-// leases, child ownership gates (#1154), and `FormVM` publication scopes
-// (spec/20 §5.5, ADR-0176). Each subsystem records its wait
+// leases, child ownership gates (#1154), `FormVM` publication scopes
+// (spec/20 §5.5, ADR-0176), and the drain of the reactive graph
+// (Reactive/ReactiveGate.swift). Each subsystem records its wait
 // before it blocks, so a cycle that crosses subsystems is visible (#703). The
 // subsystem whose wait would close the cycle takes its own escape instead of
 // waiting. No subsystem keeps a second graph.
 //
 // Each edge names the resource it waits on: a hub, a container, a lifecycle
-// publication, a hook lease, an ownership gate or a form's publication scope.
+// publication, a hook lease, an ownership gate, a form's publication scope or
+// the reactive drain.
 // A waiting thread has at most one edge. There are two edge kinds:
 //
 // - An owner-named edge (`beginWait`) names the owner thread when the wait
@@ -29,7 +31,8 @@
 //   again, so `release(resource:)` is not used for these edges.
 //
 // Lock order: the graph lock is a leaf. A caller may hold a hub gate, a
-// container gate, an ownership gate or a lifecycle lock when it calls in, but
+// container gate, an ownership gate, a lifecycle lock or the lock of the
+// reactive graph when it calls in, but
 // the graph never takes another lock or calls out while it holds its own.
 //
 import Darwin

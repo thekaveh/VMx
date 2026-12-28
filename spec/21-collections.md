@@ -30,11 +30,12 @@ described here.
 ### 1.1 Relationship to capabilities
 
 `IFilterable<TItem>` (ADR-0022, `CAP-021`) and `IPageable` (ADR-0023, `CAP-022`)
-are **interface contracts**. This chapter defines **helper classes** that
-implement those contracts and provide the underlying mechanics. Consumers who
-only need the interface contract (e.g., to write capability-based dispatch code)
-use `14-capabilities.md`. Consumers who want a ready-made implementation use the
-primitives here.
+are **interface contracts** (`14-capabilities.md`). This chapter defines
+**helper classes** that provide the underlying mechanics. `PagedComposition`
+(§5) implements `IPageable` in every flavor. No helper in this chapter
+implements `IFilterable<TItem>`. Consumers who only need an interface contract
+(e.g., to write capability-based dispatch code) use `14-capabilities.md`.
+Consumers who want a ready-made implementation use the primitives here.
 
 ### 1.2 Relationship to `CompositeVM.BatchUpdate()`
 
@@ -43,9 +44,7 @@ intermediate `CollectionChanged` notifications and emits a single `Reset` when
 the batch completes. `ObservableList<T>` (§3) exposes an analogous —
 **independent** — batch scope of its own (§3.5); entering one scope has no
 effect on the other, and `ServicedObservableCollection<T>` (§2) has no batch
-mechanism. (Corrected in v2.5.0 via ADR-0038: an earlier revision claimed
-these collections "participate" in a VM-initiated batch, which no flavor
-implements.)
+mechanism (ADR-0038).
 
 ### 1.3 Opt-in scope
 
@@ -59,7 +58,7 @@ Per ADR-0024, ADR-0096, and ADR-0097.
 
 ### 2.1 Unkeyed shape
 
-The collection accepts an optional `IMessageHub`, exposes the established
+The collection accepts an optional `IMessageHub`, exposes the
 per-flavor local collection-change event/Observable, supports indexed and
 iterable reads, and provides this idiomatic conceptual mutation surface:
 
@@ -74,7 +73,7 @@ iterable reads, and provides this idiomatic conceptual mutation surface:
 | Clear        | `Clear`             | `clear`       | `clear`                      | `clear`                                | `clear`       |
 
 Size and iteration follow the host collection idiom (`Count`, `len`/`count`,
-`length`, and native iteration or established indexed access). Existing
+`length`, and native iteration or indexed access). Existing
 indexers, `setAt`, `splice`, `pop`, `at`, and `toArray` affordances remain
 source-compatible; see ADR-0009. Rust provides a distinct real
 `ServicedObservableCollection<T>`, not an alias for `ObservableList<T>`.
@@ -111,10 +110,10 @@ invalid index before mutation. Rust's index type is `usize`, so a negative value
 is unrepresentable; a value at or above `Count` is rejected before mutation.
 Python preserves normal negative-index resolution for named indexed removal:
 the message reports the resolved nonnegative position, while an excessively
-negative or positive index raises `IndexError` atomically. Swift's established
-nonthrowing indexed mutators preserve their array-precondition failure behavior.
-Newly named Python and Rust indexed operations return the removed item;
-established flavor returns remain unchanged.
+negative or positive index raises `IndexError` atomically. Swift's
+nonthrowing indexed mutators fail the array precondition on an invalid index.
+Named indexed removal returns the removed item in Python and Rust (Rust inside
+`Ok`) and returns nothing in C#, TypeScript, and Swift.
 
 #### 2.3.2 Replacement
 
@@ -124,8 +123,8 @@ emits Replace with equal present optional old/new positions and no item payload.
 Replacing an item with the identical or equal item still emits Replace; this
 unconstrained generic does not compare items to suppress an explicit
 replacement. Indexed bounds and per-flavor divergence behavior match §2.3.1.
-Newly named Python and Rust operations return the old item; established flavor
-returns remain unchanged.
+Named replacement returns the old item in Python and Rust (Rust inside `Ok`)
+and returns nothing in C#, TypeScript, and Swift.
 
 #### 2.3.3 Whole-list replacement and clear
 
@@ -167,7 +166,7 @@ item.
 
 #### 2.3.5 TypeScript splice compatibility
 
-TypeScript's established `splice` convenience follows native
+TypeScript's `splice` convenience follows native
 `Array.prototype.splice` argument-count semantics (ADR-0115). Omitting
 `deleteCount` removes from the normalized start through the end. Explicitly
 passing `undefined` supplies a delete count that normalizes to zero, so it
@@ -222,7 +221,7 @@ constructor/factory defaults remain compatible in these four flavors.
 | Move    | destination |      source | destination | identical moved item as old and new |
 | Reset   |          -1 |          -1 |          -1 | none                                |
 
-Rust preserves its established non-generic, hub-oriented message shape:
+Rust uses a non-generic, hub-oriented message shape:
 
 ```
 CollectionChangedMessage:
@@ -260,7 +259,7 @@ A failing local subscriber does not undo the committed change and does not
 suppress its hub message. The collection still publishes exactly one
 `CollectionChangedMessage` for the change (ADR-0171). C# and Python then
 rethrow the first failure, and a local failure takes precedence over a later
-hub failure. In the dictionary (§4), a failing granular-event handler also does
+hub failure. In the C# dictionary (§4), a failing granular-event handler also does
 not skip the later local `CollectionChanged` event. TypeScript reports a local
 subscriber failure through rxjs, and the call returns normally. Rust catches a
 panicking local subscriber, and the call returns normally. Swift local
@@ -270,15 +269,16 @@ rules (chapter 03).
 A failing subscriber also does not skip a later notification step of the same
 committed change (ADR-0220).
 
-The steps are the granular or `Reset` event, the
-C# `CollectionChanged` event, the `Count` and `Item[]` property notifications,
-the key-view notifications (§4.2), the dictionary's own events and the hub
-message. C# and Python rethrow the first failure after the last step.
+The steps of one change run in this order:
 
-In C#,
-`ObservableCollection<T>` raises `PropertyChanged("Count")` and
-`PropertyChanged("Item[]")` before `CollectionChanged`. During a mutation, a
-throwing handler of one of these properties therefore waits until
+| Type                                   | Order of the notification steps                                                                                                                                                                                                                                |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Serviced and keyed serviced collection | C#: `PropertyChanged("Count")` and `PropertyChanged("Item[]")`, then `CollectionChanged`, then the hub message. Other flavors: the local collection-change event, then the hub message.                                                                        |
+| `ObservableList<T>`                    | The granular or `Reset` event, then the collection-changed stream of §3.1, then `PropertyChanged("Count")`. A Rust list made with `with_hub` sends the hub `CollectionChangedMessage` after the collection-changed stream, and the hub `"Count"` message last. |
+| `ObservableDictionary`                 | The key-view notifications (§4.2), then the dictionary's local events (§4.1), then the hub message (§4.6).                                                                                                                                                     |
+
+C# and Python rethrow the first failure after the last step. During a C#
+serviced mutation, a throwing `Count` or `Item[]` handler therefore waits until
 `CollectionChanged` and the hub send have run.
 
 A `PropertyChanged` that is
@@ -353,7 +353,7 @@ null/default. The attribute is
 `System.Diagnostics.CodeAnalysis.MaybeNullWhenAttribute` (or the repository's
 target-framework polyfill).
 
-Rust's exact constructor and newly fallible projecting signatures are:
+Rust's exact constructor and fallible projecting signatures are:
 
 ```rust
 pub fn new<F>(owner_id: usize, key_of: F) -> Self
@@ -373,7 +373,7 @@ Its existing `remove_at` and `move_item` bounds failures remain `VmxResult`;
 nonprojecting `remove`, `remove_key`, and `clear` retain their non-fallible
 signatures.
 
-Swift's projector can fail, so its exact newly throwing mutator surface is:
+Swift's projector can fail, so its exact throwing mutator surface is:
 
 ```swift
 func append(_ item: T) throws
@@ -387,7 +387,7 @@ Removal, move, and clear retain the unkeyed signatures because they use
 captured keys and do not invoke the projector.
 
 A missing keyed deletion is a false / `None` no-op. Rust returns the removed
-value because ownership-returning removal is its established idiom. An upsert
+value, because ownership-returning removal is the Rust idiom. An upsert
 of a missing key returns the Add outcome; an upsert of a present key returns
 the replacement outcome.
 
@@ -488,7 +488,7 @@ nothing. The other flavors have no multi-value add.
 Only after successful final-result validation does the operation atomically
 commit items, captured keys, and the index. Duplicate, projection, input
 iteration, or native slice-shape failure changes nothing and emits nothing.
-On success, Python slice mutation emits its established Reset. On both the
+On success, Python slice mutation emits a Reset. On both the
 keyed and the unkeyed Python collection, a slice that selects nothing and
 inserts nothing emits nothing, as TypeScript `splice` does. TypeScript
 `splice` returns the removed items and preserves the unkeyed notification
@@ -644,7 +644,7 @@ After every mutation that changes `Count` (adds and removes, not replace), the
 This ordering is normative: a subscriber observing `ItemAdded` is guaranteed to
 see the new count if they query `Count` inside the handler.
 
-Bulk clears follow the same rule (clarified in v2.5.0 via ADR-0037): a
+Bulk clears follow the same rule (ADR-0037): a
 `Clear()` on a non-empty list emits `PropertyChanged("Count")` **after** the
 `Reset` event, mirroring the batch-exit rule in §3.5. Clearing an empty list
 changes nothing and emits nothing — neither the `Reset` event nor the `Count`
@@ -660,6 +660,11 @@ normally. Swift subscribers cannot fail. The rule covers every mutation in
 §3.2, whole-list replacement (§3.6) and the batch exit (§3.5). It also covers
 the dictionary's key views (§4.2), which are `ObservableList` instances behind
 a read-only facade (`COL-072`).
+
+`"Count"` is the one spec-literal notification name: every flavor emits it
+unchanged, also where the member is named `count` (ADR-0060). Every other
+notification name of this chapter follows the flavor idiom of ADR-0006, for
+example `CurrentToken`, `current_token` and `currentToken`.
 
 ### 3.4 Platform compatibility
 
@@ -753,16 +758,13 @@ Per ADR-0025.
 ### 4.1 Shape
 
 The documented common case is `ObservableDictionary<TKey1, TKey2, TValue>` (the
-two-key form). Each flavor implements it as a standalone class over a
-compound-key backing store — `ValueTuple` keys in C#, `tuple` keys in Python,
-an internal `CompositeKey` value in Swift, nested native `Map` instances in
-TypeScript (the entry type exposed to consumers remains `DictionaryEntry`), and
-an insertion-ordered `Vec` of `(K1, K2, V)` entries with a hash index in Rust,
-where the two-key type is `ObservableMultiDictionary<K1, K2, V>`. Each
-axis uses the host language's standard dictionary-key equality; in TypeScript
-that is `Map`'s SameValueZero primitive equality and reference identity for
-objects. There is no single-key base type. (Corrected in v2.5.0 via ADR-0038
-and in v3.22.0 via ADR-0111.)
+two-key form). Each flavor implements it as a standalone class that holds one
+value for each key pair. In Rust the two-key type is
+`ObservableMultiDictionary<K1, K2, V>`, and in TypeScript and Swift the entry
+type is `DictionaryEntry`. Each axis uses the host language's standard
+dictionary-key equality; in TypeScript that is `Map`'s SameValueZero primitive
+equality and reference identity for objects. There is no single-key base type
+(ADR-0038, ADR-0111).
 
 ```
 ObservableDictionary<TKey1, TKey2, TValue>:
@@ -779,7 +781,11 @@ ObservableDictionary<TKey1, TKey2, TValue>:
     Keys1 : ReadOnlyObservableList<TKey1>    # distinct Key1 values, live read-only view
     Keys2 : ReadOnlyObservableList<TKey2>    # distinct Key2 values, live read-only view
 
-    CollectionChanged : event/Observable
+    ItemAdded    : event/Observable<(key1, key2, value)>
+    ItemRemoved  : event/Observable<(key1, key2, value)>
+    ItemReplaced : event/Observable<(key1, key2, newValue, oldValue)>
+    Reset        : event/Observable<unit>
+    CollectionChanged : event                # C# only (INotifyCollectionChanged)
 ```
 
 `Add` is a strict insert. For a key pair that is already present, it fails
@@ -791,6 +797,25 @@ Swift throws `ObservableDictionaryError.duplicateKey`, and Rust returns
 `Err(VmxError::InvalidArgument(_))` (ADR-0214). The indexer, `set`, and Rust
 `insert` replace the value of a present key pair instead and report no
 duplicate.
+
+Each effective mutation raises one local event (ADR-0503):
+
+| Mutation                                               | Event          | Payload                            | Rust action |
+| ------------------------------------------------------ | -------------- | ---------------------------------- | ----------- |
+| `Add`, or the upsert, on an absent pair                | `ItemAdded`    | `(key1, key2, value)`              | `Add`       |
+| The upsert on a present pair                           | `ItemReplaced` | `(key1, key2, newValue, oldValue)` | `Replace`   |
+| `Remove` of a present pair                             | `ItemRemoved`  | `(key1, key2, value)`              | `Remove`    |
+| `Clear()` on a dictionary with entries                 | `Reset`        | none                               | `Reset`     |
+| `Add` on a present pair, or `Remove` of an absent pair | none           | —                                  | none        |
+| `Clear()` on an empty dictionary                       | none           | —                                  | none        |
+
+The upsert is the C# indexer, Python `d[key1, key2] = value`, TypeScript and
+Swift `set`, and Rust `insert` (ADR-0009 §2.19). `Remove` is `delete` in
+TypeScript and Swift (ADR-0009 §2.17). Python names the events `on_item_added`,
+`on_item_removed`, `on_item_replaced` and `on_reset`. C# also raises
+`CollectionChanged` after each event. Rust `ObservableMultiDictionary` has no
+granular event: `collection_changed()` receives one `CollectionChangedMessage`
+with the action in the last column (§4.2, ADR-0208).
 
 ### 4.2 Distinct-key observable views
 
@@ -818,7 +843,7 @@ pair change the dictionary in this order (ADR-0177):
 1. The entries and `Count` change.
 1. Each key view that changes notifies its own subscribers. A view changes only
    when a distinct key first appears or last disappears.
-1. The dictionary raises its own events, then sends the hub message (§4.6).
+1. The dictionary raises its local events (§4.1), then sends the hub message (§4.6).
 
 The order of the `Keys1` and `Keys2` notifications is not specified. A handler
 on one key view reads the updated entries, the updated `Count`, and its own
@@ -873,9 +898,10 @@ insertion order must document the deviation in
 
 If a hub is provided at construction time (following the same pattern as
 `ServicedObservableCollection<T>` §2.2), mutations publish a
-`CollectionChangedMessage` to the hub after the local `CollectionChanged` event.
-A failing local handler does not suppress the hub message (§2.5). Null-hub
-fallback applies.
+`CollectionChangedMessage` to the hub after the dictionary's last local event:
+`CollectionChanged` in C#, the granular or `Reset` event in Python, TypeScript
+and Swift, and the `collection_changed()` message in Rust. A failing local
+handler does not suppress the hub message (§2.5). Null-hub fallback applies.
 
 A failing `Keys1` or `Keys2` subscriber skips no later step of the mutation
 (§2.5, ADR-0220). The dictionary still updates the other key view, raises its
@@ -931,12 +957,13 @@ Per ADR-0023 (helper portion).
 
 ```
 PagedComposition<TVM>:
-    constructor(source)                     # iterable composition source — per-flavor
+    constructor(source, pageSize = 0)       # iterable composition source — per-flavor
                                             # idiom: IEnumerable<TVM> (C#),
                                             # Iterable[TVM] or factory callable (Python),
                                             # PagedCompositionSource<TVM> (TS),
                                             # [TVM] (Swift), Vec<T> (Rust);
-                                            # Swift and Rust also take a CompositeVM
+                                            # Swift and Rust also take a CompositeVM;
+                                            # Rust requires page_size
     implements IPageable                     # per 14-capabilities.md §2.10
 
     PageSize         : int     # mutable; 0 = all items on one page
@@ -1150,7 +1177,8 @@ Per ADR-0069, ADR-0078, and ADR-0136.
 
 ```
 TokenPagedComposition<TVM, TToken>:
-    constructor(fetch_next)                 # async function: token? -> (items, nextToken?)
+    constructor(fetch_next,                 # async function: token? -> (items, nextToken?)
+                autoConstructOnAdd?, pagesEqual?, cleanupItem?)   # options, see below and §6.2
 
     Items        : IReadOnlyList<TVM>       # accumulated loaded items
     CurrentToken : TToken?                  # token for the next load; null/nil/None after terminal page
@@ -1169,12 +1197,22 @@ TokenPagedComposition<TVM, TToken>:
 The token is opaque to VMx. `null` / `None` / `nil` is the initial token and the
 terminal "no more pages" token.
 
+The page-equality hook decides whether a refreshed page matches the accumulator
+(§6.2). Each flavor names the options as follows:
+
+| Flavor     | Page-equality hook and default                                        | Auto-construct option                    |
+| ---------- | --------------------------------------------------------------------- | ---------------------------------------- |
+| C#         | `pagesEqual`; compares the items with `EqualityComparer<TVM>.Default` | `autoConstructOnAdd`                     |
+| Python     | `pages_equal`; list equality                                          | `auto_construct_on_add`                  |
+| TypeScript | `options.pagesEqual`; compares the items with `Object.is`             | `options.autoConstructOnAdd`             |
+| Swift      | `pagesEqual:`; no two pages are equal (ADR-0009)                      | `autoConstructOnAdd:`                    |
+| Rust       | the `PartialEq` of the item type; no parameter                        | `with_auto_construct_loader` constructor |
+
 A `CurrentToken` read runs no user code while it holds a pager lock. C#,
 Python, TypeScript and Swift copy or return the stored token. Rust returns a
-clone, so it requires `Token: Clone + Send + Sync + 'static` (ADR-0202). It
-copies a shared handle to the stored token under the cursor lock and runs
-`Token::clone` after it releases that lock. Clones of one stored token can run
-at once, and a `Token::clone` can read `CurrentToken` again on its own thread.
+clone, so it requires `Token: Clone + Send + Sync + 'static` (ADR-0202).
+Clones of one stored token can run at once, and a `Token::clone` can read
+`CurrentToken` again on its own thread.
 Each load reads the token the same way.
 
 ### 6.2 Load and refresh semantics
@@ -1462,11 +1500,11 @@ where
 ```
 
 The source's `Clone` is a shared handle, not a copied collection. `VmNode`,
-`VmCollection`, and all other existing Rust collection traits remain unchanged;
-external implementations gain no requirement.
+`VmCollection`, and the other Rust collection traits do not require it; an
+external implementation need not implement it.
 
-The capability is independent of every existing collection interface,
-protocol, and trait. Existing external implementations gain no requirement.
+The capability is independent of every other collection interface,
+protocol, and trait; an external implementation need not implement it.
 VMx supplies it directly on these source families:
 
 1. `CompositeVM`;
@@ -1612,12 +1650,12 @@ Selected streams are non-failing in Swift and Rust. In Rx flavors, unexpected
 selected-stream error has the same item-epoch-only effect as completion: no
 aggregate event, no failure of the aggregate, and no effect on other members.
 
-Subscriber failures follow the established host reactive primitive. They MUST
+Subscriber failures follow the host reactive primitive. They MUST
 NOT corrupt membership bookkeeping or detach unrelated item subscriptions
 beyond host-library behavior; message-hub subscriber isolation is not promised
 for this local stream. Chapter 03 §3.6 does not apply to it (ADR-0191).
 
-**Subscriber order (spec v3.30, ADR-0192).** The subscribers of one envelope
+**Subscriber order (ADR-0192).** The subscribers of one envelope
 receive it in subscription order: the order of their subscribe calls on the
 aggregate. The rule applies to item, structural, final `Batch` and completion
 delivery. A subscriber that cancels and subscribes again is a new

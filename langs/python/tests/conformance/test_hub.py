@@ -202,10 +202,11 @@ def test_HUB_006_fixture_scenarios(scenario_id: str, scenario: dict[str, Any]) -
         # One subscriber disposes after the first message; check it only sees the first.
         received3: list[str] = []
         sub_holder2: list[Any] = []
+        unsubscribe_after_first = bool(scenario["unsubscribe_after_first"])
 
         def handler_u(m: Any) -> None:
             received3.append(m.property_name)
-            if sub_holder2:
+            if unsubscribe_after_first and sub_holder2:
                 sub_holder2[0].dispose()
 
         sub2 = hub.messages.subscribe(handler_u)

@@ -30,10 +30,13 @@ import weakref
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from functools import partial
+from types import ModuleType
 from typing import TYPE_CHECKING, Any, Generic, Protocol, TypeVar, cast
 
 from vmx._reactive import native
 from vmx._reactive.activation import baseline_late
+from vmx._reactive.command_tracking import CommandFrame
+from vmx._reactive.development import development_diagnostics_for
 from vmx._reactive.errors import ReactiveCycleError
 from vmx._reactive.graph import (
     DerivedNode,
@@ -43,6 +46,7 @@ from vmx._reactive.graph import (
     assert_writable,
     bump_versions,
     change,
+    is_consumer_read,
     read_derived,
     read_source,
     write_sources,
@@ -51,6 +55,7 @@ from vmx.lifecycle.status import ConstructionStatus
 from vmx.services.message_hub import MessageHub
 
 if TYPE_CHECKING:
+    from vmx._reactive.reactions import Reaction
     from vmx.components.base import ComponentVMBase
 
 T = TypeVar("T")
@@ -114,6 +119,7 @@ class VMState:
         "__weakref__",
         "_label",
         "announcements",
+        "command_frames",
         "computeds",
         "decorators",
         "entries",
@@ -121,6 +127,8 @@ class VMState:
         "natives",
         "pending_decorators",
         "private_count",
+        "private_nodes",
+        "reactions",
         "vm",
     )
 
@@ -145,6 +153,13 @@ class VMState:
         #: decorator of it, announces by hand; None until then and once ``property_changed``
         #: completed (R15.3, vmx._reactive.native).
         self.announcements: native.Announcements | None = None
+        #: The predicate frames of the commands that the helpers made for this identity, held
+        #: weakly, for its graph release (R10.9, R17.1).
+        self.command_frames: list[weakref.ref[CommandFrame]] = []
+        #: The nodes of the signals and memos, for the graph release (R17.1).
+        self.private_nodes: weakref.WeakSet[ReactiveNode] = weakref.WeakSet()
+        #: The reactions registered on this identity, in index order (R12).
+        self.reactions: list[Reaction] = []
 
     @property
     def label(self) -> str:
@@ -374,6 +389,27 @@ def _check_name(vm: ComponentVMBase, name: str, seen: set[str]) -> Any:
 # ── Reads of a registered computed (R3.9, R3.10, R5.6) ───────────────────────
 
 
+def _diagnostics() -> ModuleType:
+    """The development diagnostics, which import this module (R19)."""
+    from vmx._reactive import diagnostics
+
+    return diagnostics
+
+
+def _note_write(owner: object) -> None:
+    """An accepted write of *owner*: a computed of a view-model that is not activated missed it.
+
+    R4.5: nothing announces it, which development reports (R19.7).
+    """
+    if (
+        isinstance(owner, VMState)
+        and owner.computeds
+        and not owner.vm._reactive_activated
+        and development_diagnostics_for(owner)
+    ):
+        _diagnostics().note_inactive_write(owner)
+
+
 class _PlainReads(threading.local):
     """The registered getters whose plain call runs on this thread (R3.10, R16.8)."""
 
@@ -387,7 +423,12 @@ _plain = _PlainReads()
 def _read_computed(instance: ComponentVMBase, entry: _ComputedEntry) -> Any:
     if instance._reactive_activated:
         # R3.9; R5.6: after Disposed, the last outcome, recording nothing.
-        return read_derived(entry.node)
+        value = read_derived(entry.node)
+        if is_consumer_read():
+            state = cast(VMState, instance._reactive_state)
+            if development_diagnostics_for(state):
+                _diagnostics().note_read(state, entry.node)
+        return value
     # R3.10: a plain getter in the caller's frame; the invalidation node lets
     # ``_invalidate`` reach every frame that read it. After Disposed the node
     # records nothing and the getter is called the same way (R5.6).
@@ -428,7 +469,8 @@ class _Writer:
                 # Before anything is written (R3.1).
                 raise RuntimeError(f"{self._state.label}: the writer has no state key '{key}'")
             changes.append((node, value))
-        write_sources(changes)
+        if write_sources(changes):
+            _note_write(self._state)
 
 
 def _ignore(**_patch: Any) -> None:
@@ -451,7 +493,8 @@ class Signal(Generic[T]):
     @value.setter
     def value(self, value: T) -> None:
         """One write (R6.1); ignored once the view-model published Disposed (R6.2)."""
-        write_sources(((self._node, value),))
+        if write_sources(((self._node, value),)):
+            _note_write(self._node.owner)
 
     def peek(self) -> T:
         """The value, recording nothing (R5.5)."""
@@ -490,6 +533,11 @@ def _private_owner(vm: ComponentVMBase) -> tuple[VMState | _ReleasedOwner, int]:
     return state, state.private_count
 
 
+def _keep_private(owner: VMState | _ReleasedOwner, *nodes: ReactiveNode) -> None:
+    if isinstance(owner, VMState):
+        owner.private_nodes.update(nodes)
+
+
 # ── The helpers (§4.4) ───────────────────────────────────────────────────────
 
 
@@ -524,6 +572,8 @@ def observable(
     for name, node in nodes.items():
         state.entries[name] = _StateEntry(node)
         _install(cls, name)
+    if nodes and vm._reactive_activated and development_diagnostics_for(state):
+        _diagnostics().note_late_state(state, list(nodes))
     if nodes and vm._reactive_activated and state.computeds:
         try:
             bump_versions([entry.invalidation for entry in state.computeds])
@@ -573,7 +623,9 @@ def signal(vm: ComponentVMBase, initial: T, equals: Equality | None) -> Signal[T
     """R3.11: a private signal; released at once after disposal started (R3.4)."""
     assert_writable("_signal()")
     owner, number = _private_owner(vm)
-    return Signal(ReactiveNode("signal", owner, f"signal#{number}", initial, equals or operator.eq))
+    node = ReactiveNode("signal", owner, f"signal#{number}", initial, equals or operator.eq)
+    _keep_private(owner, node)
+    return Signal(node)
 
 
 def memo(vm: ComponentVMBase, fn: Callable[[T | None], T], equals: Equality | None) -> Memo[T]:
@@ -587,7 +639,9 @@ def memo(vm: ComponentVMBase, fn: Callable[[T | None], T], equals: Equality | No
         read_source(invalidation)
         return fn(previous)
 
-    return Memo(DerivedNode("memo", owner, label, evaluate, equals or operator.eq), invalidation)
+    node = DerivedNode("memo", owner, label, evaluate, equals or operator.eq)
+    _keep_private(owner, node, invalidation)
+    return Memo(node, invalidation)
 
 
 def invalidate(vm: ComponentVMBase, names: tuple[str, ...]) -> None:
@@ -604,6 +658,7 @@ def invalidate(vm: ComponentVMBase, names: tuple[str, ...]) -> None:
             raise RuntimeError(f"{label_of(vm)}: '{name}' is not a registered computed")
         nodes.append(entry.invalidation)
     bump_versions(nodes)
+    _note_write(state)
 
 
 def change_scope() -> AbstractContextManager[None]:

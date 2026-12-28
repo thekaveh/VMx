@@ -16,6 +16,14 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Added
 
+- Conformance test `COMP-071`: a composite, modeled or not, calls its children factory once per committed population (ADR-0505, #1896). No source change.
+
+- Conformance test `NOTIF-028`: a duplicate post of a pending notification joins the first waiter (ADR-0499, #1775). No behavior change.
+
+- Conformance test `DISC-010`: the modal calls of the discriminator emit only key changes, the stream does not replay, and disposal completes it once (ADR-0498, #1774). No source change.
+
+- Conformance test `AGG-010`: a `construct()` after `destruct()` disposes the slot instances it replaces (lazy slots) (ADR-0493, #1766). No source change.
+
 - Conformance test `COL-102` for a failed token-pager load or refresh that a later run superseded (ADR-0476, #3152). No source change: Rust already sent the failure to the command of the superseded run.
 
 - Conformance test `EXP-011` for a change that an `expansion_changes()` subscriber makes during a delivery (ADR-0474, #3150). No source change: Rust already delivered the changes in order.
@@ -238,6 +246,10 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Changed
 
+- **Breaking:** an observer of a settled status cannot start the next transition from inside the delivery. While `Constructed` or `Destructed` is delivered, a `construct()`, `destruct()` or `reconstruct()` on the delivering thread returns `VmxError::InvalidLifecycleTransition`, unless it repeats the settled operation. A call from another thread waits until the transition has ended, and the state it then finds decides it; a wait that would close a wait-for cycle returns that error too. `reconstruct()` of a container, a hierarchy node or a component with members lets no other lifecycle call start between its two phases (spec 02 §2.4 and §5, ADR-0487, `LIFE-026`, #3162).
+
+- The `HIER-011` conformance tests also check the removal of a node that is not a child (ADR-0497, #1773). No source change.
+
 - **Breaking:** a tree attach refuses a node that a container holds, and the node keeps its container. `HierarchicalVm::add_child` and `reparent_child` return `VmxError::InconsistentParent`, a children factory that returns such a node fails with `VmxError::InvalidArgument`, and `attach_many` rejects it with `AttachmentFailed`. Before, the attach returned `Ok` and the node could no longer be selected in its container (ADR-0470, #2981).
 
 - Internal: `runtime.rs` is split into per-area modules (errors, lifecycle, messages, services, tree, membership, child walks, component core), the crate root re-exports each public item by name instead of a glob, the `FormVm` engine types moved to `forms/engine.rs`, the notification view-models to `notification_vms.rs` and `Localizer` to `localization.rs`. Public paths are unchanged (#1950).
@@ -345,6 +357,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 - `FileFilter::extensions` holds wildcard patterns such as `*.rs`, as in the
   other flavors. An empty list means no restriction (ADR-0444).
 
+- `CompositeVm::replace` and `GroupVm::replace` publish `Remove`, then `Add`, at the replaced index instead of one `Replace` (spec/06 §4, ADR-0496, #1770, `COMP-070`).
+
 ### Deprecated
 
 - `FilteredCursorPolicy::PreserveIfVisible` is deprecated: it behaves exactly like `Clear`, so use `Clear`. `COMP-033` now covers all three policies (ADR-0443, #1764).
@@ -365,6 +379,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 - `FilteredCompositeVm::set_order` keeps the previous comparer, the visible items and the current item when the new comparer panics. The panic still resumes on the caller. Before, the view kept the new comparer, so a later `refresh()` panicked again (spec/06 §9, ADR-0477, `COMP-059`, #3149).
 
 - A fixed aggregate slot refuses a view model that another view model registered with `own_member`, with `VmxError::InconsistentParent`, before it changes any slot. A refused population, a panicking slot factory, and a refused or panicking `ModeledCompositeVm` projection no longer dispose such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
+
+- A composite, a group and a hierarchical node refuse a view model that another view model registered with `own_member`, before they change anything. An add, insert or replace on a composite or group, `HierarchicalVm::add_child` and `reparent_child`, and a children factory that returns such a view model fail with `VmxError::InvalidArgument`; `attach_many` rejects the item as `AttachmentFailed`. Before, the view model got a second owner. The owner-cycle check of `own_member` now also goes up through a hierarchical parent, so it returns `VmxError::OwnershipCycle` for every ancestor of the registering node (ADR-0236 §2.1, #2146).
 
 - `own_member` returns `VmxError::InconsistentParent` for a view model that has a composite, group or aggregate parent, or that another view model registered, and `VmxError::OwnershipCycle` for an owner above the registering view model, so an ancestor member no longer forms a strong reference cycle; a refused call registers nothing. Each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 

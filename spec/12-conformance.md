@@ -15,41 +15,41 @@ the THEME IDs.
 
 ## 1. Identifier prefixes
 
-| Prefix       | Area                                                   | File                                          |
-| ------------ | ------------------------------------------------------ | --------------------------------------------- |
-| `LIFE-NNN`   | Lifecycle state machine                                | `02-lifecycle.md`                             |
-| `DISP-NNN`   | Cross-cutting disposal invariant                       | `01-concepts.md` and the owning chapters      |
-| `HUB-NNN`    | Message hub                                            | `03-messages.md`                              |
-| `PROP-NNN`   | Property change notifications                          | `03-messages.md`                              |
-| `SUBV-NNN`   | SubscribeValue selected-state subscription             | `03-messages.md`                              |
-| `CMD-NNN`    | Commands                                               | `04-commands.md`                              |
-| `CVM-NNN`    | ComponentVM (incl. modeled, readonly)                  | `05-component-vm.md`                          |
-| `COMP-NNN`   | CompositeVM                                            | `06-composite-vm.md`                          |
-| `GRP-NNN`    | GroupVM                                                | `07-group-vm.md`                              |
-| `AGG-NNN`    | AggregateVM                                            | `08-aggregate-vm.md`                          |
-| `FWD-NNN`    | Forwarding decorators                                  | `09-forwarding.md`                            |
-| `BLD-NNN`    | Builders                                               | `10-builders.md`                              |
-| `THR-NNN`    | Threading & schedulers                                 | `11-threading.md`                             |
-| `DLY-NNN`    | Delayed work: scheduler and `DelayedTask`              | `11-threading.md`                             |
-| `UTIL-NNN`   | Tree utilities (spec v1.1)                             | `13-tree-utilities.md`                        |
-| `CAP-NNN`    | Capability micro-interfaces                            | `14-capabilities.md`                          |
-| `NULL-NNN`   | Null-object service variants                           | `03-messages.md` + `11-threading.md`          |
-| `DPROP-NNN`  | Derived properties                                     | `15-derived-properties.md`                    |
-| `CMDD-NNN`   | Command decorators (spec v2.0)                         | `04-commands.md`                              |
-| `NOTIF-NNN`  | Notification sub-package (hub v2.0; render VMs v2.1)   | `16-notifications.md`                         |
-| `EXP-NNN`    | Expand / collapse state                                | `05-component-vm.md` + `13-tree-utilities.md` |
-| `LOC-NNN`    | Localization hooks                                     | `17-localization.md`                          |
-| `COL-NNN`    | Collection primitives (spec v2.1)                      | `21-collections.md`                           |
-| `AGCH-NNN`   | Dynamic aggregate change stream (spec v3.18)           | `21-collections.md`                           |
-| `SRCH-NNN`   | SearchableState source reactivity, timing and failures | `06-composite-vm.md`                          |
-| `HIER-NNN`   | HierarchicalVM (recursive tree VM, spec v2.1)          | `18-hierarchical-vm.md`                       |
-| `DIA-NNN`    | IDialogService (host modal interactions, v2.1)         | `19-dialogs.md`                               |
-| `FORM-NNN`   | FormVM (snapshot/revert lifecycle, v2.1)               | `20-form-vm.md`                               |
-| `DISC-NNN`   | DiscriminatorVM (single active-key coordinator)        | `22-discriminator-vm.md`                      |
-| `ARES-NNN`   | AsyncResourceVM (single async value, spec v3.20)       | `23-async-resource-vm.md`                     |
-| `CHOICE-NNN` | ChoiceState (one value among N, spec v3.30)            | `14-capabilities.md`                          |
-| `KEYED-NNN`  | KeyedCompositeVM (one child per key, spec v3.30)       | `06-composite-vm.md`                          |
-| `THEME-NNN`  | Theme as a VM concern (scenario contract, v2.4)        | `proposals/2026-06-02-theme-vm-scenario.md`   |
+| Prefix       | Area                                                   | File                                                                                             |
+| ------------ | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `LIFE-NNN`   | Lifecycle state machine                                | `02-lifecycle.md`                                                                                |
+| `DISP-NNN`   | Cross-cutting disposal invariant                       | `01-concepts.md` and the owning chapters                                                         |
+| `HUB-NNN`    | Message hub                                            | `03-messages.md`                                                                                 |
+| `PROP-NNN`   | Property change notifications                          | `03-messages.md`                                                                                 |
+| `SUBV-NNN`   | SubscribeValue selected-state subscription             | `03-messages.md`                                                                                 |
+| `CMD-NNN`    | Commands                                               | `04-commands.md`                                                                                 |
+| `CVM-NNN`    | ComponentVM (incl. modeled, readonly)                  | `05-component-vm.md`                                                                             |
+| `COMP-NNN`   | CompositeVM                                            | `06-composite-vm.md`                                                                             |
+| `GRP-NNN`    | GroupVM                                                | `07-group-vm.md`                                                                                 |
+| `AGG-NNN`    | AggregateVM                                            | `08-aggregate-vm.md`                                                                             |
+| `FWD-NNN`    | Forwarding decorators                                  | `09-forwarding.md`                                                                               |
+| `BLD-NNN`    | Builders                                               | `10-builders.md`                                                                                 |
+| `THR-NNN`    | Threading & schedulers                                 | `11-threading.md`                                                                                |
+| `DLY-NNN`    | Delayed work: scheduler and `DelayedTask`              | `11-threading.md`                                                                                |
+| `UTIL-NNN`   | Tree utilities (spec v1.1)                             | `13-tree-utilities.md`                                                                           |
+| `CAP-NNN`    | Capability micro-interfaces                            | `14-capabilities.md`                                                                             |
+| `NULL-NNN`   | Null-object service variants                           | `03-messages.md` + `11-threading.md` (covered contracts); `16`, `17`, `19` (other null variants) |
+| `DPROP-NNN`  | Derived properties                                     | `15-derived-properties.md`                                                                       |
+| `CMDD-NNN`   | Command decorators (spec v2.0)                         | `04-commands.md`                                                                                 |
+| `NOTIF-NNN`  | Notification sub-package (hub v2.0; render VMs v2.1)   | `16-notifications.md`                                                                            |
+| `EXP-NNN`    | Expand / collapse state                                | `05-component-vm.md` + `13-tree-utilities.md`                                                    |
+| `LOC-NNN`    | Localization hooks                                     | `17-localization.md`                                                                             |
+| `COL-NNN`    | Collection primitives (spec v2.1)                      | `21-collections.md`                                                                              |
+| `AGCH-NNN`   | Dynamic aggregate change stream (spec v3.18)           | `21-collections.md`                                                                              |
+| `SRCH-NNN`   | SearchableState source reactivity, timing and failures | `06-composite-vm.md`                                                                             |
+| `HIER-NNN`   | HierarchicalVM (recursive tree VM, spec v2.1)          | `18-hierarchical-vm.md`                                                                          |
+| `DIA-NNN`    | IDialogService (host modal interactions, v2.1)         | `19-dialogs.md`                                                                                  |
+| `FORM-NNN`   | FormVM (snapshot/revert lifecycle, v2.1)               | `20-form-vm.md`                                                                                  |
+| `DISC-NNN`   | DiscriminatorVM (single active-key coordinator)        | `22-discriminator-vm.md`                                                                         |
+| `ARES-NNN`   | AsyncResourceVM (single async value, spec v3.20)       | `23-async-resource-vm.md`                                                                        |
+| `CHOICE-NNN` | ChoiceState (one value among N, spec v3.30)            | `14-capabilities.md`                                                                             |
+| `KEYED-NNN`  | KeyedCompositeVM (one child per key, spec v3.30)       | `06-composite-vm.md`                                                                             |
+| `THEME-NNN`  | Theme as a VM concern (scenario contract, v2.4)        | `proposals/2026-06-02-theme-vm-scenario.md`                                                      |
 
 Each source chapter (e.g., `02-lifecycle.md`) has a Conformance section that
 maps its IDs to the sections that state the rules. The Given/When/Then behavior
@@ -99,6 +99,10 @@ Within Given/When/Then prose:
 - An entry with no operation under test has the line `**When** (setup only)` between
   its **Given** and **Then** lines. Its **Then** clauses hold right after the **Given**
   setup.
+- An entry whose body starts with the line `` > Alias of `XXX-NNN` (§2.1). `` states
+  no rule beyond the named entry. The alias keeps its ID, its Given/When/Then text and
+  its test markers, because IDs are stable keys. Its tests check the rule of the named
+  entry, in full or in part. An alias never names another alias.
 - An entry that exempts a flavor ends with one line
   `> Exemptions: <Flavor> <kind>[, <kind>]; <Flavor> <kind>.` Flavors are written
   `C#`, `Python`, `TypeScript`, `Swift` and `Rust`, in that order. The prose of the
@@ -457,6 +461,26 @@ frees both
 
 > Exemptions: Swift variant.
 
+### LIFE-026 — A lifecycle call while a settled status is delivered
+
+**Given** a leaf VM `vm` on an inline dispatcher, and a hub subscriber that acts once
+while it receives the first `Constructed` of `vm`
+**When** `vm.construct()` is called and the subscriber calls `vm.destruct()` or
+`vm.reconstruct()`
+**Then** the subscriber's call raises the transition error, as in `LIFE-008`, and the
+hub delivers only `Constructing` and `Constructed`
+**And** when the subscriber calls `vm.construct()` instead, the call raises nothing and
+publishes nothing
+**And** after the outer `construct()` returned, `vm.destruct()` succeeds
+**And** in C#, Python, Swift and Rust, when the subscriber lets another thread call
+`vm.destruct()`, that call waits: `vm.Status` stays `Constructed` until the delivery
+ends. The call then raises nothing, and the hub delivers `Constructing`,
+`Constructed`, `Destructing` and `Destructed`
+
+> Normatively defined in `02-lifecycle.md §2.4`. See ADR-0487.
+
+> Exemptions: TypeScript single-thread.
+
 ______________________________________________________________________
 
 ## 4. Message hub (`HUB-NNN`)
@@ -505,8 +529,9 @@ subscription on the first message
 - single-subscriber scenarios use `expected_observed` (a list of message identifiers)
 - the `multiple-subscribers-same-message` scenario uses `expected_observed_per_subscriber`
   (each of the `subscriber_count` subscribers observes that same list)
-- the `unsubscribe-during-emit` scenario uses `expected_observed` (the surviving
-  subscription's observed list)
+- the `unsubscribe-during-emit` scenario has one subscriber, which disposes its own
+  subscription after the first message when `unsubscribe_after_first` is true; it uses
+  `expected_observed`
 
 ### HUB-007 — Subscriber handler that raises does not break the hub
 
@@ -1065,6 +1090,8 @@ ______________________________________________________________________
 
 ### CVM-002 — Modeled component fires PropertyChanged("Model") on set
 
+> Alias of `PROP-001` (§2.1).
+
 **Given** a modeled `ComponentVM<M>` with `Model = m1`
 **And** a subscriber filtered on `PropertyChangedMessage`
 **When** `vm.Model = m2` where `m2 != m1`
@@ -1573,6 +1600,17 @@ propagates and `member` keeps its status
 
 > Exemptions: Swift structural.
 
+### AGG-010 — construct after destruct disposes the slot instances it replaces
+
+**Given** a constructed `AggregateVM2` whose factories return a fresh component
+on each call, and `old1 = agg.Component1`
+**When** `agg.destruct()` and then `agg.construct()` are called
+**Then** `old1.Status == Disposed`
+**And** `agg.Component1` is a different instance whose `Status == Constructed`
+**And** in Rust the slots come from the builder (lazy slots, ADR-0226)
+
+(Added in spec 3.30.0 per ADR-0493.)
+
 ______________________________________________________________________
 
 ## 11. Forwarding (`FWD-NNN`)
@@ -1685,8 +1723,9 @@ inequality in C#)
 
 **Given** a builder missing one required field (e.g., no `Services` call)
 **When** `.Build()` is called
-**Then** a `BuilderValidationError` (Python / TS / Swift) / `BuilderValidationException` (C#) is raised
-**And** the exception message identifies which field is missing
+**Then** a `BuilderValidationError` (Python / TS / Swift) / `BuilderValidationException` (C#) is raised,
+or `Err(VmxError::BuilderValidation(..))` is returned (Rust)
+**And** the message identifies which field is missing
 
 ### BLD-003 — Repeated identical Build calls produce equivalent VMs
 
@@ -1727,7 +1766,8 @@ private, and each trigger raises the same notification, so no member shows the o
 **Then** the produced VM has the same observable defaults and field values as the
 equivalent fluent builder path
 **And** missing required fields are validated through the same
-`BuilderValidationError` / `BuilderValidationException` path as `Build()`
+`BuilderValidationError` / `BuilderValidationException` /
+`VmxError::BuilderValidation` path as `Build()`
 **And** where the options type can represent a partial service pair, each
 supplied service is retained until normal builder validation, preserving the
 builder's validation order and missing-field diagnostic
@@ -1738,7 +1778,7 @@ ______________________________________________________________________
 
 ## 13. Threading (`THR-NNN`)
 
-### THR-001 — PropertyChanged observed on foreground scheduler
+### THR-001 — PropertyChanged reaches an ObserveOn subscriber on the foreground scheduler
 
 **Given** a modeled `ComponentVM<M>` built with a dispatcher whose `Foreground` is
 a `TestScheduler`-equivalent
@@ -1755,7 +1795,7 @@ that uses `ObserveOn(dispatcher.Foreground)`
 **Then** the construction work is scheduled on `dispatcher.Background`
 **And** the test scheduler advancing time advances the construction
 
-### THR-003 — CollectionChanged observed on foreground scheduler
+### THR-003 — CollectionChanged reaches an ObserveOn subscriber on the foreground scheduler
 
 **Given** a `CompositeVM<VM>` built with a foreground `TestScheduler` and a
 subscriber to `CollectionChanged` with `ObserveOn(dispatcher.Foreground)`
@@ -2069,9 +2109,10 @@ contract as a safe no-op per ADR-0017.
 
 ### NULL-003 — Null-object convention is satisfied for the base core service contracts
 
-**Given** the set of base-package core service contracts: `IMessageHub`,
-`IDispatcher` (sub-package contracts `INotificationHub` and `ILocalizer` are
-covered by NOTIF-009 and LOC-002 respectively, not by this ID)
+**Given** the base-package core service contracts that this ID tests:
+`IMessageHub` and `IDispatcher` (the core contracts `ILocalizer` and
+`IDialogService` are covered by LOC-002 and DIA-005, and the sub-package
+contract `INotificationHub` by NOTIF-009, not by this ID)
 **When** the flavor's public surface is inspected
 **Then** each contract has a paired null variant (`NullMessageHub`,
 `NullDispatcher`) reachable from the public surface
@@ -2959,6 +3000,17 @@ Swift posts with `postWithoutWaiting(_:)`.
 
 > Spec: `16-notifications.md` §2.1 and §3, ADR-0406.
 
+### NOTIF-028 — A duplicate `Post` of a pending notification joins the first waiter — spec v3.30.0
+
+**Given** a `NotificationHub` with a `Pending` subscriber and a notification `n`
+**When** `n` is posted twice before any `Resolve`
+**Then** the pending list holds `n` once, and the second post emits no `Pending`
+value
+**When** `n` is resolved with `Reject`
+**Then** both awaitables complete with `Reject`
+
+> Spec: `16-notifications.md` §2.1, ADR-0499.
+
 ______________________________________________________________________
 
 ## 20. CompositeVM additions and SearchableState (`COMP-NNN`, `SRCH-NNN`)
@@ -3261,7 +3313,7 @@ clears children, one effective mutation at a time
 on `H` whose sender is `p`
 **And** each message's sender name equals `p`'s `Name` (ADR-0194)
 **And** each message carries the local event's action, positions, and (in typed
-flavors) items, with replacement keeping the flavor's local decomposition
+flavors) items; a replacement is a `Remove`, then an `Add` (chapter 06 §4)
 **And** the local event is delivered before its hub message, and both observe
 the committed membership
 **And** `Clear()` on an empty composite raises no local event and publishes nothing
@@ -3710,6 +3762,31 @@ raises the failure of the insert
 
 > Spec: `06-composite-vm.md` §4.5, ADR-0451.
 
+### COMP-070 — An index replacement is a Remove, then an Add, at the same index
+
+**Given** a composite `p` with children `[a, b]` and a group `g` with
+children `[x, y]` on hub `H`, with recorders on each local stream and on `H`
+**When** `a` at index 0 of `p` is replaced by `c`, and `x` at index 0 of `g`
+is replaced by `z`
+**Then** each container raises `Remove` of the old child at old index 0, then
+`Add` of the new child at new index 0, in every flavor
+**And** each local event is followed by its hub message sent by the
+container, with the same action, positions, and (in typed flavors) items
+
+> Spec: `06-composite-vm.md` §4, ADR-0496.
+
+### COMP-071 — A composite calls its children factory once per committed population
+
+**Given** a `CompositeVM<VM>` built with a `Children` factory, and a
+`CompositeVM<M, VM>` built with `ChildrenModels` and
+`ChildModelToChildViewModel`, each factory counting its calls
+**When** each composite is constructed, destructed, constructed and
+reconstructed
+**Then** each factory was called once
+**And** the children are the same instances as after the first construct
+
+> Spec: `06-composite-vm.md` §1 and §6, ADR-0505.
+
 ### SRCH-001 — source signal refreshes an unchanged search term
 
 **Given** a `SearchableState` over `["one"]` with an optional source-change
@@ -3834,19 +3911,23 @@ ______________________________________________________________________
 
 ## 21. GroupVM additions (`GRP-NNN`)
 
-This section holds the `GRP` IDs added after §9. `GRP-007` to `GRP-010` use
-the `SearchableState<TItem>` helper of the composites (ADR-0014) and verify
-that it behaves identically when the items are group children. The later IDs
-cover peer selection, hub publication, destruct order, construct walks and
-membership changes. Chapter 07 §7 maps each ID to its rule.
+This section holds the `GRP` IDs added after §9. `GRP-007` to `GRP-010` are
+aliases of `COMP-014` to `COMP-017` (§2.1). `SearchableState<TItem>` cannot see
+where its items come from, so group children add no rule (ADR-0014 §4, ADR-0064
+§2.3). The later IDs cover peer selection, hub publication, destruct order,
+construct walks and membership changes. Chapter 07 §7 maps each ID to its rule.
 
 ### GRP-007 — SearchableState defaults to empty search term (group context)
+
+> Alias of `COMP-014` (§2.1).
 
 **Given** a `SearchableState` over a list of group children
 **When** `SearchTerm` is read after construction
 **Then** the value is `""`
 
 ### GRP-008 — Setting SearchTerm triggers debounced recompute (group context)
+
+> Alias of `COMP-015` (§2.1).
 
 **Given** a `SearchableState` over `["x", "yx", "z"]` with predicate
 "case-insensitive substring match" and debounce 0
@@ -3856,12 +3937,16 @@ membership changes. Chapter 07 §7 maps each ID to its rule.
 
 ### GRP-009 — search() forces immediate recompute (group context)
 
+> Alias of `COMP-016` (§2.1).
+
 **Given** a `SearchableState` with a large debounce
 **When** `SearchTerm` is set then `search()` is called immediately
 **Then** the subscriber observes the filtered snapshot before the debounce
 window elapses
 
 ### GRP-010 — Predicate is user-supplied (group context)
+
+> Alias of `COMP-017` (§2.1).
 
 **Given** a `SearchableState` with a custom predicate
 **When** `SearchTerm` is set and `search()` is called
@@ -4347,7 +4432,8 @@ negative finite integers retain zero clamping
 **When** an entry is inserted, then a different entry is removed, then an existing entry is
 replaced, then `Clear()` is called
 **Then** each mutation publishes exactly one `CollectionChangedMessage` to the hub after
-the local `CollectionChanged` event fires
+the dictionary's last local event (C# `CollectionChanged`; the granular or `Reset`
+event in Python, TypeScript and Swift; the `collection_changed()` message in Rust)
 **And** the `Action` field carries the correct value (`Add`, `Remove`, `Replace`,
 `Reset`) for each mutation
 **And** `Clear()` on an empty dictionary raises no local event and publishes no hub message
@@ -4412,10 +4498,14 @@ refreshed next token (COL-065 covers the branches that retain it)
 
 ### COL-028 — refresh dedup suppresses redundant mutation
 
-**Given** a token-paged composition whose refreshed first page matches the current accumulator head
+**Given** a token-paged composition whose refreshed first page matches the current accumulator
+head and is as long as the accumulator, or is shorter, non-empty and has a non-terminal next
+token (chapter 21 §6.2 rules 1 and 2)
 **When** `RefreshCommand` is executed
 **Then** the accumulator is not mutated
 **And** no `CollectionChanged` event is emitted for the redundant refresh
+**And** a shorter matching page that is empty or has a terminal next token replaces the
+accumulator instead (`COL-065`)
 
 ### COL-029 — token-paged collection changes use reset semantics
 
@@ -4964,7 +5054,6 @@ TypeScript `Error`, Swift `ObservableDictionaryError.duplicateKey`, or Rust
 **And** the stored value at `("a", 1)`, the entries, both key views, and
 `Count` do not change
 **And** no local event and no hub message is sent
-**And** Rust, which has no local event, checks the hub subscriber only
 
 ### COL-072 — a failing subscriber skips no later notification step
 
@@ -4993,6 +5082,8 @@ changes that key view
 skips neither the single `CollectionChanged` event nor the single hub message
 of an add, remove, clear, or whole-list replacement, nor, for `Item[]`, of a
 replace or move
+**And** in C#, a `PropertyChanged` raised outside a mutation, such as a subclass's
+own property, runs every handler and rethrows the first failure at once
 **And** C# and Python rethrow the failure after the last step, TypeScript and
 Rust return normally, and Swift, whose subscribers cannot fail, asserts that
 structure
@@ -5474,8 +5565,9 @@ the updated sequence
 
 **Given** a node with a message hub subscriber recording `PropertyChangedMessage`
 **When** the node's `Parent` reference changes (e.g., it is reparented)
-**Then** a `PropertyChangedMessage` with `PropertyName == "Parent"` is published
-on the hub
+**Then** a `PropertyChangedMessage` is published on the hub whose `PropertyName`
+is `"HierarchicalParent"` in C# and `"parent"` in Python, TypeScript, Swift and
+Rust
 
 ### HIER-011 — `TreeStructureChangedMessage` on structural mutations
 
@@ -5483,11 +5575,17 @@ on the hub
 `TreeStructureChangedMessage`
 **When** a child is added to the parent
 **Then** a `TreeStructureChangedMessage` with `Change == Added` is published
-with `Source == parent` and `Affected == child`
+with `Source == parent`, `Affected == child` and `Index` equal to the child's new
+index
 **When** a child is removed from the parent
 **Then** a `TreeStructureChangedMessage` with `Change == Removed` is published
+with `Index` equal to the child's old index
+**When** `RemoveChild` is called with a node that is not a child of the parent
+**Then** no `TreeStructureChangedMessage` is published and `Children` does not
+change
 **When** a child is reparented to a different parent
 **Then** a `TreeStructureChangedMessage` with `Change == Reparented` is published
+with `Index == -1`
 
 ### HIER-012 — `walk_expanded` honors lazy boundaries via `ExpandableState`
 
@@ -7045,6 +7143,20 @@ the first approval is in flight
 **Then** `ModalDepth == 0`
 **And** no duplicate active-key change is emitted
 
+### DISC-010 — Modal calls emit only key changes, without replay, and dispose completes once
+
+**Given** a `DiscriminatorVM<TKey>` with active key `k0` and a subscriber to
+`ActiveChanged`
+**When** `ModalOpen(m)`, `ModalOpen(m)`, `ModalClose()` and `ModalClose()` are
+called
+**Then** the subscriber receives `m`, then `k0`, and nothing else
+**And** a subscriber added after these calls receives nothing until the next
+change
+**When** `Dispose()` is called twice
+**Then** the first subscriber receives exactly one completion
+
+(Added in spec 3.30.0 per ADR-0498.)
+
 ## 29. THEME — Theme as a VM concern (spec v2.4 scenario contract)
 
 The `THEME-NNN` family covers the **scenario contract** at
@@ -7069,15 +7181,17 @@ required to provide coverage. Verbatim from the proposal §6.
 preset's `accentColor`
 **And** `currentTheme.value.name == "dark"`
 
-### THEME-002 — `setThemeCommand.execute("unknown-preset")` raises `BuilderValidationError` (or flavor-idiomatic exception) without publishing a message
+### THEME-002 — `setThemeCommand.execute("unknown-preset")` raises a flavor-idiomatic argument error without publishing a message
 
 **Given** a `ThemeVM` configured with only the three named presets and a hub
 subscriber filtered on `ThemeChangedMessage`
 **When** `setThemeCommand.execute("unknown-preset")` is called
-**Then** a `BuilderValidationError` / `BuilderValidationException` /
-`ValueError` (flavor-idiomatic) is raised
+**Then** a flavor-idiomatic argument error is raised
 **And** the subscriber observes zero `ThemeChangedMessage` emissions
 **And** `currentTheme.value` is unchanged from its pre-call value
+
+In Swift, `setThemeCommand` discards the rejection (ADR-0201 §2.5). The Swift
+test calls `applyPreset(_:)`, which throws `ThemeError.unknownPreset`.
 
 ### THEME-003 — `toggleHighContrast` toggles `currentTheme.value.highContrast` without changing accent or scale
 
@@ -7103,15 +7217,15 @@ hub subscriber filtered on `ThemeChangedMessage`
 **When** `setFontScale.execute(1.25)` is called
 **Then** `currentTheme.value.fontScaleFactor == 1.25` (in-range, unclamped)
 
-### THEME-005 — `followSystemCommand.execute()` sets `followSystem=true` and re-reads the host's current theme; calling `setThemeCommand.execute("dark")` afterward sets `followSystem=false` automatically
+### THEME-005 — `followSystemCommand.execute()` sets `followsSystem=true` and re-reads the host's current theme; calling `setThemeCommand.execute("dark")` afterward sets `followsSystem=false` automatically
 
-**Given** a `ThemeVM` whose `currentTheme.value.followSystem == false`
+**Given** a `ThemeVM` whose `currentTheme.value.followsSystem == false`
 **When** `followSystemCommand.execute()` is called
-**Then** `currentTheme.value.followSystem == true`
+**Then** `currentTheme.value.followsSystem == true`
 **And** `currentTheme.value.name` equals the host-derived system theme name
 (e.g., `"dark"` when the host reports a dark color scheme)
 **When** `setThemeCommand.execute("dark")` is called afterward
-**Then** `currentTheme.value.followSystem == false`
+**Then** `currentTheme.value.followsSystem == false`
 **And** `currentTheme.value.name == "dark"`
 
 ## 30. Cross-cutting disposal (`DISP-NNN`) — spec v3.4

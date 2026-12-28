@@ -34,10 +34,17 @@ internal interface IReactiveHost : INodeOwner
 
     /// <summary>
     /// Adds the hosts that the activation of this host cascades to (R4.1 step
-    /// 2): its materialized container children in container order, then the
-    /// forwarding decorators that follow it (R3.8).
+    /// 2): its registered members in registration order, its materialized
+    /// container children in container order, then the forwarding decorators
+    /// that follow it (R3.8).
     /// </summary>
     void AddCascade(List<IReactiveHost> cascade);
+
+    /// <summary>True when the host, or the view-model that a decorator follows, registered <paramref name="name"/>.</summary>
+    bool Publishes(string name);
+
+    /// <summary>Starts the alive reactions that have not started, after the baselines (R4.1 step 4).</summary>
+    void StartAliveReactions();
 }
 
 /// <summary>
@@ -57,6 +64,12 @@ internal sealed class ReactiveRegistry
 
     /// <summary>The forwarding decorators that follow this view-model, held weakly (R3.8).</summary>
     private List<WeakReference<IReactiveHost>>? _decorators;
+
+    /// <summary>The frames of the view-model's helper commands, held weakly, for its graph release (R10.9, R17.1).</summary>
+    private List<WeakReference<CommandFrame>>? _commandFrames;
+
+    /// <summary>The nodes of the signals and memos, held weakly, for the graph release (R3.6, R17.1).</summary>
+    private List<WeakReference<ReactiveNode>>? _privateNodes;
 
     /// <summary>
     /// Set when a decorator joined after the activation: the next trigger
@@ -109,6 +122,15 @@ internal sealed class ReactiveRegistry
         }
     }
 
+    /// <summary>True when a computed is registered.</summary>
+    internal bool HasComputeds
+    {
+        get { lock (_gate) return _computeds.Count > 0; }
+    }
+
+    /// <summary>True while a check of a write before the activation waits (R19.7).</summary>
+    internal bool CheckPending { get; set; }
+
     /// <summary>The registered computeds, in index order (R4.1 step 3).</summary>
     internal DerivedNode[] Computeds()
     {
@@ -131,13 +153,72 @@ internal sealed class ReactiveRegistry
     {
         lock (_gate)
         {
-            _decorators ??= [];
-            _decorators.RemoveAll(static entry => !entry.TryGetTarget(out _));
-            _decorators.Add(new WeakReference<IReactiveHost>(decorator));
+            KeepWeakly(ref _decorators, decorator);
             // Read under the lock: an activation that marked the identity
             // before takes the list after, or this sets the mark it reads.
             if (identity.IsActivated) _pendingDecorators = true;
         }
+    }
+
+    /// <summary>Keeps the frame of a helper command (R10.9). The released entries are dropped here.</summary>
+    internal void KeepCommandFrame(CommandFrame frame)
+    {
+        lock (_gate) KeepWeakly(ref _commandFrames, frame);
+    }
+
+    /// <summary>The live frames of the view-model's helper commands, in creation order (R10.9).</summary>
+    internal List<CommandFrame> CommandFrames()
+    {
+        lock (_gate) return Live(_commandFrames);
+    }
+
+    /// <summary>Keeps the node of a signal or a memo (R3.6). The released entries are dropped here.</summary>
+    internal void KeepPrivateNode(ReactiveNode node)
+    {
+        lock (_gate) KeepWeakly(ref _privateNodes, node);
+    }
+
+    /// <summary>Adds <paramref name="item"/> and drops the entries whose object was collected. Caller holds the lock.</summary>
+    private static void KeepWeakly<T>(ref List<WeakReference<T>>? entries, T item) where T : class
+    {
+        entries ??= [];
+        entries.RemoveAll(static entry => !entry.TryGetTarget(out _));
+        entries.Add(new WeakReference<T>(item));
+    }
+
+    /// <summary>The objects of <paramref name="entries"/> that still exist, in order. Caller holds the lock.</summary>
+    private static List<T> Live<T>(List<WeakReference<T>>? entries) where T : class
+    {
+        var live = new List<T>();
+        foreach (var entry in entries ?? [])
+        {
+            if (entry.TryGetTarget(out var item)) live.Add(item);
+        }
+        return live;
+    }
+
+    /// <summary>
+    /// The graph release of the registrations (R17.1): the frames of the helper
+    /// commands, the registered and the private nodes, and the registrations of
+    /// the forwarding decorators that follow the view-model (R3.8).
+    /// </summary>
+    internal void Release()
+    {
+        foreach (var frame in CommandFrames()) frame.Release();
+        List<ReactiveNode> nodes;
+        List<IReactiveHost> decorators;
+        lock (_gate)
+        {
+            nodes = Live(_privateNodes);
+            foreach (var (node, invalidation) in _names.Values)
+            {
+                nodes.Add(node);
+                if (invalidation is not null) nodes.Add(invalidation);
+            }
+            decorators = Live(_decorators);
+        }
+        foreach (var node in nodes) ReactiveGraph.ReleaseNode(node);
+        foreach (var decorator in decorators) decorator.Registry?.Release();
     }
 
     /// <summary>True when a decorator joined since the activation (R3.8).</summary>
@@ -167,19 +248,17 @@ internal sealed class ReactiveRegistry
     /// R9.8, R3.8: delivers the queued announcements of the live decorators,
     /// which send through this view-model. The flushes run outside the lock.
     /// </summary>
-    internal void FlushDecorators()
+    internal bool FlushDecorators()
     {
         List<IReactiveHost> live;
         lock (_gate)
         {
-            if (_decorators is not { Count: > 0 }) return;
-            live = new List<IReactiveHost>(_decorators.Count);
-            foreach (var entry in _decorators)
-            {
-                if (entry.TryGetTarget(out var decorator)) live.Add(decorator);
-            }
+            if (_decorators is not { Count: > 0 }) return true;
+            live = Live(_decorators);
         }
-        foreach (var decorator in live) ReactiveGraph.FlushProducer(decorator);
+        var flushed = true;
+        foreach (var decorator in live) flushed &= ReactiveGraph.FlushProducer(decorator);
+        return flushed;
     }
 
     /// <summary>Test seam: the number of entries in the decorator list, live or released.</summary>

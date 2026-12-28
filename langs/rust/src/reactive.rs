@@ -52,6 +52,17 @@
 //! Locks: the process-wide graph state, each node and each frame have their
 //! own `Mutex`. At most one of them is held at a time, and none is held while
 //! user code runs (a function, an equality, an entry callback or an observer).
+//! `STRUCTURE` makes a change of several of them one step for the threads
+//! that do not hold the drain gate: a commit with its marks, the outcome of an
+//! evaluation, the reads of a run and the end of a settle. It is taken before
+//! the graph, node and frame locks and after every other VMx lock, and what a
+//! step drops is released after it, because a user's `Drop` can use the graph.
+//! Only the wait-for graph locks inside the graph lock.
+//!
+//! Threads: one thread at a time holds the drain gate, and only it settles,
+//! stores an evaluation and delivers (R18.1, R18.5, `gate`). A thread whose
+//! wait for the gate was refused only commits, and a thread that reads
+//! without it stores nothing (R18.2, R18.4).
 
 use std::any::Any;
 use std::borrow::Cow;
@@ -66,6 +77,8 @@ use std::thread::{self, ThreadId};
 use crate::child_walk::construct_started;
 use crate::component_core::{ComponentCore, MemberAdmission, WeakComponentCore};
 use crate::tree::{begin_ownership_claim, member_owners, MemberNode};
+use gate::Gate;
+
 use crate::{
     lock, AggregateVm1, AggregateVm2, AggregateVm3, AggregateVm4, AggregateVm5, AggregateVm6,
     AsyncResourceVm, ComponentVm, CompositeVm, ConstructionStatus, Dispatcher,
@@ -76,6 +89,7 @@ use crate::{
 
 mod commands;
 mod diagnostics;
+mod gate;
 mod keyed;
 #[cfg(test)]
 mod keyed_tests;
@@ -90,10 +104,10 @@ pub(crate) use commands::{
 };
 pub(crate) use diagnostics::{is_probing, keep_probed, probed};
 pub(crate) use native::{
-    before_helper_call, commit_ahead, commit_emission, commit_native, flush, flush_sender,
-    has_queued_announcements, library_operation, lifecycle, list_owner, mutation, mutation_or,
-    publication, report_publication_in_frame, take_graph_emission, track_native,
-    untracked_delivery, ListOwner, Natives, OperationKind, ReadSource, MEMBERSHIP,
+    before_helper_call, commit_ahead, commit_emission, commit_native, defers_send, flush,
+    flush_sender, has_queued_announcements, library_operation, lifecycle, list_owner, mutation,
+    mutation_or, publication, report_publication_in_frame, send_in_order, take_graph_emission,
+    track_native, untracked_delivery, ListOwner, Natives, OperationKind, ReadSource, MEMBERSHIP,
 };
 pub(crate) use reactions::{
     after_status_delivery, has_reactions, has_started_reactions, pause_reactions, release_graph,
@@ -449,12 +463,11 @@ struct NodeData {
     sources: Vec<Arc<Node>>,
     color: Color,
     evaluated: bool,
-    evaluating: bool,
+    /// The commit that last changed the node, by `Graph::commits` (R18.2).
+    committed: u64,
     /// The settle that last failed the node: a failed node is evaluated again
     /// at most once per settle (R3.9).
     error_settle: u64,
-    /// A cycle closed through the node during its evaluation (R16.8).
-    cycle: Option<ReactiveError>,
     /// A published computed of an activated view-model (R6.4 i). Phase 1
     /// marks it with this flag; #2126 sets it at activation.
     activated: bool,
@@ -504,9 +517,8 @@ impl Node {
                 sources: Vec::new(),
                 color: Color::Dirty,
                 evaluated: false,
-                evaluating: false,
+                committed: 0,
                 error_settle: 0,
-                cycle: None,
                 activated: false,
                 compute,
             }),
@@ -856,7 +868,7 @@ impl<T: NodeValue> Derived<T> {
 
 fn activate_node(node: &Arc<Node>) {
     lock(&node.data).activated = true;
-    baseline(node);
+    take_baselines(std::slice::from_ref(node));
 }
 
 // ── Frames and tracking (R5, R18.7) ──────────────────────────────────────────
@@ -901,7 +913,7 @@ struct Tracker {
 impl Tracker {
     fn new(consumer: Consumer) -> Self {
         let generation = match &consumer {
-            Consumer::Frame(frame) => lock(&frame.data).generation,
+            Consumer::Frame(frame) => lock(&frame.data).begin_run(),
             Consumer::Derived(_) => 0,
         };
         Self {
@@ -929,6 +941,14 @@ impl Tracker {
     /// removed while the run read it is not kept (R17.2), and a consumer that
     /// keeps no reads only removes the edges that the run made.
     fn commit(self) {
+        // What the step drops is released after it.
+        let mut released = Vec::new();
+        let structure = structure();
+        self.commit_reads(&mut released);
+        drop(structure);
+    }
+
+    fn commit_reads(self, released: &mut Vec<Arc<Node>>) {
         let keeps = self.keeps_reads();
         let Self {
             consumer,
@@ -959,7 +979,12 @@ impl Tracker {
             {
                 unlink(node, consumer.index());
             }
+            released.extend(dropped);
+            released.extend(current);
             if !keeps {
+                if let Consumer::Frame(frame) = &consumer {
+                    lock(&frame.data).end_run();
+                }
                 return;
             }
         }
@@ -968,7 +993,21 @@ impl Tracker {
             Consumer::Frame(frame) => {
                 let mut guard = lock(&frame.data);
                 let data = &mut *guard;
+                let overlapped = data.end_run();
                 match data.union.as_mut() {
+                    // A run that overlapped a run of another thread drops no
+                    // edge, because the other run may have read the node.
+                    None if overlapped => {
+                        for (node, version) in recorded.into_iter().zip(versions) {
+                            if data.sources.iter().any(|known| Arc::ptr_eq(known, &node)) {
+                                released.push(node);
+                            } else {
+                                data.sources.push(node);
+                                data.versions.push(version);
+                            }
+                        }
+                        Vec::new()
+                    }
                     // R10.2: a parameterized command keeps the union of the
                     // reads since its last raise, so it drops no edge.
                     Some(union) => {
@@ -976,6 +1015,8 @@ impl Tracker {
                             if union.insert(node.index) {
                                 data.sources.push(node);
                                 data.versions.push(version);
+                            } else {
+                                released.push(node);
                             }
                         }
                         Vec::new()
@@ -990,7 +1031,7 @@ impl Tracker {
         for source in old.iter().filter(|source| !seen.contains(&source.index)) {
             unlink(source, consumer.index());
         }
-        drop(old);
+        released.extend(old);
         if let Consumer::Derived(node) = &consumer {
             update_height(node);
         }
@@ -1081,22 +1122,44 @@ struct Local {
     probe: Option<Box<diagnostics::Probe>>,
     /// Code that the diagnostics call runs: no read is a consumer's (R19.1).
     diagnosing: bool,
+    /// The derived nodes whose functions run on this thread, innermost last,
+    /// each with the cycle that a read closed through it (R16.8). Another
+    /// thread may evaluate the same node at the same time (R18.4).
+    evaluating: Vec<(u64, Option<ReactiveError>)>,
+    /// How deep the calls of this thread hold the drain gate (`gate`).
+    gate_depth: usize,
+    /// The open calls whose wait for the gate was refused, with every call
+    /// inside them (R18.2).
+    refusals: usize,
+    /// A refused call committed: its end requests a settle (R18.2).
+    ungated_commits: bool,
+    /// The library operations of this thread take the gate
+    /// (`native::library_gate`).
+    gated: bool,
+}
+
+impl Local {
+    const NEW: Self = Self {
+        tracker: None,
+        frames: Vec::new(),
+        change_depth: 0,
+        runs: Vec::new(),
+        activations: 0,
+        alive: Vec::new(),
+        probe: None,
+        diagnosing: false,
+        evaluating: Vec::new(),
+        gate_depth: 0,
+        refusals: 0,
+        ungated_commits: false,
+        gated: false,
+    };
 }
 
 thread_local! {
-    /// Frames and change scopes are per thread (R18.7).
-    static LOCAL: RefCell<Local> = const {
-        RefCell::new(Local {
-            tracker: None,
-            frames: Vec::new(),
-            change_depth: 0,
-            runs: Vec::new(),
-            activations: 0,
-            alive: Vec::new(),
-            probe: None,
-            diagnosing: false,
-        })
-    };
+    /// Frames, change scopes and the calls that hold the gate are per thread
+    /// (R18.7).
+    static LOCAL: RefCell<Local> = const { RefCell::new(Local::NEW) };
 }
 
 fn with_local<R>(f: impl FnOnce(&mut Local) -> R) -> R {
@@ -1126,11 +1189,14 @@ pub(crate) fn untracked<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-fn link(node: &Node, consumer: &Consumer) {
-    lock(&node.data)
-        .observers
+/// Installs the edge from `node` to `consumer` and returns the version that
+/// the consumer reads.
+fn link(node: &Node, consumer: &Consumer) -> u64 {
+    let mut data = lock(&node.data);
+    data.observers
         .entry(consumer.index())
         .or_insert_with(|| consumer.observer());
+    data.version
 }
 
 fn unlink(node: &Node, consumer: u64) {
@@ -1143,6 +1209,22 @@ fn unlink(node: &Node, consumer: u64) {
 /// its readers (R5.6), and a derived node that has an outcome drops its
 /// function. Idempotent.
 fn release_node(node: &Arc<Node>) {
+    // What the step removes is released after it.
+    let removed = {
+        let _structure = structure();
+        remove_edges(node)
+    };
+    drop(removed);
+}
+
+/// The edges and the function that [`release_node`] takes.
+struct RemovedEdges {
+    _nodes: Vec<Arc<Node>>,
+    _frames: Vec<Arc<Frame>>,
+    _compute: Option<Compute>,
+}
+
+fn remove_edges(node: &Arc<Node>) -> RemovedEdges {
     node.released.store(true, Ordering::Release);
     let (observers, sources, compute) = {
         let mut data = lock(&node.data);
@@ -1160,30 +1242,42 @@ fn release_node(node: &Arc<Node>) {
     for source in &sources {
         unlink(source, node.index);
     }
-    // The user's function drops after the node's lock is released.
-    drop((sources, compute));
+    let mut removed = RemovedEdges {
+        _nodes: sources,
+        _frames: Vec::new(),
+        _compute: compute,
+    };
     for observer in observers.into_values() {
-        let removed = match observer {
-            Observer::Derived(consumer) => consumer.upgrade().and_then(|consumer| {
-                let mut data = lock(&consumer.data);
-                let index = data.sources.iter().position(|s| Arc::ptr_eq(s, node))?;
-                Some(data.sources.remove(index))
-            }),
-            Observer::Frame(frame) => frame.upgrade().and_then(|frame| {
-                let mut data = lock(&frame.data);
-                let index = data.sources.iter().position(|s| Arc::ptr_eq(s, node))?;
-                if index < data.versions.len() {
-                    data.versions.remove(index);
+        match observer {
+            Observer::Derived(consumer) => {
+                if let Some(consumer) = consumer.upgrade() {
+                    let mut data = lock(&consumer.data);
+                    let index = data.sources.iter().position(|s| Arc::ptr_eq(s, node));
+                    let source = index.map(|index| data.sources.remove(index));
+                    drop(data);
+                    removed._nodes.extend(source);
+                    removed._nodes.push(consumer);
                 }
-                if let Some(union) = data.union.as_mut() {
-                    union.remove(&node.index);
+            }
+            Observer::Frame(frame) => {
+                if let Some(frame) = frame.upgrade() {
+                    let mut data = lock(&frame.data);
+                    if let Some(index) = data.sources.iter().position(|s| Arc::ptr_eq(s, node)) {
+                        if index < data.versions.len() {
+                            data.versions.remove(index);
+                        }
+                        if let Some(union) = data.union.as_mut() {
+                            union.remove(&node.index);
+                        }
+                        removed._nodes.push(data.sources.remove(index));
+                    }
+                    drop(data);
+                    removed._frames.push(frame);
                 }
-                Some(data.sources.remove(index))
-            }),
-        };
-        // The removed edge drops after the consumer's lock is released.
-        drop(removed);
+            }
+        }
     }
+    removed
 }
 
 /// Records a read of `node` in the running frame and installs the edge (R5.1),
@@ -1196,9 +1290,10 @@ fn track(node: &Arc<Node>) {
             if current.consumer.index() != node.index && current.seen.insert(node.index) {
                 current.recorded.push(Arc::clone(node));
                 // The first read decides: a later change makes the frame run
-                // again (R9.2).
-                current.versions.push(node.version());
-                link(node, &current.consumer);
+                // again (R9.2). The edge and the version are one step, and the
+                // caller reads the value after it, so a commit of another
+                // thread either comes before the read or finds the edge.
+                current.versions.push(link(node, &current.consumer));
             }
             tracker = current.enclosing.as_deref_mut();
         }
@@ -1351,6 +1446,28 @@ struct FrameData {
     /// the union of its reads since its last raise as a set, so that it grows
     /// linearly (R10.2); `None` for every other frame.
     union: Option<HashSet<u64>>,
+    /// The runs in progress, on every thread: a command predicate can run on
+    /// several at once.
+    runs: usize,
+    /// Set when a run started during another one, until no run is left.
+    overlapped: bool,
+}
+
+impl FrameData {
+    /// A run starts; returns the generation that it belongs to.
+    fn begin_run(&mut self) -> u64 {
+        self.overlapped |= self.runs > 0;
+        self.runs += 1;
+        self.generation
+    }
+
+    /// A run ends; returns whether it overlapped another one.
+    fn end_run(&mut self) -> bool {
+        let overlapped = self.overlapped;
+        self.runs -= 1;
+        self.overlapped &= self.runs > 0;
+        overlapped
+    }
 }
 
 impl Frame {
@@ -1430,6 +1547,7 @@ impl Frame {
     /// Starts a reaction with its first run as a drain entry (R12.9 at graph
     /// level): the runs that its writes queue come after it.
     pub(crate) fn start(self: &Arc<Self>) -> Result<(), ReactiveError> {
+        let _gate = Gate::enter();
         lock(&self.data).dirty = true;
         graph().drain_owner = Some(Arc::clone(&self.owner));
         graph().enqueue(Entry::Run(Arc::clone(self)));
@@ -1456,6 +1574,7 @@ impl Frame {
     /// raise (R6.6 b), a reaction's stop (R12.4) or the graph release (R17.1).
     /// A run in progress then keeps none of its reads.
     fn forget_sources(&self) {
+        let structure = structure();
         let sources = {
             let mut data = lock(&self.data);
             data.versions.clear();
@@ -1468,6 +1587,8 @@ impl Frame {
         for source in &sources {
             unlink(source, self.index);
         }
+        drop(structure);
+        drop(sources);
     }
 
     /// True when a node the frame read changed after the frame read it (R9.2).
@@ -1552,11 +1673,15 @@ fn call_equality(equality: &Equality, a: &Value, b: &Value) -> Result<bool, Payl
 /// of the open epoch (R6.5).
 fn compare_for_node(node: &Node, a: &Value, b: &Value) -> bool {
     let equal = compare_values(&node.equality, a, b);
-    remember_comparison(node, a, b, equal);
+    let mut released = Dropped::default();
+    let step = structure();
+    remember_comparison(node, a, b, equal, &mut released);
+    drop(step);
     equal
 }
 
-fn remember_comparison(node: &Node, a: &Value, b: &Value, equal: bool) {
+/// Call it under `STRUCTURE`.
+fn remember_comparison(node: &Node, a: &Value, b: &Value, equal: bool, released: &mut Dropped) {
     let Some(epoch) = current_epoch() else {
         return;
     };
@@ -1566,7 +1691,9 @@ fn remember_comparison(node: &Node, a: &Value, b: &Value, equal: bool) {
         equal,
     };
     let previous = std::mem::replace(&mut lock(&node.data).comparison, comparison);
-    drop(previous);
+    if let Some((a, b)) = previous.pair {
+        released.values.extend([a, b]);
+    }
 }
 
 // ── The process-wide graph state (R9.1) ──────────────────────────────────────
@@ -1582,6 +1709,47 @@ pub(crate) enum Entry {
     Announce(Arc<Node>),
     Raise(Arc<Frame>),
     Run(Arc<Frame>),
+    /// What a thread without the gate left to its holder. The development
+    /// bound does not count it, and an overflow does not abandon it.
+    Request(Request),
+}
+
+/// What a thread without the drain gate leaves to its holder.
+#[derive(Clone)]
+pub(crate) enum Request {
+    /// The settle of what the thread committed (R18.2). It is no
+    /// announcement of a view-model (R9.8).
+    Settle,
+    /// Work of the holder: a send behind the queued announcements of its
+    /// view-model (R18.8), or an activation or a reaction's start (R18.5).
+    Work(Work),
+}
+
+/// The closure of a [`Request::Work`], which runs once.
+type Work = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
+impl Request {
+    fn work(work: impl FnOnce() + Send + 'static) -> Self {
+        Self::Work(Arc::new(Mutex::new(Some(Box::new(work)))))
+    }
+
+    fn run(&self) {
+        match self {
+            Self::Settle => {
+                if let Err(error) = settle_and_drain() {
+                    report_stream_fed(Failure::Error(error));
+                }
+            }
+            Self::Work(work) => {
+                let work = lock(work).take();
+                if let Some(work) = work {
+                    if let Err(payload) = catch_unwind(AssertUnwindSafe(work)) {
+                        report_stream_fed(Failure::Payload(payload));
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl Entry {
@@ -1589,6 +1757,7 @@ impl Entry {
         match self {
             Self::Announce(node) => node.owner.as_ref(),
             Self::Raise(frame) | Self::Run(frame) => Some(&frame.owner),
+            Self::Request(_) => None,
         }
     }
 
@@ -1598,6 +1767,7 @@ impl Entry {
         match self {
             Self::Announce(node) => node.index,
             Self::Raise(frame) | Self::Run(frame) => frame.index,
+            Self::Request(_) => 0,
         }
     }
 
@@ -1606,6 +1776,7 @@ impl Entry {
         match self {
             Self::Announce(node) => node.describe(),
             Self::Raise(frame) | Self::Run(frame) => frame.describe(),
+            Self::Request(_) => "request".to_string(),
         }
     }
 
@@ -1622,6 +1793,7 @@ impl Entry {
                 }
             }
             Self::Run(frame) => frame.process(),
+            Self::Request(request) => request.run(),
         }
     }
 }
@@ -1646,8 +1818,24 @@ struct Graph {
     settle_counter: u64,
     pending: BTreeMap<u64, Arc<Node>>,
     queue: VecDeque<Option<Entry>>,
-    /// The thread that runs the active drain.
+    /// The thread that runs the active drain, which holds the gate.
     drainer: Option<ThreadId>,
+    /// The thread that holds the drain gate (R18.1), and the threads that
+    /// wait for it.
+    gate_holder: Option<ThreadId>,
+    gate_waiters: usize,
+    /// The commits so far. The holder of the gate makes none while it
+    /// evaluates, so an evaluation that sees the number change checks whether
+    /// another thread changed what it read (R18.2).
+    commits: u64,
+    /// The settle requests in the queue (R18.2).
+    settle_requests: usize,
+    /// Set while a settle runs, from its request's delivery or its start until
+    /// its entries are queued.
+    scheduling: bool,
+    /// The sends per owner key that threads left to the holder and that are
+    /// not made yet (R18.8).
+    pending_sends: BTreeMap<usize, usize>,
     /// Queued announcements per owner key, so that a direct send with nothing
     /// queued costs one lookup (R9.8).
     queued_announcements: BTreeMap<usize, usize>,
@@ -1670,6 +1858,12 @@ static GRAPH: Mutex<Graph> = Mutex::new(Graph {
     pending: BTreeMap::new(),
     queue: VecDeque::new(),
     drainer: None,
+    gate_holder: None,
+    gate_waiters: 0,
+    commits: 0,
+    settle_requests: 0,
+    scheduling: false,
+    pending_sends: BTreeMap::new(),
     queued_announcements: BTreeMap::new(),
     flush_depth: 0,
     repetitions: None,
@@ -1680,17 +1874,31 @@ fn graph() -> MutexGuard<'static, Graph> {
     lock(&GRAPH)
 }
 
+/// See the module documentation: one change of several nodes and frames.
+static STRUCTURE: Mutex<()> = Mutex::new(());
+
+fn structure() -> MutexGuard<'static, ()> {
+    lock(&STRUCTURE)
+}
+
 impl Graph {
     /// Appends an entry to the FIFO drain queue (R9.1).
     fn enqueue(&mut self, entry: Entry) {
         if let (Entry::Announce(_), Some(owner)) = (&entry, entry.owner()) {
             *self.queued_announcements.entry(owner.key()).or_insert(0) += 1;
         }
+        if matches!(entry, Entry::Request(Request::Settle)) {
+            self.settle_requests += 1;
+        }
         self.queue.push_back(Some(entry));
     }
 
     /// An entry left the queue: delivered, dropped or abandoned.
     fn dequeued(&mut self, entry: &Entry) {
+        if matches!(entry, Entry::Request(Request::Settle)) {
+            self.settle_requests -= 1;
+            self.scheduling = true;
+        }
         let (Entry::Announce(_), Some(owner)) = (entry, entry.owner()) else {
             return;
         };
@@ -1703,11 +1911,47 @@ impl Graph {
         }
     }
 
+    /// Whether something comes before a send that a thread without the gate
+    /// makes for the owner `key` now (R18.8): a queued announcement or an
+    /// earlier send of the owner, or a settle that is requested or runs, which
+    /// can queue one.
+    fn precedes_send(&self, key: usize) -> bool {
+        self.queued_announcements.contains_key(&key)
+            || self.pending_sends.contains_key(&key)
+            || self.settle_requests > 0
+            || self.scheduling
+    }
+
+    /// Queues `send`, a send of the owner `key` by a thread without the gate,
+    /// behind what comes before it. Returns false when nothing does: the
+    /// caller then makes the send.
+    fn enqueue_send(&mut self, key: usize, send: &Request) -> bool {
+        let follows = self.precedes_send(key);
+        *self.pending_sends.entry(key).or_insert(0) += 1;
+        if follows {
+            self.enqueue(Entry::Request(send.clone()));
+        }
+        follows
+    }
+
+    /// The send of the owner `key` that `enqueue_send` counted was made.
+    fn end_send(&mut self, key: usize) {
+        if let Some(count) = self.pending_sends.get_mut(&key) {
+            *count -= 1;
+            if *count == 0 {
+                self.pending_sends.remove(&key);
+            }
+        }
+    }
+
     /// Counts one delivery of the active drain, also one that a producer flush
     /// makes (R9.6, R9.8). Returns false when the entry passed the bound.
     fn count_delivery(&mut self, entry: &Entry) -> bool {
         if self.overflow.is_some() {
             return false;
+        }
+        if matches!(entry, Entry::Request(_)) {
+            return true;
         }
         let Some(repetitions) = self.repetitions.as_mut() else {
             return true;
@@ -1752,11 +1996,47 @@ fn open_epoch() {
 
 /// The first node that an epoch commits names the owner whose switch decides
 /// the drain bound (R19.11).
-fn note_commit(node: &Node) {
+fn note_commit(node: &Node) -> u64 {
     let mut graph = graph();
-    if graph.epoch_owner.is_none() {
+    graph.commits += 1;
+    if graph.epoch_owner.is_none() && !graph.settling {
         graph.epoch_owner = Some(node.owner.clone());
     }
+    graph.commits
+}
+
+/// R6.3 in one step: `node` takes `value`, or its version as the value, its
+/// version grows by one, and its dependents are marked. `compared` is the old
+/// value that an equality found different (R6.5). It runs no user code, so it
+/// may run under a library lock.
+fn commit_node(node: &Arc<Node>, value: Option<Value>, compared: Option<&Value>) {
+    let mut released = Dropped::default();
+    let step = structure();
+    open_epoch();
+    let committed = note_commit(node);
+    touch(node, &mut released);
+    if let (Some(old), Some(new)) = (compared, &value) {
+        remember_comparison(node, old, new, false, &mut released);
+    }
+    let previous = {
+        let mut data = lock(&node.data);
+        data.version += 1;
+        data.committed = committed;
+        let value = value.unwrap_or_else(|| Arc::new(data.version));
+        data.value.replace(value)
+    };
+    released.values.extend(previous);
+    mark_observers(node, &mut released);
+    drop(step);
+    with_local(|local| local.ungated_commits |= local.refusals > 0);
+    drop(released);
+}
+
+/// What a step under `STRUCTURE` drops, released after it.
+#[derive(Default)]
+struct Dropped {
+    values: Vec<Value>,
+    nodes: Vec<Arc<Node>>,
 }
 
 fn push_touched(node: &Arc<Node>) {
@@ -1767,7 +2047,7 @@ fn push_touched(node: &Arc<Node>) {
 
 /// Takes the node's snapshot the first time it changes in the open epoch
 /// (R6.5 "settled value").
-fn touch(node: &Arc<Node>) {
+fn touch(node: &Arc<Node>, released: &mut Dropped) {
     let Some(epoch) = current_epoch() else {
         return;
     };
@@ -1784,17 +2064,20 @@ fn touch(node: &Arc<Node>) {
         };
         std::mem::replace(&mut data.snapshot, snapshot)
     };
-    drop(previous);
+    released.values.extend(previous.value);
     push_touched(node);
 }
 
 /// Makes the current value the settled value inside the open epoch: a
 /// baseline is no change (R4.1 step 3).
 fn rebase(node: &Arc<Node>) {
+    // The previous snapshot is released after the step.
+    let _previous;
+    let _structure = structure();
     let Some(epoch) = current_epoch() else {
         return;
     };
-    let (added, previous) = {
+    let added = {
         let mut data = lock(&node.data);
         let snapshot = Snapshot {
             epoch,
@@ -1803,38 +2086,60 @@ fn rebase(node: &Arc<Node>) {
             evaluated: true,
         };
         let added = data.snapshot.epoch != epoch;
-        (added, std::mem::replace(&mut data.snapshot, snapshot))
+        _previous = std::mem::replace(&mut data.snapshot, snapshot);
+        added
     };
-    drop(previous);
     if added {
         push_touched(node);
     }
 }
 
-/// R6.5: the node changed in the epoch when its outcome differs from its
-/// settled outcome. A change to a different error is a change (R16.2).
-fn is_changed(node: &Node, epoch: u64) -> bool {
-    let (settled, current) = {
-        let data = lock(&node.data);
-        let snapshot = &data.snapshot;
-        if !snapshot.evaluated || data.error.is_some() != snapshot.error.is_some() {
-            return true;
-        }
-        if data.error.is_some() {
-            return data.error != snapshot.error;
-        }
-        let (Some(settled), Some(current)) = (&snapshot.value, &data.value) else {
-            return true;
-        };
-        let comparison = &data.comparison;
-        if let (true, Some((a, b))) = (comparison.epoch == epoch, &comparison.pair) {
-            if Arc::ptr_eq(a, settled) && Arc::ptr_eq(b, current) {
-                return !comparison.equal;
-            }
-        }
-        (Arc::clone(settled), Arc::clone(current))
+/// What decides whether a node changed in an epoch (R6.5): its settled
+/// outcome and its outcome at the end of the epoch.
+enum Outcome {
+    Known(bool),
+    Compare(Value, Value),
+}
+
+/// Ends the epoch `epoch` for `node`: takes its settled outcome, so that an
+/// old value does not outlive the settle, and returns what decides whether the
+/// node changed (R6.5). A change to a different error is a change (R16.2).
+/// Call it under `STRUCTURE`.
+fn take_outcome(node: &Node, epoch: u64, released: &mut Dropped) -> Outcome {
+    let mut data = lock(&node.data);
+    let snapshot = std::mem::take(&mut data.snapshot);
+    let comparison = std::mem::take(&mut data.comparison);
+    if let Some((a, b)) = &comparison.pair {
+        released.values.extend([Arc::clone(a), Arc::clone(b)]);
+    }
+    if !snapshot.evaluated || data.error.is_some() != snapshot.error.is_some() {
+        released.values.extend(snapshot.value);
+        return Outcome::Known(true);
+    }
+    if data.error.is_some() {
+        released.values.extend(snapshot.value);
+        return Outcome::Known(data.error != snapshot.error);
+    }
+    let (Some(settled), Some(current)) = (snapshot.value, data.value.clone()) else {
+        return Outcome::Known(true);
     };
-    !compare_values(&node.equality, &settled, &current)
+    if let (true, Some((a, b))) = (comparison.epoch == epoch, &comparison.pair) {
+        if Arc::ptr_eq(a, &settled) && Arc::ptr_eq(b, &current) {
+            released.values.push(settled);
+            return Outcome::Known(!comparison.equal);
+        }
+    }
+    Outcome::Compare(settled, current)
+}
+
+impl Outcome {
+    /// Whether the node changed, by its equality, which can be user code.
+    fn is_change(&self, node: &Node) -> bool {
+        match self {
+            Self::Known(changed) => *changed,
+            Self::Compare(settled, current) => !compare_values(&node.equality, settled, current),
+        }
+    }
 }
 
 fn mark_pending(node: &Arc<Node>) {
@@ -1842,18 +2147,19 @@ fn mark_pending(node: &Arc<Node>) {
 }
 
 /// The node changed: its direct dependents become dirty and their transitive
-/// dependents "check" (R6.3).
-fn mark_observers(node: &Node) {
+/// dependents "check" (R6.3). Call it under `STRUCTURE`.
+fn mark_observers(node: &Node, released: &mut Dropped) {
     for observer in node.derived_observers() {
         mark_pending(&observer);
         let color = std::mem::replace(&mut lock(&observer.data).color, Color::Dirty);
         if color == Color::Clean {
-            propagate_check(&observer);
+            propagate_check(&observer, released);
         }
+        released.nodes.push(observer);
     }
 }
 
-fn propagate_check(node: &Node) {
+fn propagate_check(node: &Node, released: &mut Dropped) {
     for observer in node.derived_observers() {
         mark_pending(&observer);
         let was_clean = {
@@ -1865,8 +2171,9 @@ fn propagate_check(node: &Node) {
             clean
         };
         if was_clean {
-            propagate_check(&observer);
+            propagate_check(&observer, released);
         }
+        released.nodes.push(observer);
     }
 }
 
@@ -1876,15 +2183,20 @@ fn propagate_check(node: &Node) {
 /// is a cycle (R16.8), and returns the cycle error that such a read recorded.
 /// `f` must not unwind.
 fn while_evaluating<R>(node: &Node, f: impl FnOnce() -> R) -> (R, Option<ReactiveError>) {
-    {
-        let mut data = lock(&node.data);
-        data.cycle = None;
-        data.evaluating = true;
-    }
+    with_local(|local| local.evaluating.push((node.index, None)));
     let result = f();
-    let mut data = lock(&node.data);
-    data.evaluating = false;
-    (result, data.cycle.take())
+    let ended = with_local(|local| local.evaluating.pop());
+    (result, ended.and_then(|(_, cycle)| cycle))
+}
+
+/// Whether the function of `node` runs on this thread now.
+fn is_evaluating(node: &Node) -> bool {
+    with_local(|local| {
+        local
+            .evaluating
+            .iter()
+            .any(|(index, _)| *index == node.index)
+    })
 }
 
 /// Leaves a node dirty when a panicking `PartialEq` unwinds out of its
@@ -1903,17 +2215,26 @@ impl Drop for DirtyOnUnwind<'_> {
     }
 }
 
-/// Evaluates a derived node and commits its outcome (R3.9, R6.4, R16.1).
+/// Evaluates a derived node and commits its outcome (R3.9, R6.4, R16.1). Call
+/// it on the thread that holds the gate.
 fn evaluate(node: &Arc<Node>, report: bool) {
     // A released node has no function; its owner is disposed, so it is never
     // evaluated again (R5.6, R17.1).
     let Some(compute) = node.compute() else {
         return;
     };
-    touch(node);
-    let (had_value, had_error, previous) = {
+    let mut released = Dropped::default();
+    let (commits, had_value, had_error, previous) = {
+        let _structure = structure();
+        touch(node, &mut released);
+        let commits = graph().commits;
         let data = lock(&node.data);
-        (data.evaluated, data.error.is_some(), data.value.clone())
+        (
+            commits,
+            data.evaluated,
+            data.error.is_some(),
+            data.value.clone(),
+        )
     };
     let argument = previous.clone();
     let (run, cycle) = while_evaluating(node, || {
@@ -1937,26 +2258,48 @@ fn evaluate(node: &Arc<Node>, report: bool) {
                     unwinding.disarm();
                     !equal
                 });
-            let replaced = {
+            let step = structure();
+            {
                 let mut data = lock(&node.data);
                 data.evaluated = true;
                 data.error = None;
                 if changed {
                     data.version += 1;
-                    data.value.replace(next)
-                } else {
-                    None
+                    released.values.extend(data.value.replace(next));
                 }
-            };
-            drop(replaced);
-            if changed {
-                mark_observers(node);
             }
+            if changed {
+                mark_observers(node, &mut released);
+            }
+            drop(step);
         }
     }
+    keep_dirty_when_outdated(node, commits);
+    drop(released);
     // R15.2: the native commits that this evaluation deferred, once the
     // outermost evaluation returned.
     native::commit_deferred();
+}
+
+/// R18.2: a source that another thread committed after the first `commits`
+/// commits, during the evaluation of `node`, may not be in the outcome. The
+/// node then stays dirty, and the settle that the commit requests evaluates
+/// it again.
+fn keep_dirty_when_outdated(node: &Node, commits: u64) {
+    // The sources are released after the step.
+    let sources;
+    let _structure = structure();
+    if graph().commits == commits {
+        return;
+    }
+    sources = lock(&node.data).sources.clone();
+    let outdated = sources.iter().any(|source| {
+        let data = lock(&source.data);
+        data.committed > commits || (source.is_derived() && data.color != Color::Clean)
+    });
+    if outdated {
+        lock(&node.data).color = Color::Dirty;
+    }
 }
 
 /// Commits an evaluation that failed with `error` (R16.1 to R16.3).
@@ -1965,6 +2308,8 @@ fn fail(node: &Node, error: ReactiveError, had_error: bool, report: bool) {
         let graph = graph();
         (graph.settling, graph.settle_counter)
     };
+    let mut released = Dropped::default();
+    let step = structure();
     let changed = {
         let mut data = lock(&node.data);
         data.error_settle = if settling { settle } else { 0 };
@@ -1978,13 +2323,14 @@ fn fail(node: &Node, error: ReactiveError, had_error: bool, report: bool) {
         data.error = Some(error.clone());
         changed
     };
+    if changed {
+        mark_observers(node, &mut released);
+    }
+    drop(step);
     // A change into error state, or to a different error, is reported once by
     // the settle that finds it (R16.2, R16.3).
-    if changed {
-        if report && settling {
-            report_stream_fed(Failure::Error(error));
-        }
-        mark_observers(node);
+    if changed && report && settling {
+        report_stream_fed(Failure::Error(error));
     }
 }
 
@@ -1992,7 +2338,16 @@ fn fail(node: &Node, error: ReactiveError, had_error: bool, report: bool) {
 /// fails with it (R16.8).
 fn cycle_error(node: &Node) -> ReactiveError {
     let error = cycle_of(node);
-    lock(&node.data).cycle.get_or_insert_with(|| error.clone());
+    with_local(|local| {
+        let running = local
+            .evaluating
+            .iter_mut()
+            .rev()
+            .find(|(index, _)| *index == node.index);
+        if let Some((_, cycle)) = running {
+            cycle.get_or_insert_with(|| error.clone());
+        }
+    });
     error
 }
 
@@ -2004,37 +2359,44 @@ fn cycle_of(node: &Node) -> ReactiveError {
 }
 
 /// Brings `node` up to date: verifies "check" sources first, evaluates when
-/// dirty (R6.4, R3.9).
+/// dirty (R6.4, R3.9). Call it on the thread that holds the gate.
 fn refresh(node: &Arc<Node>, for_read: bool) -> Result<(), ReactiveError> {
     if node.owner_disposed() {
         return Ok(());
     }
-    let (evaluating, sources) = {
+    if is_evaluating(node) {
+        return Err(cycle_error(node));
+    }
+    let commits = graph().commits;
+    let sources = {
         let data = lock(&node.data);
-        let sources = if data.color == Color::Check {
+        if data.color == Color::Check {
             data.sources.clone()
         } else {
             Vec::new()
-        };
-        (data.evaluating, sources)
+        }
     };
-    if evaluating {
-        return Err(cycle_error(node));
-    }
     for source in sources.iter().filter(|source| source.is_derived()) {
         refresh(source, false)?;
         if node.color() != Color::Check {
             break;
         }
     }
-    let (settling, settle) = {
-        let graph = graph();
-        (graph.settling, graph.settle_counter)
-    };
     let dirty = {
+        let _structure = structure();
+        let (settling, settle, current) = {
+            let graph = graph();
+            (graph.settling, graph.settle_counter, graph.commits)
+        };
         let mut data = lock(&node.data);
         if data.color == Color::Check {
-            data.color = Color::Clean;
+            // A commit of another thread can have marked a source again after
+            // its check (R18.2): the node is then evaluated.
+            data.color = if current == commits {
+                Color::Clean
+            } else {
+                Color::Dirty
+            };
         }
         // A node in error state is evaluated again on every read, at most once
         // per settle (R3.9, R6.4).
@@ -2050,11 +2412,52 @@ fn refresh(node: &Arc<Node>, for_read: bool) -> Result<(), ReactiveError> {
     Ok(())
 }
 
-/// Evaluates the baseline of an activated computed: silent and unreported
-/// (R4.1 step 3, R16.3).
-fn baseline(node: &Arc<Node>) {
+/// Takes the baselines of `nodes`, the computeds of a view-model that is
+/// being activated, on the thread that holds the gate (R18.1), which does it
+/// later when the wait for it was refused (R18.2). A commit in between changes
+/// what the nodes were when the activation returned, so each node is then
+/// announced once.
+fn take_baselines(nodes: &[Arc<Node>]) {
+    if nodes.is_empty() {
+        return;
+    }
+    let gate = Gate::enter();
+    if gate.is_held() {
+        for node in nodes {
+            baseline(node, true);
+        }
+        return;
+    }
+    let nodes = nodes.to_vec();
+    let commits = graph().commits;
+    gate::request(Request::work(move || {
+        let silent = graph().commits == commits;
+        let (taken, _) = with_record(RecordKind::Evaluation, || {
+            catch_unwind(AssertUnwindSafe(|| {
+                for node in &nodes {
+                    baseline(node, silent);
+                }
+            }))
+        });
+        let settled = settle_and_drain();
+        if let Err(payload) = taken {
+            report_stream_fed(Failure::Payload(payload));
+        }
+        if let Err(error) = settled {
+            report_stream_fed(Failure::Error(error));
+        }
+    }));
+}
+
+/// Evaluates the baseline of an activated computed: unreported (R16.3), and
+/// no change (R4.1 step 3) or, when not `silent`, a change that the next
+/// settle announces.
+fn baseline(node: &Arc<Node>, silent: bool) {
     if node.owner_disposed() {
         return;
+    }
+    if !silent {
+        open_epoch();
     }
     let current = {
         let mut data = lock(&node.data);
@@ -2067,7 +2470,9 @@ fn baseline(node: &Arc<Node>) {
     if !current {
         evaluate(node, false);
     }
-    rebase(node);
+    if silent {
+        rebase(node);
+    }
 }
 
 /// Records a read of the registered node `node` as its handle's `get` does,
@@ -2100,8 +2505,7 @@ fn read_derived(node: &Arc<Node>, track_read: bool) -> Result<Value, ReactiveErr
         if let Some(outcome) = diagnostics::read_in_probe(node, RecordKind::Evaluation) {
             return outcome;
         }
-        let evaluating = lock(&node.data).evaluating;
-        if evaluating {
+        if is_evaluating(node) {
             // R16.8: the reader that closes a cycle records its edge first, so
             // every node of the cycle recovers when the cycle opens.
             if track_read {
@@ -2109,21 +2513,78 @@ fn read_derived(node: &Arc<Node>, track_read: bool) -> Result<Value, ReactiveErr
             }
             return Err(cycle_error(node));
         }
+        if let Some(value) = up_to_date(node, track_read) {
+            return Ok(value);
+        }
+        let Some(_gate) = Gate::try_enter() else {
+            return read_foreign(node, track_read);
+        };
         let refreshed = refresh(node, true);
         if track_read {
             track(node);
         }
         refreshed?;
     }
-    let last = {
+    last_outcome(node).unwrap_or_else(|| call_directly(node, track_read))
+}
+
+/// The value of a node that is up to date, on any thread. The read is
+/// recorded first, so a commit of another thread finds the frame.
+fn up_to_date(node: &Arc<Node>, track_read: bool) -> Option<Value> {
+    let value = || {
         let data = lock(&node.data);
-        match (&data.error, &data.value) {
-            (Some(error), _) => Some(Err(error.clone())),
-            (None, Some(value)) => Some(Ok(Arc::clone(value))),
-            (None, None) => None,
-        }
+        let current = data.evaluated && data.color == Color::Clean && data.error.is_none();
+        data.value.clone().filter(|_| current)
     };
-    last.unwrap_or_else(|| call_directly(node, track_read))
+    let current = value()?;
+    if !track_read || with_local(|local| local.tracker.is_none()) {
+        return Some(current);
+    }
+    track(node);
+    // A commit in between is recorded with its version, and the caller then
+    // brings the node up to date.
+    value()
+}
+
+/// R18.4: a read of a node that is not up to date while another thread holds
+/// the gate. Its function runs here, and the result is not stored, so no edge
+/// and no version changes. A frame that encloses the read records the node
+/// first, and the holder is asked to bring the node up to date, which the
+/// frame now needs (R6.4).
+fn read_foreign(node: &Arc<Node>, track_read: bool) -> Result<Value, ReactiveError> {
+    if track_read && with_local(|local| local.tracker.is_some()) {
+        track(node);
+        gate::request_update(node);
+        if let Some(value) = up_to_date(node, false) {
+            return Ok(value);
+        }
+    }
+    let Some(compute) = node.compute() else {
+        return last_outcome(node).expect("a released node has an outcome");
+    };
+    let previous = lock(&node.data).value.clone();
+    let ((result, record), cycle) = while_evaluating(node, || {
+        untracked(|| {
+            with_record(RecordKind::Evaluation, || {
+                catch_unwind(AssertUnwindSafe(|| compute(previous)))
+            })
+        })
+    });
+    native::commit_deferred();
+    match (FrameRun::new(result, record).outcome(), cycle) {
+        (Ok(_), Some(cycle)) => Err(cycle),
+        (outcome, _) => outcome,
+    }
+}
+
+/// The last value or error of `node`; `None` before its first outcome.
+fn last_outcome(node: &Node) -> Option<Result<Value, ReactiveError>> {
+    let data = lock(&node.data);
+    match (&data.error, &data.value) {
+        (Some(error), _) => Some(Err(error.clone())),
+        (None, Some(value)) => Some(Ok(Arc::clone(value))),
+        (None, None) => None,
+    }
 }
 
 /// R5.6: a node of a disposed owner that was never evaluated has no last
@@ -2140,8 +2601,7 @@ fn call_directly(node: &Arc<Node>, track_read: bool) -> Result<Value, ReactiveEr
     if let Some(outcome) = probed {
         return outcome;
     }
-    let evaluating = lock(&node.data).evaluating;
-    if evaluating {
+    if is_evaluating(node) {
         return Err(cycle_error(node));
     }
     // The graph release keeps the function of a node with no outcome.
@@ -2179,6 +2639,7 @@ pub(crate) struct Assignment {
 /// returns the overflow error (R9.6).
 pub(crate) fn write_sources(assignments: Vec<Assignment>) -> Result<bool, ReactiveError> {
     assert_writable("A write")?;
+    let gate = Gate::enter();
     let mut accepted = false;
     let mut diagnosed = Vec::new();
     // `PartialEq` runs directly (R6.10), so its panic reaches the writer, but
@@ -2194,24 +2655,13 @@ pub(crate) fn write_sources(assignments: Vec<Assignment>) -> Result<bool, Reacti
             if compare_values(&node.equality, &old, &value) {
                 continue;
             }
-            if !accepted {
-                open_epoch();
-                accepted = true;
-            }
-            note_commit(&node);
-            touch(&node);
-            remember_comparison(&node, &old, &value, false);
-            let previous = {
-                let mut data = lock(&node.data);
-                data.version += 1;
-                data.value.replace(value)
-            };
-            drop(previous);
-            mark_observers(&node);
+            accepted = true;
+            commit_node(&node, Some(value), Some(&old));
             diagnosed.extend(diagnosed_owner(&node));
         }
     }));
-    let settled = if accepted { after_commit() } else { Ok(()) };
+    let settled = after_commit(&gate, accepted);
+    drop(gate);
     diagnosed.iter().for_each(diagnostics::note_write);
     if let Err(payload) = committed {
         resume_unwind(payload);
@@ -2222,6 +2672,7 @@ pub(crate) fn write_sources(assignments: Vec<Assignment>) -> Result<bool, Reacti
 /// One write that bumps version nodes; it is always accepted (R6.1, R6.2).
 pub(crate) fn bump_versions(versions: &[&Version]) -> Result<(), ReactiveError> {
     assert_writable("An invalidation")?;
+    let gate = Gate::enter();
     let mut accepted = false;
     let mut diagnosed = Vec::new();
     for version in versions {
@@ -2229,23 +2680,12 @@ pub(crate) fn bump_versions(versions: &[&Version]) -> Result<(), ReactiveError> 
         if node.owner_disposed() {
             continue;
         }
-        if !accepted {
-            open_epoch();
-            accepted = true;
-        }
-        note_commit(node);
-        touch(node);
-        let previous = {
-            let mut data = lock(&node.data);
-            data.version += 1;
-            let value: Value = Arc::new(data.version);
-            data.value.replace(value)
-        };
-        drop(previous);
-        mark_observers(node);
+        accepted = true;
+        commit_node(node, None, None);
         diagnosed.extend(diagnosed_owner(node));
     }
-    let settled = if accepted { after_commit() } else { Ok(()) };
+    let settled = after_commit(&gate, accepted);
+    drop(gate);
     diagnosed.iter().for_each(diagnostics::note_write);
     settled
 }
@@ -2257,9 +2697,21 @@ fn diagnosed_owner(node: &Node) -> Option<Arc<NodeOwner>> {
     development_diagnostics_for(Some(&**owner)).then(|| Arc::clone(owner))
 }
 
-/// Settles and drains after an accepted write, unless a change scope is open
-/// (R6.4, R6.7, R7.1).
-fn after_commit() -> Result<(), ReactiveError> {
+/// Settles and drains after a write that entered `gate`, when it was
+/// `accepted`. After a refused wait the end of the call requests the settle
+/// instead (R18.2).
+fn after_commit(gate: &Gate, accepted: bool) -> Result<(), ReactiveError> {
+    if accepted && gate.is_held() {
+        settle_and_drain()
+    } else {
+        Ok(())
+    }
+}
+
+/// Settles and drains, unless a change scope is open (R6.4, R6.7, R7.1): the
+/// end of a write and of a change scope, and a requested settle (R18.2). Call
+/// it on the thread that holds the gate.
+fn settle_and_drain() -> Result<(), ReactiveError> {
     if with_local(|local| local.change_depth) > 0 {
         return Ok(());
     }
@@ -2270,22 +2722,20 @@ fn after_commit() -> Result<(), ReactiveError> {
 /// Runs `body` as one change (R7.1 to R7.4): its writes commit without
 /// settling, and the outermost scope settles and drains once when it exits.
 /// A panicking body keeps its writes, and its panic resumes after the drain,
-/// whose error does not replace it (R7.3).
+/// whose error does not replace it (R7.3). The scope holds the drain gate, so
+/// it waits while another thread does (R18.1). After a refused wait each write
+/// commits at once, and one settle is requested when the scope exits (R18.2).
 pub(crate) fn change<R>(body: impl FnOnce() -> R) -> Result<R, ReactiveError> {
     assert_writable("change()")?;
+    let gate = Gate::enter();
     with_local(|local| local.change_depth += 1);
-    open_epoch();
+    if gate.is_held() {
+        open_epoch();
+    }
     let result = catch_unwind(AssertUnwindSafe(body));
-    let outermost = with_local(|local| {
-        local.change_depth -= 1;
-        local.change_depth == 0
-    });
-    let drained = if outermost {
-        settle();
-        drain()
-    } else {
-        Ok(())
-    };
+    with_local(|local| local.change_depth -= 1);
+    let drained = after_commit(&gate, true);
+    drop(gate);
     match result {
         Ok(value) => drained.map(|()| value),
         Err(payload) => resume_unwind(payload),
@@ -2305,50 +2755,45 @@ fn is_eager(node: &Node) -> bool {
 }
 
 /// Settles the open epoch and appends its entries to the drain queue (R6.4
-/// to R6.6, R8.1).
+/// to R6.6, R8.1). Call it on the thread that holds the gate.
 fn settle() {
     let epoch = {
         let mut graph = graph();
         let Some(epoch) = graph.epoch.as_ref().map(|epoch| epoch.id) else {
+            graph.scheduling = false;
             return;
         };
+        graph.scheduling = true;
         graph.drain_owner = graph.epoch_owner.take().flatten();
         graph.settling = true;
         graph.settle_counter += 1;
         epoch
     };
     let interrupted = Interrupted;
-    loop {
+    let mut released = Dropped::default();
+    // The settle ends when no node waits: an evaluation, or a commit of a
+    // thread without the gate (R18.2), can mark more.
+    let touched = loop {
+        if let Some(touched) = end_epoch(epoch, &mut released) {
+            break touched;
+        }
         let pending = std::mem::take(&mut graph().pending);
         let mut batch: Vec<Arc<Node>> = pending
             .into_values()
             .filter(|node| is_eager(node))
             .collect();
-        if batch.is_empty() {
-            break;
-        }
         batch.sort_by_cached_key(|node| (node.height(), node.index));
         for node in &batch {
             // Nothing evaluates while a settle starts, so no cycle is found here.
             let _ = refresh(node, false);
         }
-    }
-    let touched = {
-        let mut graph = graph();
-        graph.settling = false;
-        graph.comparing = true;
-        graph
-            .epoch
-            .take()
-            .map(|epoch| epoch.touched)
-            .unwrap_or_default()
     };
+    drop(released);
     let changed: Vec<Arc<Node>> = touched
-        .iter()
-        .filter(|node| is_changed(node, epoch))
-        .cloned()
+        .into_iter()
+        .filter(|(node, outcome)| outcome.is_change(node))
+        .map(|(node, _)| node)
         .collect();
-    release_snapshots(&touched);
 
     // (a) announcements, by height then index (R6.6 a, R8.1).
     let mut announced: Vec<&Arc<Node>> = changed
@@ -2371,11 +2816,37 @@ fn settle() {
         .collect();
     let mut graph = graph();
     graph.comparing = false;
+    graph.scheduling = false;
     for entry in entries {
         graph.enqueue(entry);
     }
     drop(graph);
     interrupted.disarm();
+}
+
+/// Ends the epoch `epoch`, which settled, and returns the nodes that it
+/// touched with what decides whether each one changed; `None` while a marked
+/// node waits.
+fn end_epoch(epoch: u64, released: &mut Dropped) -> Option<Vec<(Arc<Node>, Outcome)>> {
+    let _structure = structure();
+    let touched = {
+        let mut graph = graph();
+        if !graph.pending.is_empty() {
+            return None;
+        }
+        graph.settling = false;
+        graph.comparing = true;
+        graph.epoch.take().map(|epoch| epoch.touched)
+    };
+    let nodes = touched.unwrap_or_default().into_iter();
+    Some(
+        nodes
+            .map(|node| {
+                let outcome = take_outcome(&node, epoch, released);
+                (node, outcome)
+            })
+            .collect(),
+    )
 }
 
 /// Drops the settled values and the remembered comparisons that a settle kept
@@ -2408,6 +2879,7 @@ impl Drop for Interrupted {
             let mut graph = graph();
             graph.settling = false;
             graph.comparing = false;
+            graph.scheduling = false;
             graph.drain_owner = None;
             (graph.epoch.take(), std::mem::take(&mut graph.pending))
         };
@@ -2466,6 +2938,7 @@ fn run_as_drain_entry(
             }
         }
     }
+    debug_assert!(gate::is_held(), "a start is a drain entry of the holder");
     let entered = {
         let mut graph = graph();
         let free = graph.drainer.is_none() && !native::is_held();
@@ -2492,7 +2965,8 @@ fn run_as_drain_entry(
 /// entry goes to the stream-fed route and the drain continues (R16.10). The
 /// bound owner is the owner that the starting write committed (R19.11); a
 /// later write does not change it. Past the development bound the rest of the
-/// queue is abandoned and the overflow error is returned (R9.6).
+/// queue is abandoned and the overflow error is returned (R9.6). Call it on the
+/// thread that holds the gate (R18.5).
 pub(crate) fn drain() -> Result<(), ReactiveError> {
     // R15.2: a library publication of this thread holds the drain.
     if native::drain_held() {
@@ -2534,12 +3008,19 @@ pub(crate) fn drain() -> Result<(), ReactiveError> {
     }
     drop(untracked);
     // The abandoned rest of the queue and the counts drop after the lock.
+    // What another thread left to the holder is not part of the cycle, so it
+    // stays queued: the end of the gate runs it.
     let (abandoned, repetitions, overflow) = {
         let mut graph = graph();
-        let abandoned: Vec<Entry> = graph.queue.drain(..).flatten().collect();
+        let (requests, abandoned): (Vec<Entry>, Vec<Entry>) = graph
+            .queue
+            .drain(..)
+            .flatten()
+            .partition(|entry| matches!(entry, Entry::Request(_)));
         for entry in &abandoned {
             graph.dequeued(entry);
         }
+        graph.queue.extend(requests.into_iter().map(Some));
         graph.drainer = None;
         (abandoned, graph.repetitions.take(), graph.overflow.take())
     };
@@ -2555,8 +3036,9 @@ pub(crate) fn drain() -> Result<(), ReactiveError> {
 /// `owner` that an observer queues during the flush is delivered too. Raises
 /// and runs keep their places. Each delivery counts toward the bound of the
 /// active drain; at the bound the entry stays queued and the drain returns
-/// the overflow error (R9.6). Flushes nest at most 32 deep. The view-model
-/// send paths call it through `native::flush` and `native::publication`.
+/// the overflow error (R9.6). Flushes nest at most 32 deep. Call it on the
+/// thread that holds the gate (R18.8); the send paths call it through
+/// `native`.
 pub(crate) fn flush_producer(owner: &Arc<NodeOwner>) {
     let key = owner.key();
     {
@@ -3032,9 +3514,7 @@ pub(crate) fn activate_subtree<N, D: Dispatcher>(
         let Some((computeds, alive, rest)) = stack.pop() else {
             break;
         };
-        for node in &computeds {
-            baseline(node);
-        }
+        take_baselines(&computeds);
         // R4.1 step 4: started once the outermost activation returned.
         defer_alive(alive);
         pending = rest;
@@ -3079,9 +3559,7 @@ pub(crate) fn activate_core<D: Dispatcher>(core: &ComponentCore<D>) {
             if let Some(cascade) = cascade {
                 cascade.cascade();
             }
-            for node in &computeds {
-                baseline(node);
-            }
+            take_baselines(&computeds);
         }))
     });
     native::commit_deferred();

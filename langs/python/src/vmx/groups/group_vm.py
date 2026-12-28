@@ -60,6 +60,7 @@ from vmx.components._late_child_starts import (
     _LateChildStarts,
     _LateWalk,
 )
+from vmx.components._members import is_registered_member, member_walk
 from vmx.components._ownership import _ParentCompositeVM, _ParentTransfer
 from vmx.components.base import (
     _ComponentVMBase,
@@ -640,17 +641,21 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         visited: dict[int, VM] = {}
         # The commit step is bound to this hook's walk (ADR-0186, #1374).
         commit = self._construct_commit_for_running_hook()
+        start_reactions = self._reaction_start_for_running_hook()
+
+        def seal() -> VM | None:
+            start_reactions()
+            return self._seal_or_next_late(joined, visited, walk, commit)
+
         walking = transition_container_children(
             self._construct_walk(joined, visited, walk),
             construct=True,
+            # The members come before the commit step, which only this walk has (R13.1 step 4).
+            then=member_walk(self) if self._auto_construct_on_add else None,
             joined=joined,
             join=walk.join,
-            seal=(
-                (lambda: self._seal_or_next_late(joined, visited, walk, commit))
-                if self._auto_construct_on_add
-                else None
-            ),
-            is_member=member,
+            seal=seal if self._auto_construct_on_add else None,
+            is_member=lambda child: member(child) or is_registered_member(self, child),
         )
 
         # A failed walk ends its own scope when it fails, not at a later GC.
@@ -673,8 +678,9 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         if _native.active and in_frame():
             _native.call("dispose()", lambda: GroupVM.dispose(self))
             return
-        # Disposal starts here, also when a transaction defers the rest (R3.4, R13.3 step 1).
-        self._reactive_disposal_started = True
+        # Disposal starts here, also when a transaction defers the rest (R3.4, R13.3 steps 1, 2).
+        if not self._begin_disposal():
+            return
         with self._membership_condition:
             if self._dispose_requested:
                 return

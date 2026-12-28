@@ -80,8 +80,8 @@ private final class GroupBox: GroupVM<ComponentVM> {
 }
 
 /// State read from several threads at its first access (§4.5). Its
-/// computed is only bound: concurrent reads of one computed belong to the
-/// threading rules of #2164.
+/// computed is only bound: ReactiveThreadingTests.swift has the concurrent
+/// reads of a computed.
 private final class Shared: ComponentVM {
     @Observed var left = 1
     @Observed var right = 2

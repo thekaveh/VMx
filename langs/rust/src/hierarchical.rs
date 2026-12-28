@@ -998,13 +998,13 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     /// the node is not constructed (for example, when it is disposed).
     pub fn reconstruct(&self) -> VmxResult<()> {
         let core = &self.inner.component.core;
-        core.admit_reconstruct()?;
+        let admission = core.admit_reconstruct()?;
         self.destruct()?;
         // A background destruct can settle later, so the construct phase is
         // stored on the core. It holds the node weakly (#750), and a node that
         // is gone skips it.
         let inner = Arc::downgrade(&self.inner);
-        core.construct_after_destruct(move |core| {
+        core.construct_after_destruct(admission, move |core| {
             let Some(inner) = inner.upgrade() else {
                 return Ok(());
             };
@@ -1115,15 +1115,11 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         let was_materialized = discarded.is_some();
         drop(discarded);
         if was_materialized {
-            crate::reactive::publication(self.node_core(), &[], || {
-                self.inner
-                    .hub
-                    .send(Message::PropertyChanged(PropertyChangedMessage {
-                        sender_id: self.id(),
-                        sender_name: self.name().into(),
-                        property_name: "children".into(),
-                    }));
-            });
+            self.send_message(Message::PropertyChanged(PropertyChangedMessage {
+                sender_id: self.id(),
+                sender_name: self.name().into(),
+                property_name: "children".into(),
+            }));
         }
     }
 
@@ -1493,31 +1489,34 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     }
 
     fn publish_parent_changed(&self) {
-        crate::reactive::publication(self.node_core(), &[], || {
-            self.inner
-                .hub
-                .send(Message::PropertyChanged(PropertyChangedMessage {
-                    sender_id: self.id(),
-                    sender_name: self.name().into(),
-                    property_name: "parent".into(),
-                }));
+        self.send_message(Message::PropertyChanged(PropertyChangedMessage {
+            sender_id: self.id(),
+            sender_name: self.name().into(),
+            property_name: "parent".into(),
+        }));
+    }
+
+    /// Sends `message`, a publication of this node, after its queued
+    /// announcements (R9.8, R15.2).
+    fn send_message(&self, message: Message) {
+        if !crate::reactive::native_tracking_enabled() {
+            return self.inner.hub.send(message);
+        }
+        let (core, hub) = (self.node_core().clone(), self.inner.hub.clone());
+        crate::reactive::send_in_order(self.node_core(), move || {
+            crate::reactive::publication(&core, &[], || hub.send(message));
         });
     }
 
-    /// Sends this node's `TreeStructureChanged`, a publication of the node
-    /// (R9.8, R15.2).
+    /// Sends this node's `TreeStructureChanged` ([`Self::send_message`]).
     fn send_structure(&self, change: TreeStructureChange, affected_id: usize, index: isize) {
-        crate::reactive::publication(self.node_core(), &[], || {
-            self.inner
-                .hub
-                .send(Message::TreeStructureChanged(TreeStructureChangedMessage {
-                    sender_id: self.id(),
-                    sender_name: self.name().into(),
-                    change,
-                    affected_id,
-                    index,
-                }));
-        });
+        self.send_message(Message::TreeStructureChanged(TreeStructureChangedMessage {
+            sender_id: self.id(),
+            sender_name: self.name().into(),
+            change,
+            affected_id,
+            index,
+        }));
     }
 
     /// Reports whether `candidate` is this node or one of its ancestors. It walks

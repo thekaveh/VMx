@@ -1,6 +1,6 @@
 # ADR 0125 — Specify aggregate reconstruction transactions
 
-**Status:** Accepted (2026-07-22)
+**Status:** Accepted (2026-07-22; extended by ADR-0493)
 **Spec version:** clarified in 3.22.0
 **Extends:** [ADR-0124](0124-canonicalize-forwarding-ownership-and-callback-boundaries.md)
 

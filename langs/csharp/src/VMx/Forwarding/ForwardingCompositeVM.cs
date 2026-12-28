@@ -2,10 +2,12 @@
 using System.Collections;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using VMx.Commands;
 using VMx.Components;
 using VMx.Composites;
 using VMx.Reactive;
 using VMx.Services;
+using VMx.State;
 
 namespace VMx.Forwarding;
 
@@ -279,6 +281,48 @@ public abstract class ForwardingCompositeVM<VM> : ICompositeVM<VM>, IComponentVM
     /// <summary>Runs <paramref name="body"/> as one change (R7) and returns its result.</summary>
     internal TResult Change<TResult>(Func<TResult> body) => ReactiveGraph.Change(body);
 #pragma warning restore CA1822
+
+    /// <summary>Registers <paramref name="vm"/> as a member of the wrapped VM (R11.1); see <see cref="ComponentVMBase.Member{TVM}(TVM)"/>.</summary>
+    internal TVM Member<TVM>(TVM vm) where TVM : ComponentVMBase => _membership.OwnerBase("register members").Member(vm);
+
+    /// <summary>Creates a member of the wrapped VM with that VM's hub and dispatcher (R11.2).</summary>
+    internal TVM Member<TVM>(Func<IMessageHub, IDispatcher, TVM> create) where TVM : ComponentVMBase
+        => _membership.OwnerBase("register members").Member(create);
+
+    /// <summary>An effect that follows the lifecycle of the wrapped VM (R12.3); see <see cref="ComponentVMBase.Effect(Action)"/>.</summary>
+    internal IDisposable Effect(Action run) => _membership.OwnerBase("register reactions").Effect(run);
+
+    /// <summary>An effect whose run returns a cleanup (R12.3).</summary>
+    internal IDisposable Effect(Func<Action?> run) => _membership.OwnerBase("register reactions").Effect(run);
+
+    /// <summary>A reaction that follows the lifecycle of the wrapped VM (R12.4).</summary>
+    internal IDisposable Reaction<T>(Func<T> select, Action<T, T> handler, ReactionOptions<T>? options = null)
+        => _membership.OwnerBase("register reactions").Reaction(select, handler, options);
+
+    /// <summary>A setup that follows the lifecycle of the wrapped VM (R12.6).</summary>
+    internal IDisposable WhileConstructed(Func<IDisposable?> setup)
+        => _membership.OwnerBase("register reactions").WhileConstructed(setup);
+
+    /// <summary>A keyed resource that is a member of the wrapped VM (R14.1).</summary>
+    internal AsyncResourceVM<T> KeyedResource<TKey, T>(KeyedResourceOptions<TKey, T> options)
+        => _membership.OwnerBase("register members").KeyedResource(options);
+
+    /// <summary>A keyed driver for <paramref name="resource"/> that follows the lifecycle of the wrapped VM (R14.2).</summary>
+    internal IDisposable FollowKey<TKey, T>(AsyncResourceVM<T> resource, FollowKeyOptions<TKey> options)
+        => _membership.OwnerBase("register reactions").FollowKey(resource, options);
+
+    /// <summary>Creates a <see cref="RelayCommand"/> that the wrapped VM owns (R10.1, ADR-0151).</summary>
+    internal RelayCommand Command(Action task, Func<bool>? canExecute = null, CommandOptions? options = null)
+        => ReactiveCommands.Relay(_membership.OwnerBase("create commands"), task, canExecute, options);
+
+    /// <summary>Creates a <see cref="RelayCommand{T}"/> that the wrapped VM owns (R10.1).</summary>
+    internal RelayCommand<T> CommandOf<T>(Action<T> task, Func<T, bool>? canExecute = null, CommandOptions? options = null)
+        => ReactiveCommands.RelayOf(_membership.OwnerBase("create commands"), task, canExecute, options);
+
+    /// <summary>Creates an <see cref="AsyncRelayCommand"/> that the wrapped VM owns (R10.1).</summary>
+    internal AsyncRelayCommand AsyncCommand(
+        Func<CancellationToken, Task> task, Func<bool>? canExecute = null, AsyncCommandOptions? options = null)
+        => ReactiveCommands.Async(_membership.OwnerBase("create commands"), task, canExecute, options);
 
     // ── Parent membership (FWD-002/FWD-004): one identity with the wrapped composite ──
 

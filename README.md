@@ -271,8 +271,9 @@ bump triggers a major bump in every active flavor. A spec minor bump only adds
 or clarifies normative behavior, and each flavor ships it as a minor bump.
 
 A flavor also takes a major bump for its own source-breaking change, even when
-the spec bump is minor. ADR-0009 records the narrow 3.x exceptions that ship a
-source break in a minor version.
+the spec bump is minor.
+[ADR-0009 §2.61](spec/ADRs/0009-cross-flavor-divergence-catalogue.md#261-source-breaks-in-a-3x-minor-version)
+records the narrow 3.x exceptions that ship a source break in a minor version.
 
 ### 6.2 Spec and flavor compatibility
 

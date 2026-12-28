@@ -11,6 +11,7 @@ import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
 import { patchState } from "../builders/builderState.js";
 import { ComponentVMBase } from "../components/componentVMBase.js";
+import { refuseOwned } from "../components/memberOwners.js";
 import { requireChild } from "../components/requireChild.js";
 import { ViewModelType } from "../components/types.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
@@ -26,7 +27,7 @@ import { RxDispatcher } from "../services/dispatcher.js";
 import type { IMessage } from "../messages/types.js";
 import { activateAttached } from "../reactive/activation.js";
 import { markLibraryClass } from "../reactive/library.js";
-import { nativeTracking } from "../reactive/nativeSwitch.js";
+import { nativeTracking, runLibrary } from "../reactive/nativeSwitch.js";
 
 const CHILDREN: readonly string[] = ["children"];
 const PARENT: readonly string[] = ["parent"];
@@ -190,6 +191,7 @@ export abstract class HierarchicalVM<
     libraryClassMarked ||= markLibraryClass(
       Self.prototype,
       (vm: HierarchicalVM<unknown, never>) => vm.#children,
+      (vm: HierarchicalVM<unknown, never>) => vm.#hierarchicalParent,
     );
     this.#model = opts.model;
     this.#childrenFactory = opts.childrenFactory;
@@ -359,12 +361,8 @@ export abstract class HierarchicalVM<
    * a TreeStructureChangedMessage(Added) on the hub.
    */
   addChild(child: TVM): void {
-    const native = nativeTracking;
-    if (native === null) this.#addChild(child);
     // R5.7, R15.2: each structural call is one library mutation while native tracking is on.
-    else native.run("addChild()", "mutation", () => {
-      this.#addChild(child);
-    });
+    runLibrary("addChild()", "mutation", () => this.#addChild(child));
   }
 
   #addChild(child: TVM): void {
@@ -380,11 +378,7 @@ export abstract class HierarchicalVM<
    * a TreeStructureChangedMessage(Removed) on the hub.
    */
   removeChild(child: TVM): void {
-    const native = nativeTracking;
-    if (native === null) this.#removeChild(child);
-    else native.run("removeChild()", "mutation", () => {
-      this.#removeChild(child);
-    });
+    runLibrary("removeChild()", "mutation", () => this.#removeChild(child));
   }
 
   #removeChild(child: TVM): void {
@@ -419,11 +413,7 @@ export abstract class HierarchicalVM<
    * a TreeStructureChangedMessage(Reparented) on the hub.
    */
   reparentChild(child: TVM): void {
-    const native = nativeTracking;
-    if (native === null) this.#reparentChild(child);
-    else native.run("reparentChild()", "mutation", () => {
-      this.#reparentChild(child);
-    });
+    runLibrary("reparentChild()", "mutation", () => this.#reparentChild(child));
   }
 
   #reparentChild(child: TVM): void {
@@ -439,6 +429,7 @@ export abstract class HierarchicalVM<
     // out of it refuses before any other check.
     if (child.#hierarchicalParent !== null) child.#hierarchicalParent.#rejectIfDisposed();
     if (child.#hierarchicalParent === this.#self) return;
+    refuseOwned(child);
 
     // HIER-018: reparenting this node or one of its ancestors under
     // itself would create a parent cycle and corrupt depth/path/walk.
@@ -520,9 +511,7 @@ export abstract class HierarchicalVM<
     items: Iterable<TVM>,
     options: BatchAttachOptions<TVM, TKey>,
   ): BatchAttachResult<TVM> {
-    const native = nativeTracking;
-    if (native === null) return this.#attachMany(items, options);
-    return native.run("attachMany()", "mutation", () => this.#attachMany(items, options));
+    return runLibrary("attachMany()", "mutation", () => this.#attachMany(items, options));
   }
 
   #attachMany<TKey>(
@@ -812,11 +801,7 @@ export abstract class HierarchicalVM<
    * no-op.
    */
   invalidateChildren(): void {
-    const native = nativeTracking;
-    if (native === null) this.#invalidateChildren();
-    else native.run("invalidateChildren()", "mutation", () => {
-      this.#invalidateChildren();
-    });
+    runLibrary("invalidateChildren()", "mutation", () => this.#invalidateChildren());
   }
 
   #invalidateChildren(): void {
@@ -852,11 +837,7 @@ export abstract class HierarchicalVM<
    * still visited (spec/18 §7.1).
    */
   invalidateSubtree(): void {
-    const native = nativeTracking;
-    if (native === null) this.#invalidateSubtree();
-    else native.run("invalidateSubtree()", "mutation", () => {
-      this.#invalidateSubtree();
-    });
+    runLibrary("invalidateSubtree()", "mutation", () => this.#invalidateSubtree());
   }
 
   #invalidateSubtree(): void {
@@ -932,6 +913,7 @@ export abstract class HierarchicalVM<
         if (child.#hierarchicalParent !== null) {
           throw new Error("children factory returned an already-parented child");
         }
+        refuseOwned(child);
       }
       for (const child of children) {
         child.#hierarchicalParent = this.#self;
@@ -1036,13 +1018,9 @@ export abstract class HierarchicalVM<
 
   #ensureChildrenMaterialized(): void {
     if (this.#children !== null) return;
-    const native = nativeTracking;
-    if (native === null) this.#materialize();
     // R5.7, R15.2: the factory runs untracked as one library mutation, also when a frame's read materializes the
     // children, which is not refused. Inside an evaluation the commits wait until the outermost evaluation returns.
-    else native.run(null, "mutation", () => {
-      this.#materialize();
-    });
+    runLibrary(null, "mutation", () => this.#materialize());
   }
 
   #materialize(): void {

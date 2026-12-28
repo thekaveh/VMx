@@ -17,16 +17,22 @@
 //! view-model each have their own `Mutex`. None of them is held while user
 //! code runs (a start, a run, a cleanup, a setup, a select or a handler), and
 //! none is held while another VMx lock is taken.
+//!
+//! Threads: a reaction starts and runs on the thread that holds the drain
+//! gate (R18.5). A stop first waits for the gate, so no run is in progress,
+//! and then runs the cleanup without it. After a refused wait (R18.2) a stop
+//! can meet a run of another thread: the run then finds that its reaction
+//! stopped, and every cleanup still runs once.
 
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use super::{
-    assert_writable, compare_values, lock, native, native_tracking_enabled, report_stream_fed,
-    run_as_drain_entry, run_cleanup, run_frame, untracked, vm_state, vmx_error, with_local,
-    Consumer, Entry, Equality, Failure, Frame, Node, NodeValue, Payload, Reactive, ReactiveError,
-    Role, Value, VmState,
+    assert_writable, compare_values, gate, lock, native, native_tracking_enabled,
+    report_stream_fed, run_as_drain_entry, run_cleanup, run_frame, untracked, vm_state, vmx_error,
+    with_local, Consumer, Entry, Equality, Failure, Frame, Node, NodeValue, Payload, Reactive,
+    ReactiveError, Request, Role, Value, VmState,
 };
 use crate::component_core::ComponentCore;
 use crate::{ConstructionStatus, Dispatcher, VmxError, VmxResult};
@@ -274,8 +280,35 @@ impl Reaction {
     /// Starts the reaction as one drain entry (R12.9). Nothing starts once
     /// the view-model's disposal started (R13.3 step 1). A start that panics
     /// leaves no pending run, and the reaction stays started with the reads
-    /// it made (R12.12).
+    /// it made (R12.12). After a refused wait for the gate the holder starts
+    /// it later, and its failure has no caller (R18.5, R16.10).
     pub(super) fn start(self: &Arc<Self>) -> Result<(), StartFailure> {
+        let stops = self.stops();
+        let gate = gate::Gate::enter();
+        if gate.is_held() {
+            return self.start_now(stops);
+        }
+        let reaction = Arc::clone(self);
+        gate::request(Request::work(move || {
+            if let Err(failure) = reaction.start_now(stops) {
+                failure.report();
+            }
+        }));
+        Ok(())
+    }
+
+    /// How often the constructed-kind reactions of the view-model stopped: a
+    /// start of one that was asked for before a stop does not follow it.
+    fn stops(&self) -> Option<u64> {
+        let vm = self.vm.upgrade().filter(|_| !self.alive)?;
+        Some(vm.reactions.stops.load(Ordering::SeqCst))
+    }
+
+    /// The start on the thread that holds the gate.
+    fn start_now(self: &Arc<Self>, stops: Option<u64>) -> Result<(), StartFailure> {
+        if stops != self.stops() {
+            return Ok(());
+        }
         {
             let data = lock(&self.data);
             if data.started || data.removed {
@@ -342,20 +375,26 @@ impl Reaction {
     /// isolated (R12.8), and it forgets its dependencies, also those of a run
     /// in progress (R12.4). A stopped reaction can start again.
     pub(super) fn stop(self: &Arc<Self>) {
-        {
-            let mut data = lock(&self.data);
-            if !data.started {
-                return;
+        // A run of another thread ends first (R18.5); the cleanup then runs
+        // without the gate.
+        let cleanup = {
+            let _gate = gate::Gate::enter();
+            {
+                let mut data = lock(&self.data);
+                if !data.started {
+                    return;
+                }
+                data.started = false;
+                data.start_pending = false;
             }
-            data.started = false;
-            data.start_pending = false;
-        }
-        lock(&self.frame.data).dirty = false;
+            lock(&self.frame.data).dirty = false;
+            self.frame.forget_sources();
+            self.body.stop()
+        };
         self.remove_children();
-        if let Some(cleanup) = self.body.stop() {
+        if let Some(cleanup) = cleanup {
             run_cleanup(cleanup);
         }
-        self.frame.forget_sources();
     }
 
     /// Removes the reaction for good, as its handle does (R12.10): the
@@ -459,11 +498,18 @@ fn keep_cleanup(
     let Some(cleanup) = cleanup else {
         return;
     };
-    if reaction.is_started() && reaction.generation() == generation {
-        let replaced = lock(slot).replace(cleanup);
-        drop(replaced);
-    } else {
-        run_cleanup(cleanup);
+    let keeps = || reaction.is_started() && reaction.generation() == generation;
+    if !keeps() {
+        return run_cleanup(cleanup);
+    }
+    let replaced = lock(slot).replace(cleanup);
+    drop(replaced);
+    // A stop of another thread that came between found an empty slot.
+    if !keeps() {
+        let left = lock(slot).take();
+        if let Some(cleanup) = left {
+            run_cleanup(cleanup);
+        }
     }
 }
 
@@ -485,6 +531,21 @@ pub(super) fn chain_for_tests(state: &Arc<VmState>, parent: &Arc<Reaction>) -> A
     lock(&parent.data).children.push(Arc::clone(&child));
     assert!(state.add_reaction(&child));
     child
+}
+
+/// Registers an alive effect, the one alive reaction with a cleanup: the
+/// public kinds have none, and a test of a disposal needs one.
+#[cfg(test)]
+pub(super) fn alive_effect_for_tests<D: Dispatcher>(
+    reactive: &Reactive<D>,
+    run: impl FnMut() -> Option<Cleanup> + Send + 'static,
+) -> ReactionHandle {
+    reactive.register_reaction("effect()", "alive-effect", true, || {
+        Box::new(EffectBody {
+            run: Mutex::new(Some(Box::new(run))),
+            cleanup: Mutex::default(),
+        })
+    })
 }
 
 // ── The kinds (R12.3 to R12.6) ───────────────────────────────────────────────
@@ -941,6 +1002,8 @@ pub(crate) struct Reactions {
     pub(super) list: Mutex<Vec<Arc<Reaction>>>,
     /// From the destruct pause to the stop (R13.2 step 2).
     paused: AtomicBool,
+    /// The stops of the constructed-kind reactions so far (`Reaction::stops`).
+    stops: AtomicU64,
     /// Set when the disposal starts (R13.3 step 1).
     closed: AtomicBool,
     /// Set by the graph release (R17.1).
@@ -985,8 +1048,9 @@ impl VmState {
     /// R13.2 step 3, and the rollback of a construct (R13.1 step 5): the
     /// started constructed-kind reactions stop, last in first out (R12.7).
     fn stop_constructed(&self) {
-        let started = self.reactions_where(|reaction| !reaction.alive && reaction.is_started());
-        for reaction in started.iter().rev() {
+        self.reactions.stops.fetch_add(1, Ordering::SeqCst);
+        let constructed = self.reactions_where(|reaction| !reaction.alive);
+        for reaction in constructed.iter().rev() {
             reaction.stop();
         }
         self.reactions.paused.store(false, Ordering::SeqCst);
@@ -1123,8 +1187,7 @@ pub(crate) fn tear_down_reactions<D: Dispatcher>(core: &ComponentCore<D>) {
         return;
     };
     state.reactions.closed.store(true, Ordering::SeqCst);
-    let started = state.reactions_where(Reaction::is_started);
-    for reaction in started.iter().rev() {
+    for reaction in state.reactions_where(|_| true).iter().rev() {
         reaction.stop();
     }
 }

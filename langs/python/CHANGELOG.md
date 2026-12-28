@@ -18,6 +18,16 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- Conformance test `LIFE-026` for a lifecycle call while a settled status is delivered (ADR-0487, #3162). No source change: Python already followed the rule (ADR-0469).
+
+- Conformance test `COMP-071`: a composite, modeled or not, calls its children factory once per committed population (ADR-0505, #1896). No source change.
+
+- Conformance test `NOTIF-028`: a duplicate post of a pending notification joins the first waiter (ADR-0499, #1775). No behavior change.
+
+- Conformance test `DISC-010`: the modal calls of the discriminator emit only key changes, the stream does not replay, and disposal completes it once (ADR-0498, #1774). No source change.
+
+- Conformance test `AGG-010`: a `construct()` after `destruct()` disposes the slot instances it replaces (ADR-0493, #1766). No source change.
+
 - Conformance test `COL-102` for a failed token-pager load or refresh that a later run superseded (ADR-0476, #3152). No source change: Python already sent the failure to the command of the superseded run.
 
 - Conformance test `HUB-018` for a hub that a subscriber disposes during a delivery (ADR-0473, #3153). No source change: Python already delivered the current message first.
@@ -290,6 +300,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Changed
 
+- The `HIER-011` conformance tests also check the removal of a node that is not a child (ADR-0497, #1773). No source change.
+
 - `attach_many` walks a snapshot of the materialized subtree. A key selector that materializes children during the walk no longer extends the walk (ADR-0337).
 
 - **BREAKING:** the tree walks read `components()` only from VMx aggregates; define `__iter__` to list a view-model's children (ADR-0402, #1612). Before, `walk`, `walk_expanded` and `find` also read a `components()` method from any view-model without `__iter__`; such a view-model that is not an aggregate is now a leaf (spec/13 §2).
@@ -445,6 +457,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 - A fixed aggregate slot refuses a view-model that another view-model registered with `_own_member`, with the `ValueError` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
 
 - `_own_member` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, with `ValueError`, and an owner above the registering view-model with `RuntimeError`; a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
+
+- A container and a hierarchy refuse a view-model that another view-model registered with `_own_member`. `add()`, `insert()`, item assignment and a children population of `CompositeVM` and `GroupVM`, and `add_child()`, `reparent_child()` and the children factory of `HierarchicalVM`, raise `ValueError`; `attach_many()` rejects the item with `ATTACHMENT_FAILED`. A refused call changes neither the container nor the view-model: it is not attached or disposed, and it keeps its owner. Before, it got a parent and an owner at once. The owner-cycle check of `_own_member` now also goes up through the parents of a hierarchy, so a node that registers one of its ancestors gets `RuntimeError` (ADR-0236 §2.1, #2144).
 
 - `DerivedProperty` keeps its last value and stays subscribed when its transform or source fails; the failure is reported on the stream-fed route (spec 15 §4.2, ADR-0358, #374).
 
@@ -1224,6 +1238,15 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 - A `CompositeVM` or `GroupVM` batch `Reset` that waited for a membership transaction, and failed after the operation that ended the transaction failed, is now logged at level `ERROR` on the `CompositeVM.collection_changed` or `GroupVM.collection_changed` channel. The operation's own error is still the one raised. Before, the `Reset` failure was dropped (spec 06 §4.1, spec 07 §5, ADR-0408, `COMP-066`, `GRP-019`, #2592).
 
 - `attach_many` rejects a repeated incoming instance once when a key selector fails while the existing tree is indexed. Before, each copy of the instance got a `SELECTOR_FAILED` rejection; the classify phase already rejected it once (`HIER-029`, ADR-0281 rule 2, #2983).
+
+- `NotificationVM.opacity` stays within [0.0, 1.0], and `remaining_time`
+  stays within \[0, `lifespan`\] (ADR-0262, spec/16 §6, #1860). Before, a
+  scheduler clock that read before the start instant gave an `opacity`
+  above 1.0. `NotificationVM` and `ConfirmationVM` also claim a resolution
+  under one `threading.Lock`, so an expiry on a timer thread and a dismiss on
+  another thread resolve the hub once and raise `is_resolved` once, and a
+  `dispose()` on another thread no longer makes a change raise. The lock is
+  never held while the hub or a `property_changed` subscriber runs.
 
 ## [3.29.0] — unreleased source version
 

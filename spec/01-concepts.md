@@ -61,15 +61,11 @@ exact surface differs by VM family.
 
 ### 1.2 `Current` selection contract
 
-Each `CompositeVM<VM>` has an optional `Current` child. The contract:
-
-- At most one child is `Current` at any time.
-- Setting `Current = c` requires `c ∈ children` (otherwise the operation MUST raise).
-- Setting `Current = None` is legal at any time.
-- The `Current` setter MAY dispatch asynchronously if the builder enabled
-  `AsyncSelection(true)`.
-- Child VMs observe their selection state via their `IsCurrent` property (raised
-  through `PropertyChangedMessage`).
+Each `CompositeVM<VM>` has an optional `Current` child: at most one child is
+`Current` at a time. Chapter 06 §3 states the selection rules: which values
+the setter accepts, when it refuses a call, and how `AsyncSelection(true)`
+dispatches the work. Child VMs observe their selection state through their
+`IsCurrent` property, which publishes `PropertyChangedMessage("IsCurrent")`.
 
 `GroupVM<VM>` has no `Current`. Children are peers.
 
@@ -137,18 +133,19 @@ remain unchanged. Chapters 06 and 07 define the container-specific details;
 `COL-032..039` are normative.
 
 Both containers also publish their collection changes to their own message hub
-(spec v3.26, ADR-0142). Each effective local collection-change event is
+(ADR-0142). Each effective local collection-change event is
 followed by exactly one `CollectionChangedMessage` (chapter 21 §2.4) sent by the
 container, with the same action, positions, and (in typed flavors) items as the
-local event; replacement keeps each flavor's local decomposition. The local
-event is delivered first. A batch publishes nothing inside its scope and one
-`Reset` after the local `Reset` on outermost completion; a mutation that raises
-no local event publishes nothing. `Clear()` on an empty container is such a
+local event; an index replacement is a `Remove`, then an `Add`, at the same
+index (chapter 06 §4). The local event is delivered first. A batch publishes
+nothing inside its scope and one `Reset` after the local `Reset` on outermost
+completion; a mutation that raises no local event publishes nothing. `Clear()`
+on an empty container is such a
 mutation: it raises no local event and does not dirty a batch (ADR-0292). An ownership transfer publishes the old
 container's `Remove` before the new container's `Add`. Publication uses the
 hub's ordinary `Send`, so hub transactions defer it (chapter 03 §3.3); a
 disposed container publishes nothing, and a forwarding wrapper publishes
-nothing of its own. No flavor sends a hub `Count` message for a container (ADR-0298). `COMP-042..045` and `GRP-012..013` are normative.
+nothing of its own. No flavor sends a hub `Count` message for a container (ADR-0298). `COMP-042..045`, `COMP-070` and `GRP-012..013` are normative.
 
 A container sends no hub message once its disposal is requested, also when it
 defers the disposal (chapter 06 §4.2, §4.3 rule 5). It checks after its local
@@ -184,13 +181,15 @@ completeness does not claim member-for-member API identity. Identifier casing
 follows the per-language idiom of ADR-0006. The same logical type appears under
 the following names:
 
-| Concept            | C#                        | Python             | TypeScript                | Swift                   | Rust                    |
-| ------------------ | ------------------------- | ------------------ | ------------------------- | ----------------------- | ----------------------- |
-| Unmodeled VM       | `ComponentVM`             | `ComponentVM`      | `ComponentVM`             | `ComponentVM`           | `ComponentVm`           |
-| Modeled VM         | `ComponentVM<M>`          | `ComponentVMOf[M]` | `ComponentVMOf<M>`        | `ComponentVMOf<M>`      | `ComponentVm<M>`        |
-| Status property    | `Status`                  | `status`           | `status`                  | `status`                | `status()`              |
-| Builder entrypoint | `Builder()`               | `builder()`        | `builder()`               | `builder()`             | `builder()`             |
-| Null hub singleton | `NullMessageHub.Instance` | `NULL_MESSAGE_HUB` | `NullMessageHub.INSTANCE` | `NullMessageHub.shared` | `NullMessageHub::hub()` |
+| Concept            | C#                        | Python                     | TypeScript                 | Swift                      | Rust                        |
+| ------------------ | ------------------------- | -------------------------- | -------------------------- | -------------------------- | --------------------------- |
+| Unmodeled VM       | `ComponentVM`             | `ComponentVM`              | `ComponentVM`              | `ComponentVM`              | `ComponentVm`               |
+| Modeled VM         | `ComponentVM<M>`          | `ComponentVMOf[M]`         | `ComponentVMOf<M>`         | `ComponentVMOf<M>`         | `ComponentVm<M>`            |
+| Read-only leaf     | `ReadonlyComponentVM<M>`  | `ReadonlyComponentVMOf[M]` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVm<M>`    |
+| Modeled composite  | `CompositeVMOfM<M, VM>`   | `CompositeVMOf[M, VM]`     | `CompositeVMOf<M, VM>`     | `CompositeVMOf<M, VM>`     | `ModeledCompositeVm<M, VM>` |
+| Status property    | `Status`                  | `status`                   | `status`                   | `status`                   | `status()`                  |
+| Builder entrypoint | `Builder()`               | `builder()`                | `builder()`                | `builder()`                | `builder()`                 |
+| Null hub singleton | `NullMessageHub.Instance` | `NULL_MESSAGE_HUB`         | `NullMessageHub.INSTANCE`  | `NullMessageHub.shared`    | `NullMessageHub::hub()`     |
 
 C# uses PascalCase, Python and Rust methods use snake_case, TypeScript and
 Swift use camelCase. C# and Rust keep the same public type name for modeled and
@@ -200,9 +199,13 @@ cannot overload an unparameterised name.
 
 Throughout this spec, statements about `ComponentVM<M>` apply equally to
 `ComponentVMOf[M]`, `ComponentVMOf<M>`, and `ComponentVm<M>` unless explicitly
-called out. ADR-0009 catalogs the documented cross-flavor divergences, and
-[`langs/swift/README.md` §5](../langs/swift/README.md) summarizes the Swift
-conformance suite and its divergences.
+called out. In the same way, statements about `ReadonlyComponentVM<M>` apply to
+`ReadonlyComponentVMOf[M]`, `ReadonlyComponentVMOf<M>`, and
+`ReadonlyComponentVm<M>`. Statements about `CompositeVM<M, VM>` apply to
+`CompositeVMOfM<M, VM>`, `CompositeVMOf[M, VM]`, `CompositeVMOf<M, VM>`, and
+`ModeledCompositeVm<M, VM>`. ADR-0009 catalogs the documented cross-flavor
+divergences, and [`langs/swift/README.md` §5](../langs/swift/README.md)
+summarizes the Swift conformance suite and its divergences.
 
 ## 2. Dependency philosophy
 

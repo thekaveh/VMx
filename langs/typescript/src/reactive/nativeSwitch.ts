@@ -2,8 +2,8 @@
  * The internal switch of native tracking (proposal §7.1, phases 3a and 3b; internal until #2168 turns it on).
  *
  * While the switch is off, `nativeTracking` is null and the library classes run exactly as before: each instrumented
- * getter, operation and send reads the slot once and allocates nothing. `setNativeTrackingForTests(true)` in
- * `native.ts` installs the implementation. The classes reach native tracking only through this slot, which imports
+ * getter, operation and send reads the slot once. `setNativeTrackingForTests(true)` in `native.ts` installs the
+ * implementation. The classes reach native tracking only through this slot, which imports
  * nothing at run time, so a bundle with the switch off carries no graph code for it.
  */
 import type { ComponentVMBase } from "../components/componentVMBase.js";
@@ -94,9 +94,14 @@ export function setAnnouncements(value: Announcements): void {
 }
 
 /**
- * Runs `body` as a library operation of `source` (R5.7, R15.2): untracked, and by default one publication. With an
- * `operation` name, it is refused inside an evaluation frame first. With the switch off it only calls `body`.
+ * Runs `body` as a library operation of `kind` (R5.7, R15.2): untracked, and with an `operation` name refused inside an
+ * evaluation frame first. With the switch off it only calls `body`.
  */
+export function runLibrary<T>(operation: string | null, kind: OperationKind, body: () => T): T {
+  return nativeTracking === null ? body() : nativeTracking.run(operation, kind, body);
+}
+
+/** `runLibrary` for a static `body` that takes its receiver, `source`; the kind is a publication by default. */
 export function operate<S extends object, R>(
   operation: string | null,
   source: S,

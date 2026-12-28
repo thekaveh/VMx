@@ -3,7 +3,7 @@ import type { IMessageHub } from "../services/messageHub.js";
 import { CollectionChangedMessage } from "../messages/collectionChanged.js";
 import { ObservableList } from "./observableList.js";
 import { ReadOnlyObservableList } from "./readOnlyObservableList.js";
-import { nativeTracking } from "../reactive/nativeSwitch.js";
+import { nativeTracking, runLibrary } from "../reactive/nativeSwitch.js";
 
 /** The native node of the entries: `size`, iteration and every entry read record it (R15.1). */
 const ENTRIES: readonly string[] = ["size"];
@@ -210,11 +210,7 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
    * To guard against overwriting an existing entry, use {@link add} instead.
    */
   set(key1: TKey1, key2: TKey2, value: TValue): void {
-    const native = nativeTracking;
-    if (native === null) this.#set(key1, key2, value);
-    else native.run("set()", "publication", () => {
-      this.#set(key1, key2, value);
-    });
+    runLibrary("set()", "publication", () => this.#set(key1, key2, value));
   }
 
   #set(key1: TKey1, key2: TKey2, value: TValue): void {
@@ -252,11 +248,7 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
    * Mirrors `Add()` in C# and `add()` in Python, which both throw on duplicate keys.
    */
   add(key1: TKey1, key2: TKey2, value: TValue): void {
-    const native = nativeTracking;
-    if (native === null) this.#add(key1, key2, value);
-    else native.run("add()", "publication", () => {
-      this.#add(key1, key2, value);
-    });
+    runLibrary("add()", "publication", () => this.#add(key1, key2, value));
   }
 
   #add(key1: TKey1, key2: TKey2, value: TValue): void {
@@ -272,9 +264,7 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
    * Returns true if found and removed, false if absent.
    */
   delete(key1: TKey1, key2: TKey2): boolean {
-    const native = nativeTracking;
-    if (native === null) return this.#delete(key1, key2);
-    return native.run("delete()", "publication", () => this.#delete(key1, key2));
+    return runLibrary("delete()", "publication", () => this.#delete(key1, key2));
   }
 
   #delete(key1: TKey1, key2: TKey2): boolean {
@@ -361,11 +351,7 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
    * An empty clear emits nothing.
    */
   clear(): void {
-    const native = nativeTracking;
-    if (native === null) this.#clear();
-    else native.run("clear()", "publication", () => {
-      this.#clear();
-    });
+    runLibrary("clear()", "publication", () => this.#clear());
   }
 
   #clear(): void {

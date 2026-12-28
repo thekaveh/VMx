@@ -24,6 +24,7 @@ from vmx._disposal import _run_disposal_steps
 from vmx._disposal_scope import _DisposalScope
 from vmx._late_subscription import completes_after_dispose
 from vmx._reactive import native as _native
+from vmx._reactive.command_tracking import mark_library_command
 from vmx._reactive.graph import ReactiveNode, untracked
 from vmx._subscriber_failures import log_stream_fed_failure
 from vmx._wait_for_graph import WAITS
@@ -314,8 +315,8 @@ class FormVM(_DisposalScope, Generic[TM]):
         self._can_execute_trigger: Subject[None] = Subject()
 
         # Commands
-        self._deny_command = RelayCommand.builder().task(self._deny).build()
-        self._approve_command = (
+        self._deny_command = mark_library_command(RelayCommand.builder().task(self._deny).build())
+        self._approve_command = mark_library_command(
             RelayCommand.builder()
             .task(self._approve_fire_and_forget)
             .predicate(self._can_approve)

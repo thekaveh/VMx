@@ -12,6 +12,7 @@ import { RelayCommand } from "../commands/relayCommand.js";
 import { FormRevertedMessage } from "../messages/formReverted.js";
 import { PropertyChangedMessage } from "../messages/propertyChanged.js";
 import type { IMessage } from "../messages/types.js";
+import { markLibraryCommand } from "../reactive/commandSwitch.js";
 import { nativeTracking, operate } from "../reactive/nativeSwitch.js";
 import type { IMessageHub } from "../services/messageHub.js";
 import { NullMessageHub } from "../services/nullMessageHub.js";
@@ -266,37 +267,41 @@ export class FormVM<TM> {
     // construction, so no form exists.
     this.#errors = this.#validate(initial);
 
-    this.denyCommand = RelayCommand.builder()
-      .task(() => this.#deny())
-      .build();
+    this.denyCommand = markLibraryCommand(
+      RelayCommand.builder()
+        .task(() => this.#deny())
+        .build(),
+    );
 
-    this.approveCommand = RelayCommand.builder()
-      .task(() => {
-        // Fire-and-forget: ApproveCommand.execute() is synchronous (void), so a
-        // rejecting persister cannot propagate to the caller. Surface it on the
-        // approveErrors channel instead of swallowing it (VMX-008) — a bare
-        // `void` here would also turn the rejection into a fatal unhandled
-        // rejection on Node >= 15. Callers who want to await the failure inline
-        // use approveAsync() directly.
-        void this.approveAsync().catch((err: unknown) => {
-          // A failure observed after disposal is intentionally dropped. If an
-          // observer disposes reentrantly while this admitted publication is in
-          // flight, defer teardown until every current observer has received it.
-          if (this.#disposed) return;
-          this.#beginSyncOperation();
-          try {
-            this.#approveErrors.next(err);
-          } finally {
-            this.#endSyncOperation();
-          }
-        });
-      })
-      // While an approval is in flight the command is disabled, so execute()
-      // refuses a second approval before reaching the task (§5.3).
-      .predicate(() =>
-        !this.#approvalInFlight && this.isValid && (!this.#strict || this.isDirty))
-      .triggers(this.#canExecuteTrigger)
-      .build();
+    this.approveCommand = markLibraryCommand(
+      RelayCommand.builder()
+        .task(() => {
+          // Fire-and-forget: ApproveCommand.execute() is synchronous (void), so a
+          // rejecting persister cannot propagate to the caller. Surface it on the
+          // approveErrors channel instead of swallowing it (VMX-008) — a bare
+          // `void` here would also turn the rejection into a fatal unhandled
+          // rejection on Node >= 15. Callers who want to await the failure inline
+          // use approveAsync() directly.
+          void this.approveAsync().catch((err: unknown) => {
+            // A failure observed after disposal is intentionally dropped. If an
+            // observer disposes reentrantly while this admitted publication is in
+            // flight, defer teardown until every current observer has received it.
+            if (this.#disposed) return;
+            this.#beginSyncOperation();
+            try {
+              this.#approveErrors.next(err);
+            } finally {
+              this.#endSyncOperation();
+            }
+          });
+        })
+        // While an approval is in flight the command is disabled, so execute()
+        // refuses a second approval before reaching the task (§5.3).
+        .predicate(() =>
+          !this.#approvalInFlight && this.isValid && (!this.#strict || this.isDirty))
+        .triggers(this.#canExecuteTrigger)
+        .build(),
+    );
   }
 
   // ── Properties ─────────────────────────────────────────────────────────────

@@ -271,9 +271,11 @@ and performs normal component teardown. Later completion may only clean its own
 newly returned ownership unit; it cannot publish or call an application hook.
 All commands and direct intents are inert afterward.
 
-Transitions execute on the host async continuation context. This primitive does
-not add a scheduler policy or automatically dispatch loader work. UI adapters
-retain their normal host-thread responsibilities.
+In C#, Python, TypeScript and Swift, transitions execute on the host async
+continuation context. This primitive does not add a scheduler policy or
+automatically dispatch loader work. UI adapters retain their normal host-thread
+responsibilities. Rust runs the loader on a VMx worker thread; the Rust
+paragraph below names its threads.
 
 Python captures the asyncio operation loop for native task cancellation, cancellation
 future completion, and late callback registration (ADR-0133). Calls already on
@@ -281,6 +283,24 @@ that loop signal directly; foreign calls enqueue to it while resource generation
 invalidation remains synchronous. Stopped open loops require restart to make
 progress; hosts cancel and drain before closing a loop. This implementation
 mapping adds no general VM/observer thread-safety or UI scheduling guarantee.
+
+Rust runs each load on two VMx worker threads (ADR-0140). The waiting worker
+runs the load intent: `load_async`, `reload_async`, `refresh_async` and
+`ensure_loaded_async` start it, and the `load` and `reload` commands use their
+command worker. It publishes `Loading`, starts the loader worker, and blocks
+until the loader reports or a token that it watches is cancelled. The loader
+worker runs the loader and publishes the settled state: `Ready`, `Error`, or the
+restored state after a loader panic or a loader that returns
+`VmxError::Cancelled`. A `cancel()` or `reset()` call, or the `cancel` command,
+publishes on the calling thread. Cancelling a running `load` or `reload` command
+publishes the restored state on the waiting worker of that command. A superseded
+load publishes nothing more. Disposal publishes no `state` change, and a result
+that arrives after disposal publishes nothing.
+
+VMx does not marshal these Rust notifications. The `state` message and the
+can-execute notifications of the commands reach subscribers on the publishing
+thread, and a host that needs its UI thread marshals them itself (chapter 11
+§3.1).
 
 ## 11. Conformance
 

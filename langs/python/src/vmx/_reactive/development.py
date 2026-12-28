@@ -4,7 +4,8 @@ The diagnostics of a node owner are on when its hub has development
 diagnostics on (R19.11): the owner supplies that value. A node with no owner
 takes ``sys.flags.dev_mode``, the default of ``MessageHub`` since ADR-0256.
 While the process-wide override is set, it decides for every owner and every
-drain (R19.13). In this phase the switch gates only the drain bound (R9.6).
+drain (R19.13). The switch gates the drain bound (R9.6) and the reports of
+``vmx._reactive.diagnostics``.
 """
 
 from __future__ import annotations

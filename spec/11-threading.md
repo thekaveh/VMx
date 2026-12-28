@@ -30,19 +30,19 @@ Each flavor ships an idiomatic default dispatcher whose channels are:
 | Rust       | `DefaultDispatcher` → dedicated serial `vmx-foreground` worker                           | dedicated serial `vmx-background` worker    |
 
 > **TypeScript:** `RxDispatcher.default()` uses `asyncScheduler` (a genuine
-> macrotask) for background. An earlier `asapScheduler` (Promise microtask) was
-> replaced because it drains before the next macrotask and can starve the event
-> loop, contradicting the "background" intent (VMX-087).
+> macrotask) for background. A Promise-microtask scheduler such as
+> `asapScheduler` drains before the next macrotask and can starve the event
+> loop, which contradicts the "background" intent.
 
 > **Swift:** Swift's `Dispatcher` protocol is closure-based
 > (`scheduleForeground` / `scheduleBackground` over `DispatchQueue`, **not** Combine
 > `Scheduler` properties). The shipped `DefaultDispatcher` preset — main-queue
 > foreground (run inline when already on the main thread) and a `.userInitiated`
-> global background queue — is the Swift equivalent of `RxDispatcher.default()`
-> (shipped since v2.4.0). ADR-0061 §4 rejected adding `Scheduler`-typed
-> foreground/background properties, making the closure shape final. A failed
-> background construct or destruct hook is sent on the VM's `backgroundErrors`
-> publisher after the foreground rollback (ADR-0409).
+> global background queue — is the Swift equivalent of `RxDispatcher.default()`.
+> ADR-0061 §4 rejected `Scheduler`-typed foreground and background properties, so
+> the closure shape is final. A failed background construct or destruct hook is
+> sent on the VM's `backgroundErrors` publisher after the foreground rollback
+> (ADR-0409).
 
 > **Rust:** Rust's `Dispatcher` is likewise closure-based. `dispatch` is the
 > foreground channel and `dispatch_background` is the background channel.
@@ -60,33 +60,35 @@ foreground scheduler tied to the UI thread.
 
 ## 3. Foreground emissions
 
-VMs MUST dispatch the following emissions via `IDispatcher.Foreground`:
+VMx publishes a `PropertyChangedMessage`, the local `CollectionChanged` event
+of a composite or group, and an `IsCurrent` change on the thread that makes the
+change. It does not marshal them to `IDispatcher.Foreground`. VMx delivers only
+the following on `IDispatcher.Foreground` (ADR-0047 §2.2, ADR-0492):
 
-- Every `PropertyChangedMessage` they emit.
-- Every `INotifyCollectionChanged.CollectionChanged` event (composites and groups).
-- The `IsCurrent` property change on every child of a composite whose `Current`
-  changed.
 - The **terminal** `ConstructionStatusChangedMessage` of a *background*
-  construct/destruct — i.e. the `Constructed` / `Destructed` emission, and the
-  `02-lifecycle.md §2.5` transactional-rollback emission — which the reference
-  implementations marshal onto `IDispatcher.Foreground` rather than publish on the
-  background (pool) thread (VMX-025; see §4).
+  construct or destruct (`Constructed` or `Destructed`), and its
+  `02-lifecycle.md` §2.5 transactional-rollback emission (§4).
+- The `Current` change that a selection call makes on a composite built with
+  `AsyncSelection(true)` (chapter 06 §3).
+- The rest of a walk that waited for a child (chapter 02 §6, ADR-0218).
+- In Swift only, the `IsCurrent` notification of a composite's previous
+  current child (ADR-0061 §2.8, `COMP-006`).
 
-Implementations MAY achieve this either by:
+A subscriber that needs foreground delivery of any other notification opts in:
 
-- **(a)** marshalling the `Send` onto `IDispatcher.Foreground` so the publish
-  itself runs on the foreground thread; or
-- **(b)** calling `Send` on any thread and exposing the hub's `Messages`
-  observable so subscribers can apply `.ObserveOn(dispatcher.Foreground)` and get
-  a foreground-dispatched delivery.
+- On the hub, it applies `ObserveOn(dispatcher.Foreground)`, or the flavor
+  equivalent, to `Messages` (`THR-001`, `THR-004`).
+- For the local `CollectionChanged` event, it observes the hub
+  `CollectionChangedMessage` that follows each local event (chapter 06 §4)
+  through `ObserveOn`, or its handler posts its work to
+  `IDispatcher.Foreground` (`THR-003`). In Rust, the handler of
+  `collection_changed()` dispatches its work to the foreground dispatcher. The
+  serviced collections follow the same rule (chapter 21 §2.5).
 
-These two options are **not** observationally equivalent: under (b) a subscriber
-that does not apply `ObserveOn` has no thread guarantee. The normative rule is
-therefore: a subscriber is guaranteed foreground delivery only when the
-implementation marshals via (a) **or** the subscriber opts in via `ObserveOn`;
-absent both, no thread guarantee is made (VMX-048). The reference implementations
-marshal background lifecycle completions via (a) (§4), so those terminal-status
-emissions reach subscribers on the foreground thread regardless of `ObserveOn`.
+Without either, a subscriber has no thread guarantee.
+
+A consumer MUST mutate a composite or a group on the foreground. VMx does not
+check this.
 
 Message-hub transactions do not introduce a scheduler. The transaction owner
 drains its queued messages on the thread that exits the outermost scope. Other
@@ -94,7 +96,7 @@ producers are serialized behind that scope and retain ordinary synchronous
 delivery on their own calling thread after it exits. Re-entrant sends are
 delivered iteratively on the current drainer's thread. See `03-messages.md §3.3`.
 
-### 3.1 Continuations after awaited work (spec v3.30, ADR-0195)
+### 3.1 Continuations after awaited work (ADR-0195)
 
 Some VMx operations await work and then continue. A
 `ConfirmationDecoratorCommand` awaits `confirm()` and then runs the inner
@@ -122,8 +124,8 @@ awaited work completes, not on the caller's thread and not on
 A consumer that needs foreground delivery marshals the work itself. It
 subscribes through `ObserveOn(dispatcher.Foreground)` or the flavor
 equivalent, or it makes the inner command post its work to
-`IDispatcher.Foreground`. An inner command that mutates a composite must do
-so on the foreground (§3).
+`IDispatcher.Foreground`. An inner command that mutates a composite or a group
+does so on the foreground, as §3 requires of every consumer.
 
 ## 4. Background work
 
@@ -159,7 +161,7 @@ The background form proceeds in three steps:
    immediately.
 1. The `OnConstruct` / `OnDestruct` hook runs on `IDispatcher.Background`.
 1. The **terminal** transition (`Constructed` / `Destructed`) is marshalled onto
-   `IDispatcher.Foreground` (§3, VMX-025) — subscribers observe the completion on
+   `IDispatcher.Foreground` (§3, ADR-0047) — subscribers observe the completion on
    the foreground thread, not the pool thread.
 
 Three normative guarantees apply to the background completion:
@@ -169,7 +171,7 @@ Three normative guarantees apply to the background completion:
   or in flight, the completion observes the terminal `Disposed` state under the
   guard and aborts — it does not run the hook (when disposed before the hook),
   does not resurrect the VM, and does not publish a post-dispose status message
-  (VMX-001 / VMX-004; invariant 6).
+  (ADR-0047; invariant 6).
 - **Concurrent re-invocation.** A second `construct()` / `destruct()` /
   `reconstruct()` entered while a background transition is in flight is rejected
   by the in-flight guard and the per-VM primitive (`LIFE-008`; `02-lifecycle.md §2.4`).
@@ -182,13 +184,13 @@ Three normative guarantees apply to the background completion:
   route; Swift has no awaiter and sends the error on the VM's `backgroundErrors`
   publisher after rollback (ADR-0409).
 
-Rust and C# additionally harden their rejectable custom-scheduler APIs: rejection
-before closure acceptance restores the prior settled state and clears admission.
-Foreground-completion rejection uses the flavor's asynchronous error route and
-rolls back on the current worker because the requested foreground channel is
-unavailable. This is implementation robustness, not a new cross-flavor normative
-requirement; Python and TypeScript scheduler exceptions and Swift's nonthrowing
-scheduler closure remain governed by their ecosystem APIs.
+> **Implementation note (informative):** Rust and C# additionally harden their
+> rejectable custom-scheduler APIs: rejection before closure acceptance restores
+> the prior settled state and clears admission. Foreground-completion rejection
+> uses the flavor's asynchronous error route and rolls back on the current
+> worker because the requested foreground channel is unavailable. Python and
+> TypeScript scheduler exceptions and Swift's nonthrowing scheduler closure
+> follow their ecosystem APIs.
 
 The await primitive for a consumer-defined background wrapper is the
 terminal-status subscription above; the hub does not replay the last status to a
@@ -223,7 +225,7 @@ uses another dispatcher. A walk whose waits all end at once runs on the
 calling thread to its end. TypeScript has one thread, so the rule holds there
 without a hop.
 
-## 5. Null variant — `NullDispatcher` (spec v2.0)
+## 5. Null variant — `NullDispatcher`
 
 Every service contract in VMx has a **null-object** variant per ADR-0017. For
 `IDispatcher`, the variant is `NullDispatcher`:
@@ -238,7 +240,7 @@ hosts, or any code path where async dispatch is not required.
 
 The null variant is conformance-tested by `NULL-002`.
 
-## 6. Delayed work: the scheduler and `DelayedTask` (spec v3.30, ADR-0219)
+## 6. Delayed work: the scheduler and `DelayedTask` (ADR-0219)
 
 Some work runs after a delay: a search-term debounce (chapter 06 §8), a
 notification lifespan (chapter 16 §6), and application timers such as polling

@@ -13,7 +13,9 @@ equality.
 The primitive also includes modal precedence helpers. Opening a modal pushes the
 current active key and activates the modal key; closing restores the prior key in
 last-in-first-out order. An ordinary non-modal active-key transition abandons
-all saved modal history.
+all saved modal history. [ADR-0075](ADRs/0075-discriminator-vm.md) defines the
+type, and [ADR-0128](ADRs/0128-release-discriminator-modal-history.md) adds the
+release of modal history.
 
 ## 2. Shape
 
@@ -38,6 +40,10 @@ In Rust, `active_changed()` returns a `MessageStream` whose messages carry no
 key. Rust consumers that need the new key subscribe to `active_key_changes()`,
 a typed `ReadOnlyValueStream<K>`.
 
+`ActiveChanged` does not replay the current key to a new subscriber; a
+subscriber receives only later changes. In Rust, this holds for
+`active_key_changes()`.
+
 ## 3. Semantics
 
 - Construction sets the initial active key.
@@ -47,9 +53,13 @@ a typed `ReadOnlyValueStream<K>`.
 - Setting a different key updates `ActiveKey`, emits the new key, and leaves
   `ModalDepth == 0`.
 - `ModalOpen(modalKey)` remembers the previous active key and activates
-  `modalKey`; `ModalDepth` increases by one.
+  `modalKey`; `ModalDepth` increases by one. It emits `modalKey` on
+  `ActiveChanged` when `modalKey` differs from the previous key; opening the
+  key that is already active saves a frame and emits nothing.
 - `ModalClose()` restores the most recently saved key. Calling it with no open
-  modal is a no-op; a successful close decreases `ModalDepth` by one.
+  modal is a no-op; a successful close decreases `ModalDepth` by one. It emits
+  the restored key when that key differs from the active key; a close that
+  restores the active key emits nothing.
 - Nested modal opens restore in LIFO order.
 - `ClearModals()` releases every saved frame without changing `ActiveKey` or
   emitting through `ActiveChanged`.
@@ -64,9 +74,10 @@ tables externally and ask `IsActive(routeKey)` when projecting behavior.
 Chapter 12 §28 holds the `DISC` IDs. The table maps each ID to the rules of
 this chapter, and chapter 12 states the behavior of each ID.
 
-| IDs                    | Rules        |
-| ---------------------- | ------------ |
-| `DISC-001`..`DISC-009` | §3 semantics |
+| IDs                    | Rules                                         |
+| ---------------------- | --------------------------------------------- |
+| `DISC-001`..`DISC-009` | §3 semantics                                  |
+| `DISC-010`             | §2 no replay, §3 modal emissions and disposal |
 
 Repeated disposal follows the invariant in chapter 01 §4: the change stream
 completes at most once, and later mutations remain no-ops.

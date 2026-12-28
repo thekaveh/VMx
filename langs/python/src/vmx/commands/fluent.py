@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
+from vmx._reactive.command_tracking import mark_library_command
 from vmx.commands.composite_command import CompositeCommand
 from vmx.commands.confirmation_decorator_command import ConfirmationDecoratorCommand
 from vmx.commands.decorator_command import DecoratorCommand
@@ -129,7 +130,9 @@ def with_parameter(
         command: The parameterized command to run.
         parameter: A no-arg callable that returns the parameter value at call time.
     """
-    return (
+    # Its trigger forwards the raises of *command*, so a tracked predicate would raise twice
+    # for one change (R10.10).
+    return mark_library_command(
         RelayCommand.builder()
         .predicate(lambda: command.can_execute(parameter()))
         .task(lambda: command.execute(parameter()))

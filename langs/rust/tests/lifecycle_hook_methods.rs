@@ -228,3 +228,23 @@ fn a_failing_destruct_hook_keeps_the_composite_destruct_clear() {
     assert_eq!(composite.status(), ConstructionStatus::Destructed);
     assert!(composite.current().is_none());
 }
+
+#[test]
+fn component_vm_dispose_hook_runs_after_the_disposed_publication() {
+    let hub = MessageHub::new();
+    let vm: ComponentVm = ComponentVm::with_services("leaf", hub.clone(), NullDispatcher);
+    let id = vm.id();
+    let (log, _subscription) = record(&hub, move || id);
+    let probe = vm.clone();
+    let sink = Arc::clone(&log);
+    vm.on_dispose(move || {
+        let status = probe.status();
+        sink.lock().unwrap().push(format!("on_dispose:{status:?}"));
+        Ok(())
+    });
+
+    vm.construct().unwrap();
+    take(&log);
+    vm.dispose().unwrap();
+    assert_eq!(take(&log), ["Disposed", "on_dispose:Disposed"]);
+}

@@ -21,18 +21,25 @@
  * need no switch.
  */
 import type { ComponentVMBase } from "../components/componentVMBase.js";
+import { ReadonlyComponentVMOf } from "../components/readonlyComponentVMOf.js";
+import { HierarchicalVM } from "../hierarchical/hierarchicalVM.js";
 import { identityOf, isViewModel, viewModels } from "./activation.js";
+import { noteHandWritten } from "./checks.js";
+import { commandTracking } from "./commandSwitch.js";
 import { hubDevelopmentDiagnostics, reportStreamFed } from "./diagnostics.js";
 import { ReactiveWriteError } from "./errors.js";
 import {
+  abortProbe,
   assertWritable,
   commitDeferredNatives,
   commitNativeNodes,
   flushProducer,
   inEvaluation,
   inLibraryOperation,
+  isProbing,
   isTracking,
   libraryOperation,
+  noteProbeRead,
   type NodeOwner,
   type OperationKind,
   ReactiveNode,
@@ -42,6 +49,7 @@ import {
 } from "./graph.js";
 import {
   type Announcements,
+  announcements,
   type NativeTracking,
   nativeTracking,
   setAnnouncements,
@@ -61,7 +69,7 @@ export function isNativeTrackingEnabled(): boolean {
 /** Turns native tracking on or off. Off by default; until #2168 only tests turn it on (`tests/setup.ts`). */
 export function setNativeTrackingForTests(on: boolean): void {
   setNativeTracking(on ? NATIVE : null);
-  setEvaluationReturned(on ? commitDeferredNatives : null);
+  setEvaluationReturned(on || commandTracking !== null ? commitDeferredNatives : null);
 }
 
 // ── Native and announcement nodes (R15.1, R15.3) ─────────────────────────────────────────────────────────────
@@ -131,11 +139,25 @@ function addNode(
  * first such read. Outside every frame, and once `source` is disposed (R5.6), nothing is recorded.
  */
 export function trackNative(source: object, name: string): void {
+  if (isProbing()) {
+    probeNative(source, name);
+    return;
+  }
   if (!isTracking()) return;
   const vm = isViewModel(source) ? identityOf(source) : null;
   const table = tableOf(vm ?? source);
   if (table === null) return;
   readSource(table.get(name) ?? addNode(table, "native", vm === null ? null : stateOf(vm), name));
+}
+
+/**
+ * A read of the native property `name` of `source` in a development check, which makes no node. The model of a read-only
+ * view-model never changes, so it is exempt (R15.1, R19.2). A hierarchical node without children would make them now.
+ */
+function probeNative(source: object, name: string): void {
+  const exempt = source instanceof ReadonlyComponentVMOf && (name === "model" || name === "modeledHint");
+  if (!exempt) noteProbeRead();
+  if (name === "children" && source instanceof HierarchicalVM && !source.isChildrenMaterialized) abortProbe();
 }
 
 /**
@@ -153,20 +175,38 @@ export function trackNative(source: object, name: string): void {
 export function trackAnnouncement(source: ComponentVMBase, name: string): void {
   const vm = identityOf(source);
   if (viewModels().isDisposed(vm)) return;
+  if (isProbing()) {
+    noteProbeRead();
+    return;
+  }
   const own = tableOf(vm);
   if (own === null) return;
   const table = source === vm ? own : decoratorTableOf(source, vm);
-  if (nativeTracking === null) setAnnouncements(ANNOUNCEMENTS);
-  readSource(table.get(name) ?? addNode(table, "announcement", announcementOwner(source), name));
+  installAnnouncements();
+  readSource(table.get(name) ?? addNode(table, "announcement", new AnnouncementOwner(source), name));
 }
 
-/** The owner of an announcement node: it does not refer to `vm`, so no frame keeps a disposed source through the node. */
-function announcementOwner(vm: ComponentVMBase): NodeOwner {
-  return {
-    disposing: false,
-    label: labelOf(vm),
-    developmentDiagnostics: hubDevelopmentDiagnostics(viewModels().hubOf(vm)),
-  };
+/** Installs what announcement nodes and the report of hand-written sends need while the switch is off (R15.3, R19.3). */
+export function installAnnouncements(): void {
+  if (announcements === null) setAnnouncements(ANNOUNCEMENTS);
+}
+
+/** The owner of an announcement node: it keeps the source weakly, so no frame keeps a disposed one through the node. */
+class AnnouncementOwner implements NodeOwner {
+  readonly disposing = false;
+  readonly label: string;
+  readonly developmentDiagnostics: boolean;
+  readonly #source: WeakRef<ComponentVMBase>;
+
+  constructor(source: ComponentVMBase) {
+    this.label = labelOf(source);
+    this.developmentDiagnostics = hubDevelopmentDiagnostics(viewModels().hubOf(source));
+    this.#source = new WeakRef(source);
+  }
+
+  get target(): ComponentVMBase | null {
+    return this.#source.deref() ?? null;
+  }
 }
 
 /**
@@ -372,6 +412,7 @@ const ANNOUNCEMENTS: Announcements = {
     const { source, byGraph } = takeEmission(vm, name);
     // A registered or hand-notified name: with the switch off there is no native node.
     const table = announcedBy(source, vm);
+    if (!byGraph) noteHandWritten(source, name);
     if (byGraph) {
       deliverAnnouncement(table, name, deliver);
     } else if (table?.has(name) === true) {
@@ -410,6 +451,7 @@ const NATIVE: NativeTracking = {
       deliverAnnouncement(announcedBy(source, vm), name, deliver);
       return;
     }
+    noteHandWritten(source, name);
     reportInEvaluation(vm, name);
     if (source !== vm) commitNodes(announcedBy(source, vm), [name], true);
     // R15.1: a decorator's own send of a name that is native below it commits that node too, in the same write.

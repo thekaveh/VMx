@@ -6,7 +6,8 @@
 //! hub `send`, `batch` or `dispose` that waits for the hub's batch owner,
 //! drainer or a borrowed scope; a hub drainer with queued messages that waits
 //! for a borrowed scope; a foreign `dispose()` that waits for an admitted
-//! lifecycle hook; a cross-thread container disposal that waits for a
+//! lifecycle hook; a lifecycle call that waits for a transition that publishes
+//! its settled status; a cross-thread container disposal that waits for a
 //! membership transaction; a `FormVm` call that waits for another thread's
 //! publication scope on the form; an `ObservableMultiDictionary` mutation
 //! that waits for another thread's delivery of the dictionary's changes; a
@@ -16,7 +17,8 @@
 //! thread's delivery; a token pager commit or dispose that waits for another
 //! thread's commit, and a pager command that joins its worker; and a
 //! hierarchy's children materialization that waits for another thread's
-//! materialization. A lifecycle status publication is a hub send, so it
+//! materialization; and a call that waits for the drain gate of the reactive
+//! graph (`reactive::gate`). A lifecycle status publication is a hub send, so it
 //! records a hub wait. The wait that would close a cycle is refused, and the
 //! caller takes its refused-wait result instead of blocking (ADR-0119,
 //! ADR-0126, ADR-0153, ADR-0167, ADR-0176, ADR-0208, ADR-0209, ADR-0260).
@@ -32,8 +34,8 @@
 //! records its wait again. So only live cycles count, and a stale edge never
 //! makes a wait take its refused-wait result.
 //!
-//! Callers may hold a hub's, a component's or a container's state lock when
-//! they call in. The graph never takes another lock and runs no consumer code,
+//! Callers may hold a hub's, a component's, a container's or the reactive
+//! graph's state lock when they call in. The graph never takes another lock and runs no consumer code,
 //! so its lock is always the last one taken.
 
 use std::collections::{HashMap, HashSet};
@@ -52,6 +54,9 @@ pub(crate) enum Resource {
     MessageHub(usize),
     /// A component's admitted lifecycle hook (its hook lease).
     Hook(usize),
+    /// The end of a component's transition that publishes its settled status
+    /// (spec/02 §2.4).
+    TransitionEnd(usize),
     /// A form's publication scopes (spec/20 §5.5).
     FormPublication(usize),
     /// A multi-key dictionary's change delivery (spec/21 §4.2).
@@ -78,6 +83,8 @@ pub(crate) enum Resource {
     /// A hierarchy node's children materialization, which its factory thread
     /// owns (ADR-0260).
     ChildrenMaterialization(usize),
+    /// The drain gate of the reactive graph, of which a process has one.
+    ReactiveDrain,
 }
 
 #[derive(Clone, Copy)]
@@ -224,10 +231,10 @@ pub fn container_wait_registered_for_testing(thread: ThreadId) -> bool {
 }
 
 /// Test-only seam: reports whether `thread` has recorded any wait in the
-/// wait-for graph: a message hub, lifecycle hook, container membership, form
-/// publication, dictionary delivery, stream delivery, recompute gate,
-/// serviced delivery, pager lifecycle, command execution or children
-/// materialization wait.
+/// wait-for graph: a message hub, lifecycle hook, transition end, container
+/// membership, form publication, dictionary delivery, stream delivery, recompute gate,
+/// serviced delivery, pager lifecycle, command execution, children
+/// materialization or reactive drain wait.
 /// Production code never calls it. Only the non-default `test-seams`
 /// feature exports it.
 #[cfg(any(test, feature = "test-seams"))]

@@ -141,7 +141,9 @@ internal sealed class ForwardingMembership(IComponentVM wrapper, IComponentVM wr
         }
     }
 
-    private ComponentVMBase OwnerBase(string action)
+    /// <summary>The canonical ownership identity as the VMx base class that <paramref name="action"/> needs.</summary>
+    /// <exception cref="InvalidOperationException">The wrapped VM is not a VMx <c>ComponentVMBase</c>.</exception>
+    internal ComponentVMBase OwnerBase(string action)
         => OwnershipIdentity as ComponentVMBase
             ?? throw new InvalidOperationException(
                 $"A forwarding decorator must wrap a VMx ComponentVMBase to {action}.");
@@ -208,11 +210,17 @@ internal sealed class DecoratorReactiveHost(IComponentVM decorator, ComponentVMB
 
     public void Announce(string name) => identity.AnnounceForAlias(decorator, name);
 
+    public bool Publishes(string name) => Registry?.Find(name) is not null || Identity.Publishes(name);
+
     /// <summary>The announcement node that follows <paramref name="name"/> of the decorator, or null (R15.3).</summary>
     internal VersionNode? AnnouncementOf(string name) => AnnouncementNodes.Find(identity, decorator, name);
 
-    // A decorator's container children are its identity's.
+    // A decorator's container children, members and reactions are its identity's.
     public void AddCascade(List<IReactiveHost> cascade)
+    {
+    }
+
+    public void StartAliveReactions()
     {
     }
 }

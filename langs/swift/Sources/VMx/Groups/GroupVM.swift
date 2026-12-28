@@ -549,7 +549,7 @@ open class GroupVM<Child: ComponentVMBase>:
             from: self,
             subject: collectionChangedSubject,
             gate: membershipGate,
-            disposalPending: { disposeRequested || disposeDeferred }
+            disposalPending: { self.disposeRequested || self.disposeDeferred }
         )
     }
 

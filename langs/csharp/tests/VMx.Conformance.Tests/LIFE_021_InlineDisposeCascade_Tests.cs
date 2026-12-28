@@ -61,7 +61,7 @@ public class LIFE_021_InlineDisposeCascade_Tests
 
         public override ViewModelType Type => ViewModelType.Component;
 
-        public T Member<T>(T member) where T : IComponentVM => OwnMember(member);
+        public new T Member<T>(T member) where T : IComponentVM => OwnMember(member);
 
         protected override void OnConstruct() => Interlocked.Increment(ref _hookRuns);
 

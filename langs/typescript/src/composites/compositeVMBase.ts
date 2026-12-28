@@ -42,7 +42,8 @@ import type { Subscription } from "rxjs";
 import { memberObserver } from "./memberObserver.js";
 import { startDisposal } from "../reactive/activation.js";
 import { markLibraryClass } from "../reactive/library.js";
-import { nativeTracking } from "../reactive/nativeSwitch.js";
+import { nativeTracking, runLibrary } from "../reactive/nativeSwitch.js";
+import { sequences } from "../reactive/sequenceSwitch.js";
 
 const CURRENT: readonly string[] = ["current"];
 const IS_CURRENT: readonly string[] = ["isCurrent"];
@@ -279,21 +280,13 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   set current(value: VM | null) {
-    const native = nativeTracking;
-    if (native === null) this._setCurrent(value, this.#asyncSelection);
-    else native.run("current assignment", "call", () => {
-      this._setCurrent(value, this.#asyncSelection);
-    });
+    runLibrary("current assignment", "call", () => this._setCurrent(value, this.#asyncSelection));
   }
 
   // ── Selection methods ─────────────────────────────────────────────────────
 
   selectComponent(vm: VM): void {
-    const native = nativeTracking;
-    if (native === null) this.#selectComponent(vm);
-    else native.run("selectComponent()", "call", () => {
-      this.#selectComponent(vm);
-    });
+    runLibrary("selectComponent()", "call", () => this.#selectComponent(vm));
   }
 
   #selectComponent(vm: VM): void {
@@ -310,11 +303,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   deselectComponent(vm: VM): void {
-    const native = nativeTracking;
-    if (native === null) this.#deselectComponent(vm);
-    else native.run("deselectComponent()", "call", () => {
-      this.#deselectComponent(vm);
-    });
+    runLibrary("deselectComponent()", "call", () => this.#deselectComponent(vm));
   }
 
   #deselectComponent(vm: VM): void {
@@ -385,11 +374,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   // Each structural change is one library mutation (R5.7, R15.2) while native tracking is on.
 
   add(item: VM): void {
-    const native = nativeTracking;
-    if (native === null) this.#add(item);
-    else native.run("add()", this.#batch.mutationKind, () => {
-      this.#add(item);
-    });
+    runLibrary("add()", this.#batch.mutationKind, () => this.#add(item));
   }
 
   #add(item: VM): void {
@@ -399,11 +384,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   insert(index: number, item: VM): void {
-    const native = nativeTracking;
-    if (native === null) this.#insert(index, item);
-    else native.run("insert()", this.#batch.mutationKind, () => {
-      this.#insert(index, item);
-    });
+    runLibrary("insert()", this.#batch.mutationKind, () => this.#insert(index, item));
   }
 
   #insert(index: number, item: VM): void {
@@ -419,9 +400,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   remove(item: VM): boolean {
-    const native = nativeTracking;
-    if (native === null) return this.#remove(item);
-    return native.run("remove()", this.#batch.mutationKind, () => this.#remove(item));
+    return runLibrary("remove()", this.#batch.mutationKind, () => this.#remove(item));
   }
 
   #remove(item: VM): boolean {
@@ -433,11 +412,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   removeAt(index: number): void {
-    const native = nativeTracking;
-    if (native === null) this.#removeAt(index);
-    else native.run("removeAt()", this.#batch.mutationKind, () => {
-      this.#removeAt(index);
-    });
+    runLibrary("removeAt()", this.#batch.mutationKind, () => this.#removeAt(index));
   }
 
   #removeAt(index: number): void {
@@ -515,11 +490,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
 
   /** Replace the child at *index*. Emits a Remove followed by an Add (per spec). */
   setAt(index: number, value: VM): void {
-    const native = nativeTracking;
-    if (native === null) this.#setAt(index, value);
-    else native.run("setAt()", this.#batch.mutationKind, () => {
-      this.#setAt(index, value);
-    });
+    runLibrary("setAt()", this.#batch.mutationKind, () => this.#setAt(index, value));
   }
 
   #setAt(index: number, value: VM): void {
@@ -574,11 +545,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   clear(): void {
-    const native = nativeTracking;
-    if (native === null) this.#clear();
-    else native.run("clear()", this.#batch.mutationKind, () => {
-      this.#clear();
-    });
+    runLibrary("clear()", this.#batch.mutationKind, () => this.#clear());
   }
 
   #clear(): void {
@@ -601,11 +568,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   move(fromIndex: number, toIndex: number): void {
-    const native = nativeTracking;
-    if (native === null) this.#move(fromIndex, toIndex);
-    else native.run("move()", this.#batch.mutationKind, () => {
-      this.#move(fromIndex, toIndex);
-    });
+    runLibrary("move()", this.#batch.mutationKind, () => this.#move(fromIndex, toIndex));
   }
 
   #move(fromIndex: number, toIndex: number): void {
@@ -645,12 +608,8 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   _exitBatch(): void {
-    const native = nativeTracking;
-    if (native === null) this.#batch.exit();
     // R15.2: the outermost close settles the batch's commits once, after its reset.
-    else native.run(null, this.#batch.exitKind, () => {
-      this.#batch.exit();
-    });
+    runLibrary(null, this.#batch.exitKind, () => this.#batch.exit());
   }
 
   protected _emitCollectionChanged(event: CollectionChangedEvent): void {
@@ -746,6 +705,8 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     // until this call admits the disposal, so no transaction and no non-null
     // selection starts in between.
     if (this.#membership.active || this.#activeCurrentPublications > 0) {
+      // R13.3 step 2: the reactions end at this call.
+      if (sequences !== null) sequences.tearDown(this);
       this.#membership.deferDispose();
       return;
     }
@@ -824,12 +785,8 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
    * ADR-0224, ADR-0286); a refusal after a hook starts disposes nothing.
    */
   protected _attachPopulation(children: Iterable<VM>, disposeRefused = false): void {
-    const native = nativeTracking;
-    if (native === null) this.#attachPopulation(children, disposeRefused);
     // R15.2: a population is one write.
-    else native.run(null, "mutation", () => {
-      this.#attachPopulation(children, disposeRefused);
-    });
+    runLibrary(null, "mutation", () => this.#attachPopulation(children, disposeRefused));
   }
 
   #attachPopulation(children: Iterable<VM>, disposeRefused: boolean): void {
@@ -989,13 +946,9 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
    */
   #commitCurrent(value: VM | null): void {
     if (this.#current === value) return;
-    const native = nativeTracking;
-    if (native === null) this.#commitCurrentNow(value);
     // R15.2: one write. `current` and both flags commit before the first delivery, so an observer of any of them reads
     // a computed over the others fresh, and a computed over the flags is announced once.
-    else native.run(null, "mutation", () => {
-      this.#commitCurrentNow(value);
-    });
+    runLibrary(null, "mutation", () => this.#commitCurrentNow(value));
   }
 
   #commitCurrentNow(value: VM | null): void {

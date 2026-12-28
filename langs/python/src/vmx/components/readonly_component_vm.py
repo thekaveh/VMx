@@ -71,14 +71,14 @@ class ReadonlyComponentVMOf(Generic[M], _ComponentVMBase):
     def model(self) -> M:
         """The model value; read-only (no setter)."""
         if _native.active:
-            _native.track(self, "model")
+            _native.track(self, "model", constant=True)
         return self._model
 
     @property
     def modeled_hint(self) -> str:
         """Derived hint string; stable (model never changes)."""
         if _native.active:
-            _native.track(self, "modeled_hint")
+            _native.track(self, "modeled_hint", constant=True)
         return self._modeled_hint
 
     def republish_model(self) -> None:

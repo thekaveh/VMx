@@ -29,9 +29,9 @@ enum ContainerSupport {
         from container: ComponentVMBase,
         subject: PassthroughSubject<CollectionChangedEvent, Never>,
         gate: NSRecursiveLock,
-        disposalPending: () -> Bool
+        disposalPending: @escaping () -> Bool
     ) {
-        container._libraryPublication {
+        container._librarySend {
             subject.send(event)
             guard !gate.withLock(disposalPending) else { return }
             container.hub.send(event.hubMessage(sentBy: container))

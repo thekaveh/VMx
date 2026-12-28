@@ -611,6 +611,39 @@ public class ComponentVMTests
         vm.Construct();
         caught.Should().NotBeNull();
     }
+
+    // ── Dispose hook ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Dispose_Hook_Runs_After_The_Disposed_Publication()
+    {
+        var hub = new TestHub();
+        var vm = new LoggingDisposeVM(hub);
+        hub.Messages.Subscribe(m =>
+        {
+            if (m is ConstructionStatusChangedMessage csm) vm.Log.Add($"message:{csm.Status}");
+        });
+        vm.Construct();
+        vm.Log.Clear();
+
+        vm.Dispose();
+
+        vm.Log.Should().Equal("message:Disposed", "hook:Disposed");
+    }
+}
+
+internal sealed class LoggingDisposeVM : ComponentVMBase
+{
+    public LoggingDisposeVM(TestHub hub)
+        : base("logging", "", hub, new TestDispatcher(), null, null)
+    {
+    }
+
+    public List<string> Log { get; } = new();
+
+    public override ViewModelType Type => ViewModelType.Component;
+
+    protected override void OnDispose() => Log.Add($"hook:{Status}");
 }
 
 internal sealed class ThrowingDisposeVM : ComponentVMBase

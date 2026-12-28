@@ -1,3 +1,4 @@
+using VMx.Commands;
 using VMx.Lifecycle;
 using VMx.Reactive;
 using VMx.Services;
@@ -44,7 +45,7 @@ public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
 
     bool IReactiveHost.IsActivated => IsReactiveActivated;
 
-    bool IReactiveHost.DisposalStarted => HasReactiveFlag(ReactiveDisposalStartedFlag);
+    bool IReactiveHost.DisposalStarted => IsReactiveDisposalStarted;
 
     ReactiveRegistry IReactiveHost.EnsureRegistry()
         => Volatile.Read(ref _reactiveRegistry)
@@ -65,8 +66,11 @@ public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
 
     void IReactiveHost.Announce(string name) => Announce(this, name);
 
+    bool IReactiveHost.Publishes(string name) => Volatile.Read(ref _reactiveRegistry)?.Find(name) is not null;
+
     void IReactiveHost.AddCascade(List<IReactiveHost> cascade)
     {
+        foreach (var member in LifecycleMembers()) ReactiveActivation.AddTargets(member, cascade);
         foreach (var child in ReactiveChildren()) ReactiveActivation.AddTargets(child, cascade);
         Volatile.Read(ref _reactiveRegistry)?.TakeDecorators(cascade);
     }
@@ -79,6 +83,9 @@ public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
 
     /// <summary>True once this view-model was activated (R4).</summary>
     private protected bool IsReactiveActivated => HasReactiveFlag(ReactiveActivatedFlag);
+
+    /// <summary>True once the disposal of this view-model started (R13.3 step 1).</summary>
+    internal bool IsReactiveDisposalStarted => HasReactiveFlag(ReactiveDisposalStartedFlag);
 
     /// <summary>
     /// The container children that the activation of this view-model cascades
@@ -118,6 +125,25 @@ public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
     internal TResult Change<TResult>(Func<TResult> body) => ReactiveGraph.Change(body);
 #pragma warning restore CA1822
 
+    // ── Commands (R10.1, §4.3) ──────────────────────────────────────────────
+
+    /// <summary>
+    /// Creates a <see cref="RelayCommand"/> and owns it in one call (R10.1):
+    /// this view-model's disposal disposes it. Its predicate is tracked while
+    /// tracked predicates are on (R10.2). Its task is no change scope (R10.6).
+    /// </summary>
+    internal RelayCommand Command(Action task, Func<bool>? canExecute = null, CommandOptions? options = null)
+        => ReactiveCommands.Relay(this, task, canExecute, options);
+
+    /// <summary>Creates and owns a <see cref="RelayCommand{T}"/>; see <see cref="Command"/>.</summary>
+    internal RelayCommand<T> CommandOf<T>(Action<T> task, Func<T, bool>? canExecute = null, CommandOptions? options = null)
+        => ReactiveCommands.RelayOf(this, task, canExecute, options);
+
+    /// <summary>Creates and owns an <see cref="AsyncRelayCommand"/>; see <see cref="Command"/>.</summary>
+    internal AsyncRelayCommand AsyncCommand(
+        Func<CancellationToken, Task> task, Func<bool>? canExecute = null, AsyncCommandOptions? options = null)
+        => ReactiveCommands.Async(this, task, canExecute, options);
+
     // ── Activation triggers (R4.2) and the start of the disposal ───────────
 
     /// <summary>
@@ -143,13 +169,8 @@ public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
         if (IsReactiveActivated) ReactiveActivation.Activate(child);
     }
 
-    /// <summary>
-    /// Starts the disposal (R13.3 step 1): from here a registration installs
-    /// nothing and activation is refused (R3.4, R4.3). Every <c>Dispose()</c>
-    /// calls it first, also when a membership transaction defers the rest of
-    /// a container's disposal.
-    /// </summary>
-    private protected void StartReactiveDisposal()
+    /// <summary>Marks the start of the disposal (R13.3 step 1); see <see cref="BeginDisposal"/>.</summary>
+    private void MarkReactiveDisposalStarted()
     {
         var flags = Volatile.Read(ref _reactiveFlags);
         while ((flags & ReactiveDisposalStartedFlag) == 0)
@@ -192,6 +213,9 @@ public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
     private protected virtual string? NativeNodeOf(string name)
         => name is nameof(Status) or nameof(IsConstructed) or nameof(IsCurrent) ? name : null;
 
+    /// <summary>True when the reference of the native property <paramref name="name"/> never changes, so a getter that only reads it need not be registered (R19.2).</summary>
+    internal virtual bool IsImmutableNode(string name) => false;
+
     bool INativeNodeSource.TrackNativeNode(string name)
     {
         if (NativeNodeOf(name) is not { } node) return false;
@@ -233,11 +257,12 @@ public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
     /// forwarding decorators that send through it (R3.8), before it sends
     /// outside the graph. With nothing queued it costs one lookup.
     /// </summary>
-    internal void FlushAnnouncements()
+    /// <returns>False when a wait for another thread's drain is refused (R18.8): an announcement stays queued.</returns>
+    internal bool FlushAnnouncements()
     {
-        if (!ReactiveGraph.HasQueuedAnnouncements) return;
-        ReactiveGraph.FlushProducer(this);
-        Volatile.Read(ref _reactiveRegistry)?.FlushDecorators();
+        if (!ReactiveGraph.HasQueuedAnnouncements) return true;
+        var flushed = ReactiveGraph.FlushProducer(this);
+        return (Volatile.Read(ref _reactiveRegistry)?.FlushDecorators() ?? true) && flushed;
     }
 
     /// <summary>
@@ -252,8 +277,10 @@ public abstract partial class ComponentVMBase : IReactiveHost, INativeNodeSource
     {
         if (commit is not null && NativeNodes.Find(this, commit) is { } node)
             ReactiveGraph.CommitNative(node, publication: true);
-        FlushAnnouncements();
-        ReactiveGraph.RunOperation(null, LibraryOperationKind.Publication, state, deliver);
+        void Publish() => ReactiveGraph.RunOperation(null, LibraryOperationKind.Publication, state, deliver);
+        // Refused the drain, the send goes behind the queued announcements (R18.8).
+        if (!FlushAnnouncements() && ReactiveGraph.TryAppend(this, $"{((INodeOwner)this).Label}:send", Publish)) return;
+        Publish();
     }
 
     /// <summary>

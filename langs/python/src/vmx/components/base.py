@@ -12,16 +12,18 @@ See spec/05-component-vm.md and spec/02-lifecycle.md.
 
 from __future__ import annotations
 
+import builtins
 import dataclasses
+import logging
 import threading
 import weakref
 from abc import ABC, abstractmethod
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import AbstractContextManager, contextmanager
 from functools import partial
-from typing import TYPE_CHECKING, Any, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar, overload
 
 import reactivex as rx
 from reactivex.abc import SchedulerBase
@@ -29,13 +31,21 @@ from reactivex.subject import Subject
 
 from vmx._disposal_scope import _DisposalScope
 from vmx._late_subscription import completes_after_dispose
+from vmx._reactive import commands as _commands
+from vmx._reactive import diagnostics as _diagnostics
 from vmx._reactive import native as _native
+from vmx._reactive import reactions as _reactions
 from vmx._reactive import registration as _registration
 from vmx._reactive.activation import activate_identity
+from vmx._reactive.command_tracking import mark_library_command
 from vmx._reactive.graph import LibraryOperation, in_frame
 from vmx._reactive.registration import Memo, Signal, StateWriter, VMState
+from vmx._subscriber_failures import log_stream_fed_failure
 from vmx._wait_for_graph import WAITS
-from vmx.commands.relay_command import RelayCommand
+from vmx.commands.async_relay_command import AsyncRelayCommand
+from vmx.commands.relay_command import RelayCommand, RelayCommandOf
+from vmx.components import _members
+from vmx.components._members import _MEMBER_OWNER_LOCK
 from vmx.components._ownership import _ParentCompositeVM
 from vmx.lifecycle.exceptions import StatusTransitionError
 from vmx.lifecycle.status import ConstructionStatus
@@ -48,6 +58,10 @@ from vmx.services.message_hub import MessageHubProto
 
 if TYPE_CHECKING:
     from vmx.components.protocols import ComponentVMProto, ViewModelType
+    from vmx.state.async_resource_vm import AsyncResourceRetention, AsyncResourceVM
+
+
+_logger = logging.getLogger(__name__)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -184,13 +198,12 @@ _OwnedResourceT = TypeVar("_OwnedResourceT", bound="Callable[[], None] | _Dispos
 # (spec/02 §7.1).
 _MemberT = TypeVar("_MemberT", bound="ComponentVMProto")
 
-# Makes the owner check and the registration in ``_own_member`` one step, so two
-# owners on two threads never both register one member (ADR-0403). It is a leaf
-# lock, taken inside the registering owner's lifecycle lock.
-_MEMBER_OWNER_LOCK = threading.Lock()
+# ``_member`` returns the member's own type (proposal §4.4).
+_ReactiveMemberT = TypeVar("_ReactiveMemberT", bound="ComponentVMBase")
 
 # The value type of a registered signal or memo (proposal §4.4).
 _ValueT = TypeVar("_ValueT")
+_KeyT = TypeVar("_KeyT")
 
 
 class _LifecyclePublication:
@@ -244,6 +257,14 @@ def _wait_for_lifecycle_owner(resource: object, completed: _Completion) -> bool:
     finally:
         WAITS.end_wait(caller)
     return True
+
+
+def _transition_container_children(
+    children: Iterable[ComponentVMProto], *, construct: bool
+) -> Future[None]:
+    from vmx.components._child_walk import transition_container_children
+
+    return transition_container_children(children, construct=construct)
 
 
 def _dispose_children(children: Iterable[_Disposable | None]) -> BaseException | None:
@@ -357,9 +378,6 @@ def _deliver_status(vm: ComponentVMBase, status: ConstructionStatus) -> None:
 
     if not vm._trigger_disposed:
         vm._status_trigger.on_next(None)
-    if status is ConstructionStatus.DISPOSED and _native.active:
-        # Later reads return the field values and record nothing (R5.6).
-        _native.drop_table(vm)
 
 
 def _select(vm: ComponentVMBase) -> None:
@@ -411,6 +429,15 @@ class ComponentVMBase(ABC, _DisposalScope):
     # vmx.components._child_walk only.
     _walk_target: _ComponentVMBase | None = None
 
+    # Members (vmx.components._members). True while this VM is a member that
+    # follows the lifecycle of ``_member_owner`` (proposal R11.1).
+    _lifecycle_member: bool = False
+    # True once the member walk of the current construct is over (R11.4). Set
+    # and read under the lifecycle lock; a construct clears it.
+    _member_walk_done: bool = False
+    # Set while a destruct waits for its member walk before ``_on_destruct``.
+    _on_destruct_pending: bool = False
+
     # Registered reactive state (vmx._reactive, proposal R3 and R4). Class
     # defaults, because a forwarding decorator skips this initializer
     # (ADR-0221); a VM that registers nothing allocates nothing.
@@ -422,6 +449,15 @@ class ComponentVMBase(ABC, _DisposalScope):
     # container defers the rest: registrations are released from then on
     # (R3.4), and activation is refused (R4.3).
     _reactive_disposal_started: bool = False
+    # The reaction scope is open from step 5 of a construct (R13.1) until the
+    # destruct pauses the constructed-kind reactions (R13.2 step 2): one that is
+    # registered then starts at once (R12.2). While they are paused, a change
+    # runs none of them.
+    _reaction_scope_open: bool = False
+    _reactions_paused: bool = False
+    # Set while a dispose() tears the reactions down (R13.3 step 2). Any further
+    # dispose() then returns at once, as during the member cascade.
+    _reaction_teardown_active: bool = False
 
     # ── Constructor ──────────────────────────────────────────────────────────
     def __init__(
@@ -680,6 +716,8 @@ class ComponentVMBase(ABC, _DisposalScope):
         R15.2, R16.7). It bumps the announcement node of *property_name* first
         (R15.3).
         """
+        if self._reactive_state is not None:
+            _diagnostics.note_send(self, property_name, "_raise_property_changed")
         if _native.sends_tracked:
             _native.raise_local(self, property_name, partial(_emit_local, self, property_name))
             return
@@ -693,8 +731,11 @@ class ComponentVMBase(ABC, _DisposalScope):
         queued announcements go first, and the pair holds the drain (R9.8,
         R15.2). Inside an evaluation frame it still delivers, commits nothing
         and is reported (R16.7). Every call, the graph's own included, bumps the
-        announcement node of *property_name* first (R15.3).
+        announcement node of *property_name* first (R15.3). Development reports a
+        hand-written call for a registered name (R19.3).
         """
+        if self._reactive_state is not None:
+            _diagnostics.note_send(self, property_name, "_notify_property_changed")
         if _native.sends_tracked:
             _native.notify(self, property_name, _deliver_notification)
             return
@@ -751,9 +792,153 @@ class ComponentVMBase(ABC, _DisposalScope):
         """One change (R7): ``with self._change(): ...``, which must not contain ``await``."""
         return _registration.change_scope()
 
+    def _relay_command(
+        self,
+        task: Callable[[], None],
+        can_execute: Callable[[], bool] | None = None,
+        *,
+        triggers: Sequence[rx.Observable[object]] = (),
+    ) -> RelayCommand:
+        """Build a ``RelayCommand`` and own it in one call (R10.1).
+
+        ``dispose()`` of this VM disposes it with the other :meth:`_own`
+        resources. ``triggers`` are for inputs outside registered state (R10.6).
+        """
+        return _commands.relay_command(self, task, can_execute, triggers)
+
+    def _relay_command_of(
+        self,
+        task: Callable[[_ValueT], None],
+        can_execute: Callable[[_ValueT], bool] | None = None,
+        *,
+        triggers: Sequence[rx.Observable[object]] = (),
+    ) -> RelayCommandOf[_ValueT]:
+        """Build a ``RelayCommandOf`` and own it, as :meth:`_relay_command` does."""
+        return _commands.relay_command_of(self, task, can_execute, triggers)
+
+    def _async_relay_command(
+        self,
+        task: Callable[[], Awaitable[None]],
+        can_execute: Callable[[], bool] | None = None,
+        *,
+        triggers: Sequence[rx.Observable[object]] = (),
+        throw_on_cancel: bool = False,
+    ) -> AsyncRelayCommand:
+        """Build an ``AsyncRelayCommand`` and own it, as :meth:`_relay_command` does."""
+        return _commands.async_relay_command(self, task, can_execute, triggers, throw_on_cancel)
+
     def _reactive_children(self) -> Iterable[_ComponentVMBase]:
         """The materialized container children, in container order (R4.1 step 2)."""
         return ()
+
+    def _effect(self, fn: Callable[[], Callable[[], None] | None]) -> Callable[[], None]:
+        """Run ``fn`` while this VM is constructed, and again when a value it read changes (R12.3).
+
+        ``fn`` may write, and it may return a cleanup, which runs before the
+        next run and at the stop. The returned handle removes the effect
+        (R12.10). An effect that is registered in ``_on_construct`` belongs to
+        that construct.
+        """
+        return _reactions.effect(self, fn)
+
+    def _reaction(
+        self,
+        select: Callable[[], _ValueT],
+        handler: Callable[[_ValueT, _ValueT], None],
+        *,
+        equals: Callable[[_ValueT, _ValueT], bool] | None = None,
+        immediate: bool = False,
+        alive: bool = False,
+    ) -> Callable[[], None]:
+        """Call ``handler(value, previous)`` when the value of ``select`` changes (R12.4).
+
+        With ``immediate``, each start also calls it. An ``alive`` reaction runs
+        from the activation until the disposal starts, in every status (R12.5).
+        Otherwise as :meth:`_effect`.
+        """
+        return _reactions.reaction(self, select, handler, equals, immediate, alive)
+
+    def _while_constructed(
+        self, setup: Callable[[], Callable[[], None] | _Disposable | None]
+    ) -> Callable[[], None]:
+        """Run ``setup`` at each start and release the resource it returns at the stop (R12.6)."""
+        return _reactions.while_constructed(self, setup)
+
+    def _keyed_resource(
+        self,
+        *,
+        key: Callable[[], _KeyT],
+        load: Callable[[_KeyT], Awaitable[_ValueT]],
+        enabled: Callable[[], bool] | None = None,
+        auto_load: bool = False,
+        cancel_when_disabled: bool = True,
+        retry_on_enable: bool = True,
+        resume_cancelled_first_load: bool = True,
+        equals: Callable[[_KeyT, _KeyT], bool] | None = None,
+        name: str | None = None,
+        retention: AsyncResourceRetention | None = None,
+        cleanup_value: Callable[[_ValueT], None] | None = None,
+    ) -> AsyncResourceVM[_ValueT]:
+        """An ``AsyncResourceVM`` member that loads the value of ``key()`` (R14.1).
+
+        A driver follows ``key()`` and ``enabled()`` while this VM is
+        constructed: with ``auto_load`` it makes the first load, a key change
+        loads again, a disable cancels a load in flight, and the next enable
+        makes that load again (R14.4, R14.6). The resource is named ``name`` or
+        ``<name of this VM>:resource``. ``retention`` ``None`` is
+        ``DISCARD_PREVIOUS``.
+        """
+        from vmx._reactive import keyed
+
+        return keyed.keyed_resource(
+            self,
+            load,
+            keyed.DriverOptions(
+                key,
+                enabled,
+                auto_load,
+                cancel_when_disabled,
+                retry_on_enable,
+                resume_cancelled_first_load,
+                equals,
+            ),
+            name,
+            retention,
+            cleanup_value,
+        )
+
+    def _follow_key(
+        self,
+        resource: AsyncResourceVM[Any],
+        *,
+        key: Callable[[], _KeyT],
+        enabled: Callable[[], bool] | None = None,
+        auto_load: bool = False,
+        cancel_when_disabled: bool = True,
+        retry_on_enable: bool = True,
+        resume_cancelled_first_load: bool = True,
+        equals: Callable[[_KeyT, _KeyT], bool] | None = None,
+    ) -> Callable[[], None]:
+        """Install the driver of :meth:`_keyed_resource` for a resource that exists (R14.2).
+
+        Its loader reads its own inputs. The returned handle removes the driver
+        (R12.10). Raises ``TypeError`` when *resource* is no ``AsyncResourceVM``.
+        """
+        from vmx._reactive import keyed
+
+        return keyed.follow_key(
+            self,
+            resource,
+            keyed.DriverOptions(
+                key,
+                enabled,
+                auto_load,
+                cancel_when_disabled,
+                retry_on_enable,
+                resume_cancelled_first_load,
+                equals,
+            ),
+        )
 
     # ── Built-in commands (lazily built + cached — VMX-018) ──────────────────
     def _build_command(
@@ -778,7 +963,7 @@ class ComponentVMBase(ABC, _DisposalScope):
             if selection_inputs:
                 selection_obs: rx.Observable[object] = self._selection_trigger
                 builder = builder.triggers(selection_obs)
-        return builder.build()
+        return mark_library_command(builder.build())
 
     @property
     def select_command(self) -> RelayCommand:
@@ -851,11 +1036,9 @@ class ComponentVMBase(ABC, _DisposalScope):
         Idempotent from Constructed (no-op, no message emitted).
         """
         if _native.active and in_frame():
-            _native.call(
-                "construct()", lambda: self._run_transition(_CONSTRUCT, self._on_construct)
-            )
+            _native.call("construct()", lambda: self._run_transition(_CONSTRUCT))
             return
-        self._run_transition(_CONSTRUCT, self._on_construct)
+        self._run_transition(_CONSTRUCT)
 
     def destruct(self) -> None:
         """Transitions Constructed → Destructing → Destructed.
@@ -863,11 +1046,11 @@ class ComponentVMBase(ABC, _DisposalScope):
         Idempotent from Destructed (no-op, no message emitted).
         """
         if _native.active and in_frame():
-            _native.call("destruct()", lambda: self._run_transition(_DESTRUCT, self._on_destruct))
+            _native.call("destruct()", lambda: self._run_transition(_DESTRUCT))
             return
-        self._run_transition(_DESTRUCT, self._on_destruct)
+        self._run_transition(_DESTRUCT)
 
-    def _run_transition(self, transition: _Transition, hook: Callable[[], None]) -> None:
+    def _run_transition(self, transition: _Transition) -> None:
         """The one body of construct and destruct, run for one direction value."""
         if not self._admit_transition(transition.operation, transition.settled):
             if transition is _CONSTRUCT:
@@ -877,6 +1060,7 @@ class ComponentVMBase(ABC, _DisposalScope):
             return
         if not self._publish_transient(transition):
             return
+        hook = self._construct_hook if transition is _CONSTRUCT else self._destruct_hook
         if self._background:
             self._schedule_background_transition(transition, hook)
         else:
@@ -950,6 +1134,9 @@ class ComponentVMBase(ABC, _DisposalScope):
         if not admitted:
             self._clear_in_flight()
             return False
+        if transition is _DESTRUCT:
+            # R13.2 step 3: while every member is still Constructed.
+            self._stop_reactions()
         return True
 
     def _schedule_background_transition(
@@ -990,11 +1177,7 @@ class ComponentVMBase(ABC, _DisposalScope):
 
             deferred = self._take_deferred_lifecycle_future()
             if deferred is not None:
-                self._complete_deferred_lifecycle(
-                    deferred,
-                    success=transition.settled,
-                    rollback=transition.rollback,
-                )
+                self._complete_deferred_lifecycle(deferred, transition)
                 return
 
             # VMX-025: marshal the terminal emission onto the foreground scheduler so
@@ -1005,7 +1188,7 @@ class ComponentVMBase(ABC, _DisposalScope):
             # on_next on a disposed Subject (VMX-004).
             def _fg_settle(_scheduler: SchedulerBase, _state: object | None) -> None:
                 try:
-                    self._set_status(transition.settled, unless_abandoned=True)
+                    self._commit_settled(transition)
                 finally:
                     self._clear_in_flight()
 
@@ -1030,15 +1213,11 @@ class ComponentVMBase(ABC, _DisposalScope):
             deferred = self._take_deferred_lifecycle_future()
             if deferred is not None:
                 completion_deferred = True
-                self._complete_deferred_lifecycle(
-                    deferred,
-                    success=transition.settled,
-                    rollback=transition.rollback,
-                )
+                self._complete_deferred_lifecycle(deferred, transition)
                 return
             # A dispose() whose inline cascade started after the hook returned drops
             # this commit (spec/02 §7.2, #1167).
-            self._set_status(transition.settled, unless_abandoned=True)
+            self._commit_settled(transition)
         finally:
             if not completion_deferred:
                 self._clear_in_flight()
@@ -1063,26 +1242,29 @@ class ComponentVMBase(ABC, _DisposalScope):
         try:
             if self._is_disposed():
                 return
-            try:
-                if not self._invoke_lifecycle_hook(
-                    self._on_destruct, ConstructionStatus.DESTRUCTING
-                ):
-                    return
-            except BaseException:
-                # VMX-007: a failed destruct phase rolls back to Constructed
-                # (the state reconstruct started from) so the VM stays recoverable.
-                self._set_status(ConstructionStatus.CONSTRUCTED, unless_abandoned=True)
-                raise
-            deferred_destruct = self._take_deferred_lifecycle_future()
-            if deferred_destruct is not None:
-                completion_deferred = True
-                self._continue_reconstruct_after_deferred_destruct(deferred_destruct)
-                return
-
-            completion_deferred = self._continue_reconstruct_with_construct_phase()
+            completion_deferred = self._run_reconstruct_destruct(self._destruct_hook)
         finally:
             if not completion_deferred:
                 self._clear_in_flight()
+
+    def _run_reconstruct_destruct(self, hook: Callable[[], None]) -> bool:
+        """Run a destruct hook of a reconstruct, then the construct phase.
+
+        Return True when a deferral completes the rest and clears the guard.
+        """
+        try:
+            if not self._invoke_lifecycle_hook(hook, ConstructionStatus.DESTRUCTING):
+                return False
+        except BaseException:
+            # VMX-007: a failed destruct phase rolls back to Constructed
+            # (the state reconstruct started from) so the VM stays recoverable.
+            self._set_status(ConstructionStatus.CONSTRUCTED, unless_abandoned=True)
+            raise
+        deferred = self._take_deferred_lifecycle_future()
+        if deferred is not None:
+            self._continue_reconstruct_after_deferred_destruct(deferred)
+            return True
+        return self._continue_reconstruct_with_construct_phase()
 
     def _continue_reconstruct_with_construct_phase(self) -> bool:
         # Once disposal started, the destruct phase commits nothing and the
@@ -1102,7 +1284,9 @@ class ComponentVMBase(ABC, _DisposalScope):
         try:
             # Trigger (a) of the construct phase (R4.2); activation is idempotent (R4.3).
             activate_identity(self)
-            if not self._invoke_lifecycle_hook(self._on_construct, ConstructionStatus.CONSTRUCTING):
+            if not self._invoke_lifecycle_hook(
+                self._construct_hook, ConstructionStatus.CONSTRUCTING
+            ):
                 return False
         except BaseException:
             self._set_status(ConstructionStatus.DESTRUCTED, unless_abandoned=True)
@@ -1110,14 +1294,10 @@ class ComponentVMBase(ABC, _DisposalScope):
 
         deferred_construct = self._take_deferred_lifecycle_future()
         if deferred_construct is not None:
-            self._complete_deferred_lifecycle(
-                deferred_construct,
-                success=ConstructionStatus.CONSTRUCTED,
-                rollback=ConstructionStatus.DESTRUCTED,
-            )
+            self._complete_deferred_lifecycle(deferred_construct, _CONSTRUCT)
             return True
 
-        self._set_status(ConstructionStatus.CONSTRUCTED, unless_abandoned=True)
+        self._commit_settled(_CONSTRUCT)
         return False
 
     def _continue_reconstruct_after_deferred_destruct(self, future: Future[None]) -> None:
@@ -1135,10 +1315,17 @@ class ComponentVMBase(ABC, _DisposalScope):
                         self._clear_in_flight()
                     return
 
+                stage = self._take_next_stage(_DESTRUCT)
                 try:
-                    if not self._continue_reconstruct_with_construct_phase():
+                    if stage is None:
+                        deferred = self._continue_reconstruct_with_construct_phase()
+                    else:
+                        deferred = self._run_reconstruct_destruct(stage)
+                    if not deferred:
                         self._clear_in_flight()
                 except BaseException:
+                    if stage is not None:
+                        self._log_late_failure(_DESTRUCT)
                     self._clear_in_flight()
 
             self._dispatcher.foreground.schedule(resume)
@@ -1194,17 +1381,13 @@ class ComponentVMBase(ABC, _DisposalScope):
         *,
         resume: bool = False,
     ) -> None:
-        # R13.3 step 1: registrations are released and activation is refused
-        # from here (R3.4, R4.3).
         self._reactive_disposal_started = True
         # A pending child walk is abandoned before any child is disposed, so a
         # child reaching Disposed does not roll this VM back first (#755).
         self._abandon_child_transition()
-        native = _native.active
-        # R9.5: while native tracking is on, this VM's queued announcements go
-        # before its Disposed; the drain drops what it queues after Disposed.
-        if native and _native.has_queued(self) and not _flush_before_disposed(self, resume):
+        if not resume and not self._begin_disposal():
             return
+        native = _native.active
         first_error: BaseException | None = None
         # The publication of Disposed is one status transition (R15.2).
         transition: LibraryOperation | None = None
@@ -1217,50 +1400,59 @@ class ComponentVMBase(ABC, _DisposalScope):
                 if first_error is None:
                     first_error = error
 
-        with self._lifecycle_lock:
-            # While the member cascade runs, any further dispose() (re-entrant
-            # or from another thread) returns at once: the first call finishes
-            # the teardown (spec/02 §7.1). ``resume`` is that first call.
-            if self._status == ConstructionStatus.DISPOSED or (
-                self._member_disposal_active and not resume
-            ):
+        # The drain is taken before the lock: its holder can need the lock (R13.4, R18.3). The
+        # transition keeps it until Disposed is published.
+        held = _native.enter_drain() if native else None
+        try:
+            # R9.5: while native tracking is on, this VM's queued announcements go
+            # before its Disposed; the drain drops what it queues after Disposed.
+            if native and _native.has_queued(self) and not _flush_before_disposed(self, resume):
                 return
+            with self._lifecycle_lock:
+                # While the member cascade runs, any further dispose() (re-entrant
+                # or from another thread) returns at once: the first call finishes
+                # the teardown (spec/02 §7.1). ``resume`` is that first call.
+                if self._status == ConstructionStatus.DISPOSED or (
+                    self._member_disposal_active and not resume
+                ):
+                    return
 
-            # From here on a new member is disposed at registration, also
-            # while a container disposes its own children (spec/02 §7.1).
-            self._members_released = True
-            if self._owned_members and not resume:
-                # The members join the cascade, after a container's own
-                # children, at the same admitted-hook boundary (LIFE-015).
-                self._member_disposal_active = True
-                cascade = self._with_member_cascade(cascade)
+                # From here on a new member is disposed at registration, also
+                # while a container disposes its own children (spec/02 §7.1).
+                self._members_released = True
+                if self._owned_members and not resume:
+                    # The members join the cascade, after a container's own
+                    # children, at the same admitted-hook boundary (LIFE-015).
+                    self._member_disposal_active = True
+                    cascade = self._with_member_cascade(cascade)
 
-            hook_lease = self._active_hook_lease
-            cascade_first = cascade is not None and (
-                hook_lease is None or hook_lease.owner_thread == threading.get_ident()
-            )
-            if cascade_first:
-                # No foreign hook is running, and none may start while the
-                # children are disposed: the cascade keeps its depth-first
-                # order ahead of this VM's terminal publication.
-                self._hook_admission_closed = True
-            else:
-                # Terminal notification is best-effort: an observer failure must
-                # not prevent the remaining channels or mandatory cleanup from
-                # running.
-                if native:
-                    transition = _native.begin_status(self, ConstructionStatus.DISPOSED)
-                self._status = ConstructionStatus.DISPOSED
-                self._construct_publication_pending = False
-                publication, should_drain = self._enqueue_lifecycle_publication_locked(
-                    ConstructionStatus.DISPOSED
+                hook_lease = self._active_hook_lease
+                cascade_first = cascade is not None and (
+                    hook_lease is None or hook_lease.owner_thread == threading.get_ident()
                 )
-                self._terminal_publication_pending = True
-                waiters = self._take_lifecycle_waiters_locked()
-                _waiter_publication, waiter_should_drain = self._enqueue_waiter_completion_locked(
-                    waiters
-                )
-                should_drain |= waiter_should_drain
+                if cascade_first:
+                    # No foreign hook is running, and none may start while the
+                    # children are disposed: the cascade keeps its depth-first
+                    # order ahead of this VM's terminal publication.
+                    self._hook_admission_closed = True
+                else:
+                    # Terminal notification is best-effort: an observer failure must
+                    # not prevent the remaining channels or mandatory cleanup from
+                    # running.
+                    if native:
+                        transition = _native.begin_status(self, ConstructionStatus.DISPOSED)
+                    self._status = ConstructionStatus.DISPOSED
+                    self._construct_publication_pending = False
+                    publication, should_drain = self._enqueue_lifecycle_publication_locked(
+                        ConstructionStatus.DISPOSED
+                    )
+                    self._terminal_publication_pending = True
+                    waiters = self._take_lifecycle_waiters_locked()
+                    _waiter, waiter_should_drain = self._enqueue_waiter_completion_locked(waiters)
+                    should_drain |= waiter_should_drain
+        finally:
+            if held is not None:
+                _native.leave_drain(held)
 
         if cascade_first and cascade is not None:
             cascade_error = cascade()
@@ -1286,6 +1478,8 @@ class ComponentVMBase(ABC, _DisposalScope):
         parent = self._parent
         if parent is not None:
             attempt(lambda: parent._child_disposed(self))
+        # A member that reaches Disposed leaves its owner (R11.5).
+        _members.member_disposed(self)
 
         def finish_disposal() -> None:
             nonlocal first_error
@@ -1296,6 +1490,8 @@ class ComponentVMBase(ABC, _DisposalScope):
                 if first_error is None:
                     first_error = cascade_error
             attempt(self._on_dispose)
+            # R13.3 step 7, before the owned resources, the helper commands among them.
+            attempt(partial(_reactions.release_graph, self))
             attempt(self._dispose_owned_resources)
 
             with self._lifecycle_lock:
@@ -1332,6 +1528,37 @@ class ComponentVMBase(ABC, _DisposalScope):
                     return
         finish_disposal()
 
+    def _begin_disposal(self) -> bool:
+        """R13.3 steps 1 and 2: start the disposal and tear the reactions down.
+
+        From the ``dispose()`` call on, registrations are released, activation
+        is refused and no reaction runs (R3.4, R4.3, R12.2). The teardowns run
+        while the children and members are still alive, also when a container
+        defers the rest. Return False when this VM is disposed, or another
+        ``dispose()`` call finishes the work.
+        """
+        self._reactive_disposal_started = True
+        with self._lifecycle_lock:
+            if (
+                self._status is ConstructionStatus.DISPOSED
+                or self._member_disposal_active
+                or self._reaction_teardown_active
+            ):
+                return False
+            if not _reactions.has_started(self):
+                return True
+            # A teardown starts no lifecycle transition, as in the cascade (spec/02 §7.2), and a
+            # hook that ends on another thread meanwhile publishes no status: Disposed is the
+            # next one (R13.4).
+            self._hook_admission_closed = True
+            self._reaction_teardown_active = True
+        try:
+            _reactions.tear_down(self)
+        finally:
+            with self._lifecycle_lock:
+                self._reaction_teardown_active = False
+        return True
+
     def _with_member_cascade(
         self, children: Callable[[], BaseException | None] | None
     ) -> Callable[[], BaseException | None]:
@@ -1351,7 +1578,7 @@ class ComponentVMBase(ABC, _DisposalScope):
                 if isinstance(member, _ComponentVMBase):
                     identity = member._ownership_identity
                     if identity._member_owner is self:
-                        identity._member_owner = None
+                        _members.release_member(identity)
             member_error = _dispose_children(members)
             return first_error if first_error is not None else member_error
 
@@ -1649,8 +1876,8 @@ class ComponentVMBase(ABC, _DisposalScope):
 
         Raises:
             RuntimeError: When ``member`` is this VM (or a forwarding alias of
-                it), or an owner above this VM, reached through container
-                parents and member owners (ADR-0403).
+                it), or an owner above this VM, reached through container and
+                hierarchy parents and member owners (ADR-0403).
             ValueError: When ``member`` has a composite, group or aggregate
                 parent, or another VM registered it. Nothing is registered.
         """
@@ -1665,17 +1892,8 @@ class ComponentVMBase(ABC, _DisposalScope):
         identity: _ComponentVMBase | None = None
         if isinstance(member, _ComponentVMBase):
             identity = member._ownership_identity
-            cursor: _ComponentVMBase | None = self
-            visited: set[int] = set()
-            while cursor is not None and id(cursor) not in visited:
-                visited.add(id(cursor))
-                link = cursor._ownership_parent
-                if link is not None:
-                    cursor = link.owner._ownership_identity
-                else:
-                    cursor = cursor._member_owner
-                if cursor is identity:
-                    raise RuntimeError("member registration would create an ownership cycle")
+            if _members.would_close_owner_cycle(self, identity):
+                raise RuntimeError("member registration would create an ownership cycle")
         owned = False
         with self._lifecycle_lock, _MEMBER_OWNER_LOCK:
             if identity is not None:
@@ -1693,6 +1911,34 @@ class ComponentVMBase(ABC, _DisposalScope):
         if dispose_now:
             member.dispose()
         return member
+
+    @overload
+    def _member(self, vm: _ReactiveMemberT, /) -> _ReactiveMemberT: ...
+
+    @overload
+    def _member(
+        self, cls: builtins.type[_ReactiveMemberT], /, **options: Any
+    ) -> _ReactiveMemberT: ...
+
+    def _member(self, vm: Any, /, **options: Any) -> Any:
+        """Register a member, which follows this VM's lifecycle, and return it (R11.1, R11.2).
+
+        With a class, it constructs ``cls(**options, hub=..., dispatcher=...)``
+        with this VM's services first. The member constructs after
+        ``_on_construct``, destructs before ``_on_destruct`` in reverse order,
+        and is disposed as :meth:`_own_member` says. A Constructed VM
+        constructs it at once (R11.4). A member gets no parent link, and it
+        leaves this VM when it reaches Disposed (R11.5).
+
+        Raises:
+            RuntimeError: When the member is this VM, has another owner or a
+                container parent, or contains this VM. Nothing is registered.
+        """
+        return _members.register(self, vm, options)
+
+    def _registered_members(self) -> list[ComponentVMBase]:
+        """The members of this VM, or of the VM that this decorator wraps (R3.8, R11.1)."""
+        return _members.registered_members(self)
 
     @staticmethod
     def _dispose_owned_resource(resource: Callable[[], None] | _Disposable) -> None:
@@ -1821,6 +2067,83 @@ class ComponentVMBase(ABC, _DisposalScope):
         """
         lease = self._active_hook_lease
         return lambda: self._mark_constructed_before_publication(lease)
+
+    def _reaction_start_for_running_hook(self) -> Callable[[], None]:
+        """The reaction starts of the construct walk that the running hook starts.
+
+        The walk calls it before its commit step, holding no lock (R13.1 step 5,
+        ADR-0484). It is bound to the hook's lease, as the commit step is. A
+        failure fails the walk; one that comes after the hook returned has no
+        caller, so it is logged too.
+        """
+        lease = self._active_hook_lease
+
+        def start() -> None:
+            try:
+                self._start_reactions(lease)
+            except Exception:
+                if self._active_hook_lease is not lease:
+                    self._log_late_failure(_CONSTRUCT)
+                raise
+
+        return start
+
+    def _is_constructing(self) -> bool:
+        """True from Constructing until Constructed is published (R12.10)."""
+        with self._lifecycle_lock:
+            return (
+                self._status is ConstructionStatus.CONSTRUCTING
+                or self._construct_publication_pending
+            )
+
+    # ── Reactions in the sequences (R13; vmx._reactive.reactions) ─────────────
+
+    def _start_reactions(self, lease: _LifecycleHookLease | None = None) -> None:
+        """R13.1 step 5: open the reaction scope and start the constructed-kind reactions.
+
+        Once per construct. It does nothing for a walk that its hook or a
+        disposal abandoned. A failing start stops the started reactions, last
+        in first out, and fails the construct.
+        """
+        with self._lifecycle_lock:
+            if (
+                self._reaction_scope_open
+                or self._status is not ConstructionStatus.CONSTRUCTING
+                or not self._in_flight
+                or self._child_transition_abandoned
+                or self._reactive_disposal_started
+                or (lease is not None and lease.walk_abandoned)
+            ):
+                return
+            self._reaction_scope_open = True
+            self._reactions_paused = False
+        try:
+            _reactions.start_constructed(self)
+        except BaseException:
+            self._stop_reactions()
+            raise
+
+    def _stop_reactions(self) -> None:
+        """Close the reaction scope and stop the constructed-kind reactions (R12.7)."""
+        self._reaction_scope_open = False
+        _reactions.stop_constructed(self)
+
+    def _commit_settled(self, transition: _Transition, *, has_caller: bool = True) -> None:
+        """Publish the settled status; a construct first starts its reactions (R13.1 step 5).
+
+        A start that fails rolls the construct back. Its error goes to the
+        caller, or to the log when the construct has none any more.
+        """
+        if transition is _CONSTRUCT:
+            try:
+                self._start_reactions()
+            except BaseException as error:
+                self._set_status(transition.rollback, unless_abandoned=True)
+                if has_caller or not isinstance(error, Exception):
+                    raise
+                self._log_late_failure(transition)
+                return
+        self._set_status(transition.settled, unless_abandoned=True)
 
     def _mark_constructed_before_publication(self, lease: _LifecycleHookLease | None) -> None:
         """The container commit step: flip an in-flight construct to Constructed.
@@ -2012,30 +2335,105 @@ class ComponentVMBase(ABC, _DisposalScope):
                 self._pending_deferred_future = None
             return not self._child_transition_abandoned
 
-    def _complete_deferred_lifecycle(
-        self,
-        future: Future[None],
-        *,
-        success: ConstructionStatus,
-        rollback: ConstructionStatus,
-    ) -> None:
+    def _complete_deferred_lifecycle(self, future: Future[None], transition: _Transition) -> None:
+        """Settle *transition* once *future*, the deferral of its hook, completes."""
+
         def settled(completed: Future[None]) -> None:
             def finalize(_scheduler: SchedulerBase, _state: object | None) -> None:
+                stage: Callable[[], None] | None = None
                 try:
                     if not self._take_deferred_completion(completed):
                         return
                     try:
                         completed.result()
                     except BaseException:
-                        self._set_status(rollback, unless_abandoned=True)
-                    else:
-                        self._set_status(success, unless_abandoned=True)
+                        self._set_status(transition.rollback, unless_abandoned=True)
+                        return
+                    stage = self._take_next_stage(transition)
+                    if stage is None:
+                        self._commit_settled(transition, has_caller=False)
                 finally:
-                    self._clear_in_flight()
+                    if stage is None:
+                        self._clear_in_flight()
+                if stage is not None:
+                    self._run_next_stage(transition, stage)
 
             self._dispatcher.foreground.schedule(finalize)
 
         self._await_deferred_completion(future, settled)
+
+    # ── Member walks of construct and destruct (R13.1 step 4, R13.2 step 4) ───
+    # A construct runs ``_on_construct``, then constructs the members; a
+    # destruct destructs the members in reverse order, then runs
+    # ``_on_destruct``. Both parts run in one hook unless the first one defers
+    # its completion. Then the second part is the next stage, a hook of its
+    # own, which runs once the deferral settled. Without a member, a
+    # transition has one stage.
+
+    def _construct_hook(self) -> None:
+        self._on_construct()
+        with self._lifecycle_lock:
+            deferred = self._deferred_lifecycle_future is not None
+        if not deferred and self._has_members_to_construct():
+            self._construct_members()
+
+    def _construct_members(self) -> None:
+        self._complete_lifecycle_hook_after(
+            _transition_container_children(_members.member_walk(self), construct=True)
+        )
+
+    def _has_members_to_construct(self) -> bool:
+        """False once the member walk is over, which it is when there is no member (R11.4)."""
+        with self._lifecycle_lock:
+            if not self._member_walk_done and not self._registered_members():
+                self._member_walk_done = True
+            return not self._member_walk_done
+
+    def _destruct_hook(self) -> None:
+        self._on_destruct_pending = False
+        members = self._registered_members()
+        if members:
+            self._complete_lifecycle_hook_after(
+                _transition_container_children(reversed(members), construct=False)
+            )
+            with self._lifecycle_lock:
+                self._on_destruct_pending = self._deferred_lifecycle_future is not None
+            # A walk that a disposal stopped runs no hook after it (LIFE-015).
+            if self._on_destruct_pending or self._is_disposed():
+                return
+        self._on_destruct()
+
+    def _take_next_stage(self, transition: _Transition) -> Callable[[], None] | None:
+        """The hook that *transition* still has to run after a deferral settled, or None."""
+        if transition is _CONSTRUCT:
+            return self._construct_members if self._has_members_to_construct() else None
+        pending = self._on_destruct_pending
+        self._on_destruct_pending = False
+        return self._on_destruct if pending else None
+
+    def _run_next_stage(self, transition: _Transition, stage: Callable[[], None]) -> None:
+        """Run *stage* and settle *transition*, which clears the in-flight guard.
+
+        ``_on_destruct`` of a background VM runs on the background scheduler
+        (spec/11 §4). The lifecycle call returned long ago, so a failure is
+        logged after the rollback.
+        """
+        if self._background and transition is _DESTRUCT:
+            self._schedule_background_transition(transition, stage)
+            return
+        try:
+            self._run_transition_inline(transition, stage)
+        except Exception:
+            self._log_late_failure(transition)
+
+    @staticmethod
+    def _log_late_failure(transition: _Transition) -> None:
+        log_stream_fed_failure(
+            _logger,
+            f"ComponentVMBase.{transition.operation}",
+            "the rest of a %s that waited for another view-model failed",
+            transition.operation,
+        )
 
     def _set_status(
         self,
@@ -2061,11 +2459,21 @@ class ComponentVMBase(ABC, _DisposalScope):
         changes, commit under the lock right before the assignment, and settle
         after the lock is released (R15.2).
         """
+        if new_status is ConstructionStatus.DESTRUCTING:
+            # R13.2 step 2: the publication itself runs no reaction.
+            self._reaction_scope_open = False
+            self._reactions_paused = True
+        elif new_status is ConstructionStatus.DESTRUCTED and self._reaction_scope_open:
+            # R13.1 step 5: a construct that rolls back after its starts (ADR-0484).
+            self._stop_reactions()
         native = _native.active
-        if native:
-            _native.flush(self)
+        # Before the lifecycle lock: the holder of the drain can need the lock (R18.3).
+        held = _native.enter_drain() if native else None
         transition: LibraryOperation | None = None
+        previous: ConstructionStatus | None = None
         try:
+            if native:
+                _native.flush(self)
             with self._lifecycle_lock:
                 if self._status is ConstructionStatus.DISPOSED or self._hook_admission_closed:
                     return False
@@ -2074,7 +2482,10 @@ class ComponentVMBase(ABC, _DisposalScope):
 
                 if native:
                     transition = _native.begin_status(self, new_status)
+                previous = self._status
                 self._status = new_status
+                if new_status is ConstructionStatus.CONSTRUCTING:
+                    self._member_walk_done = False
                 # The publication starts: a committed Constructed is no longer
                 # pending, so subscribers observe a completed transition.
                 self._construct_publication_pending = False
@@ -2088,6 +2499,26 @@ class ComponentVMBase(ABC, _DisposalScope):
         finally:
             if transition is not None:
                 _native.end_status(transition)
+            if held is not None:
+                _native.leave_drain(held)
+            if previous is not None:
+                self._reactions_after(previous, new_status)
+
+    def _reactions_after(
+        self, previous: ConstructionStatus, new_status: ConstructionStatus
+    ) -> None:
+        """The reaction steps that follow a published status, also a publication that failed."""
+        if new_status is ConstructionStatus.DESTRUCTED:
+            _reactions.remove_construct_scoped(self)
+        elif (
+            new_status is ConstructionStatus.CONSTRUCTED
+            and previous is ConstructionStatus.DESTRUCTING
+            and not self._reactive_disposal_started
+        ):
+            # R13.2: a destruct that rolled back; the stopped reactions start again.
+            self._reactions_paused = False
+            self._reaction_scope_open = True
+            _reactions.resume(self)
 
     def _restore_status_after_publication_failure(self, status: ConstructionStatus) -> None:
         # Gated like a rollback: once disposal started, the restore commits
@@ -2195,9 +2626,6 @@ class ComponentVMBase(ABC, _DisposalScope):
             active_property_notifications = self._active_property_notifications
             if active_property_notifications:
                 self._property_notification_teardown_pending = True
-        # The VM-local surface announces nothing more (R15.3).
-        _native.drop_announcements(self)
-
         try:
             self._status_trigger.on_completed()
         except BaseException:

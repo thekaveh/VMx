@@ -672,26 +672,41 @@ public sealed class ReactiveNativeNodeTests : NativeTrackingTests
         // R15.2: the container commit step assigns Constructed before the
         // publication (spec/06 §5.1); a computed over IsConstructed read in
         // between is fresh. The announcement that the construct hook queued
-        // inside an active drain is flushed in that window (R9.8).
+        // inside an active drain is delivered before that step (R9.8, R13.1 step 6).
         var hub = new MessageHub();
         var trigger = new MixedVM(hub, "trigger");
-        State<string>? tag = null;
-        var list = CompositeVM<ComponentVM>.Builder().Name("list").Services(hub, new TestDispatcher())
-            .Children(() => []).AutoConstructOnAdd(true).OnConstruct(() => tag!.Value = "constructing").Build();
-        tag = list.ObservableState("Tag", "");
-        list.Add(Row(hub, "a"));
-        var constructed = new Watch<bool>(hub, () => list.IsConstructed, "constructed");
         var seen = new List<string>();
+        Watch<bool>? constructed = null;
+        SealedListVM? list = null;
+        list = new SealedListVM(hub, afterCommit: () => seen.Add($"hook {list!.Status} {constructed!.Value}"));
+        var tag = list.ObservableState("Tag", "");
+        list.BeforeWalk = () => tag.Value = "constructing";
+        list.Add(Row(hub, "a"));
+        constructed = new Watch<bool>(hub, () => list.IsConstructed, "constructed");
         list.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == "Tag") seen.Add($"{list.Status} {constructed.Value}");
+            if (args.PropertyName == "Tag") seen.Add($"tag {list.Status} {constructed.Value}");
         };
         hub.OnHub(trigger, nameof(trigger.N), () => list.Construct());
 
         trigger.N = 1;
-        seen.Should().Equal("Constructed True");
+        seen.Should().Equal("tag Constructing False", "hook Constructed True");
         constructed.Announced.Should().Equal(true);
         list.HasInFlightLifecycleForTesting.Should().BeFalse();
+    }
+
+    /// <summary>An auto-construct composite with a step before the walk of its children and one after its commit step.</summary>
+    private sealed class SealedListVM(IMessageHub hub, Action afterCommit)
+        : CompositeVMBase<IComponentVM>("list", hub, new TestDispatcher(), autoConstructOnAdd: true)
+    {
+        internal Action? BeforeWalk { get; set; }
+
+        protected override void OnConstruct()
+        {
+            BeforeWalk?.Invoke();
+            base.OnConstruct();
+            afterCommit();
+        }
     }
 
     // ── One write per library mutation (R15.2) ──────────────────────────────
@@ -996,7 +1011,7 @@ public sealed class ReactiveNativeNodeTests : NativeTrackingTests
         NativeNodes.HasTable(watched).Should().BeTrue();
         watched.Dispose();
         status.Value.Should().Be(ConstructionStatus.Disposed);
-        NativeNodes.HasTable(watched).Should().BeFalse("the Disposed publication drops the table");
+        NativeNodes.HasTable(watched).Should().BeFalse("the graph release drops the table");
         status.Announced.Should().Equal(ConstructionStatus.Disposed);
     }
 

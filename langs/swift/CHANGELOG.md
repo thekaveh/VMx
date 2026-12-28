@@ -18,6 +18,14 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- Conformance test `COMP-071`: a composite, modeled or not, calls its children factory once per committed population (ADR-0505, #1896). No source change.
+
+- Conformance test `NOTIF-028`: a duplicate post of a pending notification joins the first waiter (ADR-0499, #1775). No behavior change.
+
+- Conformance test `DISC-010`: the modal calls of the discriminator emit only key changes, the stream does not replay, and disposal completes it once (ADR-0498, #1774). No source change.
+
+- Conformance test `AGG-010`: a `construct()` after `destruct()` disposes the slot instances it replaces (ADR-0493, #1766). No source change.
+
 - Conformance test `COL-102` for a failed token-pager load or refresh that a later run superseded (ADR-0476, #3152). No source change: Swift already sent the failure to the command of the superseded run.
 
 - Conformance test `HUB-018` for a hub that a subscriber disposes during a delivery (ADR-0473, #3153). No source change: Swift already delivered the current message first.
@@ -360,6 +368,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Changed
 
+- The `HIER-011` conformance tests also check the removal of a node that is not a child (ADR-0497, #1773). No source change.
+
 - Conformance tests `COMP-066` and `GRP-019` for a deferred batch `Reset` that fails after a failed operation (ADR-0408, #2592). Swift subscribers cannot fail, and the tests check that the failed add delivers the `Reset` once; no source change.
 
 - Internal: a property change no longer copies the subscriber array of its local `propertyChanged` stream. `VMxConcurrentSubject.send(_:)` iterates a copy-on-write snapshot of the entries, so the notification allocates no array. No public member changes (#2501).
@@ -516,6 +526,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Fixed
 
+- A lifecycle call from another thread waits while the VM still publishes the settled status of its last transition, and the state after that transition decides it. Before, a thread that saw `.constructed` could get `StatusTransitionError` from its next `destruct()` or `reconstruct()`. A call on the delivering thread, and a call whose wait would close a wait-for cycle, are still refused at once. A repeat of the settled operation from inside the delivery, such as `construct()` while `.constructed` is delivered, is a no-op and no longer throws (spec 02 §2.4 and §4, ADR-0487, `LIFE-026`, #3162).
+
 - Two owners on two threads no longer both register one member. `ownMember(_:)` checks the member's owner and records the new owner as one step, and traps when another view-model registered the member first (spec/02 §7.1, ADR-0403, `LIFE-025`, #2985).
 
 - A subscription of `observeProperty` delivers one value at a time and no older value after a newer one when the property changes on more than one thread, and its last value equals the property when no notification is in progress. Before, it could deliver an older value last, and a change during the first read waited for that read. A change that a subscriber makes is delivered after the value that it handles (spec 05 §2.4 rule 8, ADR-0478, #3025).
@@ -525,6 +537,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 - A container now waits for a forwarding-decorator child whose wrapped view-model runs its hooks in the background. Before, the container failed with `ChildTransitionError` (#2992).
 
 - A fixed aggregate slot refuses a view-model that another view-model registered with `ownMember(_:)`, with `ContainerOwnershipError.inconsistentParent`, before it changes any slot. A refused population, and a refused `CompositeVMOf` attach, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
+
+- `CompositeVM`, `GroupVM` and `HierarchicalVM` refuse a view-model that another view-model registered with `ownMember(_:)`, before they change anything. An add, insert or replace on a composite or group fails with `ContainerOwnershipError.inconsistentParent`; `addChild(_:)` and `reparentChild(_:)` fail with `HierarchyError.invalidReparent`, `attachMany` rejects the item as `attachmentFailed`, and a children factory that returns such a view-model fails with `HierarchyError.invalidFactoryOutput`. Before, the view-model got a second owner. The owner-cycle check of `ownMember(_:)` now also goes up through a hierarchical parent, so it traps on every ancestor of the registering node (ADR-0236 §2.1, #2145).
 
 - `ownMember(_:)` traps on a view-model that has a composite, group or aggregate parent, or that another view-model registered, and on an owner above the registering view-model (ADR-0009); a refused call registers nothing. Registering a member again from the same view-model keeps one registration, and each member records its owner until the owner takes its members for disposal. The internal `ownMemberRefusal(_:)` reports each refusal for tests (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 
@@ -1458,6 +1472,10 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 - `AsyncResourceVM.reset()` publishes nothing further when its cleanup callback starts an operation or disposes the resource. Before, a load started from the callback was followed by a second `state` change, which read `Loading`, and three more `canExecuteChanged` sends (spec/23 §4, ADR-0410, `ARES-021`, #2747).
 
 - `attachMany` rejects a repeated incoming instance once when a key selector fails while the existing tree is indexed. Before, each copy of the instance got a `.selectorFailed` rejection; the classify phase already rejected it once (`HIER-029`, ADR-0281 rule 2, #2983).
+
+- `NotificationVM.remaining` stays within \[0, `lifespan`\] (ADR-0262,
+  spec/16 §6, #1860). Before, a scheduler clock that read before the start
+  instant gave a `remaining` above `lifespan`; `opacity` was already clamped.
 
 ## [3.31.0] — unreleased source version
 

@@ -12,17 +12,19 @@ activated container, (d) the cascade of this module, (e) :func:`activate` and
 (f) a subscription to a hub helper that names the view-model as the sender
 (:func:`activate_sender`).
 
-The cascade (R4.1 step 2) reaches a view-model's materialized container children
-in container order, then the forwarding decorators that registered on its
-identity (R3.8). It uses an explicit stack, so a deep hierarchy does not recurse
-per level (ADR-0247 D3). A view-model's baselines run after its cascade: the
-children's first, then the decorators', then its own (R4.1). The member parts of
-the cascade are #2144; steps 4 and 5 are #2149 and #2159; step 1 (the shadowing
-check, R3.12) is TypeScript only.
+The cascade (R4.1 step 2) reaches a view-model's registered members in
+registration order, then its materialized container children in container order,
+then the forwarding decorators that registered on its identity (R3.8). It uses an
+explicit stack, so a deep hierarchy does not recurse per level (ADR-0247 D3). A
+view-model's baselines run after its cascade: the members' first, then the
+children's, then the decorators', then its own (R4.1). The alive reactions of
+all of them start after the evaluation frame closed (step 4, R12.5). Then the
+development check of the getters is queued (step 5, R19.2). Step 1 (the
+shadowing check, R3.12) is TypeScript only.
 
 No lock is held while a baseline runs, except an aggregate's slot lock, which
 already wraps its slot factories and constructs. The activation flags are plain
-attributes; the threading of the graph is #2163.
+attributes. The baselines run on the drainer (R18.1).
 """
 
 from __future__ import annotations
@@ -33,17 +35,19 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 from reactivex import Observable
 from reactivex.abc import DisposableBase, ObserverBase, SchedulerBase
 
-from vmx._reactive import native
+from vmx._reactive import gate, native
 from vmx._reactive.graph import (
     DerivedNode,
     _report_stream_fed,
     as_evaluation,
     assert_writable,
-    baseline,
+    outside_probe,
+    take_baselines,
     untracked,
 )
 
 if TYPE_CHECKING:
+    from vmx._reactive.reactions import Reaction
     from vmx.components.base import ComponentVMBase
 
 T = TypeVar("T")
@@ -57,17 +61,24 @@ class _Container(Protocol):
 
 
 class _Level:
-    """One view-model being activated: its computeds and the rest of its cascade."""
+    """One view-model being activated: its computeds, its alive reactions and the rest of its
+    cascade."""
 
-    __slots__ = ("cascade", "computeds", "next")
+    __slots__ = ("alive", "cascade", "computeds", "next")
 
-    def __init__(self, computeds: Sequence[DerivedNode], cascade: list[ComponentVMBase]) -> None:
+    def __init__(
+        self,
+        computeds: Sequence[DerivedNode],
+        cascade: list[ComponentVMBase],
+        alive: list[Reaction],
+    ) -> None:
         self.computeds = computeds
         self.cascade = cascade
+        self.alive = alive
         self.next = 0
 
 
-def _begin(target: ComponentVMBase) -> _Level | None:
+def _begin(target: ComponentVMBase, activated: list[ComponentVMBase]) -> _Level | None:
     """Mark *target* activated and return its level, or None when nothing is left to activate.
 
     A view-model that is activated already returns only the decorators that
@@ -77,32 +88,47 @@ def _begin(target: ComponentVMBase) -> _Level | None:
     identity = target if state is None else state.identity
     if identity._reactive_disposal_started:
         return None
-    if target._reactive_activated:
+    with gate.lock:
+        # Two threads can reach one view-model; one of them activates it (R4.3).
+        activated_before = target._reactive_activated
+        target._reactive_activated = True
+    if activated_before:
         if state is None or not state.pending_decorators:
             return None
-        return _Level((), state.take_decorators())
-    target._reactive_activated = True
+        return _Level((), state.take_decorators(), [])
+    activated.append(target)
     computeds: tuple[DerivedNode, ...] = ()
     if state is not None:
         computeds = tuple(entry.node for entry in state.computeds)
         # From here a read is memoized, also from the cascade or an earlier baseline (R3.9).
         for node in computeds:
             node.eager_published = True
-    cascade = [child._ownership_identity for child in target._reactive_children()]
+    cascade: list[ComponentVMBase] = []
+    if target is identity:
+        cascade.extend(member._ownership_identity for member in target._registered_members())
+    cascade.extend(child._ownership_identity for child in target._reactive_children())
+    alive: list[Reaction] = []
     if state is not None:
         cascade.extend(state.take_decorators())
-    return _Level(computeds, cascade)
+        alive = [reaction for reaction in state.reactions if reaction.alive]
+    return _Level(computeds, cascade, alive)
 
 
-def _activate_tree(root: ComponentVMBase) -> None:
-    level = _begin(root)
+def _activate_tree(root: ComponentVMBase) -> tuple[list[ComponentVMBase], list[Reaction]]:
+    """Activate *root* and its cascade (R4.1 steps 2 and 3).
+
+    Return the view-models that it activated and the alive reactions to start.
+    """
+    activated: list[ComponentVMBase] = []
+    alive: list[Reaction] = []
+    level = _begin(root, activated)
     if level is None:
-        return
+        return activated, alive
     stack = [level]
     while stack:
         top = stack[-1]
         if top.next < len(top.cascade):
-            nested = _begin(top.cascade[top.next])
+            nested = _begin(top.cascade[top.next], activated)
             top.next += 1
             if nested is not None:
                 stack.append(nested)
@@ -111,8 +137,9 @@ def _activate_tree(root: ComponentVMBase) -> None:
         # R4.1 step 3: index order, each in its own evaluation frame. A computed that an
         # earlier baseline pulled is not evaluated again; a failing one becomes an error
         # node with no report and no announcement (R16.3).
-        for node in top.computeds:
-            baseline(node)
+        take_baselines(top.computeds)
+        alive.extend(top.alive)
+    return activated, alive
 
 
 def activate_identity(vm: ComponentVMBase) -> None:
@@ -129,7 +156,18 @@ def activate_identity(vm: ComponentVMBase) -> None:
             return
     elif vm._reactive_disposal_started:
         return
-    untracked(lambda: as_evaluation(lambda: _activate_tree(vm)))
+
+    def run() -> None:
+        activated, alive = as_evaluation(lambda: _activate_tree(vm))
+        for reaction in alive:
+            reaction.start()
+        if activated:
+            from vmx._reactive.diagnostics import note_activation
+
+            for target in activated:
+                note_activation(target)
+
+    outside_probe(lambda: untracked(run))
 
 
 def activate(vm: ComponentVMBase) -> None:
@@ -214,9 +252,6 @@ def activate_attached(container: _Container, children: Iterable[ComponentVMBase]
 def baseline_late(nodes: Sequence[DerivedNode]) -> None:
     """R4.3: computeds registered on an activated view-model take their silent baselines at once."""
 
-    def run() -> None:
-        for node in nodes:
-            node.eager_published = True
-            baseline(node)
-
-    untracked(lambda: as_evaluation(run))
+    for node in nodes:
+        node.eager_published = True
+    untracked(lambda: as_evaluation(lambda: take_baselines(nodes)))

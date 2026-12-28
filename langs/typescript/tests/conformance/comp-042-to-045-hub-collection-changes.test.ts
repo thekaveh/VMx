@@ -124,6 +124,35 @@ describe("COMP-042", () => {
   });
 });
 
+describe("COMP-070", () => {
+  it("publishes an index replacement as Remove, then Add, at the same index", () => {
+    const hub = new MessageHub();
+    const parent = composite(hub, "people");
+    const peers = group(hub, "team");
+    const [a, b, c, x, y, z] = ["a", "b", "c", "x", "y", "z"].map((name) => child(hub, name)) as [
+      ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM,
+    ];
+    parent.add(a);
+    parent.add(b);
+    peers.add(x);
+    peers.add(y);
+    const parentLog = interleaved(hub, parent);
+    const peersLog = interleaved(hub, peers);
+    const messages = hubMessages(hub);
+
+    parent.setAt(0, c);
+    peers.setAt(0, z);
+
+    const removeThenAdd = ["local:remove:0:-1", "hub:remove:0:-1", "local:add:-1:0", "hub:add:-1:0"];
+    expect(parentLog).toEqual(removeThenAdd);
+    expect(peersLog).toEqual(removeThenAdd);
+    expect(messages.map((message) => message.sender)).toEqual([parent, parent, peers, peers]);
+    expect(messages.map((message) => [message.oldItems, message.newItems])).toEqual([
+      [[a], []], [[], [c]], [[x], []], [[], [z]],
+    ]);
+  });
+});
+
 describe("COMP-043", () => {
   it("publishes nothing inside a batch and one Reset after the local Reset", () => {
     const hub = new MessageHub();

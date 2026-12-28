@@ -1,4 +1,4 @@
-import { memberOwnerOf, setMemberOwner } from "./memberOwners.js";
+import { closesOwnerCycle, memberOwnerOf, setMemberOwner } from "./memberOwners.js";
 import { defer, Subject } from "rxjs";
 import type { Observable, SchedulerLike, Subscription } from "rxjs";
 import type { ViewModelType } from "./types.js";
@@ -15,10 +15,12 @@ import { declareCapabilities } from "../capabilities/registry.js";
 import { disposeBestEffort } from "./disposal.js";
 import { queueSelectionInputs } from "./selectionInputScope.js";
 import { setLocalChanges, setRunWhenReleased, type ParentTransfer } from "./parentTransfer.js";
+import { markLibraryCommand } from "../reactive/commandSwitch.js";
 import { activateIdentity, activateQuietly, identityOf, setViewModelSeam } from "../reactive/activation.js";
 import { markLibraryClass } from "../reactive/library.js";
-import { announcements, nativeTracking } from "../reactive/nativeSwitch.js";
+import { announcements, nativeTracking, runLibrary } from "../reactive/nativeSwitch.js";
 import { setSenderActivation } from "../reactive/senderActivation.js";
+import { type Deferral, type DeferredLifecycleResult, sequences } from "../reactive/sequenceSwitch.js";
 import type { VMState } from "../reactive/vmState.js";
 import {
   countedActionsOf,
@@ -68,19 +70,11 @@ export type OwnedResource =
   | DisposableResource
   | UnsubscribableResource;
 
-/** Outcome of a lifecycle hook whose completion was deferred to child settles. */
-interface DeferredLifecycleResult {
-  readonly failed: boolean;
-  readonly error: unknown;
-  /** True when the error was not already surfaced by the failing child. */
-  readonly rethrow: boolean;
-}
-
 /** A joined child settled outside the target; it surfaced its own failure. */
 class JoinedChildFailure extends Error {}
 
 /** One-shot completion of a lifecycle hook deferred by `_transitionChildren`. */
-class DeferredLifecycle {
+class DeferredLifecycle implements Deferral {
   #result: DeferredLifecycleResult | null = null;
   #callback: ((result: DeferredLifecycleResult) => void) | null = null;
 
@@ -167,8 +161,8 @@ export abstract class ComponentVMBase {
   #activePropertyNotifications = 0;
   #propertyNotificationTeardownPending = false;
   #ownedResources: OwnedResource[] = [];
-  /** Member VMs registered through `ownMember`, in registration order. */
-  #members: ComponentVMBase[] = [];
+  /** Member VMs registered through `ownMember` or the internal `member()`, in registration order. */
+  readonly #members: ComponentVMBase[] = [];
   /** Set once `dispose()` starts, so a re-entrant call is a no-op. */
   #disposeStarted = false;
   /**
@@ -484,7 +478,7 @@ export abstract class ComponentVMBase {
       builder = builder.triggers(this.#statusTrigger.asObservable());
       if (selectionDriven) builder = builder.triggers(this.#selectionTrigger.asObservable());
     }
-    const command = builder.build();
+    const command = markLibraryCommand(builder.build());
     if (this.#triggersDisposed) command.dispose();
     return command;
   }
@@ -547,15 +541,8 @@ export abstract class ComponentVMBase {
    * until the transition settles, or until a deferred completion does.
    */
   #transition(spec: TransitionSpec): void {
-    const native = nativeTracking;
-    if (native === null) {
-      this.#runTransition(spec);
-      return;
-    }
     // R5.7: a lifecycle call runs untracked, and is refused inside an evaluation frame.
-    native.run(`${spec.operation}()`, "call", () => {
-      this.#runTransition(spec);
-    });
+    runLibrary(`${spec.operation}()`, "call", () => this.#runTransition(spec));
   }
 
   #runTransition(spec: TransitionSpec): void {
@@ -590,9 +577,9 @@ export abstract class ComponentVMBase {
             this.#releaseInFlight();
             return;
           }
-          let deferred: DeferredLifecycle | null;
+          let deferred: Deferral | null;
           try {
-            deferred = this.#runLifecycleHookPhase(spec.hook);
+            deferred = this.#runPhaseHook(spec);
           } catch (e) {
             // VMX-007: roll _status back to the prior settled status and clear the
             // in-flight guard so a throwing background hook leaves the VM recoverable.
@@ -638,12 +625,12 @@ export abstract class ComponentVMBase {
    * Returns null without running the hook when the VM is disposing or disposed.
    * A failing hook publishes the rollback status and rethrows (spec/02-lifecycle.md §2.5).
    */
-  #runPhase(spec: PhaseSpec): { readonly deferred: DeferredLifecycle | null } | null {
+  #runPhase(spec: PhaseSpec): { readonly deferred: Deferral | null } | null {
     this.#publishTransient(spec);
     if (this.#isDisposedOrCascading()) return null;
-    let deferred: DeferredLifecycle | null;
+    let deferred: Deferral | null;
     try {
-      deferred = this.#runLifecycleHookPhase(spec.hook);
+      deferred = this.#runPhaseHook(spec);
     } catch (e) {
       // VMX-007: a throwing hook must not wedge the VM in the transient status.
       this._setStatus(spec.rollback);
@@ -653,14 +640,7 @@ export abstract class ComponentVMBase {
   }
 
   reconstruct(): void {
-    const native = nativeTracking;
-    if (native === null) {
-      this.#reconstruct();
-      return;
-    }
-    native.run("reconstruct()", "call", () => {
-      this.#reconstruct();
-    });
+    runLibrary("reconstruct()", "call", () => this.#reconstruct());
   }
 
   #reconstruct(): void {
@@ -754,7 +734,7 @@ export abstract class ComponentVMBase {
    * `#surfaceSettledFailure`, and completions are queued as counted actions.
    */
   #completeTransition(
-    deferred: DeferredLifecycle | null,
+    deferred: Deferral | null,
     success: ConstructionStatus,
     rollback: ConstructionStatus,
     foreground: boolean,
@@ -764,19 +744,27 @@ export abstract class ComponentVMBase {
     // start a reentrant transition. A parent waiting on this VM continues only
     // after the release (see #runWhenReleased), so it may legally start this
     // VM's next transition (reconstruct).
+    let settling = false;
     const finish = (status: ConstructionStatus): void => {
+      const failure = status === success ? this.#startReactions(success) : null;
       try {
-        this._setStatus(status);
+        this._setStatus(failure === null ? status : rollback);
       } finally {
         this.#releaseInFlight();
       }
+      if (failure !== null) this.#surfaceSettledFailure(failure.error, settling);
     };
     if (deferred === null) {
-      if (foreground) this.#queueCompletion(() => { finish(success); });
-      else this._setStatus(success);
+      if (foreground) {
+        this.#queueCompletion(() => { finish(success); });
+        return false;
+      }
+      const failure = this.#startReactions(success);
+      this._setStatus(failure === null ? success : rollback);
+      if (failure !== null) throw failure.error;
       return false;
     }
-    let settling = true;
+    settling = true;
     deferred.then(({ failed, error, rethrow }) => {
       const status = failed ? rollback : success;
       if (!foreground) {
@@ -792,6 +780,11 @@ export abstract class ComponentVMBase {
     });
     settling = false;
     return true;
+  }
+
+  /** The reactions of a construct start before Constructed is published (R13.1 step 5). Returns the failure of a start. */
+  #startReactions(status: ConstructionStatus): { readonly error: unknown } | null {
+    return sequences === null || status !== ConstructionStatus.Constructed ? null : sequences.start(this);
   }
 
   /**
@@ -863,10 +856,27 @@ export abstract class ComponentVMBase {
       setState: (vm, state) => { vm.#reactiveState = state; },
       nameOf: (vm) => vm.#name,
       hubOf: (vm) => vm.#hub,
+      membersOf: (vm) => vm.#members,
       notify: (vm, name) => {
         const announced = announcements;
         if (announced === null) vm._notifyPropertyChanged(name);
         else announced.announce(vm, name, () => { vm._notifyPropertyChanged(name); });
+      },
+    });
+  }
+
+  /** Run the hook of `spec`, with the walk of the registered members (R13.1 step 4, R13.2 step 4). */
+  #runPhaseHook(spec: PhaseSpec): Deferral | null {
+    if (sequences === null) return this.#runLifecycleHookPhase(spec.hook);
+    const construct = spec.transient === ConstructionStatus.Constructing;
+    return sequences.runPhase(this, {
+      construct,
+      hook: spec.hook,
+      run: (body) => this.#runLifecycleHookPhase(body),
+      walk: (children, after) => this.#walkChildren(children, construct, after, undefined, undefined),
+      schedule: (work) => {
+        if (this.#background) this.#scheduleBackground(work);
+        else work();
       },
     });
   }
@@ -924,6 +934,8 @@ export abstract class ComponentVMBase {
     // R13.3 step 1: registrations are ignored and activation is refused from here (R3.4, R4.3).
     this.#reactiveFlags |= REACTIVE_DISPOSAL_STARTED;
     this.#cascadeStarted = true;
+    // R13.3 step 2: the reactions end while the children are alive.
+    if (sequences !== null) sequences.tearDown(this);
     this.#abandonDeferredLifecycle();
   }
 
@@ -1177,14 +1189,7 @@ export abstract class ComponentVMBase {
   }
 
   dispose(): void {
-    const native = nativeTracking;
-    if (native === null) {
-      this.#dispose();
-      return;
-    }
-    native.run("dispose()", "call", () => {
-      this.#dispose();
-    });
+    runLibrary("dispose()", "call", () => this.#dispose());
   }
 
   #dispose(): void {
@@ -1196,6 +1201,8 @@ export abstract class ComponentVMBase {
     this.#reactiveFlags |= REACTIVE_DISPOSAL_STARTED;
     // The member cascade closes hook admission first (spec/02 §7.2).
     this.#cascadeStarted = true;
+    // R13.3 step 2: the reactions end while the members are alive.
+    if (sequences !== null) sequences.tearDown(this);
 
     disposeBestEffort([
       // A transition waiting on a child never settles once Disposed.
@@ -1207,6 +1214,8 @@ export abstract class ComponentVMBase {
       // A composite clears this VM as its current child (spec/06 §4.3 rule 9,
       // ADR-0189). It skips the clear during its own dispose cascade.
       () => this._parent?.childDisposed(this),
+      // A member leaves its owner's list (R11.5).
+      () => { if (sequences !== null) sequences.disposed(this); },
       // A parent waiting for this VM's release now sees Disposed and settles.
       () => this.#runAfterRelease(),
       () => {
@@ -1224,6 +1233,8 @@ export abstract class ComponentVMBase {
     this.#terminalCleanupStarted = true;
     disposeBestEffort([
       () => this._onDispose(),
+      // R13.3 step 7: the graph release.
+      () => { if (sequences !== null) sequences.release(this); },
       () => this.#disposeOwnedResources(),
       () => {
         if (!this.#triggersDisposed) {
@@ -1296,14 +1307,7 @@ export abstract class ComponentVMBase {
   }
 
   select(): void {
-    const native = nativeTracking;
-    if (native === null) {
-      this.#select();
-      return;
-    }
-    native.run("select()", "call", () => {
-      this.#select();
-    });
+    runLibrary("select()", "call", () => this.#select());
   }
 
   #select(): void {
@@ -1323,14 +1327,7 @@ export abstract class ComponentVMBase {
   }
 
   deselect(): void {
-    const native = nativeTracking;
-    if (native === null) {
-      this.#deselect();
-      return;
-    }
-    native.run("deselect()", "call", () => {
-      this.#deselect();
-    });
+    runLibrary("deselect()", "call", () => this.#deselect());
   }
 
   #deselect(): void {
@@ -1396,15 +1393,8 @@ export abstract class ComponentVMBase {
     if (identity === owner) {
       throw new Error("A VM cannot register itself as its own member");
     }
-    const visited = new Set<ComponentVMBase>();
-    let cursor: ComponentVMBase | null = owner;
-    while (cursor !== null && !visited.has(cursor)) {
-      visited.add(cursor);
-      const link: IOwningParentVM | null = cursor._parent;
-      cursor = link !== null ? link.owner._ownershipIdentity : memberOwnerOf(cursor);
-      if (cursor === identity) {
-        throw new Error("Member registration would create an ownership cycle");
-      }
+    if (closesOwnerCycle(owner, identity)) {
+      throw new Error("Member registration would create an ownership cycle");
     }
     const registeredBy = memberOwnerOf(identity);
     if (registeredBy !== owner && (member._parent !== null || registeredBy !== null)) {
@@ -1449,6 +1439,11 @@ export abstract class ComponentVMBase {
 
   protected _setStatus(newStatus: ConstructionStatus): void {
     if (!this.#admitsStatus(newStatus)) return;
+    if (sequences === null) this.#commitStatus(newStatus);
+    else sequences.commitStatus(this, newStatus, () => this.#commitStatus(newStatus));
+  }
+
+  #commitStatus(newStatus: ConstructionStatus): void {
     const native = nativeTracking;
     if (native === null) {
       this.#applyStatus(newStatus);

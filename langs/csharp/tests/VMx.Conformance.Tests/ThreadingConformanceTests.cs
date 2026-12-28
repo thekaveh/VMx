@@ -20,7 +20,7 @@ namespace VMx.Conformance.Tests;
 /// </summary>
 public class ThreadingConformanceTests
 {
-    // ── THR-001 — PropertyChanged observed on foreground scheduler ───────────
+    // ── THR-001 — PropertyChanged reaches an ObserveOn subscriber on the foreground scheduler ───
 
     /// <summary>
     /// THR-001: a subscriber that uses ObserveOn(dispatcher.Foreground) must not
@@ -121,7 +121,7 @@ public class ThreadingConformanceTests
         constructRuns.Should().Be(1, "the terminal transition must not run OnConstruct() a second time");
     }
 
-    // ── THR-003 — CollectionChanged observed on foreground scheduler ─────────
+    // ── THR-003 — CollectionChanged reaches an ObserveOn subscriber on the foreground scheduler ───
 
     /// <summary>
     /// THR-003: a subscriber to CollectionChanged that uses ObserveOn(dispatcher.Foreground)

@@ -1,9 +1,9 @@
 /**
  * Test support for registered reactive state on view-models (phases 2 and 3a): services, constructor options, a source
- * view-model, a recorder of hub and VM-local property changes, and the native-tracking switch with a watching
- * view-model.
+ * view-model, a recorder of hub and VM-local property changes, and the internal switches with a watching view-model.
  */
-import { afterEach, beforeEach } from "vitest";
+import type { Observable } from "rxjs";
+import { afterEach, beforeEach, onTestFinished } from "vitest";
 import {
   CollectionChangedMessage,
   ComponentVM,
@@ -20,7 +20,9 @@ import {
 import { activate } from "../../../src/reactive/activation.js";
 import { setReactiveDevelopmentDiagnostics } from "../../../src/reactive/diagnostics.js";
 import { computed, observable } from "../../../src/reactive/helpers.js";
-import { setNativeTrackingForTests } from "../../../src/reactive/native.js";
+import { isNativeTrackingEnabled, setNativeTrackingForTests } from "../../../src/reactive/native.js";
+import { resetReactiveReports, setReactiveReportSink } from "../../../src/reactive/reports.js";
+import { isTrackedPredicatesEnabled, setTrackedPredicatesForTests } from "../../../src/reactive/trackedPredicates.js";
 
 export interface Services {
   readonly hub: MessageHub;
@@ -99,13 +101,77 @@ export function thrownBy(fn: () => unknown): unknown {
  * setting and the development-diagnostics override.
  */
 export function useNativeTracking(): void {
+  let previous = false;
   beforeEach(() => {
+    previous = isNativeTrackingEnabled();
     setNativeTrackingForTests(true);
   });
   afterEach(() => {
-    setNativeTrackingForTests(process.env["VMX_TEST_NATIVE_TRACKING"] === "1");
+    setNativeTrackingForTests(previous);
     setReactiveDevelopmentDiagnostics(null);
   });
+}
+
+/** Turns tracked command predicates and native tracking on for each test of the calling file, as above. */
+export function useTrackedPredicates(): void {
+  useNativeTracking();
+  let previous = false;
+  beforeEach(() => {
+    previous = isTrackedPredicatesEnabled();
+    setTrackedPredicatesForTests(true);
+  });
+  afterEach(() => {
+    setTrackedPredicatesForTests(previous);
+  });
+}
+
+/**
+ * Collects the development reports of the running test, also those of the later tasks that run after its body. The test
+ * starts with an empty "once" memory (R19.12).
+ */
+export function captureReports(): string[] {
+  const reports: string[] = [];
+  resetReactiveReports();
+  setReactiveReportSink((message) => reports.push(message));
+  onTestFinished(() => {
+    setReactiveReportSink(null);
+    resetReactiveReports();
+  });
+  return reports;
+}
+
+/** A view-model with one registered boolean, `open`, which other objects' predicates read. */
+export class Gate extends ComponentVM {
+  declare open: boolean;
+
+  constructor(s: Services, name = "gate") {
+    super(base(s, name));
+    observable(this, { open: true });
+  }
+}
+
+/** Counts the raises of `command`. With `requery`, each raise reads the command again, as a bound control does. */
+export function countRaises(
+  command: { readonly canExecuteChanged: Observable<void> },
+  requery?: () => unknown,
+): { count: number } {
+  const counter = { count: 0 };
+  command.canExecuteChanged.subscribe(() => {
+    counter.count += 1;
+    requery?.();
+  });
+  return counter;
+}
+
+/** A promise with its resolve and reject functions. */
+export function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
 }
 
 /** A view-model with one registered computed, `value`, over `fn`. It counts the evaluations of `value`. */
